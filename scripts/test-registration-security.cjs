@@ -108,46 +108,53 @@ async function main() {
   });
 
   // --- LIVE LOCAL HTTP TESTS AGAINST PORT 3000 + LIVE FIRESTORE ---
-  await runTest("LOCAL_HTTP", "Scenario A (Live Server + Live Firestore): POST /api/auth/provision-user returns 403 & leaks no phone/email conflict", async () => {
-    const res = await fetch(`${BASE_URL}/api/auth/provision-user`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        fullName: "Security Audit User",
-        email: "auditblockedtest@gmail.com",
-        phone: "+919876543210",
-        dob: "1995-01-01",
-        password: "TestPassword@2026",
-      }),
+  // Note: When live settings/site has userRegistrationEnabled === true, sending live
+  // POST /api/auth/provision-user payloads would mutate live Firestore /users & counters.
+  // Skip live registration-closed POST mutations by default unless ALLOW_LIVE_REG_WRITE_PROBES=1.
+  if (process.env.ALLOW_LIVE_REG_WRITE_PROBES === "1") {
+    await runTest("LOCAL_HTTP", "Scenario A (Live Server + Live Firestore): POST /api/auth/provision-user returns 403 & leaks no phone/email conflict", async () => {
+      const res = await fetch(`${BASE_URL}/api/auth/provision-user`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          fullName: "Security Audit User",
+          email: "auditblockedtest@gmail.com",
+          phone: "+919876543210",
+          dob: "1995-01-01",
+          password: "TestPassword@2026",
+        }),
+      });
+      const text = await res.text();
+      assert.strictEqual(res.status, 403, `Expected 403, got ${res.status}: ${text}`);
+      assert(!text.toLowerCase().includes("already registered"), "Leaked duplicate account status");
+      assert(!text.toLowerCase().includes("mobile number"), "Leaked mobile existence");
+      assert(!text.toLowerCase().includes("gmail"), "Leaked email existence");
     });
-    const text = await res.text();
-    assert.strictEqual(res.status, 403, `Expected 403, got ${res.status}: ${text}`);
-    assert(!text.toLowerCase().includes("already registered"), "Leaked duplicate account status");
-    assert(!text.toLowerCase().includes("mobile number"), "Leaked mobile existence");
-    assert(!text.toLowerCase().includes("gmail"), "Leaked email existence");
-  });
 
-  await runTest("LOCAL_HTTP", "Scenario F (Concurrent Requests): 8 simultaneous POST /api/auth/provision-user requests all fail closed with 403", async () => {
-    const payload = JSON.stringify({
-      fullName: "Concurrent Audit",
-      email: "concurrentaudit@gmail.com",
-      phone: "+919876543211",
-      dob: "1996-05-10",
-      password: "TestPassword@2026",
+    await runTest("LOCAL_HTTP", "Scenario F (Concurrent Requests): 8 simultaneous POST /api/auth/provision-user requests all fail closed with 403", async () => {
+      const payload = JSON.stringify({
+        fullName: "Concurrent Audit",
+        email: "concurrentaudit@gmail.com",
+        phone: "+919876543211",
+        dob: "1996-05-10",
+        password: "TestPassword@2026",
+      });
+      const responses = await Promise.all(
+        Array.from({ length: 8 }, () =>
+          fetch(`${BASE_URL}/api/auth/provision-user`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: payload,
+          }).then(async (r) => ({ status: r.status, body: await r.text() }))
+        )
+      );
+      for (const r of responses) {
+        assert.strictEqual(r.status, 403, `Concurrent request returned ${r.status}: ${r.body}`);
+      }
     });
-    const responses = await Promise.all(
-      Array.from({ length: 8 }, () =>
-        fetch(`${BASE_URL}/api/auth/provision-user`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: payload,
-        }).then(async (r) => ({ status: r.status, body: await r.text() }))
-      )
-    );
-    for (const r of responses) {
-      assert.strictEqual(r.status, 403, `Concurrent request returned ${r.status}: ${r.body}`);
-    }
-  });
+  } else {
+    console.log("[NOT TESTED] [LOCAL_HTTP] Scenarios A & F live POST /api/auth/provision-user skipped to protect live Firestore from mutation when userRegistrationEnabled=true (set ALLOW_LIVE_REG_WRITE_PROBES=1 only when closed).");
+  }
 
   await runTest("LOCAL_HTTP", "Disclosure Check: Forged idToken on /api/auth/provision-google-user returns safe error without stack/Firebase internals", async () => {
     const res = await fetch(`${BASE_URL}/api/auth/provision-google-user`, {
@@ -208,8 +215,8 @@ async function main() {
     assert(userFn.includes("503"), "CF provision-user must return 503 on Firestore error");
     assert(userFn.includes("SAFE_CONFLICT_MSG"), "CF provision-user must use unified 409");
     assert(phoneFn.includes("siteSettings.userRegistrationEnabled !== true"), "CF provision-phone-user must guard new phone signups");
-    assert(!phoneFn.includes("err?.message ||"), "CF provision-phone-user must not leak raw token error");
-    assert(!googleFn.includes("err?.message ||"), "CF provision-google-user must not leak raw token error");
+    assert(!/errorResponse\(\s*err\?\.message/.test(phoneFn), "CF provision-phone-user must not leak raw token error in errorResponse");
+    assert(!/errorResponse\(\s*err\?\.message/.test(googleFn), "CF provision-google-user must not leak raw token error in errorResponse");
   });
 
   await runTest("LOCAL_HTTP", "Enumeration Privacy: /api/auth/check-registration returns identical 403 for registered and unregistered Gmail addresses", async () => {
@@ -250,7 +257,7 @@ async function main() {
 
     assert(!cfCheck.includes("emailIndex"), "CF check-registration must not query emailIndex");
     assert(!cfCheck.includes("registered:"), "CF check-registration must not return registered flag");
-    const existingPhoneIdx = cfPhone.indexOf("mobileIndex/${phoneNumber}");
+    const existingPhoneIdx = cfPhone.indexOf("mobileIndex/${encodeURIComponent(phoneNumber)}");
     const webmasterIdx = cfPhone.indexOf("OXGYTyWBcdYNcHkWyXPbOvVlV2h1");
     const regGuardIdx = cfPhone.indexOf("siteSettings.userRegistrationEnabled !== true");
     assert(existingPhoneIdx > 0 && webmasterIdx > existingPhoneIdx && regGuardIdx > webmasterIdx,

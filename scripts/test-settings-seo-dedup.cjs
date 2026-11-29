@@ -143,6 +143,7 @@ async function run() {
                 export function useRef(v) { return { current: v }; }
                 export function useLocation() { return ["/"]; }
                 export async function getSiteSettings() { return null; }
+                export function invalidateSiteSettingsDocCache() {}
                 export function useSiteSettings() { return { settings: {} }; }
               `,
               loader: "js",
@@ -248,7 +249,7 @@ async function run() {
     const resRelativeCanonical = pageMeta.resolveDocumentHeadMetadata({
       location: "/about",
       settings: settingsLinkcloud,
-      runtimeOrigin: "https://linkcloud.pages.dev",
+      runtimeOrigin: "https://community-link-hub.pages.dev",
       page: {
         title: "About LinkCloud",
         description: "About description",
@@ -259,16 +260,16 @@ async function run() {
     });
 
     check(
-      resRelativeCanonical.canonicalUrl === "https://linkcloud.in/about" &&
-        resRelativeCanonical.ogImage === "https://linkcloud.in/global-og.png" &&
-        resRelativeCanonical.twitterImage === "https://linkcloud.in/global-twitter.png",
-      "SEO Resolution: Preserves Webmaster canonicalUrl='https://linkcloud.in' even on *.pages.dev origin and resolves relative paths"
+      resRelativeCanonical.canonicalUrl === "https://community-link-hub.pages.dev/about" &&
+        resRelativeCanonical.ogImage === "https://community-link-hub.pages.dev/global-og.png" &&
+        resRelativeCanonical.twitterImage === "https://community-link-hub.pages.dev/global-twitter.png",
+      "SEO Resolution: Rewrites unverified legacy linkcloud.in to official community-link-hub.pages.dev and resolves relative paths"
     );
 
     const resHomeGlobalFallback = pageMeta.resolveDocumentHeadMetadata({
       location: "/",
       settings: settingsLinkcloud,
-      runtimeOrigin: "https://linkcloud.pages.dev",
+      runtimeOrigin: "https://community-link-hub.pages.dev",
       page: {
         title: "Discover & Join Verified Communities",
         subtitle: "India's Public Community Directory",
@@ -276,7 +277,7 @@ async function run() {
     });
 
     check(
-      resHomeGlobalFallback.canonicalUrl === "https://linkcloud.in" &&
+      resHomeGlobalFallback.canonicalUrl === "https://community-link-hub.pages.dev" &&
         resHomeGlobalFallback.ogTitle === "Global OG Title" &&
         resHomeGlobalFallback.ogDescription === "Global OG Desc" &&
         resHomeGlobalFallback.twitterTitle === "Global Twitter Title" &&
@@ -311,6 +312,7 @@ async function run() {
     const resUnsafePageCanonical = pageMeta.resolveDocumentHeadMetadata({
       location: "/dmca",
       settings: settingsLinkcloud,
+      runtimeOrigin: "https://community-link-hub.pages.dev",
       page: {
         title: "DMCA",
         canonicalPath: "/dmca",
@@ -319,7 +321,7 @@ async function run() {
       },
     });
     check(
-      resUnsafePageCanonical.canonicalUrl === "https://linkcloud.in/dmca" &&
+      resUnsafePageCanonical.canonicalUrl === "https://community-link-hub.pages.dev/dmca" &&
         resUnsafePageCanonical.ogImage === "",
       "SEO Resolution: Rejects unsafe javascript: canonicalUrl and strips unsafe ogImage"
     );

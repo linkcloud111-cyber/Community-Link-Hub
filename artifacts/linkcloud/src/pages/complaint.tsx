@@ -19,13 +19,18 @@ import {
 import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
-import { usePageTitle } from "@/lib/page-meta";
+import { usePageSEO } from "@/lib/page-meta";
 import { cleanMobileInput, extract10DigitMobile, validateIndianMobile } from "@/lib/utils";
 
 export default function ComplaintPage() {
-  usePageTitle("Submit a Grievance", "Public Grievance Desk");
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  usePageSEO({
+    title: "Submit a Grievance",
+    subtitle: "Public Grievance Desk",
+    canonicalPath: "/complaint",
+    noIndex: settings?.complaintSystemEnabled === false,
+  });
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");

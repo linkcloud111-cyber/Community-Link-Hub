@@ -377,7 +377,7 @@ export default function Home() {
               const cVisual = getCategoryVisual(c.name, c.themeColor, c.icon);
               const isCategoryFilterEnabled = settings?.filterSettings?.categoryFilterEnabled !== false;
               const targetHref = isCategoryFilterEnabled
-                ? `/groups?category=${c.id}`
+                ? `/groups?category=${encodeURIComponent(c.slug || c.id)}`
                 : "/groups";
 
               return (

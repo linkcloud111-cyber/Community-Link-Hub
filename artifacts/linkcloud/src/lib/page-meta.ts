@@ -26,6 +26,7 @@ export interface SEOProps {
   twitterTitle?: string;
   twitterDescription?: string;
   noIndex?: boolean;
+  noFollow?: boolean;
   jsonLd?: Record<string, any>;
 }
 
@@ -96,7 +97,7 @@ export interface ResolvedDocumentHead {
   pageTitle: string;
   description: string;
   keywords: string;
-  robots: "index, follow" | "noindex, nofollow";
+  robots: "index, follow" | "noindex, follow" | "noindex, nofollow";
   canonicalUrl: string;
   ogTitle: string;
   ogDescription: string;
@@ -167,14 +168,18 @@ export function resolveDocumentHeadMetadata(params: {
   const finalDesc = page?.description?.trim() || defaultDesc;
   const finalKeywords = page?.keywords?.trim() || defaultKeywords;
 
-  // 3. Robots directive (private routes, maintenance mode, and disabled indexing force noindex)
-  const forceNoIndex =
+  // 3. Robots directive (private routes, maintenance mode, and disabled indexing force noindex, nofollow)
+  const hardPrivateOrMaintenance =
     isPrivateRoute(cleanPath) ||
     Boolean(settings?.maintenanceMode) ||
-    settings?.allowIndexing === false ||
-    page?.noIndex === true;
-  const robots: "index, follow" | "noindex, nofollow" = forceNoIndex
-    ? "noindex, nofollow"
+    settings?.allowIndexing === false;
+  const forceNoIndex = hardPrivateOrMaintenance || page?.noIndex === true;
+  const forceNoFollow =
+    hardPrivateOrMaintenance || (forceNoIndex && page?.noFollow !== false);
+  const robots: "index, follow" | "noindex, follow" | "noindex, nofollow" = forceNoIndex
+    ? forceNoFollow
+      ? "noindex, nofollow"
+      : "noindex, follow"
     : "index, follow";
 
   // 4. Canonical URL (supports both full http(s) URLs and relative paths)
@@ -398,6 +403,7 @@ export function usePageSEO({
   twitterTitle,
   twitterDescription,
   noIndex,
+  noFollow,
   jsonLd,
 }: SEOProps) {
   const [location] = useLocation();
@@ -425,6 +431,7 @@ export function usePageSEO({
         twitterTitle,
         twitterDescription,
         noIndex,
+        noFollow,
         jsonLd,
       },
     };
@@ -450,6 +457,7 @@ export function usePageSEO({
     twitterTitle,
     twitterDescription,
     noIndex,
+    noFollow,
     jsonLd,
     location,
     settings,

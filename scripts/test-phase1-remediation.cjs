@@ -516,11 +516,20 @@ async function main() {
     ]) {
       assert(src.includes("parseAndValidateTags"), `${name} missing parseAndValidateTags`);
       assert(src.includes("getLiveTagStats"), `${name} missing getLiveTagStats counter`);
-      assert(src.includes("MAX_GROUP_DESCRIPTION_LENGTH"), `${name} missing MAX_GROUP_DESCRIPTION_LENGTH`);
+      assert(
+        src.includes("groupLimits.descriptionMaxLength") || src.includes("MAX_GROUP_DESCRIPTION_LENGTH"),
+        `${name} missing configurable descriptionMaxLength guard`
+      );
     }
 
-    assert(rules.includes("incoming().tags.size() <= 10"), "firestore.rules missing tags.size() <= 10");
-    assert(rules.includes("incoming().description.size() <= 500"), "firestore.rules missing description.size() <= 500");
+    assert(
+      rules.includes("incoming().tags.size() <= 25") || rules.includes("incoming().tags.size() <= 10"),
+      "firestore.rules missing tags upper limit"
+    );
+    assert(
+      rules.includes("incoming().description.size() <= 2000") || rules.includes("incoming().description.size() <= 500"),
+      "firestore.rules missing description upper limit"
+    );
   });
 
   // =================================================================

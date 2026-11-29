@@ -3,16 +3,44 @@ import {
   firestoreGetDoc,
   firestoreListCollection,
   firestoreRunQueryField,
+  firestoreRunQueryFieldPaginated,
 } from "./api/email-change/_firestore";
-import { buildDynamicSitemapResult } from "../src/lib/seo-builder";
+import {
+  buildDynamicSitemapResult,
+  type DynamicSitemapResult,
+  type SeoStorageAdapter,
+} from "../src/lib/seo-builder";
 
-export async function onRequestGet(context: {
-  request: Request;
-  env: Env;
-}): Promise<Response> {
-  const { request, env } = context;
+const SEO_CACHE_TTL_MS = 10 * 60 * 1000;
+const SEO_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-  const mergeUnique = (a: Array<{ id: string; [k: string]: any }>, b: Array<{ id: string; [k: string]: any }>) => {
+interface SitemapCacheEntry {
+  result: DynamicSitemapResult;
+  expiresAt: number;
+  staleUntil: number;
+}
+
+const isolateSitemapCache = new Map<string, SitemapCacheEntry>();
+const inflightSitemap = new Map<string, Promise<DynamicSitemapResult>>();
+
+export function resetCfSitemapCacheForTests(): void {
+  isolateSitemapCache.clear();
+  inflightSitemap.clear();
+}
+
+function getEdgeCache(): any | null {
+  try {
+    return (globalThis as any)?.caches?.default || null;
+  } catch {
+    return null;
+  }
+}
+
+export function createCfSitemapStorage(env: Env): SeoStorageAdapter {
+  const mergeUnique = (
+    a: Array<{ id: string; [k: string]: any }>,
+    b: Array<{ id: string; [k: string]: any }>
+  ) => {
     const map = new Map<string, { id: string; [k: string]: any }>();
     for (const d of [...a, ...b]) {
       if (d?.id) map.set(d.id, d);
@@ -20,63 +48,135 @@ export async function onRequestGet(context: {
     return Array.from(map.values());
   };
 
-  const result = await buildDynamicSitemapResult(
-    {
-      getDoc: (path) => firestoreGetDoc(path, env),
-      listCollection: (col, limit) => firestoreListCollection(col, env, limit),
-      queryApprovedGroups: () =>
-        firestoreRunQueryField("groups", "status", "EQUAL", "approved", env, 5000),
-      queryDisabledLocations: async () => {
-        const [s1, s2, d1, d2, c1, c2] = await Promise.all([
-          firestoreRunQueryField("states", "enabled", "EQUAL", false, env, 200).catch(() => []),
-          firestoreRunQueryField("states", "status", "EQUAL", "disabled", env, 200).catch(() => []),
-          firestoreRunQueryField("districts", "enabled", "EQUAL", false, env, 500).catch(() => []),
-          firestoreRunQueryField("districts", "status", "EQUAL", "disabled", env, 500).catch(() => []),
-          firestoreRunQueryField("cities", "enabled", "EQUAL", false, env, 500).catch(() => []),
-          firestoreRunQueryField("cities", "status", "EQUAL", "disabled", env, 500).catch(() => []),
-        ]);
-        return {
-          states: mergeUnique(s1, s2),
-          districts: mergeUnique(d1, d2),
-          cities: mergeUnique(c1, c2),
-        };
-      },
+  return {
+    getDoc: (path) => firestoreGetDoc(path, env),
+    listCollection: (col, limit) => firestoreListCollection(col, env, limit),
+    queryApprovedGroups: () =>
+      firestoreRunQueryFieldPaginated("groups", "status", "approved", env, 1000, 45000),
+    queryDisabledLocations: async () => {
+      const [s1, s2, d1, d2, c1, c2] = await Promise.all([
+        firestoreRunQueryField("states", "enabled", "EQUAL", false, env, 200),
+        firestoreRunQueryField("states", "status", "EQUAL", "disabled", env, 200),
+        firestoreRunQueryField("districts", "enabled", "EQUAL", false, env, 500),
+        firestoreRunQueryField("districts", "status", "EQUAL", "disabled", env, 500),
+        firestoreRunQueryField("cities", "enabled", "EQUAL", false, env, 500),
+        firestoreRunQueryField("cities", "status", "EQUAL", "disabled", env, 500),
+      ]);
+      return {
+        states: mergeUnique(s1, s2),
+        districts: mergeUnique(d1, d2),
+        cities: mergeUnique(c1, c2),
+      };
     },
-    {
-      envOrigin: env.APP_URL || env.VITE_APP_URL || null,
-      requestUrl: request.url,
-      hostHeader: request.headers.get("host"),
-      forwardedProto: request.headers.get("x-forwarded-proto"),
-    }
-  );
+  };
+}
 
-  if (result.groupQueryFailed) {
-    return new Response("Sitemap temporarily unavailable.", {
-      status: 503,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "Retry-After": "300",
-        "Cache-Control": "no-store",
-      },
-    });
+export async function handleCfSitemapRequest(
+  request: Request,
+  env: Env,
+  storageOverride?: SeoStorageAdapter
+): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD") {
+    return new Response("Method Not Allowed", { status: 405 });
+  }
+
+  const hostHeader = request.headers.get("host");
+  const envOrigin = env.APP_URL || env.VITE_APP_URL || null;
+  const cacheKey = `${hostHeader || ""}|${envOrigin || ""}`;
+  const edgeCache = storageOverride ? null : getEdgeCache();
+  const edgeReq = new Request(request.url, { method: "GET" });
+
+  if (edgeCache && request.method === "GET") {
+    try {
+      const edgeHit = await edgeCache.match(edgeReq);
+      if (edgeHit) return edgeHit;
+    } catch {
+      // ignore edge cache read failures
+    }
+  }
+
+  const now = Date.now();
+  const cached = isolateSitemapCache.get(cacheKey);
+  let result: DynamicSitemapResult;
+
+  if (cached && cached.expiresAt > now) {
+    result = cached.result;
+  } else {
+    let pending = inflightSitemap.get(cacheKey);
+    if (!pending) {
+      pending = buildDynamicSitemapResult(storageOverride || createCfSitemapStorage(env), {
+        envOrigin,
+        requestUrl: request.url,
+        hostHeader,
+        forwardedProto: request.headers.get("x-forwarded-proto"),
+      }).finally(() => {
+        inflightSitemap.delete(cacheKey);
+      });
+      inflightSitemap.set(cacheKey, pending);
+    }
+    result = await pending;
+
+    if (result.queryFailed || result.groupQueryFailed) {
+      if (cached && cached.staleUntil > now) {
+        result = cached.result;
+      } else {
+        return new Response(
+          request.method === "HEAD" ? null : "Sitemap temporarily unavailable.",
+          {
+            status: 503,
+            headers: {
+              "Content-Type": "text/plain; charset=utf-8",
+              "Retry-After": "300",
+              "Cache-Control": "no-store",
+            },
+          }
+        );
+      }
+    } else {
+      isolateSitemapCache.set(cacheKey, {
+        result,
+        expiresAt: now + SEO_CACHE_TTL_MS,
+        staleUntil: now + SEO_STALE_MAX_AGE_MS,
+      });
+    }
   }
 
   if (result.indexingDisabled) {
-    return new Response("Sitemap unavailable while indexing is disabled.", {
-      status: 404,
-      headers: {
-        "Content-Type": "text/plain; charset=utf-8",
-        "X-Robots-Tag": "noindex, nofollow",
-        "Cache-Control": "no-store",
-      },
-    });
+    return new Response(
+      request.method === "HEAD" ? null : "Sitemap unavailable while indexing is disabled.",
+      {
+        status: 404,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "X-Robots-Tag": "noindex, nofollow",
+          "Cache-Control": "no-store",
+        },
+      }
+    );
   }
 
-  return new Response(result.xml, {
+  const okResponse = new Response(request.method === "HEAD" ? null : result.xml, {
     status: 200,
     headers: {
       "Content-Type": "application/xml; charset=utf-8",
-      "Cache-Control": "public, max-age=300",
+      "Cache-Control": "public, max-age=600, stale-while-revalidate=3600",
     },
   });
+
+  if (edgeCache && request.method === "GET") {
+    try {
+      await edgeCache.put(edgeReq, okResponse.clone());
+    } catch {
+      // ignore edge cache write failures
+    }
+  }
+
+  return okResponse;
+}
+
+export async function onRequestGet(context: {
+  request: Request;
+  env: Env;
+}): Promise<Response> {
+  return handleCfSitemapRequest(context.request, context.env);
 }

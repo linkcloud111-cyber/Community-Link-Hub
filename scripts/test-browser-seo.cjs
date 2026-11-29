@@ -222,19 +222,19 @@ async function run() {
       `Browser (/privacy unpublished): Forces robots="noindex, nofollow" with zero duplicate tags`
     );
 
-    // 3. Published /privacy with custom canonicalUrl, ogTitle, ogDescription, ogImage
+    // 3. Published /privacy with legacy canonicalUrl (rewritten to official origin), ogTitle, ogDescription, ogImage
     privacyPublishedMode = true;
     await page.goto(`${baseUrl}/privacy`, { waitUntil: "domcontentloaded" });
     await page.waitForFunction(
       () =>
         document.querySelector('link[rel="canonical"]')?.getAttribute("href") ===
-        "https://linkcloud.in/legal/custom-privacy"
+        "https://community-link-hub.pages.dev/legal/custom-privacy"
     );
     await page.waitForTimeout(300);
     const pubPrivacyHead = await readHeadSnapshot(page);
     check(
       pubPrivacyHead.canonicalCount === 1 &&
-        pubPrivacyHead.canonicalHref === "https://linkcloud.in/legal/custom-privacy" &&
+        pubPrivacyHead.canonicalHref === "https://community-link-hub.pages.dev/legal/custom-privacy" &&
         pubPrivacyHead.ogTitleCount === 1 &&
         pubPrivacyHead.ogTitleContent === "Custom OG Privacy" &&
         pubPrivacyHead.ogDescCount === 1 &&
@@ -242,7 +242,7 @@ async function run() {
         pubPrivacyHead.ogImageContent === "https://cdn.linkcloud.in/privacy.png" &&
         pubPrivacyHead.robotsContent === "index, follow" &&
         pubPrivacyHead.legacyWebmasterJsonLdCount === 0,
-      `Browser (/privacy published): Renders custom canonicalUrl, ogTitle, ogDescription, ogImage & index,follow with zero duplicates`
+      `Browser (/privacy published): Renders safe canonicalUrl, ogTitle, ogDescription, ogImage & index,follow with zero duplicates`
     );
 
     // 4. Published /about

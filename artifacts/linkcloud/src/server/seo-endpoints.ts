@@ -1,21 +1,25 @@
 import type { IncomingMessage, ServerResponse } from "http";
-import { getFirestore } from "firebase-admin/firestore";
+import { FieldPath, getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp } from "./admin-api";
 import {
+  buildDynamicRobotsResult,
   buildDynamicRobotsTxt,
   buildDynamicSitemapResult,
   buildDynamicSitemapXml,
   resolveDynamicSeoOrigin,
+  type DynamicRobotsResult,
   type DynamicSitemapResult,
   type SeoStorageAdapter,
 } from "../lib/seo-builder";
 import firebaseConfig from "../../firebase-applet-config.json";
 
 export {
+  buildDynamicRobotsResult,
   buildDynamicRobotsTxt,
   buildDynamicSitemapResult,
   buildDynamicSitemapXml,
   resolveDynamicSeoOrigin,
+  type DynamicRobotsResult,
   type DynamicSitemapResult,
   type SeoStorageAdapter,
 };
@@ -85,6 +89,67 @@ async function runRestFieldQuery(
     });
 }
 
+async function runRestFieldQueryPaginated(
+  base: string,
+  collectionId: string,
+  fieldPath: string,
+  value: string | boolean,
+  batchSize = 1000,
+  maxDocs = 45000
+): Promise<Array<{ id: string; [key: string]: any }>> {
+  const collected: Array<{ id: string; [key: string]: any }> = [];
+  let cursorDocName: string | null = null;
+  const filterVal = typeof value === "boolean" ? { booleanValue: value } : { stringValue: value };
+
+  while (collected.length < maxDocs) {
+    const pageLimit = Math.min(batchSize, maxDocs - collected.length);
+    const structuredQuery: Record<string, any> = {
+      from: [{ collectionId }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath },
+          op: "EQUAL",
+          value: filterVal,
+        },
+      },
+      orderBy: [{ field: { fieldPath: "__name__" }, direction: "ASCENDING" }],
+      limit: pageLimit,
+    };
+    if (cursorDocName) {
+      structuredQuery.startAt = {
+        values: [{ referenceValue: cursorDocName }],
+        before: false,
+      };
+    }
+
+    const res = await fetch(`${base}:runQuery`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ structuredQuery }),
+    });
+    if (!res.ok) {
+      throw new Error(`Firestore REST paginated runQuery ${collectionId} failed: ${res.status}`);
+    }
+    const rows: any = await res.json();
+    if (!Array.isArray(rows)) break;
+    const docs = rows.filter((r: any) => r && r.document);
+    if (docs.length === 0) break;
+
+    for (const r of docs) {
+      const d = r.document;
+      const id = d.name ? String(d.name).split("/").pop() || "" : "";
+      collected.push({ id, ...parseRestFirestoreFields(d.fields) });
+      cursorDocName = d.name || null;
+    }
+
+    if (docs.length < pageLimit || !cursorDocName) {
+      break;
+    }
+  }
+
+  return collected;
+}
+
 function mergeUniqueDocs(
   a: Array<{ id: string; [key: string]: any }>,
   b: Array<{ id: string; [key: string]: any }>
@@ -101,7 +166,10 @@ function createRestFallbackStorage(projectId: string): SeoStorageAdapter {
   return {
     async getDoc(docPath: string) {
       const res = await fetch(`${base}/${docPath}`);
-      if (!res.ok) return null;
+      if (res.status === 404) return null;
+      if (!res.ok) {
+        throw new Error(`Firestore REST GET ${docPath} failed: ${res.status}`);
+      }
       const data: any = await res.json();
       if (!data.fields) return null;
       const id = data.name ? String(data.name).split("/").pop() || "" : "";
@@ -134,16 +202,16 @@ function createRestFallbackStorage(projectId: string): SeoStorageAdapter {
       return collected;
     },
     async queryApprovedGroups() {
-      return runRestFieldQuery(base, "groups", "status", "approved", 5000);
+      return runRestFieldQueryPaginated(base, "groups", "status", "approved", 1000, 45000);
     },
     async queryDisabledLocations() {
       const [s1, s2, d1, d2, c1, c2] = await Promise.all([
-        runRestFieldQuery(base, "states", "enabled", false, 200).catch(() => []),
-        runRestFieldQuery(base, "states", "status", "disabled", 200).catch(() => []),
-        runRestFieldQuery(base, "districts", "enabled", false, 500).catch(() => []),
-        runRestFieldQuery(base, "districts", "status", "disabled", 500).catch(() => []),
-        runRestFieldQuery(base, "cities", "enabled", false, 500).catch(() => []),
-        runRestFieldQuery(base, "cities", "status", "disabled", 500).catch(() => []),
+        runRestFieldQuery(base, "states", "enabled", false, 200),
+        runRestFieldQuery(base, "states", "status", "disabled", 200),
+        runRestFieldQuery(base, "districts", "enabled", false, 500),
+        runRestFieldQuery(base, "districts", "status", "disabled", 500),
+        runRestFieldQuery(base, "cities", "enabled", false, 500),
+        runRestFieldQuery(base, "cities", "status", "disabled", 500),
       ]);
       return {
         states: mergeUniqueDocs(s1, s2),
@@ -155,7 +223,12 @@ function createRestFallbackStorage(projectId: string): SeoStorageAdapter {
 }
 
 function createNodeSeoStorage(): SeoStorageAdapter {
-  const app = getFirebaseAdminApp();
+  const hasAdminCredentials = Boolean(
+    process.env.FIREBASE_SERVICE_ACCOUNT_KEY ||
+      process.env.GOOGLE_APPLICATION_CREDENTIALS ||
+      process.env.K_SERVICE
+  );
+  const app = hasAdminCredentials ? getFirebaseAdminApp() : null;
   const firestore = app ? getFirestore(app) : null;
   if (!firestore) {
     const projectId =
@@ -167,11 +240,11 @@ function createNodeSeoStorage(): SeoStorageAdapter {
   }
   const queryDisabled = async (col: string, lim: number) => {
     const [q1, q2] = await Promise.all([
-      firestore.collection(col).where("enabled", "==", false).limit(lim).get().catch(() => null),
-      firestore.collection(col).where("status", "==", "disabled").limit(lim).get().catch(() => null),
+      firestore.collection(col).where("enabled", "==", false).limit(lim).get(),
+      firestore.collection(col).where("status", "==", "disabled").limit(lim).get(),
     ]);
-    const list1 = q1 ? q1.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
-    const list2 = q2 ? q2.docs.map((d) => ({ id: d.id, ...d.data() })) : [];
+    const list1 = q1.docs.map((d) => ({ id: d.id, ...d.data() }));
+    const list2 = q2.docs.map((d) => ({ id: d.id, ...d.data() }));
     return mergeUniqueDocs(list1, list2);
   };
   return {
@@ -184,12 +257,28 @@ function createNodeSeoStorage(): SeoStorageAdapter {
       return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     },
     async queryApprovedGroups() {
-      const snap = await firestore
-        .collection("groups")
-        .where("status", "==", "approved")
-        .limit(5000)
-        .get();
-      return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+      const collected: Array<{ id: string; [key: string]: any }> = [];
+      let lastId: string | null = null;
+      const batchSize = 1000;
+      const maxDocs = 45000;
+      while (collected.length < maxDocs) {
+        let q = firestore
+          .collection("groups")
+          .where("status", "==", "approved")
+          .orderBy(FieldPath.documentId())
+          .limit(Math.min(batchSize, maxDocs - collected.length));
+        if (lastId) {
+          q = q.startAfter(lastId);
+        }
+        const snap = await q.get();
+        if (snap.empty) break;
+        for (const d of snap.docs) {
+          collected.push({ id: d.id, ...d.data() });
+          lastId = d.id;
+        }
+        if (snap.docs.length < batchSize) break;
+      }
+      return collected;
     },
     async queryDisabledLocations() {
       const [states, districts, cities] = await Promise.all([
@@ -202,9 +291,26 @@ function createNodeSeoStorage(): SeoStorageAdapter {
   };
 }
 
-const SEO_CACHE_TTL_MS = 5 * 60 * 1000;
-const robotsCache = new Map<string, { value: string; expiresAt: number }>();
-const sitemapCache = new Map<string, { value: DynamicSitemapResult; expiresAt: number }>();
+const SEO_CACHE_TTL_MS = 10 * 60 * 1000;
+const SEO_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+
+interface CacheEntry<T> {
+  value: T;
+  expiresAt: number;
+  staleUntil: number;
+}
+
+const robotsCache = new Map<string, CacheEntry<DynamicRobotsResult>>();
+const sitemapCache = new Map<string, CacheEntry<DynamicSitemapResult>>();
+const inflightRobots = new Map<string, Promise<DynamicRobotsResult>>();
+const inflightSitemap = new Map<string, Promise<DynamicSitemapResult>>();
+
+export function resetNodeSeoCachesForTests(): void {
+  robotsCache.clear();
+  sitemapCache.clear();
+  inflightRobots.clear();
+  inflightSitemap.clear();
+}
 
 function readHeader(req: IncomingMessage, name: string): string | null {
   const raw = req.headers[name];
@@ -214,7 +320,8 @@ function readHeader(req: IncomingMessage, name: string): string | null {
 
 export async function handleDynamicRobotsRequest(
   req: IncomingMessage,
-  res: ServerResponse
+  res: ServerResponse,
+  storageOverride?: SeoStorageAdapter
 ): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.statusCode = 405;
@@ -224,29 +331,56 @@ export async function handleDynamicRobotsRequest(
   const hostHeader = readHeader(req, "host");
   const envOrigin = process.env.APP_URL || process.env.VITE_APP_URL || null;
   const cacheKey = `${hostHeader || ""}|${envOrigin || ""}`;
+  const now = Date.now();
   const cached = robotsCache.get(cacheKey);
-  let txt: string;
 
-  if (cached && cached.expiresAt > Date.now()) {
-    txt = cached.value;
+  let result: DynamicRobotsResult;
+  if (cached && cached.expiresAt > now) {
+    result = cached.value;
   } else {
-    txt = await buildDynamicRobotsTxt(createNodeSeoStorage(), {
-      envOrigin,
-      hostHeader,
-      forwardedProto: readHeader(req, "x-forwarded-proto"),
-    });
-    robotsCache.set(cacheKey, { value: txt, expiresAt: Date.now() + SEO_CACHE_TTL_MS });
+    let pending = inflightRobots.get(cacheKey);
+    if (!pending) {
+      pending = buildDynamicRobotsResult(storageOverride || createNodeSeoStorage(), {
+        envOrigin,
+        hostHeader,
+        forwardedProto: readHeader(req, "x-forwarded-proto"),
+      }).finally(() => {
+        inflightRobots.delete(cacheKey);
+      });
+      inflightRobots.set(cacheKey, pending);
+    }
+    result = await pending;
+
+    if (result.settingsQueryFailed) {
+      if (cached && cached.staleUntil > now) {
+        result = cached.value;
+      } else {
+        res.statusCode = 503;
+        res.setHeader("Content-Type", "text/plain; charset=utf-8");
+        res.setHeader("Retry-After", "300");
+        res.setHeader("Cache-Control", "no-store");
+        res.end(req.method === "HEAD" ? "" : "Robots configuration temporarily unavailable.");
+        return;
+      }
+    } else {
+      robotsCache.set(cacheKey, {
+        value: result,
+        expiresAt: now + SEO_CACHE_TTL_MS,
+        staleUntil: now + SEO_STALE_MAX_AGE_MS,
+      });
+    }
   }
 
   res.statusCode = 200;
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=300");
-  res.end(req.method === "HEAD" ? "" : txt);
+  res.setHeader("Cache-Control", "public, max-age=600, stale-while-revalidate=3600");
+  res.end(req.method === "HEAD" ? "" : result.txt);
 }
 
 export async function handleDynamicSitemapRequest(
   req: IncomingMessage,
-  res: ServerResponse
+  res: ServerResponse,
+  storageOverride?: SeoStorageAdapter
 ): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.statusCode = 405;
@@ -256,19 +390,28 @@ export async function handleDynamicSitemapRequest(
   const hostHeader = readHeader(req, "host");
   const envOrigin = process.env.APP_URL || process.env.VITE_APP_URL || null;
   const cacheKey = `${hostHeader || ""}|${envOrigin || ""}`;
+  const now = Date.now();
   const cached = sitemapCache.get(cacheKey);
 
   let result: DynamicSitemapResult;
-  if (cached && cached.expiresAt > Date.now()) {
+  if (cached && cached.expiresAt > now) {
     result = cached.value;
   } else {
-    result = await buildDynamicSitemapResult(createNodeSeoStorage(), {
-      envOrigin,
-      hostHeader,
-      forwardedProto: readHeader(req, "x-forwarded-proto"),
-    });
-    if (result.groupQueryFailed) {
-      if (cached) {
+    let pending = inflightSitemap.get(cacheKey);
+    if (!pending) {
+      pending = buildDynamicSitemapResult(storageOverride || createNodeSeoStorage(), {
+        envOrigin,
+        hostHeader,
+        forwardedProto: readHeader(req, "x-forwarded-proto"),
+      }).finally(() => {
+        inflightSitemap.delete(cacheKey);
+      });
+      inflightSitemap.set(cacheKey, pending);
+    }
+    result = await pending;
+
+    if (result.queryFailed || result.groupQueryFailed) {
+      if (cached && cached.staleUntil > now) {
         result = cached.value;
       } else {
         res.statusCode = 503;
@@ -279,7 +422,11 @@ export async function handleDynamicSitemapRequest(
         return;
       }
     } else {
-      sitemapCache.set(cacheKey, { value: result, expiresAt: Date.now() + SEO_CACHE_TTL_MS });
+      sitemapCache.set(cacheKey, {
+        value: result,
+        expiresAt: now + SEO_CACHE_TTL_MS,
+        staleUntil: now + SEO_STALE_MAX_AGE_MS,
+      });
     }
   }
 
@@ -293,6 +440,6 @@ export async function handleDynamicSitemapRequest(
   }
   res.statusCode = 200;
   res.setHeader("Content-Type", "application/xml; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=300");
+  res.setHeader("Cache-Control", "public, max-age=600, stale-while-revalidate=3600");
   res.end(req.method === "HEAD" ? "" : result.xml);
 }

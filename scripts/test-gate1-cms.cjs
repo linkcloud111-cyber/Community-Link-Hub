@@ -402,7 +402,7 @@ async function runTests() {
         "Unpublish: Removes public projection while keeping draft and history intact"
       );
 
-      // Re-publish & test Delete Protection (requires confirmDeletePublished: true)
+      // Re-publish & test Protected Core Slug Delete Guard (core pages cannot be deleted)
       await callApi("/api/admin/cms/publish", {
         method: "POST",
         token: "webmaster-token",
@@ -414,8 +414,8 @@ async function runTests() {
         body: { slug: "about", confirmDeletePublished: false },
       });
       check(
-        rDeleteNoConfirm.status === 409,
-        "Delete Protection: Deleting published page without confirmDeletePublished=true returns 409"
+        rDeleteNoConfirm.status === 403 && rDeleteNoConfirm.json.protected === true,
+        "Delete Protection: Core CMS slug returns 403 protected guard even without confirmation"
       );
 
       const rDeleteConfirmed = await callApi("/api/admin/cms/page?slug=about", {
@@ -427,11 +427,12 @@ async function runTests() {
         token: "webmaster-token",
       });
       check(
-        rDeleteConfirmed.status === 200 &&
-          !storage.docs.get("cms_pages/about") &&
-          !storage.docs.get("cms_drafts/about") &&
-          versionsAfterDelete.json.versions.some((v) => v.action === "deleted"),
-        "Delete Confirmed: Removes draft & live doc while retaining recoverable deleted snapshot in versions"
+        rDeleteConfirmed.status === 403 &&
+          rDeleteConfirmed.json.protected === true &&
+          Boolean(storage.docs.get("cms_pages/about")) &&
+          Boolean(storage.docs.get("cms_drafts/about")) &&
+          !versionsAfterDelete.json.versions.some((v) => v.action === "deleted"),
+        "Protected Core Page: Blocks hard deletion of core Explore/Legal pages even with confirmDeletePublished=true"
       );
 
       // ── 5. XSS & Validation Checks ──
@@ -508,9 +509,9 @@ async function runTests() {
       check(
         rRefresh.status === 200 &&
           rRefresh.json.summary.total === 7 &&
-          rRefresh.json.summary.published === 0 &&
+          rRefresh.json.summary.published === 1 &&
           rRefresh.json.summary.draft === 6 &&
-          rRefresh.json.summary.incomplete + rRefresh.json.summary.missing === 1,
+          rRefresh.json.summary.incomplete + rRefresh.json.summary.missing === 0,
         "Refresh / Recheck: Accurately summarizes published/draft/missing counts without mutating data"
       );
 

@@ -6,6 +6,17 @@ import { usePageSEO } from "@/lib/page-meta";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import type { FAQItem } from "@/lib/types";
 
+function formatCmsDate(iso?: string): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString("en-IN", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
 export default function FAQPage() {
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("faq");
   const [search, setSearch] = useState("");
@@ -13,6 +24,12 @@ export default function FAQPage() {
   const [openIdx, setOpenIdx] = useState<number | null>(0);
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
   const [faqsLoading, setFaqsLoading] = useState(true);
+
+  // Render only non-Q&A CMS layout blocks (intro, notices, contact CTA) on /faq
+  const pageLayoutBlocks = useMemo(() => {
+    if (!published || !page?.blocks) return [];
+    return page.blocks.filter((b) => b.type !== "faq_item");
+  }, [published, page]);
 
   usePageSEO({
     title: disabled
@@ -33,11 +50,10 @@ export default function FAQPage() {
     ogTitle: published && page ? page.seo?.ogTitle : undefined,
     ogDescription: published && page ? page.seo?.ogDescription : undefined,
     ogImage: published && page ? page.seo?.ogImage : undefined,
-    noIndex: disabled
-      ? true
-      : published && page
-      ? Boolean(page.seo?.noIndex)
-      : pageLoading || faqsLoading || faqs.length === 0,
+    noIndex:
+      disabled || !published || !page
+        ? true
+        : Boolean(page.seo?.noIndex),
   });
 
   useEffect(() => {
@@ -68,12 +84,6 @@ export default function FAQPage() {
       category: f.category || "General",
     }));
   }, [faqs]);
-
-  // Render only non-Q&A CMS layout blocks (intro, notices, contact CTA) on /faq
-  const pageLayoutBlocks = useMemo(() => {
-    if (!published || !page?.blocks) return [];
-    return page.blocks.filter((b) => b.type !== "faq_item");
-  }, [published, page]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -126,6 +136,8 @@ export default function FAQPage() {
     );
   }
 
+  const lastUpdated = published && page ? formatCmsDate(page.lastPublishedAt || page.updatedAt) : null;
+
   return (
     <div className="max-w-3xl mx-auto space-y-8 pb-20">
       <div className="text-center space-y-3">
@@ -140,6 +152,12 @@ export default function FAQPage() {
             ? page.description
             : "Find answers to common questions about joining communities, submitting listings, and site safety."}
         </p>
+        {published && page && (lastUpdated || page.version) && (
+          <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground pt-1">
+            {lastUpdated && <span>Last published: {lastUpdated}</span>}
+            {page.version ? <span>• Version {page.version}</span> : null}
+          </div>
+        )}
       </div>
 
       {pageLayoutBlocks.length > 0 && (

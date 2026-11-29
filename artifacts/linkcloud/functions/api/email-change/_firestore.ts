@@ -74,6 +74,12 @@ export function toFirestoreFields(obj: Record<string, any>): any {
   return fields;
 }
 
+function makeFirestoreHttpError(label: string, status: number, text: string): Error & { status?: number } {
+  const err: Error & { status?: number } = new Error(`${label} failed: ${status} ${text}`);
+  err.status = status;
+  return err;
+}
+
 export async function firestoreGetDoc(
   path: string,
   env: Env
@@ -92,7 +98,7 @@ export async function firestoreGetDoc(
   if (res.status === 404) return null;
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Firestore GET ${path} failed: ${res.status} ${text}`);
+    throw makeFirestoreHttpError(`Firestore GET ${path}`, res.status, text);
   }
 
   const docData: any = await res.json();
@@ -131,7 +137,7 @@ export async function firestoreSetDoc(
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Firestore PATCH ${path} failed: ${res.status} ${text}`);
+    throw makeFirestoreHttpError(`Firestore PATCH ${path}`, res.status, text);
   }
 }
 
@@ -160,7 +166,7 @@ export async function firestoreAddDoc(
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Firestore POST ${collectionPath} failed: ${res.status} ${text}`);
+    throw makeFirestoreHttpError(`Firestore POST ${collectionPath}`, res.status, text);
   }
 
   const docData: any = await res.json();
@@ -181,7 +187,7 @@ export async function firestoreDeleteDoc(path: string, env: Env): Promise<void> 
   const res = await fetch(url, { method: "DELETE", headers });
   if (!res.ok && res.status !== 404) {
     const text = await res.text();
-    throw new Error(`Firestore DELETE ${path} failed: ${res.status} ${text}`);
+    throw makeFirestoreHttpError(`Firestore DELETE ${path}`, res.status, text);
   }
 }
 
@@ -212,7 +218,7 @@ export async function firestoreListCollection(
     if (res.status === 404) return collected;
     if (!res.ok) {
       const text = await res.text();
-      throw new Error(`Firestore LIST ${collectionPath} failed: ${res.status} ${text}`);
+      throw makeFirestoreHttpError(`Firestore LIST ${collectionPath}`, res.status, text);
     }
 
     const data: any = await res.json();
@@ -285,7 +291,7 @@ export async function firestoreRunQueryField(
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Firestore runQuery ${collectionId} failed: ${res.status} ${text}`);
+    throw makeFirestoreHttpError(`Firestore runQuery ${collectionId}`, res.status, text);
   }
 
   const rows: any = await res.json();
@@ -297,6 +303,84 @@ export async function firestoreRunQueryField(
       const id = docData.name ? String(docData.name).split("/").pop() || "" : "";
       return { id, ...fromFirestoreFields(docData.fields) };
     });
+}
+
+export async function firestoreRunQueryFieldPaginated(
+  collectionId: string,
+  fieldPath: string,
+  value: string | boolean,
+  env: Env,
+  batchSize = 1000,
+  maxDocs = 45000
+): Promise<Array<{ id: string; [key: string]: any }>> {
+  const projectId = getProjectId(env);
+  const serviceAccount = getServiceAccount(env);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  if (serviceAccount) {
+    const token = await getGoogleAccessToken(serviceAccount);
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const filterValue = typeof value === "boolean" ? { booleanValue: value } : { stringValue: String(value) };
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:runQuery`;
+
+  const collected: Array<{ id: string; [key: string]: any }> = [];
+  let cursorDocName: string | null = null;
+
+  while (collected.length < maxDocs) {
+    const pageLimit = Math.min(batchSize, maxDocs - collected.length);
+    const structuredQuery: Record<string, any> = {
+      from: [{ collectionId }],
+      where: {
+        fieldFilter: {
+          field: { fieldPath },
+          op: "EQUAL",
+          value: filterValue,
+        },
+      },
+      orderBy: [{ field: { fieldPath: "__name__" }, direction: "ASCENDING" }],
+      limit: pageLimit,
+    };
+
+    if (cursorDocName) {
+      structuredQuery.startAt = {
+        values: [{ referenceValue: cursorDocName }],
+        before: false,
+      };
+    }
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({ structuredQuery }),
+    });
+
+    if (!res.ok) {
+      const text = await res.text();
+      throw makeFirestoreHttpError(`Firestore paginated runQuery ${collectionId}`, res.status, text);
+    }
+
+    const rows: any = await res.json();
+    if (!Array.isArray(rows)) break;
+    const docs = rows.filter((row: any) => row && row.document);
+    if (docs.length === 0) break;
+
+    for (const row of docs) {
+      const docData = row.document;
+      const id = docData.name ? String(docData.name).split("/").pop() || "" : "";
+      collected.push({ id, ...fromFirestoreFields(docData.fields) });
+      cursorDocName = docData.name || null;
+    }
+
+    if (docs.length < pageLimit || !cursorDocName) {
+      break;
+    }
+  }
+
+  return collected;
 }
 
 export async function firestoreIncrementField(

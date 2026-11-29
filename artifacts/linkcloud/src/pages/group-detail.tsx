@@ -12,6 +12,7 @@ import {
 import type { Group } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import {
   Loader2,
@@ -49,6 +50,7 @@ export default function GroupDetail() {
   const { id } = useParams();
   const { user, profile, isWebmaster } = useAuth();
   const { settings } = useSiteSettings();
+  const { activeCategories } = useTaxonomy();
 
   const [group, setGroup] = useState<Group | null>(null);
   const [related, setRelated] = useState<Group[]>([]);
@@ -161,18 +163,16 @@ export default function GroupDetail() {
 
   const isLinkActive = group?.linkStatus?.toLowerCase() !== "inactive";
 
-  const handleJoin = async () => {
+  const handleJoin = () => {
     if (!group) return;
     if (!isLinkActive) {
       toast.error("This invite link is currently unavailable.");
       return;
     }
-    try {
-      await incrementJoinCount(group.id);
-      setGroup((prev) => (prev ? { ...prev, joinCount: (prev.joinCount ?? 0) + 1 } : null));
-    } catch {
-      // ignore
-    }
+    setGroup((prev) => (prev ? { ...prev, joinCount: (prev.joinCount ?? 0) + 1 } : null));
+    incrementJoinCount(group.id).catch(() => {
+      // ignore telemetry error
+    });
     window.open(group.joinUrl, "_blank", "noopener,noreferrer");
   };
 
@@ -211,7 +211,7 @@ export default function GroupDetail() {
   };
 
   const handleShare = () => {
-    const url = window.location.href;
+    const url = groupUrl;
     if (navigator.share) {
       navigator.share({ title: group?.name, url }).catch(() => {});
     } else {
@@ -291,6 +291,13 @@ export default function GroupDetail() {
       })
     : "Recently";
 
+  const matchedCategory = activeCategories.find(
+    (c) =>
+      c.id === group.categoryId ||
+      c.name.toLowerCase() === (group.categoryName || "").toLowerCase()
+  );
+  const categoryKey = matchedCategory?.slug || matchedCategory?.id || group.categoryId;
+
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20">
       {/* Breadcrumb Navigation */}
@@ -301,7 +308,7 @@ export default function GroupDetail() {
             ? [
                 {
                   label: group.categoryName,
-                  href: `/groups?category=${encodeURIComponent(group.categoryId)}`,
+                  href: `/groups?category=${encodeURIComponent(categoryKey)}`,
                 },
               ]
             : []),

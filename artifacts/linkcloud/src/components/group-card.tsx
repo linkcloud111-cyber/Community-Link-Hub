@@ -25,6 +25,7 @@ import { CategoryIcon } from "@/components/category-icon";
 import { getPlatformVisual, getCategoryVisual } from "@/lib/taxonomy-visuals";
 import ReportModal from "@/components/report-modal";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { toast } from "sonner";
 
 interface GroupCardProps {
@@ -44,18 +45,16 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
   const platVisual = getPlatformVisual(group.platform);
   const catVisual = getCategoryVisual(group.categoryName);
 
-  const handleJoin = async (e: React.MouseEvent) => {
+  const handleJoin = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
     if (!isLinkActive) {
       toast.error("Invite Link Currently Unavailable.");
       return;
     }
-    try {
-      await incrementJoinCount(group.id);
-    } catch {
-      // ignore
-    }
+    incrementJoinCount(group.id).catch(() => {
+      // ignore telemetry error
+    });
     window.open(group.joinUrl, "_blank", "noopener,noreferrer");
   };
 
@@ -71,7 +70,12 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
   const handleShare = (e: React.MouseEvent) => {
     e.preventDefault();
     e.stopPropagation();
-    const pageUrl = `${window.location.origin}/groups/${group.id}`;
+    const canonicalBase = resolveActiveCanonicalOrigin({
+      configuredCanonicalUrl: settings?.canonicalUrl,
+      envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
+      runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
+    });
+    const pageUrl = `${canonicalBase}/groups/${group.id}`;
     if (navigator.share) {
       navigator.share({
         title: group.name,

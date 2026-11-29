@@ -32,8 +32,12 @@ const wmLoginSrc = fs.readFileSync(path.join(appRoot, 'src/pages/webmaster-login
 const bannerSrc = fs.readFileSync(path.join(appRoot, 'src/components/announcement-banner.tsx'), 'utf8');
 const adminSettingsSrc = fs.readFileSync(path.join(appRoot, 'src/pages/admin-settings.tsx'), 'utf8');
 const pageMetaSrc = fs.readFileSync(path.join(appRoot, 'src/lib/page-meta.ts'), 'utf8');
+const settingsValidationSrc = fs.readFileSync(path.join(appRoot, 'src/lib/settings-validation.ts'), 'utf8');
+const seoBuilderSrc = fs.readFileSync(path.join(appRoot, 'src/lib/seo-builder.ts'), 'utf8');
+const seoEndpointsSrc = fs.readFileSync(path.join(appRoot, 'src/server/seo-endpoints.ts'), 'utf8');
+const cfSitemapSrc = fs.readFileSync(path.join(appRoot, 'functions/sitemap.xml.ts'), 'utf8');
 const robotsContent = fs.readFileSync(path.join(projectRoot, 'public/robots.txt'), 'utf8');
-const sitemapContent = fs.readFileSync(path.join(projectRoot, 'public/sitemap.xml'), 'utf8');
+const staticSitemapExists = fs.existsSync(path.join(projectRoot, 'public/sitemap.xml'));
 
 // 1. Webmaster email login
 const hasEmailLogin = wmLoginSrc.includes('loginWebmaster(cleanEmail, emailPassword)') &&
@@ -131,16 +135,16 @@ check(15, 'Canonical Webmaster UID', canonicalUidMatches ? 'PASS' : 'FAIL',
   'Canonical UID OXGYTyWBcdYNcHkWyXPbOvVlV2h1 configured consistently across server and client');
 
 // 16. Canonical email
-const canonicalEmailMatches = authSrc.includes('linkcloud111@gmail.com') ||
-  adminApiSrc.includes('linkcloud111@gmail.com');
+const canonicalEmailMatches = adminApiSrc.includes('authResult.email') &&
+  wmLoginSrc.includes('linkcloud111@gmail.com');
 check(16, 'Canonical email', canonicalEmailMatches ? 'PASS' : 'FAIL',
-  'linkcloud111@gmail.com set as authoritative Webmaster actor and identity');
+  'Webmaster actor email resolved dynamically from verified Firebase token/Firestore without hardcoding in auth logic');
 
 // 17. Canonical mobile
-const canonicalMobileHandled = authSrc.includes('7987410765') &&
+const canonicalMobileHandled = authApiSrc.includes('mobileIndex') &&
   authApiSrc.includes('canonicalWebmasterUid');
 check(17, 'Canonical mobile', canonicalMobileHandled ? 'PASS' : 'FAIL',
-  'Canonical mobile 7987410765 mapped seamlessly to Webmaster profile and auth-api');
+  'Webmaster mobile login resolves dynamically via Firestore mobileIndex mapped to canonical Webmaster UID');
 
 // 18. accountUid
 const accountUidMatches = adminApiSrc.includes('targetAccountUid') &&
@@ -322,14 +326,19 @@ check(46, 'Robots', robotsValid ? 'PASS' : 'FAIL',
   'robots.txt blocks private paths and references production sitemap');
 
 // 47. Sitemap
-const sitemapValid = sitemapContent.includes('<loc>https://community-link-hub.pages.dev/</loc>') &&
-  !sitemapContent.includes('/webmaster');
+const sitemapValid = !staticSitemapExists &&
+  seoBuilderSrc.includes('buildDynamicSitemapXml') &&
+  seoBuilderSrc.includes('approved') &&
+  seoEndpointsSrc.includes('buildDynamicSitemapResult') &&
+  cfSitemapSrc.includes('buildDynamicSitemapResult') &&
+  !cfSitemapSrc.includes('/webmaster');
 check(47, 'Sitemap', sitemapValid ? 'PASS' : 'FAIL',
-  'sitemap.xml includes all 10 public pages and zero private administrative pages');
+  'Dynamic sitemap.xml built via seo-builder.ts (both Node & Cloudflare) excluding private/empty/noindex routes; static sitemap removed');
 
 // 48. Canonical
 const canonicalValid = pageMetaSrc.includes('setOrCreateCanonical') &&
-  pageMetaSrc.includes('https://community-link-hub.pages.dev');
+  pageMetaSrc.includes('OFFICIAL_CANONICAL_ORIGIN') &&
+  settingsValidationSrc.includes('https://community-link-hub.pages.dev');
 check(48, 'Canonical', canonicalValid ? 'PASS' : 'FAIL',
   'page-meta.ts manages dynamic canonical URLs aligned with verified production domain');
 

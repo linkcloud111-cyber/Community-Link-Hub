@@ -185,30 +185,29 @@ export default function GroupsPage() {
   const isSearchEnabled = settings?.searchEnabled !== false;
   const effectiveSearch = isSearchEnabled && search ? search : undefined;
 
-  // Resolve human-readable category name for active filter chip
+  // Resolve matched category & human-readable category name for active filter chip + canonical slug
+  const matchedCategory = useMemo(() => {
+    if (!effectiveCategory) return null;
+    const target = effectiveCategory.trim().toLowerCase();
+    return (
+      categories.find((c) => c.id.toLowerCase() === target) ||
+      categories.find((c) => c.slug?.toLowerCase() === target) ||
+      categories.find((c) => c.name.toLowerCase() === target) ||
+      null
+    );
+  }, [effectiveCategory, categories]);
+
   const selectedCategoryName = useMemo(() => {
     if (!effectiveCategory) return "";
-    const target = effectiveCategory.trim().toLowerCase();
+    if (matchedCategory) return matchedCategory.name;
 
-    // 1. Match by Category ID
-    const matchById = categories.find((c) => c.id.toLowerCase() === target);
-    if (matchById) return matchById.name;
-
-    // 2. Match by Category Slug
-    const matchBySlug = categories.find((c) => c.slug?.toLowerCase() === target);
-    if (matchBySlug) return matchBySlug.name;
-
-    // 3. Match by Category Name
-    const matchByName = categories.find((c) => c.name.toLowerCase() === target);
-    if (matchByName) return matchByName.name;
-
-    // 4. Fallback formatting if taxonomy is loading or raw string
+    // Fallback formatting if taxonomy is loading or raw string
     return effectiveCategory
       .replace(/[-_]+/g, " ")
       .split(" ")
       .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
       .join(" ");
-  }, [effectiveCategory, categories]);
+  }, [effectiveCategory, matchedCategory]);
 
   const isPureCategoryPage = Boolean(
     effectiveCategory &&
@@ -238,13 +237,16 @@ export default function GroupsPage() {
       effectiveViewTab === "all"
   );
 
+  const isUnknownCategory = Boolean(
+    isPureCategoryPage && categories.length > 0 && !matchedCategory
+  );
   const isEmptyAfterLoad = !loading && allApprovedGroups.length === 0;
   const shouldNoIndex = Boolean(
     settings?.publicDirectoryEnabled === false ||
       effectiveSearch ||
       isEmptyAfterLoad ||
+      isUnknownCategory ||
       (!isPureCategoryPage &&
-        !isPurePlatformPage &&
         (effectiveCategory ||
           effectivePlatform ||
           effectiveContentType ||
@@ -273,9 +275,13 @@ export default function GroupsPage() {
     ? `Browse verified Indian ${effectivePlatform} groups and active community invite links on LinkCloud.`
     : "Explore active Indian WhatsApp groups, Telegram channels, Discord servers, and regional communities. Moderated daily.";
 
+  const canonicalCategoryKey = matchedCategory
+    ? matchedCategory.slug || matchedCategory.id
+    : effectiveCategory;
+
   const seoCanonicalPath =
-    isPureCategoryPage && !isEmptyAfterLoad && effectiveCategory
-      ? `/groups?category=${encodeURIComponent(effectiveCategory)}`
+    isPureCategoryPage && !isEmptyAfterLoad && !isUnknownCategory && canonicalCategoryKey
+      ? `/groups?category=${encodeURIComponent(canonicalCategoryKey)}`
       : "/groups";
 
   usePageSEO({
@@ -288,6 +294,11 @@ export default function GroupsPage() {
     description: seoDescription,
     canonicalPath: seoCanonicalPath,
     noIndex: shouldNoIndex,
+    noFollow:
+      settings?.publicDirectoryEnabled === false ||
+      Boolean(effectiveSearch) ||
+      isEmptyAfterLoad ||
+      isUnknownCategory,
   });
 
   // Fetch groups when main filters change
@@ -678,7 +689,7 @@ export default function GroupsPage() {
           {/* Category */}
           {filterSettings.categoryFilterEnabled !== false && (
             <select
-              value={categoryId}
+              value={matchedCategory?.id || categoryId}
               onChange={(e) => setCategoryId(e.target.value)}
               className="px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-medium focus:ring-2 focus:ring-primary outline-none cursor-pointer"
             >

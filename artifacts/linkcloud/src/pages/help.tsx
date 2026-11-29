@@ -6,6 +6,17 @@ import { usePageSEO } from "@/lib/page-meta";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import type { HelpArticle } from "@/lib/types";
 
+function formatCmsDate(iso?: string): string | null {
+  if (!iso) return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  return parsed.toLocaleDateString("en-IN", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+  });
+}
+
 export default function HelpPage() {
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("help");
   const [articles, setArticles] = useState<HelpArticle[]>([]);
@@ -32,11 +43,10 @@ export default function HelpPage() {
     ogTitle: published && page ? page.seo?.ogTitle : undefined,
     ogDescription: published && page ? page.seo?.ogDescription : undefined,
     ogImage: published && page ? page.seo?.ogImage : undefined,
-    noIndex: disabled
-      ? true
-      : published && page
-      ? Boolean(page.seo?.noIndex)
-      : pageLoading || articlesLoading || articles.length === 0,
+    noIndex:
+      disabled || !published || !page
+        ? true
+        : Boolean(page.seo?.noIndex),
   });
 
   useEffect(() => {
@@ -114,6 +124,8 @@ export default function HelpPage() {
     );
   }
 
+  const lastUpdated = published && page ? formatCmsDate(page.lastPublishedAt || page.updatedAt) : null;
+
   return (
     <div className="max-w-4xl mx-auto space-y-10 pb-20">
       <div className="text-center space-y-3">
@@ -128,6 +140,12 @@ export default function HelpPage() {
             ? page.description
             : "Guides, instructions, and assistance for discovering communities, submitting listings, and reporting issues on LinkCloud."}
         </p>
+        {published && page && (lastUpdated || page.version) && (
+          <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground pt-1">
+            {lastUpdated && <span>Last published: {lastUpdated}</span>}
+            {page.version ? <span>• Version {page.version}</span> : null}
+          </div>
+        )}
       </div>
 
       {/* Published CMS Overview & Walkthrough Blocks */}

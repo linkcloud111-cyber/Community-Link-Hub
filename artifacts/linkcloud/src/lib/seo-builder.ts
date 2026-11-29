@@ -31,6 +31,15 @@ export interface DynamicSitemapResult {
   origin: string;
   urlCount: number;
   groupQueryFailed?: boolean;
+  queryFailed?: boolean;
+  failedStages?: string[];
+}
+
+export interface DynamicRobotsResult {
+  txt: string;
+  origin: string;
+  indexingDisabled: boolean;
+  settingsQueryFailed: boolean;
 }
 
 export const PRIVATE_DISALLOW_PATHS = [
@@ -111,15 +120,17 @@ function toIsoDateOnly(val: any): string {
   return new Date().toISOString().split("T")[0];
 }
 
-export async function buildDynamicRobotsTxt(
+export async function buildDynamicRobotsResult(
   storage: SeoStorageAdapter,
   originOptions: Omit<Parameters<typeof resolveDynamicSeoOrigin>[0], "canonicalUrl">
-): Promise<string> {
+): Promise<DynamicRobotsResult> {
   let settings: Record<string, any> | null = null;
+  let settingsQueryFailed = false;
   try {
     settings = await storage.getDoc("settings/site");
-  } catch {
-    settings = null;
+  } catch (err: any) {
+    settingsQueryFailed = true;
+    console.warn("[SEO Robots] settings/site lookup failed:", err?.message || err);
   }
 
   const origin = resolveDynamicSeoOrigin({
@@ -127,18 +138,45 @@ export async function buildDynamicRobotsTxt(
     canonicalUrl: settings?.canonicalUrl,
   });
 
-  if (settings?.allowIndexing === false) {
-    return ["User-agent: *", "Disallow: /", ""].join("\n");
+  if (settingsQueryFailed) {
+    return {
+      txt: "",
+      origin,
+      indexingDisabled: false,
+      settingsQueryFailed: true,
+    };
   }
 
-  return [
-    "User-agent: *",
-    "Allow: /",
-    ...PRIVATE_DISALLOW_PATHS.map((p) => `Disallow: ${p}`),
-    "",
-    `Sitemap: ${origin}/sitemap.xml`,
-    "",
-  ].join("\n");
+  if (settings?.allowIndexing === false || settings?.maintenanceMode === true) {
+    return {
+      txt: ["User-agent: *", "Disallow: /", ""].join("\n"),
+      origin,
+      indexingDisabled: true,
+      settingsQueryFailed: false,
+    };
+  }
+
+  return {
+    txt: [
+      "User-agent: *",
+      "Allow: /",
+      ...PRIVATE_DISALLOW_PATHS.map((p) => `Disallow: ${p}`),
+      "",
+      `Sitemap: ${origin}/sitemap.xml`,
+      "",
+    ].join("\n"),
+    origin,
+    indexingDisabled: false,
+    settingsQueryFailed: false,
+  };
+}
+
+export async function buildDynamicRobotsTxt(
+  storage: SeoStorageAdapter,
+  originOptions: Omit<Parameters<typeof resolveDynamicSeoOrigin>[0], "canonicalUrl">
+): Promise<string> {
+  const res = await buildDynamicRobotsResult(storage, originOptions);
+  return res.txt;
 }
 
 function isApprovedPublicActiveGroup(
@@ -185,11 +223,13 @@ export async function buildDynamicSitemapResult(
   storage: SeoStorageAdapter,
   originOptions: Omit<Parameters<typeof resolveDynamicSeoOrigin>[0], "canonicalUrl">
 ): Promise<DynamicSitemapResult> {
+  const failedStages: string[] = [];
   let settings: Record<string, any> | null = null;
   try {
     settings = await storage.getDoc("settings/site");
-  } catch {
-    settings = null;
+  } catch (err: any) {
+    failedStages.push("settings");
+    console.warn("[SEO Sitemap] settings/site lookup failed:", err?.message || err);
   }
 
   const origin = resolveDynamicSeoOrigin({
@@ -197,12 +237,27 @@ export async function buildDynamicSitemapResult(
     canonicalUrl: settings?.canonicalUrl,
   });
 
+  if (failedStages.includes("settings")) {
+    return {
+      xml: "",
+      indexingDisabled: false,
+      origin,
+      urlCount: 0,
+      groupQueryFailed: false,
+      queryFailed: true,
+      failedStages,
+    };
+  }
+
   if (settings?.allowIndexing === false || settings?.maintenanceMode === true) {
     return {
       xml: "",
       indexingDisabled: true,
       origin,
       urlCount: 0,
+      groupQueryFailed: false,
+      queryFailed: false,
+      failedStages: [],
     };
   }
 
@@ -270,7 +325,8 @@ export async function buildDynamicSitemapResult(
       });
     }
   } catch (err: any) {
-    console.warn("[SEO Sitemap] Skipping cms_pages lookup:", err?.message || err);
+    failedStages.push("cms_pages");
+    console.warn("[SEO Sitemap] cms_pages lookup failed:", err?.message || err);
   }
 
   let groupQueryFailed = false;
@@ -288,18 +344,27 @@ export async function buildDynamicSitemapResult(
         : await storage.listCollection("groups", 5000);
     } catch (err: any) {
       groupQueryFailed = true;
+      failedStages.push("groups");
       console.warn("[SEO Sitemap] Group query failed:", err?.message || err);
     }
 
-    if (rawGroups.length > 0) {
+    if (rawGroups.length > 0 && !groupQueryFailed) {
       try {
-        const locData = storage.queryDisabledLocations
-          ? await storage.queryDisabledLocations()
-          : {
-              states: await storage.listCollection("states", 200).catch(() => []),
-              districts: await storage.listCollection("districts", 1500).catch(() => []),
-              cities: await storage.listCollection("cities", 3000).catch(() => []),
-            };
+        let locData: {
+          states: Array<{ id: string; [key: string]: any }>;
+          districts: Array<{ id: string; [key: string]: any }>;
+          cities: Array<{ id: string; [key: string]: any }>;
+        };
+        if (storage.queryDisabledLocations) {
+          locData = await storage.queryDisabledLocations();
+        } else {
+          const [states, districts, cities] = await Promise.all([
+            storage.listCollection("states", 200),
+            storage.listCollection("districts", 1500),
+            storage.listCollection("cities", 3000),
+          ]);
+          locData = { states, districts, cities };
+        }
         for (const s of locData.states) {
           if ((s.enabled === false || s.status === "disabled") && s.name) {
             disabledStateSet.add(String(s.name).trim().toLowerCase());
@@ -320,6 +385,7 @@ export async function buildDynamicSitemapResult(
           }
         }
       } catch (err: any) {
+        failedStages.push("locations");
         console.warn("[SEO Sitemap] Location filter check failed:", err?.message || err);
       }
     }
@@ -328,44 +394,60 @@ export async function buildDynamicSitemapResult(
       isApprovedPublicActiveGroup(group, disabledStateSet, disabledDistrictSet, disabledCitySet)
     );
 
-    try {
-      const categories = await storage.listCollection("categories", 200);
-      for (const cat of categories) {
-        if (cat.status === "disabled" || cat.enabled === false) continue;
-        const key = String(cat.slug || cat.id || "").trim();
-        if (!key) continue;
+    if (!groupQueryFailed) {
+      try {
+        const categories = await storage.listCollection("categories", 200);
+        for (const cat of categories) {
+          if (cat.status === "disabled" || cat.enabled === false) continue;
+          const key = String(cat.slug || cat.id || "").trim();
+          if (!key) continue;
 
-        // Only include category URLs in sitemap when at least 1 active public group matches
-        const hasIndexableGroups = indexableGroups.some((g) => groupMatchesCategory(g, cat));
-        if (!hasIndexableGroups) continue;
+          // Only include category URLs in sitemap when at least 1 active public group matches
+          const hasIndexableGroups = indexableGroups.some((g) => groupMatchesCategory(g, cat));
+          if (!hasIndexableGroups) continue;
 
-        const loc = `${origin}/groups?category=${encodeURIComponent(key)}`;
+          const loc = `${origin}/groups?category=${encodeURIComponent(key)}`;
+          if (seenLocs.has(loc)) continue;
+          seenLocs.add(loc);
+          entries.push({
+            loc,
+            lastmod: toIsoDateOnly(cat.updatedAt),
+            changefreq: "weekly",
+            priority: "0.8",
+          });
+        }
+      } catch (err: any) {
+        failedStages.push("categories");
+        console.warn("[SEO Sitemap] Category lookup failed:", err?.message || err);
+      }
+
+      for (const group of indexableGroups) {
+        const id = String(group.id || "").trim();
+        if (!id) continue;
+        const loc = `${origin}/groups/${encodeURIComponent(id)}`;
         if (seenLocs.has(loc)) continue;
         seenLocs.add(loc);
         entries.push({
           loc,
-          lastmod: toIsoDateOnly(cat.updatedAt),
+          lastmod: toIsoDateOnly(group.updatedAt || group.createdAt),
           changefreq: "weekly",
-          priority: "0.8",
+          priority: group.featured ? "0.8" : "0.7",
         });
       }
-    } catch (err: any) {
-      console.warn("[SEO Sitemap] Category lookup failed:", err?.message || err);
     }
+  }
 
-    for (const group of indexableGroups) {
-      const id = String(group.id || "").trim();
-      if (!id) continue;
-      const loc = `${origin}/groups/${encodeURIComponent(id)}`;
-      if (seenLocs.has(loc)) continue;
-      seenLocs.add(loc);
-      entries.push({
-        loc,
-        lastmod: toIsoDateOnly(group.updatedAt || group.createdAt),
-        changefreq: "weekly",
-        priority: group.featured ? "0.8" : "0.7",
-      });
-    }
+  const queryFailed = failedStages.length > 0;
+  if (queryFailed) {
+    return {
+      xml: "",
+      indexingDisabled: false,
+      origin,
+      urlCount: 0,
+      groupQueryFailed,
+      queryFailed: true,
+      failedStages,
+    };
   }
 
   const cappedEntries = entries.slice(0, 50000);
@@ -392,7 +474,9 @@ export async function buildDynamicSitemapResult(
     indexingDisabled: false,
     origin,
     urlCount: cappedEntries.length,
-    groupQueryFailed,
+    groupQueryFailed: false,
+    queryFailed: false,
+    failedStages: [],
   };
 }
 

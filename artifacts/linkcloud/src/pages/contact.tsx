@@ -18,13 +18,18 @@ import {
 import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
-import { usePageTitle } from "@/lib/page-meta";
+import { usePageSEO } from "@/lib/page-meta";
 import { cleanMobileInput, extract10DigitMobile, validateIndianMobile } from "@/lib/utils";
 
 export default function ContactPage() {
-  usePageTitle("Contact Webmaster", "Support & Inquiries");
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  usePageSEO({
+    title: "Contact Webmaster",
+    subtitle: "Support & Inquiries",
+    canonicalPath: "/contact",
+    noIndex: settings?.contactFormEnabled === false,
+  });
 
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
