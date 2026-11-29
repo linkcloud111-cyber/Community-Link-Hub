@@ -1488,12 +1488,12 @@ export default function AdminSettings() {
                   </h2>
 
                   <p className="text-[11px] text-muted-foreground bg-muted/30 p-3 rounded-xl border border-border leading-relaxed">
-                    Global JSON-LD updates the live runtime <code className="font-mono text-foreground">&lt;head&gt;</code> structured data tag immediately. Live dynamic <code className="font-mono text-foreground">/robots.txt</code> and <code className="font-mono text-foreground">/sitemap.xml</code> routes automatically reflect your Canonical Origin, indexing switch, and published public CMS/group pages.
+                    Global JSON-LD updates the live runtime <code className="font-mono text-foreground">&lt;head&gt;</code> structured data tag immediately. Static <code className="font-mono text-foreground">/robots.txt</code> stays reliably reachable (`200 OK`), while <code className="font-mono text-foreground">/sitemap.xml</code> and meta robots tags automatically reflect your Canonical Origin, indexing switch, and published public CMS/group pages.
                   </p>
 
                   <ToggleCard
                     title="Allow Search Engine Indexing"
-                    description="Enable crawling & indexing across robots.txt, sitemap.xml, and meta robots tags"
+                    description="Enable crawling & indexing across sitemap.xml and page meta robots tags"
                     enabled={settings.allowIndexing !== false}
                     onToggle={() =>
                       setSettings((s) => ({

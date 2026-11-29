@@ -1,3 +1,5 @@
+import { isSafePublicUrl } from "./settings-validation";
+
 export const MAX_GROUP_TAGS = 10;
 export const MAX_TAG_LENGTH = 30;
 export const MAX_GROUP_DESCRIPTION_LENGTH = 500;
@@ -342,5 +344,216 @@ export function normalizeIndianMobileNumber(input: string): NormalizedMobileResu
     raw10: digits,
     canonical,
     variations: [canonical, spaced, digits],
+  };
+}
+
+export interface ValidatedServerGroupPayload {
+  name: string;
+  tagline: string;
+  platform: string;
+  categoryId: string;
+  categoryName: string;
+  contentType: string;
+  description: string;
+  language: string;
+  state: string;
+  district: string;
+  city: string;
+  rules: string;
+  minimumAge: string;
+  joinUrl: string;
+  logoUrl: string;
+  tags: string[];
+}
+
+export interface ServerGroupValidationResult {
+  valid: boolean;
+  error?: string;
+  data?: ValidatedServerGroupPayload;
+}
+
+function readStrictOptionalString(
+  body: Record<string, any>,
+  key: string,
+  label: string
+): { ok: true; value: string } | { ok: false; error: string } {
+  const raw = body[key];
+  if (raw === undefined || raw === null) {
+    return { ok: true, value: "" };
+  }
+  if (typeof raw !== "string") {
+    return { ok: false, error: `${label} must be valid text.` };
+  }
+  return { ok: true, value: raw.trim() };
+}
+
+/**
+ * Shared strict server-side group submission validator used identically by
+ * Node/Vite dev middleware and Cloudflare Pages Functions.
+ */
+export function validateServerGroupSubmissionPayload(
+  rawBody: any,
+  limits: GroupSubmissionLimits
+): ServerGroupValidationResult {
+  if (!rawBody || typeof rawBody !== "object" || Array.isArray(rawBody)) {
+    return { valid: false, error: "Invalid group submission payload." };
+  }
+
+  const nameRes = readStrictOptionalString(rawBody, "name", "Group Name");
+  if (!nameRes.ok) return { valid: false, error: nameRes.error };
+
+  const taglineRes = readStrictOptionalString(rawBody, "tagline", "Short Tagline");
+  if (!taglineRes.ok) return { valid: false, error: taglineRes.error };
+
+  const platformRes = readStrictOptionalString(rawBody, "platform", "Platform");
+  if (!platformRes.ok) return { valid: false, error: platformRes.error };
+
+  const categoryIdRes = readStrictOptionalString(rawBody, "categoryId", "Category");
+  if (!categoryIdRes.ok) return { valid: false, error: categoryIdRes.error };
+
+  const categoryNameRes = readStrictOptionalString(rawBody, "categoryName", "Category Name");
+  if (!categoryNameRes.ok) return { valid: false, error: categoryNameRes.error };
+
+  const contentTypeRes = readStrictOptionalString(rawBody, "contentType", "Content Type");
+  if (!contentTypeRes.ok) return { valid: false, error: contentTypeRes.error };
+
+  const descRes = readStrictOptionalString(rawBody, "description", "Description");
+  if (!descRes.ok) return { valid: false, error: descRes.error };
+
+  const langRes = readStrictOptionalString(rawBody, "language", "Language");
+  if (!langRes.ok) return { valid: false, error: langRes.error };
+
+  const stateRes = readStrictOptionalString(rawBody, "state", "State");
+  if (!stateRes.ok) return { valid: false, error: stateRes.error };
+
+  const districtRes = readStrictOptionalString(rawBody, "district", "District");
+  if (!districtRes.ok) return { valid: false, error: districtRes.error };
+
+  const cityRes = readStrictOptionalString(rawBody, "city", "City");
+  if (!cityRes.ok) return { valid: false, error: cityRes.error };
+
+  const rulesRes = readStrictOptionalString(rawBody, "rules", "Rules");
+  if (!rulesRes.ok) return { valid: false, error: rulesRes.error };
+
+  const minAgeRes = readStrictOptionalString(rawBody, "minimumAge", "Minimum Age");
+  if (!minAgeRes.ok) return { valid: false, error: minAgeRes.error };
+
+  const joinUrlRes = readStrictOptionalString(rawBody, "joinUrl", "Invite Link");
+  if (!joinUrlRes.ok) return { valid: false, error: joinUrlRes.error };
+
+  const logoUrlRes = readStrictOptionalString(rawBody, "logoUrl", "Logo URL");
+  if (!logoUrlRes.ok) return { valid: false, error: logoUrlRes.error };
+
+  const name = nameRes.value;
+  const tagline = taglineRes.value;
+  const platform = platformRes.value;
+  const categoryId = categoryIdRes.value;
+  const categoryName = categoryNameRes.value;
+  const contentType = contentTypeRes.value || "General Discussion";
+  const description = descRes.value;
+  const language = langRes.value || "Hindi";
+  const state = stateRes.value;
+  const district = districtRes.value;
+  const city = cityRes.value;
+  const rules = rulesRes.value;
+  const minimumAge = minAgeRes.value || "All Ages";
+  const joinUrl = joinUrlRes.value;
+  const logoUrl = logoUrlRes.value;
+
+  if (name.length < 3 || name.length > limits.nameMaxLength) {
+    return {
+      valid: false,
+      error: `Group Name must be between 3 and ${limits.nameMaxLength} characters.`,
+    };
+  }
+  if (tagline.length > limits.taglineMaxLength) {
+    return {
+      valid: false,
+      error: `Short Tagline must not exceed ${limits.taglineMaxLength} characters.`,
+    };
+  }
+  if (!platform || platform.length > 60) {
+    return { valid: false, error: "Platform is required." };
+  }
+  if (!categoryId || categoryId.length > 128) {
+    return { valid: false, error: "Category is required." };
+  }
+  if (categoryName.length > 128) {
+    return { valid: false, error: "Category Name exceeds maximum allowed length." };
+  }
+  if (contentType.length > 80) {
+    return { valid: false, error: "Content Type exceeds maximum allowed length." };
+  }
+  if (description.length < MIN_GROUP_DESCRIPTION_LENGTH) {
+    return {
+      valid: false,
+      error: `Description must be at least ${MIN_GROUP_DESCRIPTION_LENGTH} characters.`,
+    };
+  }
+  if (description.length > limits.descriptionMaxLength) {
+    return {
+      valid: false,
+      error: `Description must not exceed ${limits.descriptionMaxLength} characters.`,
+    };
+  }
+  if (language.length > 60) {
+    return { valid: false, error: "Language exceeds maximum allowed length." };
+  }
+  if (!state || !district || !city) {
+    return { valid: false, error: "State, District, and City are required." };
+  }
+  if (state.length > 100 || district.length > 100 || city.length > 100) {
+    return { valid: false, error: "State, District, and City must not exceed 100 characters each." };
+  }
+  if (!joinUrl || joinUrl.length > 500 || !isSafePublicUrl(joinUrl, false)) {
+    return { valid: false, error: "A valid HTTP/HTTPS Invite Link is required." };
+  }
+  if (rules.length > limits.rulesMaxLength) {
+    return {
+      valid: false,
+      error: `Rules must not exceed ${limits.rulesMaxLength} characters.`,
+    };
+  }
+  if (minimumAge.length > 30) {
+    return { valid: false, error: "Minimum Age exceeds maximum allowed length." };
+  }
+  if (logoUrl.length > 1000) {
+    return { valid: false, error: "Logo URL exceeds maximum allowed length." };
+  }
+  if (logoUrl && !isSafePublicUrl(logoUrl, true)) {
+    return { valid: false, error: "Logo URL must be a valid relative path or HTTP/HTTPS URL." };
+  }
+  if (limits.requireGroupLogo && !logoUrl) {
+    return { valid: false, error: "Group Logo is required by Webmaster settings." };
+  }
+
+  const tagsResult = parseAndValidateTags(rawBody.tags, {
+    required: true,
+    maxTags: limits.maxTags,
+  });
+  if (!tagsResult.valid) {
+    return { valid: false, error: tagsResult.error || "Invalid group tags." };
+  }
+
+  return {
+    valid: true,
+    data: {
+      name,
+      tagline,
+      platform,
+      categoryId,
+      categoryName,
+      contentType,
+      description,
+      language,
+      state,
+      district,
+      city,
+      rules,
+      minimumAge,
+      joinUrl,
+      logoUrl,
+      tags: tagsResult.tags,
+    },
   };
 }

@@ -368,21 +368,33 @@ async function runTests() {
       }
     }
 
-    // Robots fail-closed on settings 429 (cold cache)
+    // Robots never queries Firestore and always returns 200 OK text/plain even under Firestore 429 failure
     nodeSeo.resetNodeSeoCachesForTests();
     cfRobots.resetCfRobotsCacheForTests();
     {
+      const failFixtureNode = makeFixtureStorage({ failSettings: true });
+      const failFixtureCf = makeFixtureStorage({ failSettings: true });
       const { req, res, readResult } = createMockReqRes("GET", "/robots.txt");
-      await nodeSeo.handleDynamicRobotsRequest(req, res, makeFixtureStorage({ failSettings: true }).storage);
+      await nodeSeo.handleDynamicRobotsRequest(req, res, failFixtureNode.storage);
       const nr = readResult();
       const cr = await cfRobots.handleCfRobotsRequest(
         new Request("https://community-link-hub.pages.dev/robots.txt"),
         {},
-        makeFixtureStorage({ failSettings: true }).storage
+        failFixtureCf.storage
       );
+      const crBody = await cr.text();
       check(
-        nr.status === 503 && nr.headers["retry-after"] === "300" && cr.status === 503 && cr.headers.get("retry-after") === "300",
-        "Robots 429 Fail-Closed: Cold-cache settings 429 returns 503 + Retry-After: 300 instead of permissive Allow: /"
+        nr.status === 200 &&
+          String(nr.headers["content-type"] || "").startsWith("text/plain") &&
+          nr.body.includes("Allow: /") &&
+          nr.body.includes("Sitemap: https://community-link-hub.pages.dev/sitemap.xml") &&
+          failFixtureNode.counts.settings === 0 &&
+          cr.status === 200 &&
+          String(cr.headers.get("content-type") || "").startsWith("text/plain") &&
+          crBody.includes("Allow: /") &&
+          crBody.includes("Sitemap: https://community-link-hub.pages.dev/sitemap.xml") &&
+          failFixtureCf.counts.settings === 0,
+        "Robots Zero-Firestore Immunity: Both Node & CF return HTTP 200 text/plain with zero Firestore calls under 429 simulation"
       );
     }
 

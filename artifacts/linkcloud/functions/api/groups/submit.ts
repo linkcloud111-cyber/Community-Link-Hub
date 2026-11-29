@@ -1,7 +1,6 @@
 import {
   getGroupLimits,
-  MIN_GROUP_DESCRIPTION_LENGTH,
-  parseAndValidateTags,
+  validateServerGroupSubmissionPayload,
 } from "../../../src/lib/group-validation";
 import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import { getServiceAccount, verifyFirebaseIdToken } from "../email-change/_firebase-admin";
@@ -11,6 +10,7 @@ import {
   firestoreRunQueryField,
 } from "../email-change/_firestore";
 import { handleAdminFirestoreError } from "../admin/_admin-common";
+import { purgeCfSitemapEdgeCache } from "../../sitemap.xml";
 
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, {
@@ -100,64 +100,29 @@ export async function onRequestPost(context: {
 
     const limits = getGroupLimits(siteSettings);
 
-    // 4. Validate required fields & configurable character/tag rules
-    const name = typeof body.name === "string" ? body.name.trim() : "";
-    const tagline = typeof body.tagline === "string" ? body.tagline.trim() : "";
-    const platform = typeof body.platform === "string" ? body.platform.trim() : "";
-    const categoryId = typeof body.categoryId === "string" ? body.categoryId.trim() : "";
-    const categoryName = typeof body.categoryName === "string" ? body.categoryName.trim() : "";
-    const contentType = typeof body.contentType === "string" && body.contentType.trim() ? body.contentType.trim() : "General Discussion";
-    const description = typeof body.description === "string" ? body.description.trim() : "";
-    const language = typeof body.language === "string" && body.language.trim() ? body.language.trim() : "Hindi";
-    const state = typeof body.state === "string" ? body.state.trim() : "";
-    const district = typeof body.district === "string" ? body.district.trim() : "";
-    const city = typeof body.city === "string" ? body.city.trim() : "";
-    const rules = typeof body.rules === "string" ? body.rules.trim() : "";
-    const minimumAge = typeof body.minimumAge === "string" && body.minimumAge.trim() ? body.minimumAge.trim() : "All Ages";
-    const joinUrl = typeof body.joinUrl === "string" ? body.joinUrl.trim() : "";
-    const logoUrl = typeof body.logoUrl === "string" ? body.logoUrl.trim() : "";
-
-    if (name.length < 3 || name.length > limits.nameMaxLength) {
-      return errorResponse(`Group Name must be between 3 and ${limits.nameMaxLength} characters.`, 400);
+    // 4. Validate required fields & configurable character/tag rules strictly
+    const validated = validateServerGroupSubmissionPayload(body, limits);
+    if (!validated.valid || !validated.data) {
+      return errorResponse(validated.error || "Invalid group submission payload.", 400);
     }
-    if (tagline.length > limits.taglineMaxLength) {
-      return errorResponse(`Short Tagline must not exceed ${limits.taglineMaxLength} characters.`, 400);
-    }
-    if (!platform || platform.length > 60) {
-      return errorResponse("Platform is required.", 400);
-    }
-    if (!categoryId || categoryId.length > 128) {
-      return errorResponse("Category is required.", 400);
-    }
-    if (description.length < MIN_GROUP_DESCRIPTION_LENGTH) {
-      return errorResponse(`Description must be at least ${MIN_GROUP_DESCRIPTION_LENGTH} characters.`, 400);
-    }
-    if (description.length > limits.descriptionMaxLength) {
-      return errorResponse(`Description must not exceed ${limits.descriptionMaxLength} characters.`, 400);
-    }
-    if (!state || !district || !city) {
-      return errorResponse("State, District, and City are required.", 400);
-    }
-    if (!joinUrl || joinUrl.length > 500 || !/^https?:\/\/.+/i.test(joinUrl)) {
-      return errorResponse("A valid HTTP/HTTPS Invite Link is required.", 400);
-    }
-    if (rules.length > limits.rulesMaxLength) {
-      return errorResponse(`Rules must not exceed ${limits.rulesMaxLength} characters.`, 400);
-    }
-    if (logoUrl.length > 1000) {
-      return errorResponse("Logo URL exceeds maximum allowed length.", 400);
-    }
-    if (limits.requireGroupLogo && !logoUrl) {
-      return errorResponse("Group Logo is required by Webmaster settings.", 400);
-    }
-
-    const tagsResult = parseAndValidateTags(body.tags, {
-      required: true,
-      maxTags: limits.maxTags,
-    });
-    if (!tagsResult.valid) {
-      return errorResponse(tagsResult.error || "Invalid group tags.", 400);
-    }
+    const {
+      name,
+      tagline,
+      platform,
+      categoryId,
+      categoryName,
+      contentType,
+      description,
+      language,
+      state,
+      district,
+      city,
+      rules,
+      minimumAge,
+      joinUrl,
+      logoUrl,
+      tags,
+    } = validated.data;
 
     // 5. Duplicate invite link check
     const existingByUrl = await firestoreRunQueryField("groups", "joinUrl", "EQUAL", joinUrl, env, 1);
@@ -194,7 +159,7 @@ export async function onRequestPost(context: {
         city,
         rules,
         minimumAge,
-        tags: tagsResult.tags,
+        tags,
         joinUrl,
         submittedBy: uid,
         submitterUid: uid,
@@ -232,6 +197,10 @@ export async function onRequestPost(context: {
     ).catch((ownErr) => {
       console.warn("[Cloudflare Groups] Ownership doc creation warning:", ownErr?.message);
     });
+
+    if (safeStatus === "approved") {
+      await purgeCfSitemapEdgeCache(request.url).catch(() => {});
+    }
 
     return jsonResponse({
       success: true,

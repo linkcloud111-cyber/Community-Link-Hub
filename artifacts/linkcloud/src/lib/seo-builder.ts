@@ -120,42 +120,15 @@ function toIsoDateOnly(val: any): string {
   return new Date().toISOString().split("T")[0];
 }
 
-export async function buildDynamicRobotsResult(
-  storage: SeoStorageAdapter,
-  originOptions: Omit<Parameters<typeof resolveDynamicSeoOrigin>[0], "canonicalUrl">
-): Promise<DynamicRobotsResult> {
-  let settings: Record<string, any> | null = null;
-  let settingsQueryFailed = false;
-  try {
-    settings = await storage.getDoc("settings/site");
-  } catch (err: any) {
-    settingsQueryFailed = true;
-    console.warn("[SEO Robots] settings/site lookup failed:", err?.message || err);
-  }
-
-  const origin = resolveDynamicSeoOrigin({
-    ...originOptions,
-    canonicalUrl: settings?.canonicalUrl,
-  });
-
-  if (settingsQueryFailed) {
-    return {
-      txt: "",
-      origin,
-      indexingDisabled: false,
-      settingsQueryFailed: true,
-    };
-  }
-
-  if (settings?.allowIndexing === false || settings?.maintenanceMode === true) {
-    return {
-      txt: ["User-agent: *", "Disallow: /", ""].join("\n"),
-      origin,
-      indexingDisabled: true,
-      settingsQueryFailed: false,
-    };
-  }
-
+/**
+ * Builds robots.txt directives purely from static allow/disallow rules and
+ * verified canonical origin resolution without any Firestore/Firebase or
+ * sitemap dependency, ensuring /robots.txt never fails with 503.
+ */
+export function buildStaticRobotsResult(
+  originOptions: Omit<Parameters<typeof resolveDynamicSeoOrigin>[0], "canonicalUrl"> = {}
+): DynamicRobotsResult {
+  const origin = resolveDynamicSeoOrigin(originOptions);
   return {
     txt: [
       "User-agent: *",
@@ -171,12 +144,18 @@ export async function buildDynamicRobotsResult(
   };
 }
 
+export async function buildDynamicRobotsResult(
+  _storage: SeoStorageAdapter | null | undefined,
+  originOptions: Omit<Parameters<typeof resolveDynamicSeoOrigin>[0], "canonicalUrl">
+): Promise<DynamicRobotsResult> {
+  return buildStaticRobotsResult(originOptions);
+}
+
 export async function buildDynamicRobotsTxt(
-  storage: SeoStorageAdapter,
+  _storage: SeoStorageAdapter | null | undefined,
   originOptions: Omit<Parameters<typeof resolveDynamicSeoOrigin>[0], "canonicalUrl">
 ): Promise<string> {
-  const res = await buildDynamicRobotsResult(storage, originOptions);
-  return res.txt;
+  return buildStaticRobotsResult(originOptions).txt;
 }
 
 function isApprovedPublicActiveGroup(

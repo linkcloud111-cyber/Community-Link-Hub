@@ -6,6 +6,7 @@ import {
   buildDynamicRobotsTxt,
   buildDynamicSitemapResult,
   buildDynamicSitemapXml,
+  buildStaticRobotsResult,
   resolveDynamicSeoOrigin,
   type DynamicRobotsResult,
   type DynamicSitemapResult,
@@ -18,6 +19,7 @@ export {
   buildDynamicRobotsTxt,
   buildDynamicSitemapResult,
   buildDynamicSitemapXml,
+  buildStaticRobotsResult,
   resolveDynamicSeoOrigin,
   type DynamicRobotsResult,
   type DynamicSitemapResult,
@@ -300,15 +302,11 @@ interface CacheEntry<T> {
   staleUntil: number;
 }
 
-const robotsCache = new Map<string, CacheEntry<DynamicRobotsResult>>();
 const sitemapCache = new Map<string, CacheEntry<DynamicSitemapResult>>();
-const inflightRobots = new Map<string, Promise<DynamicRobotsResult>>();
 const inflightSitemap = new Map<string, Promise<DynamicSitemapResult>>();
 
 export function invalidateNodeSeoCaches(): void {
-  robotsCache.clear();
   sitemapCache.clear();
-  inflightRobots.clear();
   inflightSitemap.clear();
 }
 
@@ -332,59 +330,26 @@ function readHeader(req: IncomingMessage, name: string): string | null {
 export async function handleDynamicRobotsRequest(
   req: IncomingMessage,
   res: ServerResponse,
-  storageOverride?: SeoStorageAdapter
+  _storageOverride?: SeoStorageAdapter
 ): Promise<void> {
   if (req.method !== "GET" && req.method !== "HEAD") {
     res.statusCode = 405;
+    res.setHeader("Content-Type", "text/plain; charset=utf-8");
     res.end("Method Not Allowed");
     return;
   }
+
   const hostHeader = readHeader(req, "host");
   const envOrigin = process.env.APP_URL || process.env.VITE_APP_URL || null;
-  const cacheKey = `${hostHeader || ""}|${envOrigin || ""}`;
-  const now = Date.now();
-  const cached = robotsCache.get(cacheKey);
-
-  let result: DynamicRobotsResult;
-  if (cached && cached.expiresAt > now) {
-    result = cached.value;
-  } else {
-    let pending = inflightRobots.get(cacheKey);
-    if (!pending) {
-      pending = buildDynamicRobotsResult(storageOverride || createNodeSeoStorage(), {
-        envOrigin,
-        hostHeader,
-        forwardedProto: readHeader(req, "x-forwarded-proto"),
-      }).finally(() => {
-        inflightRobots.delete(cacheKey);
-      });
-      inflightRobots.set(cacheKey, pending);
-    }
-    result = await pending;
-
-    if (result.settingsQueryFailed) {
-      if (cached && cached.staleUntil > now) {
-        result = cached.value;
-      } else {
-        res.statusCode = 503;
-        res.setHeader("Content-Type", "text/plain; charset=utf-8");
-        res.setHeader("Retry-After", "300");
-        res.setHeader("Cache-Control", "no-store");
-        res.end(req.method === "HEAD" ? "" : "Robots configuration temporarily unavailable.");
-        return;
-      }
-    } else {
-      robotsCache.set(cacheKey, {
-        value: result,
-        expiresAt: now + SEO_CACHE_TTL_MS,
-        staleUntil: now + SEO_STALE_MAX_AGE_MS,
-      });
-    }
-  }
+  const result = buildStaticRobotsResult({
+    envOrigin,
+    hostHeader,
+    forwardedProto: readHeader(req, "x-forwarded-proto"),
+  });
 
   res.statusCode = 200;
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=600, stale-while-revalidate=3600");
+  res.setHeader("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
   res.end(req.method === "HEAD" ? "" : result.txt);
 }
 

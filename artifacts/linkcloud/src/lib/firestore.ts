@@ -628,6 +628,9 @@ export async function updateGroup(id: string, data: Partial<Group>): Promise<voi
 
   if (typeof updates.description === "string") {
     const cleanDesc = updates.description.trim();
+    if (cleanDesc.length < MIN_GROUP_DESCRIPTION_LENGTH) {
+      throw new Error(`Description must be at least ${MIN_GROUP_DESCRIPTION_LENGTH} characters.`);
+    }
     if (cleanDesc.length > limits.descriptionMaxLength) {
       throw new Error(`Description must not exceed ${limits.descriptionMaxLength} characters.`);
     }
