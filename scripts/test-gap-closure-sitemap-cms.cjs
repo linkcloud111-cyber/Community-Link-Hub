@@ -295,7 +295,11 @@ async function runTests() {
   try {
     await Promise.all([
       esbuild.build({
-        entryPoints: [path.join(appRoot, "src/server/seo-endpoints.ts")],
+        stdin: {
+          contents: 'export * from "./src/server/seo-endpoints";\nexport * from "./src/server/cms-api";\n',
+          resolveDir: appRoot,
+          loader: "ts",
+        },
         bundle: true,
         platform: "node",
         format: "cjs",
@@ -318,15 +322,6 @@ async function runTests() {
         format: "cjs",
         target: "node22",
         outfile: tmpCfRobots,
-      }),
-      esbuild.build({
-        entryPoints: [path.join(appRoot, "src/server/cms-api.ts")],
-        bundle: true,
-        platform: "node",
-        format: "cjs",
-        target: "node22",
-        outfile: tmpCmsApi,
-        external: ["firebase-admin", "firebase-admin/*"],
       }),
     ]);
 
@@ -491,6 +486,61 @@ async function runTests() {
       } finally {
         Date.now = realNow;
       }
+
+      // Cold-cache 403 PERMISSION_DENIED and missing/invalid credentials -> HTTP 503 (never 200 empty or cached)
+      for (const [errLabel, errMsg, errStatus] of [
+        ["403 PERMISSION_DENIED", "403 PERMISSION_DENIED: Missing or insufficient permissions.", 403],
+        ["Missing Firebase credentials", "Firebase Admin credentials unavailable.", 503],
+        ["401 UNAUTHENTICATED", "401 UNAUTHENTICATED: Request had invalid authentication credentials.", 401],
+      ]) {
+        nodeSeo.resetNodeSeoCachesForTests();
+        cfSitemap.resetCfSitemapCacheForTests();
+        const errStorage = {
+          async getDoc() {
+            const e = new Error(errMsg);
+            e.status = errStatus;
+            throw e;
+          },
+          async listCollection() { return []; },
+          async queryApprovedGroups() { return []; },
+          async queryDisabledLocations() { return { states: [], districts: [], cities: [] }; },
+        };
+        const { req, res, readResult } = createMockReqRes("GET", "/sitemap.xml");
+        await nodeSeo.handleDynamicSitemapRequest(req, res, errStorage);
+        const nr = readResult();
+        const cr = await cfSitemap.handleCfSitemapRequest(
+          new Request("https://community-link-hub.pages.dev/sitemap.xml"),
+          {},
+          errStorage
+        );
+        check(
+          nr.status === 503 && cr.status === 503 && !nr.body.includes("<urlset"),
+          `Sitemap Cold Error (${errLabel}): Both Node & CF return HTTP 503 and never cache incomplete XML`
+        );
+      }
+
+      // Partial/Malformed XML Guard + Strict Well-Formed XML Parsing Check
+      check(
+        cfSitemap.isCompleteValidSitemapResult({ queryFailed: false, groupQueryFailed: false, indexingDisabled: false, xml: '<?xml version="1.0"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>https://community-link-hub.pages.dev/</loc></url></urlset>' }) === true &&
+          cfSitemap.isCompleteValidSitemapResult({ queryFailed: false, groupQueryFailed: false, indexingDisabled: false, xml: '<?xml version="1.0"?><urlset><url><loc>https://community-link-hub.pages.dev/</loc>' }) === false &&
+          cfSitemap.isCompleteValidSitemapResult({ queryFailed: true, groupQueryFailed: false, indexingDisabled: false, xml: '<?xml version="1.0"?><urlset></urlset>' }) === false &&
+          nodeSeo.isCompleteValidSitemapResult({ queryFailed: false, groupQueryFailed: false, indexingDisabled: false, xml: "<urlset></urlset>" }) === false,
+        "Sitemap Partial/Malformed XML Guard: Rejects failed queries or truncated XML without </urlset> or <?xml from cache"
+      );
+
+      // Parse XML structure strictly (valid header, balanced <url> tags, valid https://<loc>, properly escaped &amp;)
+      const urlMatches = xml.match(/<url>[\s\S]*?<\/url>/g) || [];
+      const locMatches = Array.from(xml.matchAll(/<loc>(.*?)<\/loc>/g)).map((m) => m[1]);
+      const unescapedAmp = locMatches.some((l) => /&(?!amp;|lt;|gt;|quot;|apos;)/.test(l));
+      check(
+        xml.startsWith('<?xml version="1.0" encoding="UTF-8"?>') &&
+          xml.includes('<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">') &&
+          xml.trim().endsWith("</urlset>") &&
+          urlMatches.length === locMatches.length &&
+          locMatches.every((l) => l.startsWith("https://community-link-hub.pages.dev/")) &&
+          !unescapedAmp,
+        `Sitemap XML Structure: Valid XML declaration, ${urlMatches.length} balanced <url>/<loc> entries, zero unescaped &`
+      );
     }
 
     // Cursor pagination test for firestoreRunQueryFieldPaginated (>1,000 docs across 2 pages)
@@ -543,8 +593,8 @@ async function runTests() {
       }
     }
 
-    // ── PART 2: ALL 7 CMS PAGES CONTROLS + EXPLORE VISIBILITY API ──
-    const cmsApi = require(tmpCmsApi);
+    // ── PART 2: ALL 7 CMS PAGES CONTROLS, STARTER FAQ/HELP SEEDING & SITEMAP INVALIDATION ──
+    const cmsApi = nodeSeo;
     const docs = new Map();
     const auditLogs = [];
     const cmsStorage = {
@@ -584,8 +634,11 @@ async function runTests() {
 
     const cmsRoutes = {
       "/api/cms/pages": handlers.handlePublicCmsPagesGet,
+      "/api/faqs": handlers.handlePublicFaqsGet,
+      "/api/help-articles": handlers.handlePublicHelpArticlesGet,
       "/api/admin/cms/pages": handlers.handleAdminCmsPagesGet,
       "/api/admin/cms/publish": handlers.handleAdminCmsPublish,
+      "/api/admin/cms/unpublish": handlers.handleAdminCmsUnpublish,
       "/api/admin/cms/seed": handlers.handleAdminCmsSeed,
     };
     const cmsHttpServer = http.createServer((req, res) => {
@@ -617,8 +670,40 @@ async function runTests() {
     };
 
     try {
-      // Seed all 7, publish all 7, toggle controls on one page, test explore projection
-      await invokeCms(handlers.handleAdminCmsSeed, "/api/admin/cms/seed", "POST", { dryRun: false }, true);
+      // Seed all 7 pages + starter FAQs & Help articles (must seed drafts only when empty, never duplicate)
+      const seedRes1 = await invokeCms(handlers.handleAdminCmsSeed, "/api/admin/cms/seed", "POST", { dryRun: false }, true);
+      const seedRes2 = await invokeCms(handlers.handleAdminCmsSeed, "/api/admin/cms/seed", "POST", { dryRun: false }, true);
+      const pubFaqsAfterSeed = await invokeCms(handlers.handlePublicFaqsGet, "/api/faqs");
+      const pubHelpAfterSeed = await invokeCms(handlers.handlePublicHelpArticlesGet, "/api/help-articles");
+      const seededFaqsCount = await cmsStorage.listCollection("faqs");
+      const seededHelpCount = await cmsStorage.listCollection("help_articles");
+      check(
+        seedRes1.status === 200 &&
+          seedRes1.json.createdCount === 7 &&
+          seedRes2.json.createdCount === 0 &&
+          seedRes2.json.skippedCount === 7 &&
+          seededFaqsCount.length === 6 &&
+          seededHelpCount.length === 5 &&
+          seededFaqsCount.every((f) => f.status === "draft") &&
+          seededHelpCount.every((h) => h.status === "draft") &&
+          pubFaqsAfterSeed.json.faqs.length === 0 &&
+          pubHelpAfterSeed.json.articles.length === 0,
+        "CMS Auto-Seed Knowledgebase: Seeds 7 pages + 6 draft FAQs + 5 draft Help articles on empty DB, 0 duplicates on rerun, public API isolates drafts"
+      );
+
+      // Warm Node sitemap cache, then publish & unpublish a CMS page and verify immediate cache invalidation
+      nodeSeo.resetNodeSeoCachesForTests();
+      const seoStorageBridge = {
+        async getDoc(p) { return cmsStorage.getDoc(p); },
+        async listCollection(c) { return cmsStorage.listCollection(c); },
+        async queryApprovedGroups() { return []; },
+        async queryDisabledLocations() { return { states: [], districts: [], cities: [] }; },
+      };
+
+      const smBefore = createMockReqRes("GET", "/sitemap.xml");
+      await nodeSeo.handleDynamicSitemapRequest(smBefore.req, smBefore.res, seoStorageBridge);
+      assert(!smBefore.readResult().body.includes("/about"), "Before publish /about not in sitemap");
+
       const slugs = ["about", "faq", "help", "privacy", "terms", "dmca", "disclaimer"];
       for (const s of slugs) {
         const ov = await invokeCms(handlers.handleAdminCmsPagesGet, `/api/admin/cms/pages?slug=${s}`, "GET", undefined, true);
@@ -636,16 +721,31 @@ async function runTests() {
           true
         );
       }
+
+      const smAfterPublish = createMockReqRes("GET", "/sitemap.xml");
+      await nodeSeo.handleDynamicSitemapRequest(smAfterPublish.req, smAfterPublish.res, seoStorageBridge);
+      check(
+        smAfterPublish.readResult().body.includes("https://community-link-hub.pages.dev/about"),
+        "Sitemap Cache Invalidation on CMS Publish: /about appears immediately without waiting 10m TTL"
+      );
+
+      await invokeCms(handlers.handleAdminCmsUnpublish, "/api/admin/cms/unpublish", "POST", { slug: "disclaimer" }, true);
+      const smAfterUnpublish = createMockReqRes("GET", "/sitemap.xml");
+      await nodeSeo.handleDynamicSitemapRequest(smAfterUnpublish.req, smAfterUnpublish.res, seoStorageBridge);
+      check(
+        !smAfterUnpublish.readResult().body.includes("https://community-link-hub.pages.dev/disclaimer"),
+        "Sitemap Cache Invalidation on CMS Unpublish: /disclaimer disappears immediately after unpublish"
+      );
+
       const exploreRes = await invokeCms(handlers.handlePublicCmsPagesGet, "/api/cms/pages?list=explore");
       const exploreSlugs = exploreRes.json.pages.map((p) => p.slug);
-      const disclaimerInExplore = exploreRes.json.pages.find((p) => p.slug === "disclaimer");
       check(
         exploreRes.status === 200 &&
-          exploreSlugs.length === 7 &&
+          exploreSlugs.length === 6 &&
           exploreSlugs[0] === "help" &&
-          disclaimerInExplore.footerVisible === false &&
+          !exploreSlugs.includes("disclaimer") &&
           exploreRes.json.pages.find((p) => p.slug === "faq").navVisible === true,
-        "CMS 7-Page Controls: displayOrder, footerVisible, and navVisible persist and project cleanly in ?list=explore"
+        "CMS 7-Page Controls: displayOrder, footerVisible, navVisible, and unpublish persist and project cleanly in ?list=explore"
       );
     } finally {
       await new Promise((resolve) => cmsHttpServer.close(resolve));

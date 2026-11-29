@@ -12,6 +12,8 @@ import type {
 } from "../lib/types";
 import {
   buildDefaultCmsSeedTemplate,
+  buildDefaultStarterFaqs,
+  buildDefaultStarterHelpArticles,
   CMS_PAGE_DEFAULT_NAV_VISIBLE,
   CMS_PAGE_DEFAULT_ORDER,
   CMS_PAGE_SLUGS,
@@ -1290,11 +1292,66 @@ export async function handleAdminCmsAutoSeed(
     }
   }
 
+  // Non-destructive starter FAQ & Help Center seeding ONLY when collections are completely empty
+  let starterFaqsCreated = 0;
+  let starterHelpArticlesCreated = 0;
+  const [existingFaqs, existingHelpArticles] = await Promise.all([
+    storage.listCollection("faqs", 5),
+    storage.listCollection("help_articles", 5),
+  ]);
+
+  if (!dryRun && existingFaqs.length === 0) {
+    const starterFaqs = buildDefaultStarterFaqs();
+    await Promise.all(
+      starterFaqs.map((faq, idx) => {
+        const faqId = `faq_seed_${idx + 1}`;
+        return storage.setDoc(
+          `faqs/${faqId}`,
+          {
+            id: faqId,
+            ...faq,
+            status: "draft",
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            createdBy: actor.uid,
+            updatedBy: actor.uid,
+          },
+          false
+        );
+      })
+    );
+    starterFaqsCreated = starterFaqs.length;
+  }
+
+  if (!dryRun && existingHelpArticles.length === 0) {
+    const starterArticles = buildDefaultStarterHelpArticles();
+    await Promise.all(
+      starterArticles.map((art, idx) => {
+        const artId = `help_seed_${idx + 1}`;
+        return storage.setDoc(
+          `help_articles/${artId}`,
+          {
+            id: artId,
+            ...art,
+            status: "draft",
+            views: 0,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            createdBy: actor.uid,
+            updatedBy: actor.uid,
+          },
+          false
+        );
+      })
+    );
+    starterHelpArticlesCreated = starterArticles.length;
+  }
+
   await storage.addAuditLog({
     action: dryRun ? "CMS Auto Seed Preview" : "CMS Auto Seed Executed",
     details: dryRun
       ? `Dry-run Auto Seed evaluated 7 CMS pages (${plan.filter((p) => p.action === "create_draft").length} eligible drafts, ${skippedCount} preserved)`
-      : `Executed Auto Seed: created ${createdCount} missing drafts, preserved ${skippedCount} existing pages, archived ${archivedLegacyCount} legacy placeholders`,
+      : `Executed Auto Seed: created ${createdCount} missing page drafts, ${starterFaqsCreated} starter FAQ drafts, ${starterHelpArticlesCreated} starter Help drafts, preserved ${skippedCount} existing pages, archived ${archivedLegacyCount} legacy placeholders`,
     adminEmail: actor.email,
     adminUid: actor.uid,
     actorEmail: actor.email,
@@ -1313,6 +1370,8 @@ export async function handleAdminCmsAutoSeed(
       createdCount,
       skippedCount,
       archivedLegacyCount,
+      starterFaqsCreated,
+      starterHelpArticlesCreated,
       plan,
       timestamp: nowIso,
     },

@@ -1,7 +1,8 @@
 import { errorResponse, type Env } from "../../email-change/_common";
-import { requireWebmasterAuth } from "../_admin-common";
+import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "../_cms-cf";
 import { handleAdminPublishCmsPage } from "../../../../src/server/cms-core";
+import { purgeCfSitemapEdgeCache } from "../../../sitemap.xml";
 
 export async function onRequestOptions(): Promise<Response> {
   return cfCmsOptions("POST, OPTIONS");
@@ -19,11 +20,18 @@ export async function onRequestPost(context: {
   } catch {
     return errorResponse("Invalid JSON payload", 400);
   }
-  const storage = createCloudflareCmsStorage(context.env);
-  const res = await handleAdminPublishCmsPage(
-    storage,
-    { uid: auth.uid || "webmaster", email: auth.email || "webmaster@localhost.invalid" },
-    body
-  );
-  return cfResultResponse(res);
+  try {
+    const storage = createCloudflareCmsStorage(context.env);
+    const res = await handleAdminPublishCmsPage(
+      storage,
+      { uid: auth.uid || "webmaster", email: auth.email || "webmaster@localhost.invalid" },
+      body
+    );
+    if (res.status >= 200 && res.status < 300) {
+      await purgeCfSitemapEdgeCache(context.request.url);
+    }
+    return cfResultResponse(res);
+  } catch (err: any) {
+    return handleAdminFirestoreError(err, "Failed to publish CMS page");
+  }
 }

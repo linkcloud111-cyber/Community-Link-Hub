@@ -18,9 +18,13 @@ interface RobotsCacheEntry {
 const isolateRobotsCache = new Map<string, RobotsCacheEntry>();
 const inflightRobots = new Map<string, Promise<DynamicRobotsResult>>();
 
-export function resetCfRobotsCacheForTests(): void {
+export function invalidateCfRobotsCache(): void {
   isolateRobotsCache.clear();
   inflightRobots.clear();
+}
+
+export function resetCfRobotsCacheForTests(): void {
+  invalidateCfRobotsCache();
 }
 
 function getEdgeCache(): any | null {

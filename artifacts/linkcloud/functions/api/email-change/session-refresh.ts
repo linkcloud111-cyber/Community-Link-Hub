@@ -102,7 +102,22 @@ export async function onRequestPost(context: {
       message: "Fresh session custom token generated successfully.",
     });
   } catch (err: any) {
-    console.error("[SESSION REFRESH ERROR]", err);
-    return errorResponse(err.message || "Failed to generate session refresh token.", 500);
+    const status = Number(err?.status || 0);
+    const msg = String(err?.message || "");
+    const isTransient =
+      status === 429 ||
+      status === 503 ||
+      msg.includes("RESOURCE_EXHAUSTED") ||
+      msg.includes("UNAVAILABLE") ||
+      msg.includes("DEADLINE_EXCEEDED") ||
+      msg.includes("429") ||
+      msg.includes("503");
+    console.error("[SESSION REFRESH ERROR]", msg || err);
+    return errorResponse(
+      isTransient
+        ? "Session refresh service is temporarily busy. Please try again in a moment."
+        : msg || "Failed to generate session refresh token.",
+      isTransient ? 503 : 500
+    );
   }
 }

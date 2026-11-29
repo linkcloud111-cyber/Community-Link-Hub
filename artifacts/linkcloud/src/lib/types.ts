@@ -686,6 +686,8 @@ export interface CmsAutoSeedResponse {
   createdCount: number;
   skippedCount: number;
   archivedLegacyCount: number;
+  starterFaqsCreated?: number;
+  starterHelpArticlesCreated?: number;
   plan: CmsAutoSeedPlanItem[];
   timestamp: string;
 }

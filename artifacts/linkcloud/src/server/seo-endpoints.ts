@@ -305,11 +305,22 @@ const sitemapCache = new Map<string, CacheEntry<DynamicSitemapResult>>();
 const inflightRobots = new Map<string, Promise<DynamicRobotsResult>>();
 const inflightSitemap = new Map<string, Promise<DynamicSitemapResult>>();
 
-export function resetNodeSeoCachesForTests(): void {
+export function invalidateNodeSeoCaches(): void {
   robotsCache.clear();
   sitemapCache.clear();
   inflightRobots.clear();
   inflightSitemap.clear();
+}
+
+export function resetNodeSeoCachesForTests(): void {
+  invalidateNodeSeoCaches();
+}
+
+export function isCompleteValidSitemapResult(result: DynamicSitemapResult): boolean {
+  if (!result || result.queryFailed || result.groupQueryFailed) return false;
+  if (result.indexingDisabled) return true;
+  const trimmed = typeof result.xml === "string" ? result.xml.trim() : "";
+  return trimmed.startsWith("<?xml") && trimmed.includes("<urlset") && trimmed.includes("</urlset>");
 }
 
 function readHeader(req: IncomingMessage, name: string): string | null {
@@ -410,8 +421,8 @@ export async function handleDynamicSitemapRequest(
     }
     result = await pending;
 
-    if (result.queryFailed || result.groupQueryFailed) {
-      if (cached && cached.staleUntil > now) {
+    if (!isCompleteValidSitemapResult(result)) {
+      if (cached && cached.staleUntil > now && isCompleteValidSitemapResult(cached.value)) {
         result = cached.value;
       } else {
         res.statusCode = 503;

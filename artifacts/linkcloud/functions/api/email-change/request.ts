@@ -84,6 +84,16 @@ export async function onRequestPost(context: {
           { "Retry-After": String(waitSec) }
         );
       }
+      if (
+        activeDoc.requestId &&
+        String(activeDoc.status || "").toUpperCase() === "PENDING"
+      ) {
+        await firestoreSetDoc(
+          `emailChangeRequests/${activeDoc.requestId}`,
+          { status: "superseded", updatedAt: now },
+          env
+        );
+      }
     }
 
     // 5. Generate secure token & hash
@@ -147,12 +157,19 @@ export async function onRequestPost(context: {
       });
     } catch (emailErr: any) {
       console.error("[EMAIL RESEND FAILED]", emailErr);
-      // Mark request as failed/cancelled
-      await firestoreSetDoc(
-        `emailChangeRequests/${requestId}`,
-        { status: "cancelled", updatedAt: Date.now() },
-        env
-      );
+      // Mark request and active record as cancelled safely without masking email delivery error
+      await Promise.allSettled([
+        firestoreSetDoc(
+          `emailChangeRequests/${requestId}`,
+          { status: "cancelled", updatedAt: Date.now() },
+          env
+        ),
+        firestoreSetDoc(
+          `users/${uid}/emailChanges/active`,
+          { status: "CANCELLED", updatedAt: Date.now() },
+          env
+        ),
+      ]);
       return errorResponse(`Failed to send verification email: ${emailErr.message}`, 500);
     }
 
@@ -165,8 +182,11 @@ export async function onRequestPost(context: {
       message: "Verification email sent. Link is valid for 5 minutes.",
     });
   } catch (err: any) {
+    const status = Number(err?.status || 0);
     const msg = String(err?.message || "");
     const isTransient =
+      status === 429 ||
+      status === 503 ||
       msg.includes("RESOURCE_EXHAUSTED") ||
       msg.includes("UNAVAILABLE") ||
       msg.includes("DEADLINE_EXCEEDED") ||

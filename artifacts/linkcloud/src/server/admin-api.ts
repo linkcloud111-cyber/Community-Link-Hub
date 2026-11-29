@@ -3,6 +3,7 @@ import { initializeApp, getApps, cert, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { validateAdminSettingsPayload } from "../lib/settings-validation";
+import { invalidateNodeSeoCaches } from "./seo-endpoints";
 
 let adminApp: App | null = null;
 
@@ -1106,6 +1107,7 @@ export async function handleAdminSettingsUpdateRequest(
     });
 
     await batch.commit();
+    invalidateNodeSeoCaches();
 
     sendJson(res, {
       success: true,

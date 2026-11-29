@@ -207,12 +207,34 @@ export default function FAQPage() {
             <p className="text-xs font-medium">Loading published FAQs...</p>
           </div>
         ) : authoritativeFaqs.length === 0 ? (
-          <div className="text-center py-10 bg-card border border-border rounded-3xl p-6 space-y-2">
+          <div className="text-center py-10 bg-card border border-border rounded-3xl p-6 space-y-4">
             <HelpCircle className="w-10 h-10 text-muted-foreground mx-auto mb-1" />
-            <p className="text-sm font-semibold">No FAQs are currently published.</p>
-            <p className="text-xs text-muted-foreground max-w-md mx-auto">
-              Published frequently asked questions from the Webmaster CMS will appear here automatically.
-            </p>
+            <div className="space-y-1.5">
+              <p className="text-sm font-semibold">No FAQs are currently published.</p>
+              <p className="text-xs text-muted-foreground max-w-md mx-auto">
+                Published frequently asked questions from the Webmaster CMS will appear here automatically.
+              </p>
+            </div>
+            <div className="flex flex-wrap justify-center gap-2 pt-1">
+              <Link
+                href="/groups"
+                className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
+              >
+                Browse Communities
+              </Link>
+              <Link
+                href="/submit"
+                className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
+              >
+                Submit a Community
+              </Link>
+              <Link
+                href="/help"
+                className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
+              >
+                Help Center
+              </Link>
+            </div>
           </div>
         ) : filteredFaqs.length === 0 ? (
           <div className="text-center py-10 bg-card border border-border rounded-3xl p-6">

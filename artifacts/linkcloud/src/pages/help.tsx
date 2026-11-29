@@ -232,18 +232,40 @@ export default function HelpPage() {
           </div>
         </div>
       ) : !hasCmsBlocks ? (
-        <div className="text-center py-12 bg-card border border-border/80 rounded-3xl p-6 space-y-2">
+        <div className="text-center py-12 bg-card border border-border/80 rounded-3xl p-6 space-y-4">
           <HelpCircle className="w-10 h-10 text-muted-foreground mx-auto" />
-          <p className="text-sm font-semibold">
-            {articles.length === 0
-              ? "Help Center articles are not yet published."
-              : "No Help Center articles matched your search."}
-          </p>
-          <p className="text-xs text-muted-foreground max-w-md mx-auto">
-            {articles.length === 0
-              ? "Once published by the Webmaster, step-by-step guides and knowledgebase articles will appear here."
-              : "Try clearing your search or selecting another category."}
-          </p>
+          <div className="space-y-1.5">
+            <p className="text-sm font-semibold">
+              {articles.length === 0
+                ? "Help Center articles are not yet published."
+                : "No Help Center articles matched your search."}
+            </p>
+            <p className="text-xs text-muted-foreground max-w-md mx-auto">
+              {articles.length === 0
+                ? "Once published by the Webmaster, step-by-step guides and knowledgebase articles will appear here."
+                : "Try clearing your search or selecting another category."}
+            </p>
+          </div>
+          <div className="flex flex-wrap justify-center gap-2 pt-1">
+            <Link
+              href="/groups"
+              className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
+            >
+              Browse Communities
+            </Link>
+            <Link
+              href="/submit"
+              className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
+            >
+              Submit a Group
+            </Link>
+            <Link
+              href="/complaint"
+              className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
+            >
+              Report / Complaint
+            </Link>
+          </div>
         </div>
       ) : null}
 

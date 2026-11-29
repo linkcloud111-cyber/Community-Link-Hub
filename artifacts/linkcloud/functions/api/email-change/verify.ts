@@ -241,8 +241,11 @@ async function processVerification({
       message: "New email address verified and updated successfully!",
     });
   } catch (err: any) {
+    const status = Number(err?.status || 0);
     const msg = String(err?.message || "");
     const isTransient =
+      status === 429 ||
+      status === 503 ||
       msg.includes("RESOURCE_EXHAUSTED") ||
       msg.includes("UNAVAILABLE") ||
       msg.includes("DEADLINE_EXCEEDED") ||

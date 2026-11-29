@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp, verifyWebmasterToken } from "./admin-api";
+import { invalidateNodeSeoCaches } from "./seo-endpoints";
 import {
   handleAdminCmsAutoSeed,
   handleAdminCmsRefresh,
@@ -243,6 +244,7 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
       }
       try {
         const result = await handleAdminSaveCmsDraft(ctx.storage, ctx.actor, body);
+        if (result.status >= 200 && result.status < 300) invalidateNodeSeoCaches();
         return sendJson(res, result.body, result.status);
       } catch (err: any) {
         return sendCmsError(res, err, "Failed to save draft");
@@ -262,6 +264,7 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
       }
       try {
         const result = await handleAdminPublishCmsPage(ctx.storage, ctx.actor, body);
+        if (result.status >= 200 && result.status < 300) invalidateNodeSeoCaches();
         return sendJson(res, result.body, result.status);
       } catch (err: any) {
         return sendCmsError(res, err, "Failed to publish page");
@@ -281,6 +284,7 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
       }
       try {
         const result = await handleAdminUnpublishCmsPage(ctx.storage, ctx.actor, body);
+        if (result.status >= 200 && result.status < 300) invalidateNodeSeoCaches();
         return sendJson(res, result.body, result.status);
       } catch (err: any) {
         return sendCmsError(res, err, "Failed to unpublish page");
@@ -305,6 +309,7 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
           slug,
           confirmDeletePublished,
         });
+        if (result.status >= 200 && result.status < 300) invalidateNodeSeoCaches();
         return sendJson(res, result.body, result.status);
       } catch (err: any) {
         return sendCmsError(res, err, "Failed to delete page");

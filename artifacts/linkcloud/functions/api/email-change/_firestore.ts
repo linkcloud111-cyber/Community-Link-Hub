@@ -424,7 +424,7 @@ export async function firestoreIncrementField(
 
   if (!res.ok) {
     const text = await res.text();
-    throw new Error(`Firestore increment ${docPath}.${fieldPath} failed: ${res.status} ${text}`);
+    throw makeFirestoreHttpError(`Firestore increment ${docPath}.${fieldPath}`, res.status, text);
   }
 }
 

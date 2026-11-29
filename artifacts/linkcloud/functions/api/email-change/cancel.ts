@@ -41,22 +41,35 @@ export async function onRequestPost(context: {
     }
 
     const uid = decodedUser.uid;
+    const body: any = await request.json().catch(() => ({}));
+    const reqId = (body.reqId || body.requestId || "").trim();
     const now = Date.now();
 
-    // Check active request
+    // Check active request & optional explicit requestId
     const activeDoc = await firestoreGetDoc(`users/${uid}/emailChanges/active`, env);
-    if (activeDoc && activeDoc.requestId) {
-      const st = String(activeDoc.status || "").toLowerCase();
-      // If already verified or completed, do not allow cancelling
-      if (st === "verified" || st === "completed") {
-        return errorResponse("Email change has already been verified and cannot be cancelled.", 400);
-      }
+    const targetReqId = reqId || activeDoc?.requestId || "";
 
-      await firestoreSetDoc(
-        `emailChangeRequests/${activeDoc.requestId}`,
-        { status: "cancelled", updatedAt: now },
-        env
-      );
+    if (targetReqId) {
+      const reqDoc = await firestoreGetDoc(`emailChangeRequests/${targetReqId}`, env);
+      if (reqDoc) {
+        if (reqDoc.userId && reqDoc.userId !== uid) {
+          return errorResponse("Forbidden: Cannot cancel another user's email change request.", 403);
+        }
+        const st = String(reqDoc.status || "").toLowerCase();
+        if (st === "verified" || st === "completed") {
+          return errorResponse("Email change has already been verified and cannot be cancelled.", 400);
+        }
+        await firestoreSetDoc(
+          `emailChangeRequests/${targetReqId}`,
+          { status: "cancelled", updatedAt: now, cancelledAt: new Date().toISOString() },
+          env
+        );
+      } else if (activeDoc) {
+        const activeStatus = String(activeDoc.status || "").toLowerCase();
+        if (activeStatus === "verified" || activeStatus === "completed") {
+          return errorResponse("Email change has already been verified and cannot be cancelled.", 400);
+        }
+      }
     }
 
     await firestoreSetDoc(
@@ -80,7 +93,22 @@ export async function onRequestPost(context: {
       message: "Email change request successfully cancelled.",
     });
   } catch (err: any) {
-    console.error("[CANCEL EMAIL CHANGE ERROR]", err);
-    return errorResponse(err.message || "Internal server error", 500);
+    const status = Number(err?.status || 0);
+    const msg = String(err?.message || "");
+    const isTransient =
+      status === 429 ||
+      status === 503 ||
+      msg.includes("RESOURCE_EXHAUSTED") ||
+      msg.includes("UNAVAILABLE") ||
+      msg.includes("DEADLINE_EXCEEDED") ||
+      msg.includes("429") ||
+      msg.includes("503");
+    console.error("[CANCEL EMAIL CHANGE ERROR]", msg || err);
+    return errorResponse(
+      isTransient
+        ? "Service is temporarily busy. Please try again in a moment."
+        : msg || "Internal server error",
+      isTransient ? 503 : 500
+    );
   }
 }

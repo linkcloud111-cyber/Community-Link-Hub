@@ -23,9 +23,13 @@ interface SitemapCacheEntry {
 const isolateSitemapCache = new Map<string, SitemapCacheEntry>();
 const inflightSitemap = new Map<string, Promise<DynamicSitemapResult>>();
 
-export function resetCfSitemapCacheForTests(): void {
+export function invalidateCfSitemapCache(): void {
   isolateSitemapCache.clear();
   inflightSitemap.clear();
+}
+
+export function resetCfSitemapCacheForTests(): void {
+  invalidateCfSitemapCache();
 }
 
 function getEdgeCache(): any | null {
@@ -34,6 +38,28 @@ function getEdgeCache(): any | null {
   } catch {
     return null;
   }
+}
+
+export async function purgeCfSitemapEdgeCache(requestUrl: string): Promise<void> {
+  invalidateCfSitemapCache();
+  const edgeCache = getEdgeCache();
+  if (!edgeCache) return;
+  try {
+    const origin = new URL(requestUrl).origin;
+    await Promise.all([
+      edgeCache.delete(new Request(`${origin}/sitemap.xml`, { method: "GET" })),
+      edgeCache.delete(new Request(`${origin}/robots.txt`, { method: "GET" })),
+    ]);
+  } catch {
+    // ignore edge cache purge errors
+  }
+}
+
+export function isCompleteValidSitemapResult(result: DynamicSitemapResult): boolean {
+  if (!result || result.queryFailed || result.groupQueryFailed) return false;
+  if (result.indexingDisabled) return true;
+  const trimmed = typeof result.xml === "string" ? result.xml.trim() : "";
+  return trimmed.startsWith("<?xml") && trimmed.includes("<urlset") && trimmed.includes("</urlset>");
 }
 
 export function createCfSitemapStorage(env: Env): SeoStorageAdapter {
@@ -116,8 +142,8 @@ export async function handleCfSitemapRequest(
     }
     result = await pending;
 
-    if (result.queryFailed || result.groupQueryFailed) {
-      if (cached && cached.staleUntil > now) {
+    if (!isCompleteValidSitemapResult(result)) {
+      if (cached && cached.staleUntil > now && isCompleteValidSitemapResult(cached.result)) {
         result = cached.result;
       } else {
         return new Response(

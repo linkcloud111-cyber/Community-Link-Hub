@@ -2,6 +2,7 @@ import type { Env } from "../../email-change/_common";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "../_cms-cf";
 import { handleAdminDeleteCmsPage } from "../../../../src/server/cms-core";
+import { purgeCfSitemapEdgeCache } from "../../../sitemap.xml";
 
 export async function onRequestOptions(): Promise<Response> {
   return cfCmsOptions("DELETE, POST, OPTIONS");
@@ -27,6 +28,9 @@ async function handleDelete(context: { request: Request; env: Env }): Promise<Re
           url.searchParams.get("confirmDeletePublished") === "true",
       }
     );
+    if (res.status >= 200 && res.status < 300) {
+      await purgeCfSitemapEdgeCache(context.request.url);
+    }
     return cfResultResponse(res);
   } catch (err: any) {
     return handleAdminFirestoreError(err, "Failed to delete CMS page");

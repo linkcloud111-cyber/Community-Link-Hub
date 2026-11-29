@@ -104,6 +104,11 @@ async function handleUpdateSettings(context: {
       false
     );
 
+    const { purgeCfSitemapEdgeCache } = await import("../../sitemap.xml");
+    const { invalidateCfRobotsCache } = await import("../../robots.txt");
+    invalidateCfRobotsCache();
+    await purgeCfSitemapEdgeCache(request.url);
+
     return jsonResponse({
       success: true,
       message: "Webmaster settings saved successfully.",

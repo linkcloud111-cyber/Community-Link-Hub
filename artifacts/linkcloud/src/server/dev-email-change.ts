@@ -137,7 +137,11 @@ export async function handleDevEmailChangeRequest(
         sendJson(res, { error: "This Gmail address is already registered to another account." }, 409);
         return;
       }
-    } catch (idxErr) {
+    } catch (idxErr: any) {
+      if (isTransientFirestoreError(idxErr)) {
+        sendJson(res, { error: "Email verification service is temporarily busy. Please try again in a moment." }, 503);
+        return;
+      }
       console.warn("[Dev Server] emailIndex check note:", idxErr);
     }
   }
@@ -153,7 +157,7 @@ export async function handleDevEmailChangeRequest(
         .get();
 
       if (!recentReqs.empty) {
-        const lastCreated = recentReqs.docs[0].data().createdAtMs || 0;
+        const lastCreated = recentReqs.docs[0].data().createdAtMs || recentReqs.docs[0].data().createdAt || 0;
         if (now - lastCreated < EMAIL_RESEND_COOLDOWN_MS) {
           const waitSec = Math.ceil((EMAIL_RESEND_COOLDOWN_MS - (now - lastCreated)) / 1000);
           res.setHeader("Retry-After", String(waitSec));
@@ -169,7 +173,11 @@ export async function handleDevEmailChangeRequest(
           return;
         }
       }
-    } catch (cdErr) {
+    } catch (cdErr: any) {
+      if (isTransientFirestoreError(cdErr)) {
+        sendJson(res, { error: "Email verification service is temporarily busy. Please try again in a moment." }, 503);
+        return;
+      }
       console.warn("[Dev Server] Cooldown check note:", cdErr);
     }
   }

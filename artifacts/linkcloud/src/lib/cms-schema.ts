@@ -537,14 +537,14 @@ export function buildDefaultCmsSeedTemplate(
       return {
         ...baseMeta,
         title: "About LinkCloud",
-        subtitle: "Public Community Discovery Directory",
+        subtitle: "Public Community Discovery Directory & Moderation Guidelines",
         description:
-          "Learn how LinkCloud helps visitors discover curated public community invite links across messaging platforms while giving community owners moderation and reporting tools.",
+          "Learn how LinkCloud helps visitors discover public community invite links, how user accounts and submissions work, and how moderation and abuse reporting protect the directory.",
         seo: {
           seoTitle: "About Us — LinkCloud Community Directory",
           seoDescription:
-            "Learn about LinkCloud, how community listings are submitted and reviewed, and how visitors can safely discover or report public community links.",
-          seoKeywords: "about linkcloud, public community directory, group link guidelines",
+            "Discover how LinkCloud organizes public messaging communities, handles account sign-in and group submissions, and moderates reported links.",
+          seoKeywords: "about linkcloud, public community directory, group link guidelines, submit group",
           canonicalUrl: "/about",
           noIndex: false,
         },
@@ -553,16 +553,36 @@ export function buildDefaultCmsSeedTemplate(
             id: "about_intro",
             type: "paragraph",
             heading: "What LinkCloud Is",
-            text: "LinkCloud is a curated directory designed to help people discover public community links across platforms such as WhatsApp, Telegram, Discord, and other social channels organized by topic, language, and location.",
+            text: "LinkCloud is a structured public directory for discovering community invite links across messaging platforms such as WhatsApp, Telegram, Discord, and other social channels—organized by topic category, language, platform, and region.",
           },
           {
-            id: "about_scope",
+            id: "about_discovery",
             type: "bullet_list",
-            heading: "How the Directory Operates",
+            heading: "Public Discovery & Search",
             items: [
-              "Public browsing of approved community listings without requiring account registration.",
-              "Authenticated user submissions reviewed by the Webmaster before appearing publicly.",
-              "Community reporting and formal complaint workflows for broken, misleading, or policy-violating links.",
+              "Visitors can browse approved, active community listings without creating an account.",
+              "Directory filters support searching by keyword, category, platform, language, and enabled state/district/city locations.",
+              "Each group detail page displays platform info, category, tags, rules provided by the submitter, and safety reporting tools.",
+            ],
+          },
+          {
+            id: "about_accounts_submissions",
+            type: "bullet_list",
+            heading: "Accounts, Submissions & Moderation",
+            items: [
+              "Registered users can sign in via Email/Password, Google Sign-In, or Mobile OTP / Password login when enabled by the Webmaster.",
+              "Signed-in members can submit public invite links through /submit when group submissions are open. Listings enter Webmaster review before public publication unless auto-approval is explicitly enabled.",
+              "Members can manage submitted groups, saved favorites, profile information, verified email changes, and account deletion requests inside /dashboard.",
+            ],
+          },
+          {
+            id: "about_safety_reporting",
+            type: "bullet_list",
+            heading: "Reporting, Grievances & Support",
+            items: [
+              "Any visitor can report an invalid, expired, spam, or policy-violating invite link directly from a community card or detail page.",
+              "Formal takedown notices and copyright or abuse escalations can be filed via the /complaint portal with a tracked Grievance Reference.",
+              "General support and listing questions can be sent through the /contact page.",
             ],
           },
           {
@@ -570,25 +590,33 @@ export function buildDefaultCmsSeedTemplate(
             type: "notice",
             heading: "Platform Independence",
             tone: "info",
-            text: "LinkCloud does not host third-party chat rooms or inspect private conversations occurring inside external messaging platforms.",
+            text: "LinkCloud indexes publicly submitted community invite links only. It does not host external chat rooms or monitor private conversations inside third-party messaging platforms.",
+          },
+          {
+            id: "about_links",
+            type: "link",
+            heading: "Explore & Help Resources",
+            text: "Browse communities, read step-by-step walkthroughs, or review common questions.",
+            label: "Browse Public Directory",
+            url: "/groups",
           },
           ...(safeSupportEmail
             ? [
                 {
                   id: "about_contact",
                   type: "contact_info" as const,
-                  heading: "Directory Support",
+                  heading: "Official Support Contact",
                   contactEmail: safeSupportEmail,
                   contactNote:
-                    "For general questions or listing assistance, use the Contact page or email our support desk.",
+                    "For listing help or general directory questions, use /contact or write to our verified support address.",
                 },
               ]
             : [
                 {
                   id: "about_contact",
                   type: "link" as const,
-                  heading: "Directory Support",
-                  text: "For general questions or listing assistance, reach out through our official Contact portal.",
+                  heading: "Official Support Contact",
+                  text: "For listing help or general directory questions, reach out through our official Contact form.",
                   label: "Open Contact Page",
                   url: "/contact",
                 },
@@ -600,14 +628,14 @@ export function buildDefaultCmsSeedTemplate(
       return {
         ...baseMeta,
         title: "Frequently Asked Questions",
-        subtitle: "Directory & Listing Help",
+        subtitle: "Answers on Discovery, Accounts, Submissions & Safety",
         description:
-          "Common questions and answers about browsing LinkCloud, submitting community links, moderation reviews, and reporting broken or unsafe listings.",
+          "Clear answers explaining how to browse communities, register or sign in, submit invite links for review, manage your account, and report unsafe or broken listings.",
         seo: {
           seoTitle: "Frequently Asked Questions — LinkCloud",
           seoDescription:
-            "Answers to common questions about browsing public groups, submitting community listings, moderation checks, and safety reporting on LinkCloud.",
-          seoKeywords: "linkcloud faq, submit group help, report broken group link",
+            "Find answers about discovering public communities, account sign-in, submitting groups for approval, and reporting issues on LinkCloud.",
+          seoKeywords: "linkcloud faq, submit group help, account help, report broken group link",
           canonicalUrl: "/faq",
           noIndex: false,
         },
@@ -615,17 +643,49 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "faq_intro",
             type: "paragraph",
-            heading: "Using This FAQ",
-            text: "Published answers below explain how LinkCloud directory discovery, community submissions, and abuse reporting operate. Individual Q&A entries can be edited, reordered, or toggled in FAQ Management.",
+            heading: "Directory & Support Overview",
+            text: "Published Q&A items below are managed in Webmaster FAQ Management. For detailed step-by-step walkthroughs, visit the Help Center (/help), or reach out via /contact and /complaint for direct assistance.",
           },
           {
-            id: "faq_contact_link",
-            type: "link",
-            heading: "Need Additional Help?",
-            text: "If your question is not covered in the FAQ list below, submit a message through our Contact page.",
-            label: "Contact Support Desk",
-            url: "/contact",
+            id: "faq_topics_summary",
+            type: "bullet_list",
+            heading: "Key Platform Topics Covered",
+            items: [
+              "Account Registration & Sign-In: Email + password verification, Google Sign-In, and mobile OTP options controlled by Webmaster settings.",
+              "Finding Groups: Browse /groups using keyword search, platform, category, language, and location filters.",
+              "Submitting & Approval: Submit verified public invite URLs at /submit; new entries are reviewed in the Webmaster queue before public listing.",
+              "Dashboard & Profile: Track submitted groups, manage favorites, verify email changes via confirmation link, or request account deletion.",
+              "Complaints & Safety: Use the Report button on any listing or submit a grievance at /complaint.",
+            ],
           },
+          {
+            id: "faq_help_link",
+            type: "link",
+            heading: "Step-by-Step Guides",
+            text: "Looking for guided instructions on using your dashboard or submitting a group?",
+            label: "Open Help Center",
+            url: "/help",
+          },
+          ...(safeSupportEmail
+            ? [
+                {
+                  id: "faq_contact_info",
+                  type: "contact_info" as const,
+                  heading: "Support Desk",
+                  contactEmail: safeSupportEmail,
+                  contactNote: "Use /contact for general questions or /complaint for urgent takedowns.",
+                },
+              ]
+            : [
+                {
+                  id: "faq_contact_link",
+                  type: "link" as const,
+                  heading: "Need Additional Help?",
+                  text: "If your question is not answered below, send a message through our official Contact form.",
+                  label: "Contact Support Desk",
+                  url: "/contact",
+                },
+              ]),
         ],
       };
 
@@ -633,14 +693,14 @@ export function buildDefaultCmsSeedTemplate(
       return {
         ...baseMeta,
         title: "Help Center",
-        subtitle: "Guides & Support Documentation",
+        subtitle: "Guides for Visitors, Community Owners & Account Security",
         description:
-          "Step-by-step guides for discovering communities, submitting and managing your listings, updating account settings, and reporting policy violations.",
+          "Step-by-step documentation for registering and signing in, finding communities, submitting and editing listings, managing your profile, and reporting broken or abusive links.",
         seo: {
           seoTitle: "Help Center — LinkCloud Guides & Support",
           seoDescription:
-            "Read LinkCloud Help Center articles covering community discovery, submitting links, account management, and safety reporting.",
-          seoKeywords: "linkcloud help center, submit group guide, report complaint help",
+            "Read LinkCloud Help Center guides on account login, community search, group submission review, profile controls, and abuse reporting.",
+          seoKeywords: "linkcloud help center, submit group guide, email change help, report complaint help",
           canonicalUrl: "/help",
           noIndex: false,
         },
@@ -648,36 +708,69 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "help_intro",
             type: "paragraph",
-            heading: "Help Center Overview",
-            text: "Browse published Help Center guides managed by the Webmaster for step-by-step instructions on using LinkCloud.",
+            heading: "Using the LinkCloud Help Center",
+            text: "Follow the workflow summaries below or search individual Knowledgebase guides managed by the Webmaster for step-by-step help across all directory features.",
           },
           {
             id: "help_steps",
             type: "steps",
-            heading: "Getting Support Quickly",
+            heading: "Core Platform Workflows",
             steps: [
               {
-                title: "Search Published Guides",
-                description: "Review the Help Center articles below or search the FAQ page for answers to common directory questions.",
+                title: "1. Register & Sign In",
+                description:
+                  "Create an account at /register with a valid Gmail address, mobile number, or Google Sign-In (depending on active Webmaster login settings), and complete email or OTP verification before accessing member tools.",
               },
               {
-                title: "Report a Specific Listing",
-                description: "Open the community detail page and use the Report Group option if an invite link is invalid or violates policy.",
+                title: "2. Discover & Search Communities",
+                description:
+                  "Visit /groups to filter public approved communities by category, messaging platform, language, state, district, or city without needing to log in.",
               },
               {
-                title: "Submit a Formal Grievance or Contact Request",
-                description: "Use the Complaint page for urgent takedowns or the Contact page for general account inquiries.",
+                title: "3. Submit a Group for Review",
+                description:
+                  "Sign in and open /submit to enter your group name, category, location, tags, description, and valid external invite URL. Pending submissions can be tracked or edited under Dashboard → My Groups.",
+              },
+              {
+                title: "4. Manage Profile, Email Changes & Favorites",
+                description:
+                  "Open /dashboard to bookmark favorites, update permitted profile details, initiate a verified email change (confirmed via link sent to your new Gmail), or submit an account deletion request.",
+              },
+              {
+                title: "5. Report Broken Links & Escalate Complaints",
+                description:
+                  "Click Report on any community listing to flag invalid links or policy violations, or file a formal grievance via /complaint and track it using your Grievance Reference.",
               },
             ],
           },
           {
-            id: "help_complaint_link",
+            id: "help_contact_link",
             type: "link",
-            heading: "Escalation & Grievance Desk",
-            text: "Need to report copyright issues, abuse, or listing removal requests?",
+            heading: "Contact & Grievance Desk",
+            text: "Need manual assistance with a listing, account recovery, or copyright takedown?",
             label: "Open Complaint Portal",
             url: "/complaint",
           },
+          ...(safeSupportEmail
+            ? [
+                {
+                  id: "help_contact_info",
+                  type: "contact_info" as const,
+                  heading: "Verified Support Contact",
+                  contactEmail: safeSupportEmail,
+                  contactNote: "You can also submit structured inquiries directly through /contact.",
+                },
+              ]
+            : [
+                {
+                  id: "help_contact_direct",
+                  type: "link" as const,
+                  heading: "General Inquiries",
+                  text: "Reach the Webmaster support desk with any listing or account questions.",
+                  label: "Open Contact Page",
+                  url: "/contact",
+                },
+              ]),
         ],
       };
 
@@ -687,12 +780,12 @@ export function buildDefaultCmsSeedTemplate(
         title: "Privacy Policy",
         subtitle: "Draft Legal Notice — Requires Owner Review Before Publishing",
         description:
-          "Draft Privacy Policy describing account data, community listing metadata, authentication infrastructure, and user deletion requests on LinkCloud.",
+          "Draft Privacy Policy describing account credentials, directory listing metadata, third-party infrastructure used by LinkCloud, and user deletion controls.",
         seo: {
           seoTitle: "Privacy Policy — LinkCloud",
           seoDescription:
-            "Review how LinkCloud handles registration details, community submissions, and account deletion requests.",
-          seoKeywords: "linkcloud privacy policy, account data, community submissions",
+            "Review the draft Privacy Policy explaining what data LinkCloud collects, how accounts and submissions work, and how deletion inquiries are handled.",
+          seoKeywords: "linkcloud privacy policy, account data, community submissions, deletion requests",
           canonicalUrl: "/privacy",
           noIndex: false,
         },
@@ -700,30 +793,41 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "privacy_notice",
             type: "notice",
-            heading: "Owner Review Required",
+            heading: "Owner & Legal Review Required",
             tone: "legal",
-            text: "This legal draft must be reviewed and verified by the Website Owner against actual data-handling and jurisdictional obligations before publishing.",
+            text: "Draft Notice: This template accurately reflects current codebase behavior (Firebase Auth, Firestore, optional Cloudinary uploads, and Resend email verification), but must be reviewed and customized by the Website Owner for jurisdiction, retention, and legal compliance before publishing.",
           },
           {
             id: "privacy_info",
             type: "paragraph",
-            heading: "1. Information Collected",
-            text: "LinkCloud collects account profile information provided during registration (such as display name, email address, and optional profile details) along with community link metadata submitted for directory review and messages sent via Contact or Complaint forms.",
+            heading: "1. Information Submitted & Collected",
+            text: "When you register or interact with LinkCloud, the platform stores information you directly provide: account details (such as display name, Gmail address, optional phone number, and authentication identifiers), community listing metadata submitted via /submit, saved favorites, and messages submitted through /contact, /complaint, or group report forms.",
+          },
+          {
+            id: "privacy_infrastructure",
+            type: "bullet_list",
+            heading: "2. Service Infrastructure & Storage",
+            items: [
+              "Firebase Authentication & Cloud Firestore store user account records, authentication states, community listings, moderation queues, and support/complaint submissions.",
+              "Transactional verification links for account email changes are dispatched via Resend when configured.",
+              "If optional media uploads are enabled by the Webmaster, uploaded group logos or profile images are processed through Cloudinary.",
+              "Browser session/local storage is used strictly for authentication state and UI preferences such as dismissed announcement notices.",
+            ],
           },
           {
             id: "privacy_thirdparty_chats",
             type: "paragraph",
-            heading: "2. External Messaging Platforms",
-            text: "LinkCloud indexes public community invite links only. LinkCloud does not store, read, or monitor private chat messages or member lists inside external messaging platforms.",
+            heading: "3. External Messaging Platforms",
+            text: "LinkCloud indexes publicly submitted invite URLs only. LinkCloud does not inspect, store, or monitor private chat messages, member phone numbers, or activity inside WhatsApp, Telegram, Discord, or other external platforms.",
           },
           {
             id: "privacy_rights",
             type: "bullet_list",
-            heading: "3. Account Controls & Deletion Requests",
+            heading: "4. Account Controls & Deletion Requests",
             items: [
-              "Signed-in users may review or update supported profile fields from their dashboard.",
-              "Users can submit an account deletion request through dashboard settings.",
-              "Questions or requests regarding account records may be sent via the Contact page or support email.",
+              "Signed-in users can view and update permitted profile details and initiate email address changes from /dashboard.",
+              "Users can delete pending submissions or submit an account deletion request from dashboard security settings.",
+              "Privacy or data-removal inquiries may be submitted via /contact or /complaint.",
             ],
           },
           ...(safeSupportEmail
@@ -731,18 +835,18 @@ export function buildDefaultCmsSeedTemplate(
                 {
                   id: "privacy_contact",
                   type: "contact_info" as const,
-                  heading: "4. Privacy Contact",
+                  heading: "5. Privacy Contact",
                   contactEmail: safeSupportEmail,
                   contactNote:
-                    "Confirm designated privacy/grievance contact details before publishing.",
+                    "Verify designated privacy/grievance contact details and applicable local law disclosures before publishing.",
                 },
               ]
             : [
                 {
                   id: "privacy_contact",
                   type: "link" as const,
-                  heading: "4. Privacy Contact",
-                  text: "Confirm designated privacy/grievance contact channels via Contact Settings before publishing.",
+                  heading: "5. Privacy Contact",
+                  text: "Configure a verified support email in Contact Settings or route privacy requests through the Contact portal.",
                   label: "Open Contact Page",
                   url: "/contact",
                 },
@@ -756,12 +860,12 @@ export function buildDefaultCmsSeedTemplate(
         title: "Terms & Conditions",
         subtitle: "Draft Legal Agreement — Requires Owner Review Before Publishing",
         description:
-          "Draft Terms and Conditions outlining permitted directory use, submission standards, moderation authority, and external link responsibilities.",
+          "Draft Terms and Conditions outlining permitted directory use, account responsibilities, community submission rules, moderation discretion, and third-party link risks.",
         seo: {
           seoTitle: "Terms & Conditions — LinkCloud",
           seoDescription:
-            "Read the draft Terms and Conditions governing directory browsing, user accounts, and community link submissions on LinkCloud.",
-          seoKeywords: "linkcloud terms of service, terms and conditions, submission rules",
+            "Review the draft Terms and Conditions covering directory browsing, user accounts, group link submissions, and moderation on LinkCloud.",
+          seoKeywords: "linkcloud terms of service, terms and conditions, community submission rules",
           canonicalUrl: "/terms",
           noIndex: false,
         },
@@ -769,31 +873,45 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "terms_notice",
             type: "notice",
-            heading: "Owner Review Required",
+            heading: "Owner & Legal Review Required",
             tone: "legal",
-            text: "This Terms & Conditions draft requires explicit Website Owner review (including governing law and age/eligibility terms) before publishing.",
+            text: "Draft Notice: This Terms & Conditions draft requires Website Owner review (including governing law, minimum age/eligibility, and dispute terms) before publishing.",
+          },
+          {
+            id: "terms_accounts",
+            type: "paragraph",
+            heading: "1. Directory Access & Accounts",
+            text: "Public directory pages may be browsed without registration. Submitting community links, bookmarking favorites, and managing personal listings require an active authenticated account. You are responsible for maintaining accurate account credentials and complying with applicable laws.",
           },
           {
             id: "terms_conduct",
             type: "bullet_list",
-            heading: "1. Prohibited Submissions & Conduct",
+            heading: "2. Prohibited Submissions & Conduct",
             items: [
-              "Do not submit unlawful, fraudulent, misleading, spam, or unauthorized copyrighted community links.",
-              "Do not attempt unauthorized scraping, automated abuse, or bypassing directory moderation controls.",
-              "Ensure submitted community titles, descriptions, and invite links accurately reflect the linked group.",
+              "Do not submit unlawful, fraudulent, deceptive, spam, malware-bearing, or unauthorized copyrighted community links.",
+              "Ensure listing titles, descriptions, categories, locations, and tags accurately describe the destination community.",
+              "Do not attempt automated scraping, rate-limit circumvention, unauthorized admin access, or abuse of reporting and contact workflows.",
             ],
           },
           {
             id: "terms_moderation",
             type: "paragraph",
-            heading: "2. Directory Moderation",
-            text: "LinkCloud Webmaster moderators may approve, reject, hide, or remove any community listing or suspend accounts that violate directory guidelines.",
+            heading: "3. Moderation & Listing Removal",
+            text: "LinkCloud Webmaster moderators may approve, reject, hide, mark inactive, or remove any community listing, and may suspend or ban accounts that violate directory guidelines, without prior notice.",
           },
           {
             id: "terms_external",
             type: "paragraph",
-            heading: "3. Third-Party Groups",
-            text: "External invite links lead to communities hosted on third-party platforms outside LinkCloud's control. Visitors join third-party communities at their own discretion.",
+            heading: "4. Third-Party Communities & Discretion",
+            text: "External invite links lead to third-party messaging platforms outside LinkCloud's operational control. LinkCloud does not guarantee availability, membership eligibility, or conduct inside external communities; visitors join external groups at their own discretion.",
+          },
+          {
+            id: "terms_contact",
+            type: "link",
+            heading: "5. Questions & Policy Reports",
+            text: "Use the Complaint portal to request listing removal or Contact Support for account questions.",
+            label: "Open Contact Page",
+            url: "/contact",
           },
         ],
       };
@@ -808,7 +926,7 @@ export function buildDefaultCmsSeedTemplate(
         seo: {
           seoTitle: "DMCA & Copyright Policy — LinkCloud",
           seoDescription:
-            "Procedure for submitting a copyright infringement or listing takedown notice to LinkCloud.",
+            "Instructions and required information for submitting a copyright infringement or listing takedown notice on LinkCloud.",
           seoKeywords: "linkcloud dmca, copyright takedown policy, report infringement",
           canonicalUrl: "/dmca",
           noIndex: false,
@@ -817,26 +935,32 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "dmca_notice",
             type: "notice",
-            heading: "Owner Review Required",
+            heading: "Owner & Legal Review Required",
             tone: "legal",
-            text: "Verify designated copyright contact/agent information and applicable statutory wording before publishing.",
+            text: "Draft Notice: Confirm designated copyright contact details and applicable statutory requirements with legal counsel or the Website Owner before publishing.",
+          },
+          {
+            id: "dmca_scope",
+            type: "paragraph",
+            heading: "1. Copyright Respect & Takedown Scope",
+            text: "LinkCloud does not host external messaging conversations or user files stored on third-party platforms, but responds to valid notices requesting removal of infringing community titles, descriptions, logos, or directory listings hosted on LinkCloud.",
           },
           {
             id: "dmca_elements",
             type: "numbered_list",
-            heading: "Information to Include in a Takedown Notice",
+            heading: "2. Information Required in a Takedown Notice",
             items: [
-              "Identification of the copyrighted work or trademark claimed to be infringed.",
-              "Exact LinkCloud listing URL or ID where the material appears.",
-              "Your name and valid contact email address for follow-up.",
-              "A statement explaining why the listing is unauthorized.",
+              "Identification of the copyrighted work, trademark, or proprietary material claimed to be infringed.",
+              "The exact LinkCloud listing URL or group ID you are requesting to have reviewed or removed.",
+              "Your full name and valid contact email address so the Webmaster can follow up regarding the request.",
+              "A clear statement explaining why the listing use is unauthorized and confirming your notice is submitted in good faith.",
             ],
           },
           {
             id: "dmca_portal",
             type: "link",
-            heading: "Submit Online Notice",
-            text: "Copyright notices can be submitted through the Complaint portal.",
+            heading: "3. Submit Online Notice",
+            text: "Copyright and takedown notices can be submitted through the Complaint portal for tracked review.",
             label: "Go to Complaint Portal",
             url: "/complaint",
           },
@@ -845,8 +969,9 @@ export function buildDefaultCmsSeedTemplate(
                 {
                   id: "dmca_contact",
                   type: "contact_info" as const,
-                  heading: "Copyright Desk Email",
+                  heading: "4. Copyright Desk Email",
                   contactEmail: safeSupportEmail,
+                  contactNote: "Verify that this inbox is monitored for copyright notices before publishing.",
                 },
               ]
             : []),
@@ -859,11 +984,11 @@ export function buildDefaultCmsSeedTemplate(
         title: "Legal Disclaimer",
         subtitle: "Draft Legal Notice — Requires Owner Review Before Publishing",
         description:
-          "Draft disclaimer clarifying LinkCloud's role as an independent directory index and non-affiliation with third-party messaging platforms.",
+          "Draft disclaimer clarifying LinkCloud's role as an independent public directory index, limits on third-party group verification, and platform non-affiliation.",
         seo: {
           seoTitle: "Legal Disclaimer — LinkCloud",
           seoDescription:
-            "Official notice clarifying LinkCloud directory scope, third-party platform non-affiliation, and external community responsibility.",
+            "Important notice clarifying LinkCloud directory index scope, external link responsibility, and non-affiliation with third-party messaging platforms.",
           seoKeywords: "linkcloud disclaimer, third party non affiliation notice",
           canonicalUrl: "/disclaimer",
           noIndex: false,
@@ -872,25 +997,188 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "disc_notice",
             type: "notice",
-            heading: "Owner Review Required",
+            heading: "Owner & Legal Review Required",
             tone: "legal",
-            text: "Verify disclaimer scope and liability language with the Website Owner prior to publishing.",
+            text: "Draft Notice: Verify disclaimer scope and liability language with the Website Owner prior to publishing.",
           },
           {
             id: "disc_nature",
             type: "paragraph",
-            heading: "1. Directory Index Scope",
-            text: "LinkCloud operates as an informational directory index of user-submitted community invite links and does not operate or host external chat rooms.",
+            heading: "1. Independent Directory Scope",
+            text: "LinkCloud operates strictly as an informational index of user-submitted community invite links. LinkCloud does not own, manage, or moderate conversations occurring inside external messaging groups.",
+          },
+          {
+            id: "disc_accuracy",
+            type: "paragraph",
+            heading: "2. Listing Availability & User Caution",
+            text: "While Webmaster moderators review submissions and act on user reports, community administrators on external platforms may change invite links, group names, rules, or membership behavior at any time. Visitors should exercise caution before sharing personal details or joining external groups.",
           },
           {
             id: "disc_trademarks",
             type: "paragraph",
-            heading: "2. No Third-Party Endorsement",
-            text: "LinkCloud is an independent directory and is not affiliated with, endorsed by, or sponsored by WhatsApp, Meta, Telegram, Discord, Google, or any other third-party platform named in directory listings.",
+            heading: "3. Non-Affiliation With Messaging Platforms",
+            text: "LinkCloud is an independent directory and is not affiliated with, endorsed by, or sponsored by WhatsApp, Meta, Telegram, Discord, Google, or any other third-party platform referenced in listings.",
+          },
+          {
+            id: "disc_report",
+            type: "link",
+            heading: "4. Report Broken or Misleading Listings",
+            text: "If you encounter a revoked invite link or misleading group entry, flag it via our Complaint portal or the listing Report action.",
+            label: "Submit a Complaint",
+            url: "/complaint",
           },
         ],
       };
   }
+}
+
+export function buildDefaultStarterFaqs(): Array<{
+  question: string;
+  answer: string;
+  category: string;
+  sortOrder: number;
+  enabled: boolean;
+  status: "draft" | "published";
+}> {
+  return [
+    {
+      question: "Do I need an account to browse public groups on LinkCloud?",
+      answer:
+        "No. Public visitors can browse approved communities, filter by category, platform, language, or location, and open group detail pages without signing in. An account is only required to submit a community listing, save favorites, or manage personal dashboard settings.",
+      category: "Discovery",
+      sortOrder: 1,
+      enabled: true,
+      status: "draft",
+    },
+    {
+      question: "How do I register or sign in to my LinkCloud account?",
+      answer:
+        "Visit /register to create a member account or /login to sign in. Depending on active Webmaster settings, you can use a verified personal Gmail address with password, Google Sign-In, or Indian mobile OTP / password login.",
+      category: "Account & Login",
+      sortOrder: 2,
+      enabled: true,
+      status: "draft",
+    },
+    {
+      question: "How do community submissions and Webmaster approvals work?",
+      answer:
+        "Signed-in users can submit a community at /submit when group submissions are enabled. Submissions enter a pending moderation queue for Webmaster review (unless auto-approval is turned on) before becoming publicly searchable.",
+      category: "Submissions",
+      sortOrder: 3,
+      enabled: true,
+      status: "draft",
+    },
+    {
+      question: "How can I update my profile, change my email, or request account deletion?",
+      answer:
+        "Open /dashboard while signed in to update permitted profile fields, manage saved favorites, submit pending listing edits, initiate a verified Gmail change (confirmed by clicking the verification link sent to your new address), or submit an account deletion request.",
+      category: "Account & Security",
+      sortOrder: 4,
+      enabled: true,
+      status: "draft",
+    },
+    {
+      question: "How do I report a broken invite link, spam group, or copyright concern?",
+      answer:
+        "Click the Report button on any community card or detail page to flag invalid links or abuse. For formal takedown notices, copyright claims, or urgent grievances, submit a report through /complaint to receive a Grievance Reference.",
+      category: "Safety & Reporting",
+      sortOrder: 5,
+      enabled: true,
+      status: "draft",
+    },
+    {
+      question: "How do I contact the LinkCloud Webmaster support desk?",
+      answer:
+        "For general directory inquiries, listing questions, or account support, use the /contact page to reach the Webmaster inbox directly.",
+      category: "Support",
+      sortOrder: 6,
+      enabled: true,
+      status: "draft",
+    },
+  ];
+}
+
+export function buildDefaultStarterHelpArticles(): Array<{
+  title: string;
+  category: string;
+  content: string;
+  steps: string[];
+  enabled: boolean;
+  sortOrder: number;
+  status: "draft" | "published";
+}> {
+  return [
+    {
+      title: "Creating an Account & Signing In Safely",
+      category: "Account & Access",
+      content:
+        "LinkCloud supports member sign-in via verified Gmail/password, Google Sign-In, and mobile OTP or password methods enabled in site settings.",
+      steps: [
+        "Open /register to create a new account or /login if you already have one.",
+        "Complete email verification or OTP confirmation if prompted.",
+        "Access /dashboard after signing in to manage submissions, favorites, and security.",
+      ],
+      enabled: true,
+      sortOrder: 1,
+      status: "draft",
+    },
+    {
+      title: "Searching & Filtering Public Communities",
+      category: "Discovery",
+      content:
+        "Find active communities across supported messaging platforms using real-time search and taxonomy filters on /groups.",
+      steps: [
+        "Open /groups from the top navigation or homepage.",
+        "Enter keywords or filter by category, messaging platform, language, state, district, or city.",
+        "Open any community card to review tags, rules, and join status before visiting the external invite URL.",
+      ],
+      enabled: true,
+      sortOrder: 2,
+      status: "draft",
+    },
+    {
+      title: "Submitting & Managing Your Community Listing",
+      category: "Submissions",
+      content:
+        "Community organizers can submit public group invite links for directory review when group submissions are enabled by the Webmaster.",
+      steps: [
+        "Sign in and navigate to /submit.",
+        "Fill in group name, platform, category, location, tags, description, rules, and valid invite URL.",
+        "Track approval status or edit pending/resubmittable listings inside Dashboard → My Groups.",
+      ],
+      enabled: true,
+      sortOrder: 3,
+      status: "draft",
+    },
+    {
+      title: "Updating Profile & Changing Your Account Email",
+      category: "Dashboard & Security",
+      content:
+        "Manage personal settings, bookmarks, and verified email address changes directly from your user dashboard.",
+      steps: [
+        "Open /dashboard and choose Profile Settings or Account Security.",
+        "For email changes, enter your new personal Gmail address and confirm your password.",
+        "Open the verification link sent to your new Gmail inbox within 5 minutes, then refresh verification status if needed.",
+      ],
+      enabled: true,
+      sortOrder: 4,
+      status: "draft",
+    },
+    {
+      title: "Reporting Invalid Links & Filing Complaints",
+      category: "Safety & Grievances",
+      content:
+        "Visitors can flag broken or policy-violating groups immediately or escalate urgent copyright and compliance requests.",
+      steps: [
+        "Use the Report option on a group card or detail page for invalid links, spam, or duplicate entries.",
+        "Use /complaint for copyright takedown notices, abuse escalations, or legal requests to receive a Grievance Reference.",
+        "Use /contact for general support questions with the Webmaster.",
+      ],
+      enabled: true,
+      sortOrder: 5,
+      status: "draft",
+    },
+  ];
 }
 
 export function normalizeQuestionKey(question: string): string {
