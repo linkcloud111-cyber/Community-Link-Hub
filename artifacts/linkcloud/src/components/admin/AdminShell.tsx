@@ -1,7 +1,6 @@
 import React from "react";
 import type { LucideIcon } from "lucide-react";
-import AnnouncementBanner from "@/components/announcement-banner";
-import Navbar from "@/components/navbar";
+import AppChrome from "@/components/app-chrome";
 import Footer from "@/components/footer";
 import {
   ADMIN_CONTAINER_CLASS,
@@ -34,8 +33,7 @@ export function AdminShell({
 }: AdminShellProps) {
   return (
     <div className="admin-console flex-1 flex flex-col w-full">
-      <AnnouncementBanner />
-      <Navbar />
+      <AppChrome />
       <div className={`${ADMIN_CONTAINER_CLASS} flex-1`}>
         <AdminPageHeader
           title={title}

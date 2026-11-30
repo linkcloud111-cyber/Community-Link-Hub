@@ -20,6 +20,11 @@ import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
 import { usePageSEO } from "@/lib/page-meta";
 import { cleanMobileInput, extract10DigitMobile, validateIndianMobile } from "@/lib/utils";
+import {
+  buildFormattedAddress,
+  cleanContactValue,
+  cleanPublicUrl,
+} from "@/lib/contact-utils";
 
 export default function ContactPage() {
   const { user, profile } = useAuth();
@@ -55,24 +60,14 @@ export default function ContactPage() {
     }
   }, [user, profile]);
 
-  const officialContactEmail = (settings?.officialContactEmail || "").trim();
-  const supportEmail = (settings?.supportEmail || settings?.contactEmail || "").trim();
-  const supportMobile = (settings?.supportMobile || "").trim();
-  const whatsappContactNumber = (settings?.whatsappContactNumber || "").trim();
-  const officialWebsiteUrl = (settings?.officialWebsiteUrl || "").trim();
-  const officeHours = (settings?.officeHours || "").trim();
+  const officialContactEmail = cleanContactValue(settings?.officialContactEmail);
+  const supportEmail = cleanContactValue(settings?.supportEmail || settings?.contactEmail);
+  const supportMobile = cleanContactValue(settings?.supportMobile);
+  const whatsappContactNumber = cleanContactValue(settings?.whatsappContactNumber);
+  const officialWebsiteUrl = cleanPublicUrl(settings?.officialWebsiteUrl);
+  const officeHours = cleanContactValue(settings?.officeHours);
 
-  const formattedAddress = [
-    settings?.businessAddress,
-    settings?.city,
-    settings?.district,
-    settings?.state,
-    settings?.pinCode,
-    settings?.country,
-  ]
-    .map((v) => (v || "").trim())
-    .filter(Boolean)
-    .join(", ");
+  const formattedAddress = buildFormattedAddress(settings);
 
   const showContactSection =
     settings?.showCompleteContactSection !== false &&

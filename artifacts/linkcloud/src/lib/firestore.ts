@@ -685,16 +685,33 @@ export async function rejectGroup(id: string): Promise<void> {
   invalidateApprovedGroupsCache();
 }
 
+function isAdminTelemetryRoute(): boolean {
+  if (typeof window === "undefined") return false;
+  const p = window.location.pathname || "";
+  return p.startsWith("/webmaster") || p.startsWith("/admin");
+}
+
 export async function incrementJoinCount(id: string): Promise<void> {
-  await updateDoc(doc(db, "groups", id), { joinCount: increment(1) });
+  try {
+    if (!db || typeof db !== "object" || !("app" in db)) return;
+    if (isAdminTelemetryRoute()) return;
+    if (await isCurrentUserWebmaster()) return;
+    await updateDoc(doc(db, "groups", id), { joinCount: increment(1) });
+  } catch {
+    // ignore telemetry errors
+  }
 }
 
 export async function incrementViewCount(id: string): Promise<void> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return;
-    if (typeof window !== "undefined") {
-      const key = `lc_viewed_${id}`;
-      if (sessionStorage.getItem(key)) return;
+    if (isAdminTelemetryRoute()) return;
+    const key = `lc_viewed_${id}`;
+    if (typeof window !== "undefined" && window.sessionStorage?.getItem(key)) {
+      return;
+    }
+    if (await isCurrentUserWebmaster()) return;
+    if (typeof window !== "undefined" && window.sessionStorage) {
       sessionStorage.setItem(key, "1");
     }
     await updateDoc(doc(db, "groups", id), { viewsCount: increment(1) });
@@ -3346,11 +3363,59 @@ export async function getAdminNavBadgeCounts(forceRefresh = false): Promise<Admi
   return run;
 }
 
-async function computeAdminStats() {
+const ADMIN_LOC_AGG_SESSION_KEY = "lc_admin_loc_counts_v1";
+
+async function getSessionLocationCounts(forceRefresh = false): Promise<{
+  totalDistricts: number;
+  totalCities: number;
+}> {
+  if (!forceRefresh && typeof window !== "undefined" && window.sessionStorage) {
+    try {
+      const raw = sessionStorage.getItem(ADMIN_LOC_AGG_SESSION_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (
+          typeof parsed?.totalDistricts === "number" &&
+          typeof parsed?.totalCities === "number"
+        ) {
+          return parsed;
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+  }
+
+  const [districtsCountSnap, citiesCountSnap] = await Promise.all([
+    getCountFromServer(collection(db, "districts")).catch(() => null),
+    getCountFromServer(collection(db, "cities")).catch(() => null),
+  ]);
+
+  const rawDistricts = districtsCountSnap?.data()?.count ?? 0;
+  const result = {
+    totalDistricts: rawDistricts > 0 ? rawDistricts : DEFAULT_LOCATION_DISTRICTS.length,
+    totalCities: citiesCountSnap?.data()?.count ?? 0,
+  };
+
+  if (typeof window !== "undefined" && window.sessionStorage) {
+    try {
+      sessionStorage.setItem(ADMIN_LOC_AGG_SESSION_KEY, JSON.stringify(result));
+    } catch {
+      // ignore
+    }
+  }
+  return result;
+}
+
+async function computeAdminStats(forceRefresh = false) {
   const [
     groupsSnap,
     usersCountSnap,
     categoriesCountSnap,
+    platformsCountSnap,
+    languagesCountSnap,
+    statesCountSnap,
+    locAggCounts,
     reportsSnap,
     contactsSnap,
     complaintsSnap,
@@ -3361,6 +3426,10 @@ async function computeAdminStats() {
     getDocs(collection(db, "groups")),
     getCountFromServer(collection(db, "users")).catch(() => null),
     getCountFromServer(collection(db, "categories")).catch(() => null),
+    getCountFromServer(collection(db, "platforms")).catch(() => null),
+    getCountFromServer(collection(db, "languages")).catch(() => null),
+    getCountFromServer(collection(db, "states")).catch(() => null),
+    getSessionLocationCounts(forceRefresh),
     getDocs(collection(db, "reports")),
     getDocs(collection(db, "contacts")),
     getDocs(collection(db, "complaints")),
@@ -3410,8 +3479,14 @@ async function computeAdminStats() {
   const topCities = Object.entries(cityCounts).sort((a, b) => b[1] - a[1]);
   const topLanguages = Object.entries(languageCounts).sort((a, b) => b[1] - a[1]);
 
-  const mostViewedGroups = [...groups].sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0)).slice(0, 5);
-  const mostJoinedGroups = [...groups].sort((a, b) => (b.joinCount || 0) - (a.joinCount || 0)).slice(0, 5);
+  const mostViewedGroups = [...groups]
+    .filter((g) => (g.viewsCount || 0) > 0)
+    .sort((a, b) => (b.viewsCount || 0) - (a.viewsCount || 0))
+    .slice(0, 5);
+  const mostJoinedGroups = [...groups]
+    .filter((g) => (g.joinCount || 0) > 0)
+    .sort((a, b) => (b.joinCount || 0) - (a.joinCount || 0))
+    .slice(0, 5);
 
   const pendingReports = reports.filter((r) => r.status === "pending").length;
   const unreadContacts = contacts.filter((c) => c.status === "unread").length;
@@ -3423,6 +3498,11 @@ async function computeAdminStats() {
     0
   );
   const totalVisitors = realVisitorHits > 0 ? realVisitorHits : totalViews;
+
+  const rawCategoriesCount = categoriesCountSnap?.data()?.count ?? 0;
+  const rawPlatformsCount = platformsCountSnap?.data()?.count ?? 0;
+  const rawLanguagesCount = languagesCountSnap?.data()?.count ?? 0;
+  const rawStatesCount = statesCountSnap?.data()?.count ?? 0;
 
   cachedNavBadges = {
     data: {
@@ -3445,12 +3525,12 @@ async function computeAdminStats() {
     hiddenGroups: hidden,
     activeLinks,
     inactiveLinks,
-    totalCategories: categoriesCountSnap?.data()?.count ?? 0,
-    totalPlatforms: Object.keys(platformCounts).length,
-    totalLanguages: Object.keys(languageCounts).length,
-    totalStates: Object.keys(stateCounts).length,
-    totalDistricts: Object.keys(districtCounts).length,
-    totalCities: Object.keys(cityCounts).length,
+    totalCategories: rawCategoriesCount > 0 ? rawCategoriesCount : DEFAULT_CATEGORIES.length,
+    totalPlatforms: rawPlatformsCount > 0 ? rawPlatformsCount : DEFAULT_PLATFORMS.length,
+    totalLanguages: rawLanguagesCount > 0 ? rawLanguagesCount : DEFAULT_LANGUAGES.length,
+    totalStates: rawStatesCount > 0 ? rawStatesCount : DEFAULT_LOCATION_STATES.length,
+    totalDistricts: locAggCounts.totalDistricts,
+    totalCities: locAggCounts.totalCities,
     totalFavorites: favoritesCountSnap?.data()?.count ?? 0,
     totalReports: reports.length,
     pendingReports,
@@ -3482,7 +3562,7 @@ export async function getAdminStats(forceRefresh = false) {
     return inFlightAdminStats;
   }
 
-  const run = computeAdminStats()
+  const run = computeAdminStats(forceRefresh)
     .then((stats) => {
       cachedAdminStats = {
         data: stats,
@@ -3928,25 +4008,38 @@ export async function getSearchAnalytics(): Promise<import("./types").SearchAnal
 
 export async function logVisitorHit(): Promise<void> {
   try {
+    if (isAdminTelemetryRoute()) return;
+
     const today = new Date().toISOString().split("T")[0]; // YYYY-MM-DD
-    // Session deduplication: prevent quota waste and spamming from repeated re-renders within the same browser session
+    const dayKey = `lc_vhit_${today}`;
+    const sessionKey = "lc_session_visit_recorded";
+
     if (typeof window !== "undefined" && window.sessionStorage) {
-      const sessionKey = `lc_vhit_${today}`;
-      if (sessionStorage.getItem(sessionKey)) {
+      if (sessionStorage.getItem(sessionKey) || sessionStorage.getItem(dayKey)) {
         return;
       }
     }
 
-    // Secure server-authoritative ingestion endpoint: forces server date and atomic increment
+    // Skip signed-in Webmaster sessions so admin verification does not inflate public Visits
+    if (await isCurrentUserWebmaster()) {
+      return;
+    }
+
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      sessionStorage.setItem(sessionKey, "1");
+      sessionStorage.setItem(dayKey, "1");
+    }
+
     const res = await fetch("/api/telemetry/visitor-hit", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
     });
 
-    if (res.ok && typeof window !== "undefined" && window.sessionStorage) {
-      sessionStorage.setItem(`lc_vhit_${today}`, "1");
+    if (!res.ok && typeof window !== "undefined" && window.sessionStorage) {
+      sessionStorage.removeItem(sessionKey);
+      sessionStorage.removeItem(dayKey);
     }
-  } catch (err) {
+  } catch {
     // Non-fatal telemetry: prevent network or server errors from bubbling up to user console
   }
 }

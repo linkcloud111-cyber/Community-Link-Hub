@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useLocation } from "wouter";
 import type { LucideIcon } from "lucide-react";
 import {
@@ -13,6 +13,7 @@ import {
   Settings,
   Loader2,
   X,
+  ChevronDown,
 } from "lucide-react";
 import { getAdminNavBadgeCounts } from "@/lib/firestore";
 import { cn } from "@/lib/utils";
@@ -194,6 +195,12 @@ export function AdminTabBar({
 }) {
   const [location] = useLocation();
   const [stats, setStats] = useState<AdminNavStats | undefined>(initialStats);
+  const [showMobileStrip, setShowMobileStrip] = useState(false);
+  const [sheetOpen, setSheetOpen] = useState(false);
+
+  const tabBarRef = useRef<HTMLDivElement>(null);
+  const stripTriggerRef = useRef<HTMLButtonElement>(null);
+  const sheetPanelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!initialStats) {
@@ -211,6 +218,130 @@ export function AdminTabBar({
       setStats(initialStats);
     }
   }, [initialStats]);
+
+  // Measure tab bar height on md+ for sticky AdminTable offset
+  useEffect(() => {
+    const el = tabBarRef.current;
+    if (!el || typeof document === "undefined") return;
+
+    const updateTabBarHeight = () => {
+      const isDesktop = window.innerWidth >= 768;
+      const h = isDesktop ? Math.round(el.getBoundingClientRect().height) : 0;
+      document.documentElement.style.setProperty("--admin-tabbar-h", `${h}px`);
+    };
+
+    updateTabBarHeight();
+
+    if (typeof ResizeObserver !== "undefined") {
+      const observer = new ResizeObserver(() => updateTabBarHeight());
+      observer.observe(el);
+      window.addEventListener("resize", updateTabBarHeight);
+      return () => {
+        observer.disconnect();
+        window.removeEventListener("resize", updateTabBarHeight);
+        document.documentElement.style.setProperty("--admin-tabbar-h", "0px");
+      };
+    }
+
+    window.addEventListener("resize", updateTabBarHeight);
+    return () => {
+      window.removeEventListener("resize", updateTabBarHeight);
+      document.documentElement.style.setProperty("--admin-tabbar-h", "0px");
+    };
+  }, []);
+
+  // Mobile (<768px): observe when full tab bar scrolls above --chrome-h
+  useEffect(() => {
+    const el = tabBarRef.current;
+    if (!el || typeof window === "undefined") return;
+
+    const checkPosition = () => {
+      if (window.innerWidth >= 768) {
+        setShowMobileStrip(false);
+        return;
+      }
+      const chromeStr = getComputedStyle(document.documentElement).getPropertyValue("--chrome-h").trim();
+      const chromeH = parseFloat(chromeStr) || 64;
+      const rect = el.getBoundingClientRect();
+      setShowMobileStrip(rect.bottom <= chromeH + 2);
+    };
+
+    checkPosition();
+
+    const chromeStr = getComputedStyle(document.documentElement).getPropertyValue("--chrome-h").trim();
+    const chromeH = Math.round(parseFloat(chromeStr) || 64);
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      io = new IntersectionObserver(
+        () => checkPosition(),
+        { rootMargin: `-${chromeH}px 0px 0px 0px`, threshold: [0, 0.05, 1] }
+      );
+      io.observe(el);
+    }
+
+    window.addEventListener("scroll", checkPosition, { passive: true });
+    window.addEventListener("resize", checkPosition);
+    return () => {
+      io?.disconnect();
+      window.removeEventListener("scroll", checkPosition);
+      window.removeEventListener("resize", checkPosition);
+    };
+  }, []);
+
+  // Bottom sheet Escape + focus trap + restore focus
+  useEffect(() => {
+    if (!sheetOpen) return;
+    const panel = sheetPanelRef.current;
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+
+    const getFocusable = () => {
+      if (!panel) return [] as HTMLElement[];
+      return Array.from(
+        panel.querySelectorAll<HTMLElement>(
+          'a[href], button:not([disabled]), [tabindex]:not([tabindex="-1"])'
+        )
+      );
+    };
+
+    const focusables = getFocusable();
+    if (focusables.length > 0) {
+      focusables[0].focus();
+    }
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setSheetOpen(false);
+        return;
+      }
+      if (e.key === "Tab") {
+        const items = getFocusable();
+        if (items.length === 0) return;
+        const first = items[0];
+        const last = items[items.length - 1];
+        if (e.shiftKey) {
+          if (document.activeElement === first || !panel?.contains(document.activeElement)) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (document.activeElement === last || !panel?.contains(document.activeElement)) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
+    };
+
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("keydown", handleKeyDown);
+      if (stripTriggerRef.current && document.body.contains(stripTriggerRef.current)) {
+        stripTriggerRef.current.focus();
+      } else if (previouslyFocused && document.body.contains(previouslyFocused)) {
+        previouslyFocused.focus();
+      }
+    };
+  }, [sheetOpen]);
 
   const navItems: Array<{
     id: AdminTabId;
@@ -259,55 +390,208 @@ export function AdminTabBar({
     { id: "settings", href: "/webmaster/settings", label: "Settings & SEO", icon: Settings },
   ];
 
+  const isItemActive = (item: (typeof navItems)[number]) =>
+    activeTab
+      ? item.id === activeTab
+      : location === item.href ||
+        (item.href === "/webmaster" &&
+          (location === "/webmaster/dashboard" || location === "/webmaster")) ||
+        (item.href !== "/webmaster" && location.startsWith(item.href));
+
+  const activeItem = navItems.find(isItemActive) || navItems[0];
+  const ActiveIcon = activeItem.icon;
+
   return (
-    <nav
-      aria-label="Webmaster Console Tabs"
-      className="flex flex-wrap gap-2 py-4 border-y border-border"
-    >
-      {navItems.map((item) => {
-        const Icon = item.icon;
-        const isActive = activeTab
-          ? item.id === activeTab
-          : location === item.href ||
-            (item.href === "/webmaster" &&
-              (location === "/webmaster/dashboard" || location === "/webmaster")) ||
-            (item.href !== "/webmaster" && location.startsWith(item.href));
+    <>
+      <nav
+        ref={tabBarRef}
+        aria-label="Webmaster Console Tabs"
+        className="py-3 sm:py-4 border-y border-border md:sticky md:top-[var(--chrome-h,64px)] md:z-40 md:bg-background -mx-4 px-4 sm:-mx-6 sm:px-6"
+      >
+        {/* Mobile (<640px): 3x3 equal tile grid */}
+        <div className="grid grid-cols-3 gap-2 sm:hidden">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = isItemActive(item);
+            const inactiveBadgeClass =
+              item.badgeTone === "danger"
+                ? "bg-destructive/15 text-destructive"
+                : item.badgeTone === "warning"
+                ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                : "bg-primary/15 text-primary";
 
-        const inactiveBadgeClass =
-          item.badgeTone === "danger"
-            ? "bg-destructive/15 text-destructive"
-            : item.badgeTone === "warning"
-            ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
-            : "bg-primary/15 text-primary";
-
-        return (
-          <Link
-            key={item.href}
-            href={item.href}
-            aria-current={isActive ? "page" : undefined}
-            className={cn(
-              "h-10 px-3 rounded-lg text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors",
-              isActive
-                ? "bg-primary text-primary-foreground"
-                : "text-muted-foreground hover:text-foreground hover:bg-muted"
-            )}
-          >
-            <Icon className="w-4 h-4 shrink-0" />
-            <span>{item.label}</span>
-            {typeof item.count === "number" && item.count > 0 ? (
-              <span
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "rounded-full min-w-5 h-5 px-1.5 text-[11px] font-semibold inline-flex items-center justify-center",
-                  isActive ? "bg-white/20 text-white" : inactiveBadgeClass
+                  "relative h-16 px-2 py-1.5 rounded-lg text-xs font-semibold flex flex-col items-center justify-center gap-1 text-center transition-colors",
+                  isActive
+                    ? "bg-primary text-primary-foreground shadow-sm"
+                    : "bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-muted"
                 )}
               >
-                {item.count}
-              </span>
-            ) : null}
-          </Link>
-        );
-      })}
-    </nav>
+                <Icon className="w-4 h-4 shrink-0" />
+                <span className="leading-tight line-clamp-2 break-words">{item.label}</span>
+                {typeof item.count === "number" && item.count > 0 ? (
+                  <span
+                    className={cn(
+                      "absolute top-1.5 right-1.5 rounded-full min-w-4 h-4 px-1 text-[10px] font-bold inline-flex items-center justify-center tabular-nums",
+                      isActive ? "bg-white/25 text-white" : inactiveBadgeClass
+                    )}
+                  >
+                    {item.count}
+                  </span>
+                ) : null}
+              </Link>
+            );
+          })}
+        </div>
+
+        {/* Tablet & Desktop (>=640px): horizontal wrap pills */}
+        <div className="hidden sm:flex sm:flex-wrap gap-2">
+          {navItems.map((item) => {
+            const Icon = item.icon;
+            const isActive = isItemActive(item);
+            const inactiveBadgeClass =
+              item.badgeTone === "danger"
+                ? "bg-destructive/15 text-destructive"
+                : item.badgeTone === "warning"
+                ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                : "bg-primary/15 text-primary";
+
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                aria-current={isActive ? "page" : undefined}
+                className={cn(
+                  "h-10 px-3 rounded-lg text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors",
+                  isActive
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground hover:bg-muted"
+                )}
+              >
+                <Icon className="w-4 h-4 shrink-0" />
+                <span>{item.label}</span>
+                {typeof item.count === "number" && item.count > 0 ? (
+                  <span
+                    className={cn(
+                      "rounded-full min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center tabular-nums",
+                      isActive ? "bg-white/20 text-white" : inactiveBadgeClass
+                    )}
+                  >
+                    {item.count}
+                  </span>
+                ) : null}
+              </Link>
+            );
+          })}
+        </div>
+      </nav>
+
+      {/* Mobile (<768px) Sticky Strip when tab grid scrolls out of view */}
+      {showMobileStrip && (
+        <div
+          className="md:hidden sticky top-[var(--chrome-h,56px)] z-40 -mx-4 px-4 sm:-mx-6 sm:px-6 h-11 bg-background border-b border-border flex items-center justify-between shadow-sm"
+        >
+          <button
+            ref={stripTriggerRef}
+            type="button"
+            onClick={() => setSheetOpen(true)}
+            aria-expanded={sheetOpen}
+            aria-haspopup="dialog"
+            className="w-full h-10 flex items-center justify-between gap-2 text-sm font-semibold text-foreground cursor-pointer rounded-lg px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
+          >
+            <span className="inline-flex items-center gap-2 min-w-0">
+              <ActiveIcon className="w-4 h-4 text-primary shrink-0" />
+              <span className="truncate">{activeItem.label}</span>
+              {typeof activeItem.count === "number" && activeItem.count > 0 ? (
+                <span className="rounded-full min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center bg-primary/15 text-primary tabular-nums">
+                  {activeItem.count}
+                </span>
+              ) : null}
+            </span>
+            <span className="inline-flex items-center gap-1 text-xs font-medium text-muted-foreground shrink-0">
+              <span>All tabs</span>
+              <ChevronDown className="w-4 h-4" />
+            </span>
+          </button>
+        </div>
+      )}
+
+      {/* Mobile Bottom Sheet for quick tab switching */}
+      {sheetOpen && (
+        <div
+          className="fixed inset-0 z-50 md:hidden flex items-end justify-center bg-background/80 backdrop-blur-sm"
+          onClick={() => setSheetOpen(false)}
+        >
+          <div
+            ref={sheetPanelRef}
+            role="dialog"
+            aria-modal="true"
+            aria-label="Webmaster Console Sections"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full rounded-t-2xl border-t border-border bg-card p-4 pb-6 shadow-xl space-y-4 max-h-[80vh] overflow-y-auto"
+          >
+            <div className="flex items-center justify-between pb-2 border-b border-border">
+              <h2 className="text-sm font-semibold text-foreground">
+                Webmaster Console Sections
+              </h2>
+              <button
+                type="button"
+                onClick={() => setSheetOpen(false)}
+                aria-label="Close section switcher"
+                className="h-10 w-10 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="grid grid-cols-3 gap-2">
+              {navItems.map((item) => {
+                const Icon = item.icon;
+                const isActive = isItemActive(item);
+                const inactiveBadgeClass =
+                  item.badgeTone === "danger"
+                    ? "bg-destructive/15 text-destructive"
+                    : item.badgeTone === "warning"
+                    ? "bg-amber-500/15 text-amber-700 dark:text-amber-400"
+                    : "bg-primary/15 text-primary";
+
+                return (
+                  <Link
+                    key={item.href}
+                    href={item.href}
+                    onClick={() => setSheetOpen(false)}
+                    aria-current={isActive ? "page" : undefined}
+                    className={cn(
+                      "relative h-16 px-2 py-1.5 rounded-lg text-xs font-semibold flex flex-col items-center justify-center gap-1 text-center transition-colors",
+                      isActive
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "bg-background border border-border text-muted-foreground hover:text-foreground hover:bg-muted"
+                    )}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    <span className="leading-tight line-clamp-2 break-words">{item.label}</span>
+                    {typeof item.count === "number" && item.count > 0 ? (
+                      <span
+                        className={cn(
+                          "absolute top-1.5 right-1.5 rounded-full min-w-4 h-4 px-1 text-[10px] font-bold inline-flex items-center justify-center tabular-nums",
+                          isActive ? "bg-white/25 text-white" : inactiveBadgeClass
+                        )}
+                      >
+                        {item.count}
+                      </span>
+                    ) : null}
+                  </Link>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -678,6 +962,104 @@ export function AdminLoadingBox({ label = "Loading..." }: { label?: string }) {
     <div className="min-h-[200px] flex flex-col items-center justify-center gap-3 py-12 text-sm text-muted-foreground">
       <Loader2 className="w-6 h-6 animate-spin text-primary" />
       <span>{label}</span>
+    </div>
+  );
+}
+
+// ─── 10. AdminTable (Reusable Frozen-Header / Sticky-First-Col Table) ─────────
+
+export interface AdminTableColumn<T> {
+  key: string;
+  header: React.ReactNode;
+  className?: string;
+  render: (row: T, index: number) => React.ReactNode;
+}
+
+export function AdminTable<T>({
+  columns,
+  rows,
+  rowKey,
+  caption,
+  className,
+}: {
+  columns: ReadonlyArray<AdminTableColumn<T>>;
+  rows: ReadonlyArray<T>;
+  rowKey: (row: T, index: number) => string;
+  caption?: string;
+  className?: string;
+}) {
+  const [scrolledX, setScrolledX] = useState(false);
+
+  return (
+    <div
+      className={cn(
+        "rounded-xl border border-border bg-card shadow-sm overflow-hidden",
+        className
+      )}
+    >
+      <div
+        className="overflow-x-auto max-h-[70vh] overflow-y-auto"
+        onScroll={(e) => {
+          const next = e.currentTarget.scrollLeft > 0;
+          if (next !== scrolledX) setScrolledX(next);
+        }}
+      >
+        <table className="w-full border-collapse text-left text-sm">
+          {caption ? <caption className="sr-only">{caption}</caption> : null}
+          <thead
+            className="sticky top-0 z-20 bg-card border-b border-border"
+            style={{ top: 0 }}
+          >
+            <tr>
+              {columns.map((col, idx) => (
+                <th
+                  key={col.key}
+                  scope="col"
+                  className={cn(
+                    "px-4 py-3 text-xs font-semibold uppercase tracking-wider text-muted-foreground whitespace-nowrap bg-card",
+                    idx === 0
+                      ? cn(
+                          "sticky left-0 z-30",
+                          scrolledX
+                            ? "shadow-[6px_0_12px_-4px_rgba(15,23,42,0.14)] dark:shadow-[6px_0_12px_-4px_rgba(0,0,0,0.45)]"
+                            : ""
+                        )
+                      : "",
+                    col.className
+                  )}
+                >
+                  {col.header}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border">
+            {rows.map((row, rowIdx) => (
+              <tr key={rowKey(row, rowIdx)} className="hover:bg-muted/40 transition-colors">
+                {columns.map((col, colIdx) => (
+                  <td
+                    key={col.key}
+                    className={cn(
+                      "px-4 py-3 text-sm text-foreground align-middle",
+                      colIdx === 0
+                        ? cn(
+                            "sticky left-0 z-10 bg-card font-medium",
+                            scrolledX
+                              ? "shadow-[6px_0_12px_-4px_rgba(15,23,42,0.14)] dark:shadow-[6px_0_12px_-4px_rgba(0,0,0,0.45)]"
+                              : ""
+                          )
+                        : "",
+                      col.className
+                    )}
+                  >
+                    {col.render(row, rowIdx)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   );
 }

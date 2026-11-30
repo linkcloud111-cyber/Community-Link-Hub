@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { collection, onSnapshot } from "firebase/firestore";
+import { collection, getDocs, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { LocationState, LocationDistrict, LocationCity } from "@/lib/types";
 import {
@@ -33,10 +33,162 @@ interface LocationContextType {
 
 const LocationContext = createContext<LocationContextType | undefined>(undefined);
 
+const DISTRICTS_CACHE_KEY = "lc_session_districts_v1";
+const CITIES_CACHE_KEY = "lc_session_cities_v1";
+
+let sessionDistrictsCache: LocationDistrict[] | null = null;
+let sessionCitiesCache: LocationCity[] | null = null;
+let inFlightDistricts: Promise<LocationDistrict[]> | null = null;
+let inFlightCities: Promise<LocationCity[]> | null = null;
+
+function readSessionArray<T>(key: string): T[] | null {
+  if (typeof window === "undefined" || !window.sessionStorage) return null;
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as T[]) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeSessionArray<T>(key: string, items: T[]): void {
+  if (typeof window === "undefined" || !window.sessionStorage) return;
+  try {
+    sessionStorage.setItem(key, JSON.stringify(items));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+async function loadDistrictsOncePerSession(): Promise<LocationDistrict[]> {
+  if (sessionDistrictsCache) return sessionDistrictsCache;
+  const stored = readSessionArray<LocationDistrict>(DISTRICTS_CACHE_KEY);
+  if (stored && stored.length > 0) {
+    sessionDistrictsCache = stored;
+    return stored;
+  }
+  if (inFlightDistricts) return inFlightDistricts;
+
+  inFlightDistricts = getDocs(collection(db, "districts"))
+    .then((snap) => {
+      if (snap.empty) {
+        sessionDistrictsCache = DEFAULT_LOCATION_DISTRICTS;
+        return DEFAULT_LOCATION_DISTRICTS;
+      }
+      const firestoreDistricts: LocationDistrict[] = snap.docs.map((d) => {
+        const data = d.data();
+        const isEnabled = data.enabled !== false && data.status !== "disabled";
+        return {
+          id: d.id,
+          stateId: data.stateId || "",
+          stateName: data.stateName || "",
+          name: data.name || "",
+          slug: data.slug || d.id,
+          country: data.country || "India",
+          enabled: isEnabled,
+          status: data.status || (isEnabled ? "active" : "disabled"),
+          displayOrder: data.displayOrder ?? 0,
+        } as LocationDistrict;
+      });
+
+      let list = firestoreDistricts;
+      if (firestoreDistricts.length < 50) {
+        const existingKeys = new Set(
+          firestoreDistricts.map(
+            (d) => `${d.stateName.trim().toLowerCase()}::${d.name.trim().toLowerCase()}`
+          )
+        );
+        const merged = [...firestoreDistricts];
+        for (const def of DEFAULT_LOCATION_DISTRICTS) {
+          const k = `${def.stateName.trim().toLowerCase()}::${def.name.trim().toLowerCase()}`;
+          if (!existingKeys.has(k)) {
+            merged.push(def);
+          }
+        }
+        list = merged;
+      }
+
+      list.sort((a, b) => {
+        if ((a.displayOrder ?? 0) !== (b.displayOrder ?? 0)) {
+          return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+        }
+        return a.name.localeCompare(b.name);
+      });
+
+      sessionDistrictsCache = list;
+      writeSessionArray(DISTRICTS_CACHE_KEY, list);
+      return list;
+    })
+    .catch((err) => {
+      console.warn("Firestore districts fetch error:", err);
+      return DEFAULT_LOCATION_DISTRICTS;
+    })
+    .finally(() => {
+      inFlightDistricts = null;
+    });
+
+  return inFlightDistricts;
+}
+
+async function loadCitiesOncePerSession(): Promise<LocationCity[]> {
+  if (sessionCitiesCache) return sessionCitiesCache;
+  const stored = readSessionArray<LocationCity>(CITIES_CACHE_KEY);
+  if (stored) {
+    sessionCitiesCache = stored;
+    return stored;
+  }
+  if (inFlightCities) return inFlightCities;
+
+  inFlightCities = getDocs(collection(db, "cities"))
+    .then((snap) => {
+      const list: LocationCity[] = snap.docs.map((d) => {
+        const data = d.data();
+        const isEnabled = data.enabled !== false && data.status !== "disabled";
+        return {
+          id: d.id,
+          stateId: data.stateId || "",
+          stateName: data.stateName || "",
+          districtId: data.districtId || "",
+          districtName: data.districtName || "",
+          name: data.name || "",
+          slug: data.slug || d.id,
+          country: data.country || "India",
+          enabled: isEnabled,
+          status: data.status || (isEnabled ? "active" : "disabled"),
+          displayOrder: data.displayOrder ?? 0,
+        } as LocationCity;
+      });
+
+      list.sort((a, b) => {
+        if ((a.displayOrder ?? 0) !== (b.displayOrder ?? 0)) {
+          return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+        }
+        return a.name.localeCompare(b.name);
+      });
+
+      sessionCitiesCache = list;
+      writeSessionArray(CITIES_CACHE_KEY, list);
+      return list;
+    })
+    .catch((err) => {
+      console.warn("Firestore cities fetch error:", err);
+      return [];
+    })
+    .finally(() => {
+      inFlightCities = null;
+    });
+
+  return inFlightCities;
+}
+
 export function LocationProvider({ children }: { children: React.ReactNode }) {
   const [states, setStates] = useState<LocationState[]>(DEFAULT_LOCATION_STATES);
-  const [districts, setDistricts] = useState<LocationDistrict[]>(DEFAULT_LOCATION_DISTRICTS);
-  const [cities, setCities] = useState<LocationCity[]>([]);
+  const [districts, setDistricts] = useState<LocationDistrict[]>(
+    sessionDistrictsCache || DEFAULT_LOCATION_DISTRICTS
+  );
+  const [cities, setCities] = useState<LocationCity[]>(sessionCitiesCache || []);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -45,7 +197,9 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // 1. Real-time Listener for States
+    let cancelled = false;
+
+    // 1. Small Real-time Listener for States (~36 docs)
     const unsubStates = onSnapshot(
       collection(db, "states"),
       (snap) => {
@@ -72,7 +226,6 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         });
 
         let list = firestoreStates;
-        // If Firestore only contains a few custom states (not full India seed), merge missing defaults
         if (firestoreStates.length < 10) {
           const existingKeys = new Set(
             firestoreStates.map((s) => s.name.trim().toLowerCase())
@@ -98,109 +251,20 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       (err) => console.warn("Firestore states snapshot error:", err)
     );
 
-    // 2. Real-time Listener for Districts
-    const unsubDistricts = onSnapshot(
-      collection(db, "districts"),
-      (snap) => {
-        if (snap.empty) {
-          setDistricts(DEFAULT_LOCATION_DISTRICTS);
-          return;
-        }
-        const firestoreDistricts: LocationDistrict[] = snap.docs.map((d) => {
-          const data = d.data();
-          const isEnabled = data.enabled !== false && data.status !== "disabled";
-          return {
-            id: d.id,
-            stateId: data.stateId || "",
-            stateName: data.stateName || "",
-            name: data.name || "",
-            slug: data.slug || d.id,
-            country: data.country || "India",
-            enabled: isEnabled,
-            status: data.status || (isEnabled ? "active" : "disabled"),
-            displayOrder: data.displayOrder ?? 0,
-            createdAt: data.createdAt,
-            updatedAt: data.updatedAt,
-            createdBy: data.createdBy || "system",
-            updatedBy: data.updatedBy || "system",
-          } as LocationDistrict;
-        });
-
-        let list = firestoreDistricts;
-        if (firestoreDistricts.length < 50) {
-          const existingKeys = new Set(
-            firestoreDistricts.map(
-              (d) => `${d.stateName.trim().toLowerCase()}::${d.name.trim().toLowerCase()}`
-            )
-          );
-          const merged = [...firestoreDistricts];
-          for (const def of DEFAULT_LOCATION_DISTRICTS) {
-            const k = `${def.stateName.trim().toLowerCase()}::${def.name.trim().toLowerCase()}`;
-            if (!existingKeys.has(k)) {
-              merged.push(def);
-            }
-          }
-          list = merged;
-        }
-
-        list.sort((a, b) => {
-          if ((a.displayOrder ?? 0) !== (b.displayOrder ?? 0)) {
-            return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
-          }
-          return a.name.localeCompare(b.name);
-        });
-
-        setDistricts(list);
-      },
-      (err) => console.warn("Firestore districts snapshot error:", err)
-    );
-
-    // 3. Real-time Listener for Cities
-    const unsubCities = onSnapshot(
-      collection(db, "cities"),
-      (snap) => {
-        const list: LocationCity[] = snap.docs.map((d) => {
-          const data = d.data();
-          const isEnabled = data.enabled !== false && data.status !== "disabled";
-          return {
-            id: d.id,
-            stateId: data.stateId || "",
-            stateName: data.stateName || "",
-            districtId: data.districtId || "",
-            districtName: data.districtName || "",
-            name: data.name || "",
-            slug: data.slug || d.id,
-            country: data.country || "India",
-            enabled: isEnabled,
-            status: data.status || (isEnabled ? "active" : "disabled"),
-            displayOrder: data.displayOrder ?? 0,
-            createdAt: data.createdAt,
-            updatedAt: data.updatedAt,
-            createdBy: data.createdBy || "system",
-            updatedBy: data.updatedBy || "system",
-          } as LocationCity;
-        });
-
-        list.sort((a, b) => {
-          if ((a.displayOrder ?? 0) !== (b.displayOrder ?? 0)) {
-            return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
-          }
-          return a.name.localeCompare(b.name);
-        });
-
-        setCities(list);
-        setLoading(false);
-      },
-      (err) => {
-        console.warn("Firestore cities snapshot error:", err);
-        setLoading(false);
-      }
-    );
+    // 2 & 3. Session-cached fetch for Districts and Cities (no large onSnapshot)
+    Promise.all([loadDistrictsOncePerSession(), loadCitiesOncePerSession()])
+      .then(([dList, cList]) => {
+        if (cancelled) return;
+        setDistricts(dList);
+        setCities(cList);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
 
     return () => {
+      cancelled = true;
       unsubStates();
-      unsubDistricts();
-      unsubCities();
     };
   }, []);
 

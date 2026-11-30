@@ -540,17 +540,21 @@ export default function GroupDetail() {
             {/* Quick Stats */}
             <div className="grid grid-cols-2 gap-3 pt-4 border-t border-border">
               <div className="text-center p-3 bg-muted/30 rounded-2xl">
-                <p className="text-[11px] text-muted-foreground flex items-center justify-center gap-1 mb-0.5">
-                  <Users className="w-3.5 h-3.5 text-primary" /> Joins
+                <p className="text-xs text-muted-foreground flex items-center justify-center gap-1 mb-0.5">
+                  <Users className="w-3.5 h-3.5 text-primary" /> {(group.joinCount ?? 0) === 1 ? "Join" : "Joins"}
                 </p>
-                <p className="text-xl font-bold">{(group.joinCount ?? 0).toLocaleString()}</p>
+                <p className="text-xl font-bold tabular-nums">
+                  {new Intl.NumberFormat("en-IN").format(group.joinCount ?? 0)}
+                </p>
               </div>
 
               <div className="text-center p-3 bg-muted/30 rounded-2xl">
-                <p className="text-[11px] text-muted-foreground flex items-center justify-center gap-1 mb-0.5">
-                  <Eye className="w-3.5 h-3.5 text-blue-500" /> Views
+                <p className="text-xs text-muted-foreground flex items-center justify-center gap-1 mb-0.5">
+                  <Eye className="w-3.5 h-3.5 text-blue-500" /> {(group.viewsCount ?? 0) === 1 ? "View" : "Views"}
                 </p>
-                <p className="text-xl font-bold">{(group.viewsCount ?? 1).toLocaleString()}</p>
+                <p className="text-xl font-bold tabular-nums">
+                  {new Intl.NumberFormat("en-IN").format(group.viewsCount ?? 0)}
+                </p>
               </div>
             </div>
 

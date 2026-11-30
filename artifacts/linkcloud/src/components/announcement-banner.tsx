@@ -60,7 +60,7 @@ export const ANNOUNCEMENT_THEMES: Record<
   }
 > = {
   info: {
-    bg: "bg-sky-950/80 dark:bg-sky-950/90 text-sky-100",
+    bg: "bg-sky-950 text-sky-100",
     border: "border-sky-500/30",
     text: "text-sky-100",
     badgeBg: "bg-sky-500/20 text-sky-200 border-sky-400/30",
@@ -69,7 +69,7 @@ export const ANNOUNCEMENT_THEMES: Record<
     label: "Info",
   },
   announcement: {
-    bg: "bg-purple-950/80 dark:bg-purple-950/90 text-purple-100",
+    bg: "bg-purple-950 text-purple-100",
     border: "border-purple-500/30",
     text: "text-purple-100",
     badgeBg: "bg-purple-500/20 text-purple-200 border-purple-400/30",
@@ -78,7 +78,7 @@ export const ANNOUNCEMENT_THEMES: Record<
     label: "Announcement",
   },
   important: {
-    bg: "bg-amber-950/85 dark:bg-amber-950/90 text-amber-100",
+    bg: "bg-amber-950 text-amber-100",
     border: "border-amber-500/40",
     text: "text-amber-100",
     badgeBg: "bg-amber-500/25 text-amber-200 border-amber-400/40",
@@ -87,7 +87,7 @@ export const ANNOUNCEMENT_THEMES: Record<
     label: "Important",
   },
   warning: {
-    bg: "bg-rose-950/85 dark:bg-rose-950/90 text-rose-100",
+    bg: "bg-rose-950 text-rose-100",
     border: "border-rose-500/40",
     text: "text-rose-100",
     badgeBg: "bg-rose-500/25 text-rose-200 border-rose-400/40",
@@ -96,7 +96,7 @@ export const ANNOUNCEMENT_THEMES: Record<
     label: "Notice",
   },
   maintenance: {
-    bg: "bg-orange-950/85 dark:bg-orange-950/90 text-orange-100",
+    bg: "bg-orange-950 text-orange-100",
     border: "border-orange-500/40",
     text: "text-orange-100",
     badgeBg: "bg-orange-500/25 text-orange-200 border-orange-400/40",
@@ -105,7 +105,7 @@ export const ANNOUNCEMENT_THEMES: Record<
     label: "Maintenance",
   },
   success: {
-    bg: "bg-emerald-950/80 dark:bg-emerald-950/90 text-emerald-100",
+    bg: "bg-emerald-950 text-emerald-100",
     border: "border-emerald-500/30",
     text: "text-emerald-100",
     badgeBg: "bg-emerald-500/20 text-emerald-200 border-emerald-400/30",
@@ -153,6 +153,7 @@ export default function AnnouncementBanner({
   const [dismissedIds, setDismissedIds] = useState<Set<string>>(new Set());
   const [currentIndex, setCurrentIndex] = useState(0);
   const [isPaused, setIsPaused] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
 
   // Check prefers-reduced-motion
@@ -296,26 +297,27 @@ export default function AnnouncementBanner({
       role="region"
       aria-label="Website Announcements"
       aria-live="polite"
-      className={`relative w-full border-b transition-colors duration-300 z-40 select-none ${theme.bg} ${theme.border} ${
+      className={`relative w-full border-b transition-colors duration-300 select-none ${theme.bg} ${theme.border} ${
         previewMode === "mobile" ? "max-w-sm mx-auto rounded-xl border mt-2 overflow-hidden shadow-md" : ""
       }`}
       onMouseEnter={() => setIsPaused(true)}
       onMouseLeave={() => setIsPaused(false)}
       onFocus={() => setIsPaused(true)}
       onBlur={() => setIsPaused(false)}
+      onTouchStart={() => setIsPaused(true)}
     >
-      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2 sm:py-2.5 flex items-center justify-between gap-3 min-w-0">
+      <div className="max-w-7xl mx-auto px-3 sm:px-6 py-1.5 sm:py-2 min-h-[36px] flex items-center justify-between gap-2.5 sm:gap-3 min-w-0">
         {/* Left: Type Badge & Navigation (if multiple) */}
         <div className="flex items-center gap-2 flex-shrink-0">
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-bold tracking-wide uppercase border shadow-sm ${theme.badgeBg}`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold tracking-wide uppercase border shadow-sm ${theme.badgeBg}`}
           >
-            <IconComponent className="w-3.5 h-3.5 flex-shrink-0 animate-pulse" />
+            <IconComponent className={`w-3.5 h-3.5 flex-shrink-0 ${prefersReducedMotion ? "" : "animate-pulse"}`} />
             <span className="hidden xs:inline">{theme.label}</span>
           </span>
 
           {visibleItems.length > 1 && (
-            <div className="hidden sm:flex items-center gap-1 text-[11px] font-mono opacity-80 pl-1">
+            <div className="hidden sm:flex items-center gap-1 text-xs font-mono opacity-80 pl-1">
               <span>
                 {currentIndex + 1}/{visibleItems.length}
               </span>
@@ -323,13 +325,30 @@ export default function AnnouncementBanner({
           )}
         </div>
 
-        {/* Center: Message Content (Ticker vs Static Banner) */}
-        <div className="flex-1 min-w-0 overflow-hidden">
-          {isTicker ? (
-            <div className="relative w-full overflow-hidden flex items-center">
+        {/* Center: Message Content (Ticker vs Reduced-Motion Static Wrapped vs Static Banner) */}
+        <div className="flex-1 min-w-0 overflow-x-hidden">
+          {prefersReducedMotion ? (
+            <button
+              type="button"
+              onClick={() => setIsExpanded((v) => !v)}
+              aria-expanded={isExpanded}
+              title={isExpanded ? "Tap to collapse announcement" : "Tap to read full announcement"}
+              className="w-full text-left text-xs sm:text-sm font-medium leading-[1.45] py-0.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded"
+            >
+              <span className={isExpanded ? "block whitespace-normal break-words" : "line-clamp-2 break-words"}>
+                {currentAnnouncement.title && (
+                  <strong className="font-bold text-white mr-1.5 tracking-tight">
+                    {currentAnnouncement.title}:
+                  </strong>
+                )}
+                <span className="opacity-95">{currentAnnouncement.message}</span>
+              </span>
+            </button>
+          ) : isTicker ? (
+            <div className="relative w-full overflow-x-hidden flex items-center py-0.5">
               <div
-                className={`whitespace-nowrap flex items-center gap-6 ${
-                  prefersReducedMotion || isPaused
+                className={`whitespace-nowrap flex items-center gap-6 leading-[1.45] ${
+                  isPaused
                     ? "overflow-x-auto scrollbar-none"
                     : "animate-announcement-ticker"
                 }`}
@@ -337,7 +356,7 @@ export default function AnnouncementBanner({
                   willChange: "transform",
                 }}
               >
-                <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium">
+                <div className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium leading-[1.45]">
                   {currentAnnouncement.title && (
                     <strong className="font-bold text-white tracking-tight">
                       {currentAnnouncement.title}:
@@ -346,9 +365,9 @@ export default function AnnouncementBanner({
                   <span className="opacity-95">{currentAnnouncement.message}</span>
                 </div>
                 {/* Secondary duplicate text for seamless loop continuity */}
-                {!prefersReducedMotion && !isPaused && (
+                {!isPaused && (
                   <div
-                    className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium"
+                    className="inline-flex items-center gap-2 text-xs sm:text-sm font-medium leading-[1.45]"
                     aria-hidden="true"
                   >
                     <span className="text-white/40">•</span>
@@ -363,8 +382,13 @@ export default function AnnouncementBanner({
               </div>
             </div>
           ) : (
-            <div className="flex items-center gap-2 text-xs sm:text-sm font-medium overflow-hidden">
-              <div className="truncate">
+            <button
+              type="button"
+              onClick={() => setIsExpanded((v) => !v)}
+              aria-expanded={isExpanded}
+              className="w-full text-left flex items-center gap-2 text-xs sm:text-sm font-medium leading-[1.45] py-0.5 cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/50 rounded"
+            >
+              <div className={isExpanded ? "whitespace-normal break-words" : "line-clamp-1 sm:truncate"}>
                 {currentAnnouncement.title && (
                   <strong className="font-bold text-white mr-1.5 tracking-tight">
                     {currentAnnouncement.title}:
@@ -372,7 +396,7 @@ export default function AnnouncementBanner({
                 )}
                 <span className="opacity-95">{currentAnnouncement.message}</span>
               </div>
-            </div>
+            </button>
           )}
         </div>
 

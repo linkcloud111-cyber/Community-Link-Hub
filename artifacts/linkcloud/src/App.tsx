@@ -12,9 +12,8 @@ import { auth } from '@/lib/firebase';
 import { Loader2, AlertTriangle, RefreshCw, Wrench, ShieldAlert } from 'lucide-react';
 import React, { lazy, Suspense, Component, type ReactNode } from 'react';
 
-import Navbar from '@/components/navbar';
+import AppChrome from '@/components/app-chrome';
 import Footer from '@/components/footer';
-import AnnouncementBanner from '@/components/announcement-banner';
 import { useGlobalSEO } from '@/lib/page-meta';
 
 // Core direct imports to avoid dynamic chunk loading failures on primary landing routes
@@ -398,7 +397,7 @@ function Router() {
   );
 
   return (
-    <div className="flex flex-col min-h-screen bg-background relative overflow-hidden text-foreground">
+    <div className="flex flex-col min-h-screen bg-background relative overflow-x-clip text-foreground">
       {/* Abstract Background Elements */}
       <div className="fixed inset-0 z-[-1] pointer-events-none">
         <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-primary/20 rounded-full blur-[120px] mix-blend-screen opacity-50 dark:opacity-20 animate-pulse duration-[10s]" />
@@ -411,8 +410,7 @@ function Router() {
         </div>
       ) : (
         <>
-          <AnnouncementBanner />
-          <Navbar />
+          <AppChrome />
           <main id="main-content" tabIndex={-1} className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8 z-10 min-w-0 outline-none">
             {routeContent}
           </main>

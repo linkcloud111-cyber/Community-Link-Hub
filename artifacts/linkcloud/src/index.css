@@ -90,89 +90,95 @@
 
 /* LIGHT MODE */
 :root {
-  --button-outline: rgba(0, 0, 0, 0.1);
-  --badge-outline: rgba(0, 0, 0, 0.05);
+  --button-outline: rgba(15, 23, 42, 0.1);
+  --badge-outline: rgba(15, 23, 42, 0.06);
 
   --opaque-button-border-intensity: -8;
 
-  --elevate-1: rgba(0, 0, 0, 0.03);
-  --elevate-2: rgba(0, 0, 0, 0.08);
+  --elevate-1: rgba(15, 23, 42, 0.03);
+  --elevate-2: rgba(15, 23, 42, 0.08);
 
-  --background: 0 0% 100%;
-  --foreground: 220 20% 8%;
-  --border: 220 13% 91%;
-  --card: 0 0% 98%;
-  --card-foreground: 220 20% 8%;
-  --card-border: 220 13% 91%;
-  
+  --background: 210 40% 98%;
+  --foreground: 222 47% 11%;
+  --border: 216 24% 92%;
+  --card: 0 0% 100%;
+  --card-foreground: 222 47% 11%;
+  --card-border: 216 24% 92%;
+
   --popover: 0 0% 100%;
-  --popover-foreground: 220 20% 8%;
-  --popover-border: 220 13% 91%;
-  
-  --primary: 260 75% 60%;
+  --popover-foreground: 222 47% 11%;
+  --popover-border: 216 24% 92%;
+
+  --primary: 221.2 83.2% 53.3%;
   --primary-foreground: 0 0% 100%;
-  
-  --secondary: 220 10% 92%;
-  --secondary-foreground: 220 20% 8%;
-  
-  --muted: 220 10% 92%;
-  --muted-foreground: 220 15% 40%;
-  
-  --accent: 220 10% 92%;
-  --accent-foreground: 220 20% 8%;
-  
-  --destructive: 0 84% 60%;
+
+  --secondary: 210 40% 95%;
+  --secondary-foreground: 222 47% 11%;
+
+  --muted: 210 40% 95%;
+  --muted-foreground: 215 16% 42%;
+
+  --accent: 210 40% 95%;
+  --accent-foreground: 222 47% 11%;
+
+  --destructive: 0 84% 55%;
   --destructive-foreground: 0 0% 100%;
-  
-  --input: 220 13% 91%;
-  --ring: 260 75% 60%;
+
+  --input: 214 32% 91%;
+  --ring: 221.2 83.2% 53.3%;
 
   --app-font-sans: 'Inter', sans-serif;
   --app-font-serif: Georgia, serif;
   --app-font-mono: Menlo, monospace;
   --radius: 0.75rem;
+  --chrome-h: 64px;
+  --admin-tabbar-h: 0px;
 }
 
 .dark {
   --button-outline: rgba(255, 255, 255, 0.1);
-  --badge-outline: rgba(255, 255, 255, 0.05);
+  --badge-outline: rgba(255, 255, 255, 0.06);
 
   --opaque-button-border-intensity: 9;
 
   --elevate-1: rgba(255, 255, 255, 0.04);
   --elevate-2: rgba(255, 255, 255, 0.09);
 
-  --background: 220 20% 6%;
-  --foreground: 220 10% 92%;
-  --border: 220 15% 15%;
-  --card: 220 15% 12%;
-  --card-foreground: 220 10% 92%;
-  --card-border: 220 15% 15%;
-  
-  --popover: 220 15% 12%;
-  --popover-foreground: 220 10% 92%;
-  --popover-border: 220 15% 15%;
-  
-  --primary: 260 80% 65%;
+  --background: 220 49% 8%;
+  --foreground: 210 40% 96%;
+  --border: 221 39% 19%;
+  --card: 221 46% 13%;
+  --card-foreground: 210 40% 96%;
+  --card-border: 221 39% 19%;
+
+  --popover: 221 46% 13%;
+  --popover-foreground: 210 40% 96%;
+  --popover-border: 221 39% 19%;
+
+  --primary: 217.2 91.2% 59.8%;
   --primary-foreground: 0 0% 100%;
-  
-  --secondary: 220 15% 20%;
-  --secondary-foreground: 220 10% 92%;
-  
-  --muted: 220 15% 25%;
-  --muted-foreground: 220 15% 60%;
-  
-  --accent: 220 15% 20%;
-  --accent-foreground: 220 10% 92%;
-  
+
+  --secondary: 221 39% 18%;
+  --secondary-foreground: 210 40% 96%;
+
+  --muted: 221 39% 18%;
+  --muted-foreground: 215 20% 68%;
+
+  --accent: 221 39% 18%;
+  --accent-foreground: 210 40% 96%;
+
   --destructive: 0 84% 60%;
   --destructive-foreground: 0 0% 100%;
-  
-  --input: 220 15% 25%;
-  --ring: 260 80% 65%;
+
+  --input: 221 39% 22%;
+  --ring: 217.2 91.2% 59.8%;
 }
 
 @layer base {
+  html {
+    scroll-padding-top: calc(var(--chrome-h, 64px) + 16px);
+  }
+
   * {
     @apply border-border;
   }
@@ -192,6 +198,43 @@
   --primary: 217.2 91.2% 59.8%;
   --primary-foreground: 0 0% 100%;
   --ring: 217.2 91.2% 59.8%;
+}
+
+/* Shimmer Skeleton & Subtle Fade-In Utilities */
+@keyframes shimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.skeleton-shimmer {
+  background-color: hsl(var(--muted));
+  background-image: linear-gradient(
+    90deg,
+    hsl(var(--muted)) 0%,
+    hsl(var(--muted-foreground) / 0.12) 50%,
+    hsl(var(--muted)) 100%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.6s ease-in-out infinite;
+}
+
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-fade-in {
+  animation: fade-in 0.2s ease-out both;
 }
 
 /* Custom Sonner Toast Theme Overrides */
@@ -252,6 +295,17 @@
 @media (prefers-reduced-motion: reduce) {
   .animate-announcement-ticker {
     animation: none !important;
+    transform: none !important;
+  }
+
+  .skeleton-shimmer {
+    animation: none !important;
+    background-image: none !important;
+  }
+
+  .animate-fade-in {
+    animation: none !important;
+    opacity: 1 !important;
     transform: none !important;
   }
 }

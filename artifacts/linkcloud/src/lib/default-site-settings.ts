@@ -29,7 +29,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   homepageBanner: "",
   heroTitle: "Discover & Join India's Best Communities",
   heroSubtitle:
-    "Browse verified WhatsApp groups, Telegram channels, Discord servers, and social communities across every Indian state and city.",
+    "Verified group links across {states} states & UTs, {categories} categories and {platforms} platforms.",
   searchPlaceholder:
     "Search communities by keyword, category, state, district, or city...",
   heroButtonText: "Explore Groups",

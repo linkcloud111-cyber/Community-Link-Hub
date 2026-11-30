@@ -107,10 +107,10 @@ export default function Navbar() {
       </a>
       <nav
         aria-label="Main Navigation"
-        className={`sticky top-0 z-50 w-full border-b border-white/5 bg-background/70 backdrop-blur-xl supports-[backdrop-filter]:bg-background/60 ${isDashboardRoute ? "hidden lg:block" : ""}`}
+        className={`relative w-full bg-background ${isDashboardRoute ? "hidden lg:block" : ""}`}
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <div className="flex justify-between items-center h-16">
+          <div className="flex justify-between items-center h-14 md:h-16">
             {/* Logo */}
             <div className="flex items-center gap-8">
               <Link href="/" className="flex items-center gap-2 group flex-shrink-0">
@@ -163,7 +163,7 @@ export default function Navbar() {
                   toast.info(`Theme is centrally enforced by Webmaster: ${effectiveTheme.toUpperCase()} mode is active.`);
                 }
               }}
-              className="p-2 rounded-full hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
+              className="min-h-10 min-w-10 flex items-center justify-center rounded-full hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
               aria-label={(settings?.websiteTheme || (settings as any)?.theme) === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
               title={(settings?.websiteTheme || (settings as any)?.theme) === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
             >
@@ -428,7 +428,7 @@ export default function Navbar() {
           </div>
 
           {/* Mobile buttons */}
-          <div className="md:hidden flex items-center gap-2">
+          <div className="md:hidden flex items-center gap-1">
             <button
               onClick={() => {
                 if ((settings?.websiteTheme || (settings as any)?.theme) === "system") {
@@ -437,7 +437,7 @@ export default function Navbar() {
                   toast.info(`Theme is centrally enforced by Webmaster: ${effectiveTheme.toUpperCase()} mode is active.`);
                 }
               }}
-              className="p-2 rounded-full text-muted-foreground hover:text-foreground transition-colors"
+              className="min-h-10 min-w-10 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
               aria-label={(settings?.websiteTheme || (settings as any)?.theme) === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
               title={(settings?.websiteTheme || (settings as any)?.theme) === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
             >
@@ -448,8 +448,11 @@ export default function Navbar() {
               )}
             </button>
             <button
+              type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              className="p-2 text-foreground"
+              aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-expanded={mobileMenuOpen}
+              className="min-h-10 min-w-10 flex items-center justify-center rounded-lg text-foreground hover:bg-muted transition-colors cursor-pointer"
             >
               {mobileMenuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
             </button>
@@ -459,7 +462,7 @@ export default function Navbar() {
 
       {/* Mobile Menu */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-border bg-background/95 backdrop-blur-xl absolute top-16 left-0 w-full shadow-2xl">
+        <div className="md:hidden border-t border-border bg-background absolute top-full left-0 w-full shadow-xl max-h-[calc(100vh-var(--chrome-h,56px))] overflow-y-auto z-50">
           <div className="p-4 space-y-1">
             {navLinks.map((link) => (
               <Link
