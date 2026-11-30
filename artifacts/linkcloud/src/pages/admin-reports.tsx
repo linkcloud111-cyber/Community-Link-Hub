@@ -9,32 +9,50 @@ import {
   toggleGroupHide,
 } from "@/lib/firestore";
 import type { Report, Group } from "@/lib/types";
-import AdminNav from "@/components/admin-nav";
+import {
+  AdminShell,
+  AdminActionButton,
+  AdminCard,
+  AdminSubTabs,
+  AdminFilterPills,
+  AdminRow,
+  AdminEmptyState,
+  AdminBadge,
+  AdminLoadingBox,
+  ADMIN_INPUT_CLASS,
+  adminButtonClasses,
+} from "@/components/admin/AdminConsoleUI";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import {
-  Loader2,
   ShieldAlert,
   CheckCircle2,
   Trash2,
   Eye,
   Link as LinkIcon,
-  AlertCircle,
   ExternalLink,
-  EyeOff,
-  RefreshCw,
   Search,
   Download,
 } from "lucide-react";
+
+type ReportFilter = "pending" | "reviewed" | "dismissed" | "all";
+
+const REPORT_EMPTY_COPY: Record<ReportFilter, string> = {
+  pending: "No pending reports found.",
+  reviewed: "No reviewed reports found.",
+  dismissed: "No dismissed reports found.",
+  all: "No reports found.",
+};
 
 export default function AdminReports() {
   const [tab, setTab] = useState<"reports" | "linkHealth">("reports");
   const [reports, setReports] = useState<Report[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
-  const [reportFilter, setReportFilter] = useState<"all" | "pending" | "reviewed" | "dismissed">("pending");
+  const [reportFilter, setReportFilter] = useState<ReportFilter>("pending");
   const [linkSearch, setLinkSearch] = useState("");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
   const loadData = async () => {
     setLoading(true);
@@ -62,8 +80,6 @@ export default function AdminReports() {
       toast.error("Failed to update report");
     }
   };
-
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
 
   const handleDelete = (id: string) => {
     setDeleteConfirmId(id);
@@ -119,11 +135,21 @@ export default function AdminReports() {
     const rows = reports.map((r) => [
       `"${r.id}"`,
       `"${r.groupId}"`,
-      `"${((r as any).groupTitle || (r as any).groupName || '').replace(/"/g, '""')}"`,
-      `"${(r.reason || '').replace(/"/g, '""')}"`,
-      `"${(r as any).reporterEmail || (r as any).userEmail || ''}"`,
+      `"${((r as any).groupTitle || (r as any).groupName || "").replace(/"/g, '""')}"`,
+      `"${(r.reason || "").replace(/"/g, '""')}"`,
+      `"${(r as any).reporterEmail || (r as any).userEmail || ""}"`,
       `"${r.status}"`,
-      `"${r.createdAt ? new Date((r.createdAt as any)?.toDate ? (r.createdAt as any).toDate() : (r.createdAt as any)?.seconds ? (r.createdAt as any).seconds * 1000 : (r.createdAt as any)).toISOString() : ''}"`,
+      `"${
+        r.createdAt
+          ? new Date(
+              (r.createdAt as any)?.toDate
+                ? (r.createdAt as any).toDate()
+                : (r.createdAt as any)?.seconds
+                ? (r.createdAt as any).seconds * 1000
+                : (r.createdAt as any)
+            ).toISOString()
+          : ""
+      }"`,
     ]);
 
     const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
@@ -141,240 +167,233 @@ export default function AdminReports() {
 
   const filteredReports = reports.filter((r) => reportFilter === "all" || r.status === reportFilter);
   const pendingReports = reports.filter((r) => r.status === "pending");
+  const totalBrokenCount = groups.filter((g) => g.linkStatus === "inactive").length;
 
   const brokenGroups = groups.filter((g) => {
     if (g.linkStatus !== "inactive") return false;
     if (linkSearch) {
-      return g.name.toLowerCase().includes(linkSearch.toLowerCase()) || g.platform.toLowerCase().includes(linkSearch.toLowerCase());
+      return (
+        g.name.toLowerCase().includes(linkSearch.toLowerCase()) ||
+        g.platform.toLowerCase().includes(linkSearch.toLowerCase())
+      );
     }
     return true;
   });
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-20 px-4 sm:px-6">
-      {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight flex items-center gap-3">
-            <ShieldAlert className="w-8 h-8 text-destructive" /> Reports & Link Health
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Audit user abuse reports and maintain active community invite link health across all platforms.
-          </p>
-        </div>
-
-        <button
+    <AdminShell
+      title="Reports & Link Health"
+      subtitle="Audit user abuse reports and monitor community invite link status."
+      icon={ShieldAlert}
+      actions={
+        <AdminActionButton
+          variant="secondary"
+          icon={Download}
           onClick={handleExportReportsCSV}
-          className="px-4 py-2.5 bg-card border border-border hover:bg-muted text-foreground font-bold rounded-xl text-xs flex items-center gap-2 transition-colors shadow-sm self-start sm:self-auto"
         >
-          <Download className="w-4 h-4 text-primary" />
-          <span>Export Reports CSV</span>
-        </button>
-      </div>
+          Export Reports CSV
+        </AdminActionButton>
+      }
+      navStats={{ pendingReports: pendingReports.length }}
+    >
+      <AdminSubTabs
+        activeKey={tab}
+        onSelect={setTab}
+        items={[
+          {
+            key: "reports",
+            label: "Abuse Reports",
+            count: pendingReports.length,
+            icon: ShieldAlert,
+          },
+          {
+            key: "linkHealth",
+            label: "Broken Link Detector",
+            count: totalBrokenCount,
+            icon: LinkIcon,
+          },
+        ]}
+      />
 
-      {/* Admin Nav */}
-      <AdminNav stats={{ pendingReports: pendingReports.length }} />
-
-      {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-border pb-3">
-        <button
-          onClick={() => setTab("reports")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-            tab === "reports" ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          Abuse Reports ({pendingReports.length} pending)
-        </button>
-
-        <button
-          onClick={() => setTab("linkHealth")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-            tab === "linkHealth" ? "bg-primary text-primary-foreground shadow-sm" : "bg-muted text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          <LinkIcon className="w-3.5 h-3.5" /> Broken Link Detector ({groups.filter((g) => g.linkStatus === "inactive").length})
-        </button>
-      </div>
-
-      {tab === "reports" && (
-        <div className="space-y-4">
-          <div className="flex gap-2 flex-wrap">
-            {(["pending", "reviewed", "dismissed", "all"] as const).map((f) => (
-              <button
-                key={f}
-                onClick={() => setReportFilter(f)}
-                className={`px-4 py-2 rounded-xl text-xs font-bold capitalize transition-all ${
-                  reportFilter === f ? "bg-primary text-primary-foreground" : "bg-muted/70 text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                {f} ({reports.filter((r) => f === "all" || r.status === f).length})
-              </button>
-            ))}
-          </div>
+      {tab === "reports" ? (
+        <AdminCard className="space-y-4">
+          <AdminFilterPills
+            activeKey={reportFilter}
+            onSelect={setReportFilter}
+            items={[
+              { key: "pending", label: "Pending", count: pendingReports.length },
+              {
+                key: "reviewed",
+                label: "Reviewed",
+                count: reports.filter((r) => r.status === "reviewed").length,
+              },
+              {
+                key: "dismissed",
+                label: "Dismissed",
+                count: reports.filter((r) => r.status === "dismissed").length,
+              },
+              { key: "all", label: "All", count: reports.length },
+            ]}
+          />
 
           {loading ? (
-            <div className="flex justify-center py-20">
-              <Loader2 className="w-8 h-8 animate-spin text-primary" />
-            </div>
+            <AdminLoadingBox label="Loading abuse reports..." />
           ) : filteredReports.length === 0 ? (
-            <div className="text-center py-16 bg-card border border-border rounded-3xl">
-              <ShieldAlert className="w-10 h-10 mx-auto mb-3 opacity-20" />
-              <p className="text-muted-foreground text-xs font-bold">No {reportFilter === "all" ? "" : reportFilter} reports found</p>
-            </div>
+            <AdminEmptyState
+              icon={ShieldAlert}
+              message={REPORT_EMPTY_COPY[reportFilter]}
+            />
           ) : (
             <div className="space-y-3">
               {filteredReports.map((report) => (
-                <div key={report.id} className="bg-card border border-border rounded-2xl p-5 shadow-sm">
-                  <div className="flex items-start justify-between gap-4 flex-wrap">
-                    <div className="space-y-2 flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span
-                          className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                            report.status === "pending"
-                              ? "bg-amber-500/10 text-amber-500"
-                              : report.status === "reviewed"
-                              ? "bg-emerald-500/10 text-emerald-500"
-                              : "bg-muted text-muted-foreground"
-                          }`}
-                        >
-                          {report.status}
-                        </span>
-                        <span className="text-[10px] font-extrabold text-destructive bg-destructive/10 px-2 py-0.5 rounded-full">
-                          {report.reason}
-                        </span>
-                      </div>
-
-                      <div>
-                        <p className="font-bold text-sm">
-                          Group:{" "}
-                          <Link href={`/groups/${report.groupId}`} className="text-primary hover:underline">
-                            {report.groupName}
-                          </Link>
-                        </p>
-                        <p className="text-xs text-muted-foreground">
-                          Reported by: {report.reportedByName || "Anonymous User"}
-                        </p>
-                      </div>
-
-                      {report.details && (
-                        <p className="text-xs text-foreground bg-muted/40 rounded-xl p-3 font-mono">
-                          "{report.details}"
-                        </p>
-                      )}
+                <AdminRow key={report.id}>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <AdminBadge
+                        variant={
+                          report.status === "pending"
+                            ? "warning"
+                            : report.status === "reviewed"
+                            ? "success"
+                            : "neutral"
+                        }
+                      >
+                        {report.status}
+                      </AdminBadge>
+                      <AdminBadge variant="danger">{report.reason}</AdminBadge>
                     </div>
 
-                    <div className="flex items-center gap-2 flex-shrink-0">
-                      <Link
-                        href={`/groups/${report.groupId}`}
-                        className="p-2 hover:bg-muted rounded-xl text-muted-foreground hover:text-foreground"
-                        title="View Group Page"
-                      >
-                        <Eye className="w-4 h-4" />
-                      </Link>
-
-                      {report.status !== "reviewed" && (
-                        <button
-                          onClick={() => handleStatus(report.id, "reviewed")}
-                          className="p-2 hover:bg-emerald-500/10 rounded-xl text-muted-foreground hover:text-emerald-500"
-                          title="Mark Reviewed"
-                        >
-                          <CheckCircle2 className="w-4 h-4" />
-                        </button>
-                      )}
-
-                      {report.status !== "dismissed" && (
-                        <button
-                          onClick={() => handleStatus(report.id, "dismissed")}
-                          className="px-3 py-1.5 text-xs border border-border rounded-xl hover:bg-muted font-bold text-muted-foreground"
-                        >
-                          Dismiss
-                        </button>
-                      )}
-
-                      <button
-                        onClick={() => handleDelete(report.id)}
-                        className="p-2 hover:bg-destructive/10 rounded-xl text-muted-foreground hover:text-destructive"
-                        title="Delete Report"
-                      >
-                        <Trash2 className="w-4 h-4" />
-                      </button>
+                    <div>
+                      <p className="text-sm font-semibold text-foreground">
+                        Group:{" "}
+                        <Link href={`/groups/${report.groupId}`} className="text-primary hover:underline">
+                          {report.groupName}
+                        </Link>
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        Reported by: {report.reportedByName || "Anonymous User"}
+                      </p>
                     </div>
+
+                    {report.details ? (
+                      <p className="text-sm text-foreground bg-muted/40 border border-border rounded-lg p-3 whitespace-pre-wrap leading-relaxed">
+                        {report.details}
+                      </p>
+                    ) : null}
                   </div>
-                </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+                    <Link
+                      href={`/groups/${report.groupId}`}
+                      className={adminButtonClasses("secondary", "icon")}
+                      title="View Group Page"
+                    >
+                      <Eye className="w-4 h-4" />
+                    </Link>
+
+                    {report.status !== "reviewed" ? (
+                      <AdminActionButton
+                        variant="success-ghost"
+                        size="icon"
+                        icon={CheckCircle2}
+                        onClick={() => handleStatus(report.id, "reviewed")}
+                        title="Mark Reviewed"
+                        aria-label="Mark Reviewed"
+                      />
+                    ) : null}
+
+                    {report.status !== "dismissed" ? (
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => handleStatus(report.id, "dismissed")}
+                      >
+                        Dismiss
+                      </AdminActionButton>
+                    ) : null}
+
+                    <AdminActionButton
+                      variant="danger-ghost"
+                      size="icon"
+                      icon={Trash2}
+                      onClick={() => handleDelete(report.id)}
+                      title="Delete Report"
+                      aria-label="Delete Report"
+                    />
+                  </div>
+                </AdminRow>
               ))}
             </div>
           )}
-        </div>
-      )}
-
-      {tab === "linkHealth" && (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between gap-4 flex-wrap">
-            <div className="relative max-w-sm w-full">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <input
-                value={linkSearch}
-                onChange={(e) => setLinkSearch(e.target.value)}
-                placeholder="Search broken links by group name..."
-                className="w-full pl-10 pr-4 py-2.5 bg-card border border-border rounded-xl text-xs outline-none"
-              />
-            </div>
+        </AdminCard>
+      ) : (
+        <AdminCard className="space-y-4">
+          <div className="relative w-full">
+            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+            <input
+              value={linkSearch}
+              onChange={(e) => setLinkSearch(e.target.value)}
+              placeholder="Search broken links by group name or platform..."
+              className={`${ADMIN_INPUT_CLASS} pl-10`}
+            />
           </div>
 
-          <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-sm">
-            <div className="divide-y divide-border">
-              {brokenGroups.length === 0 ? (
-                <div className="text-center py-12 text-muted-foreground">
-                  <CheckCircle2 className="w-8 h-8 text-emerald-500 mx-auto mb-2 opacity-60" />
-                  <p className="font-bold text-sm">All community invite links are healthy!</p>
-                </div>
-              ) : (
-                brokenGroups.map((g) => (
-                  <div key={g.id} className="p-4 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 hover:bg-muted/20">
-                    <div className="space-y-1 min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="font-bold text-sm truncate">{g.name}</p>
-                        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-destructive/10 text-destructive">
-                          Inactive Link
-                        </span>
-                      </div>
-                      <p className="text-xs text-muted-foreground truncate">{g.platform} • {g.joinUrl}</p>
+          {loading ? (
+            <AdminLoadingBox label="Scanning invite link status..." />
+          ) : brokenGroups.length === 0 ? (
+            <AdminEmptyState icon={LinkIcon} message="No broken links found." />
+          ) : (
+            <div className="space-y-3">
+              {brokenGroups.map((g) => (
+                <AdminRow key={g.id}>
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-semibold text-foreground truncate">{g.name}</p>
+                      <AdminBadge variant="danger">Inactive Link</AdminBadge>
                     </div>
-
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={g.joinUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="px-3 py-1.5 bg-muted rounded-xl text-xs font-bold flex items-center gap-1 hover:text-primary"
-                      >
-                        <ExternalLink className="w-3.5 h-3.5" /> Test Link
-                      </a>
-
-                      <button
-                        onClick={() => handleToggleLinkHealth(g)}
-                        disabled={updatingId === g.id}
-                        className="px-3 py-1.5 bg-emerald-500/10 text-emerald-600 rounded-xl text-xs font-bold hover:bg-emerald-500/20"
-                      >
-                        Mark Active
-                      </button>
-
-                      <button
-                        onClick={() => handleToggleHideGroup(g)}
-                        disabled={updatingId === g.id}
-                        className="px-3 py-1.5 bg-slate-500/10 text-slate-600 rounded-xl text-xs font-bold hover:bg-slate-500/20"
-                      >
-                        {g.hidden ? "Unhide" : "Hide Group"}
-                      </button>
-                    </div>
+                    <p className="text-xs text-muted-foreground truncate">
+                      <span>{g.platform}</span>
+                      <span> • </span>
+                      <span className="font-mono">{g.joinUrl}</span>
+                    </p>
                   </div>
-                ))
-              )}
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+                    <a
+                      href={g.joinUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className={adminButtonClasses("secondary", "sm")}
+                    >
+                      <ExternalLink className="w-4 h-4 shrink-0" />
+                      <span>Test Link</span>
+                    </a>
+
+                    <AdminActionButton
+                      variant="success-ghost"
+                      size="sm"
+                      onClick={() => handleToggleLinkHealth(g)}
+                      disabled={updatingId === g.id}
+                    >
+                      Mark Active
+                    </AdminActionButton>
+
+                    <AdminActionButton
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => handleToggleHideGroup(g)}
+                      disabled={updatingId === g.id}
+                    >
+                      {g.hidden ? "Unhide" : "Hide Group"}
+                    </AdminActionButton>
+                  </div>
+                </AdminRow>
+              ))}
             </div>
-          </div>
-        </div>
+          )}
+        </AdminCard>
       )}
-      {/* Delete Report Confirmation Dialog */}
+
       <ConfirmDialog
         open={!!deleteConfirmId}
         onOpenChange={(open) => !open && setDeleteConfirmId(null)}
@@ -385,6 +404,6 @@ export default function AdminReports() {
         variant="destructive"
         onConfirm={confirmDeleteReport}
       />
-    </div>
+    </AdminShell>
   );
 }

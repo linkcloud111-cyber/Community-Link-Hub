@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback } from "react";
 import {
   getContactMessages,
   updateContactMessage,
@@ -8,33 +8,77 @@ import {
   deleteComplaint,
 } from "@/lib/firestore";
 import type { ContactMessage, Complaint } from "@/lib/types";
-import AdminNav from "@/components/admin-nav";
+import {
+  AdminShell,
+  AdminActionButton,
+  AdminCard,
+  AdminSubTabs,
+  AdminFilterPills,
+  AdminRow,
+  AdminEmptyState,
+  AdminBadge,
+  AdminLoadingBox,
+  ADMIN_SELECT_CLASS,
+  adminButtonClasses,
+} from "@/components/admin/AdminConsoleUI";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
-import { Loader2, MessageSquare, Mail, Phone, CheckCircle2, Trash2, AlertCircle } from "lucide-react";
+import {
+  MessageSquare,
+  Mail,
+  Phone,
+  CheckCircle2,
+  Trash2,
+  AlertCircle,
+  RefreshCw,
+} from "lucide-react";
+
+type ContactFilter = "unread" | "read" | "replied" | "all";
+type ComplaintFilter = "pending" | "investigating" | "resolved" | "dismissed" | "all";
+
+const CONTACT_EMPTY_COPY: Record<ContactFilter, string> = {
+  unread: "No unread contact messages found.",
+  read: "No read contact messages found.",
+  replied: "No replied contact messages found.",
+  all: "No contact messages found.",
+};
+
+const COMPLAINT_EMPTY_COPY: Record<ComplaintFilter, string> = {
+  pending: "No pending official complaints found.",
+  investigating: "No investigating official complaints found.",
+  resolved: "No resolved official complaints found.",
+  dismissed: "No dismissed official complaints found.",
+  all: "No official complaints found.",
+};
 
 export default function AdminContacts() {
   const [activeTab, setActiveTab] = useState<"contacts" | "complaints">("contacts");
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [loading, setLoading] = useState(true);
-  const [filter, setFilter] = useState<string>("all");
+  const [contactFilter, setContactFilter] = useState<ContactFilter>("all");
+  const [complaintFilter, setComplaintFilter] = useState<ComplaintFilter>("all");
+  const [deleteConfirm, setDeleteConfirm] = useState<{
+    id: string;
+    type: "message" | "complaint";
+  } | null>(null);
+
+  const loadData = useCallback(async () => {
+    setLoading(true);
+    try {
+      const [msgs, comps] = await Promise.all([getContactMessages(), getComplaints()]);
+      setMessages(msgs);
+      setComplaints(comps);
+    } catch {
+      toast.error("Failed to load records");
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    async function loadData() {
-      setLoading(true);
-      try {
-        const [msgs, comps] = await Promise.all([getContactMessages(), getComplaints()]);
-        setMessages(msgs);
-        setComplaints(comps);
-      } catch {
-        toast.error("Failed to load records");
-      } finally {
-        setLoading(false);
-      }
-    }
     loadData();
-  }, []);
+  }, [loadData]);
 
   const handleStatusMsg = async (id: string, status: ContactMessage["status"]) => {
     try {
@@ -45,8 +89,6 @@ export default function AdminContacts() {
       toast.error("Failed to update message");
     }
   };
-
-  const [deleteConfirm, setDeleteConfirm] = useState<{ id: string; type: "message" | "complaint" } | null>(null);
 
   const handleDeleteMsg = (id: string) => {
     setDeleteConfirm({ id, type: "message" });
@@ -85,267 +127,294 @@ export default function AdminContacts() {
     }
   };
 
-  const filteredMessages = messages.filter((m) => filter === "all" || m.status === filter);
-  const filteredComplaints = complaints.filter((c) => filter === "all" || c.status === filter);
+  const filteredMessages = messages.filter(
+    (m) => contactFilter === "all" || m.status === contactFilter
+  );
+  const filteredComplaints = complaints.filter(
+    (c) => complaintFilter === "all" || c.status === complaintFilter
+  );
   const unreadCount = messages.filter((m) => m.status === "unread").length;
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-20 px-4 sm:px-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight flex items-center gap-3">
-            <MessageSquare className="w-8 h-8 text-blue-500" /> Inbox & Grievance Console
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Review inquiries sent via Contact Webmaster and official Grievance complaints.
-          </p>
-        </div>
-      </div>
-
-      {/* Admin Nav */}
-      <AdminNav stats={{ unreadContacts: unreadCount }} />
-
-      {/* Main Tab Switcher */}
-      <div className="flex items-center gap-3 border-b border-border pb-3">
-        <button
-          onClick={() => {
-            setActiveTab("contacts");
-            setFilter("all");
-          }}
-          className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition ${
-            activeTab === "contacts"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "bg-card hover:bg-muted text-muted-foreground"
-          }`}
+    <AdminShell
+      title="Inbox & Grievances"
+      subtitle="Review inquiries submitted via Contact Webmaster and official grievance forms."
+      icon={MessageSquare}
+      actions={
+        <AdminActionButton
+          variant="secondary"
+          icon={RefreshCw}
+          onClick={loadData}
+          loading={loading}
         >
-          <MessageSquare className="w-4 h-4" /> Contact Messages ({messages.length})
-        </button>
-        <button
-          onClick={() => {
-            setActiveTab("complaints");
-            setFilter("all");
-          }}
-          className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition ${
-            activeTab === "complaints"
-              ? "bg-destructive text-destructive-foreground shadow-sm"
-              : "bg-card hover:bg-muted text-muted-foreground"
-          }`}
-        >
-          <AlertCircle className="w-4 h-4" /> Official Complaints ({complaints.length})
-        </button>
-      </div>
+          Refresh Data
+        </AdminActionButton>
+      }
+      navStats={{ unreadContacts: unreadCount }}
+    >
+      <AdminSubTabs
+        activeKey={activeTab}
+        onSelect={(next) => setActiveTab(next)}
+        items={[
+          {
+            key: "contacts",
+            label: "Contact Messages",
+            count: messages.length,
+            icon: MessageSquare,
+          },
+          {
+            key: "complaints",
+            label: "Official Complaints",
+            count: complaints.length,
+            icon: AlertCircle,
+          },
+        ]}
+      />
 
-      {/* Filter Buttons */}
-      <div className="flex gap-2 flex-wrap">
-        {activeTab === "contacts" ? (
-          ["unread", "read", "replied", "all"].map((f) => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold capitalize transition ${
-                filter === f
-                  ? "bg-primary text-primary-foreground"
-                  : "bg-muted text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {f} ({messages.filter((m) => f === "all" || m.status === f).length})
-            </button>
-          ))
-        ) : (
-          ["pending", "investigating", "resolved", "dismissed", "all"].map((f) => (
-            <button
-              key={f}
-              onClick={() => setFilter(f)}
-              className={`px-4 py-2 rounded-xl text-xs font-bold capitalize transition ${
-                filter === f
-                  ? "bg-destructive text-destructive-foreground"
-                  : "bg-muted text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              {f} ({complaints.filter((c) => f === "all" || c.status === f).length})
-            </button>
-          ))
-        )}
-      </div>
+      {activeTab === "contacts" ? (
+        <AdminCard className="space-y-4">
+          <AdminFilterPills
+            activeKey={contactFilter}
+            onSelect={setContactFilter}
+            items={[
+              {
+                key: "unread",
+                label: "Unread",
+                count: messages.filter((m) => m.status === "unread").length,
+              },
+              {
+                key: "read",
+                label: "Read",
+                count: messages.filter((m) => m.status === "read").length,
+              },
+              {
+                key: "replied",
+                label: "Replied",
+                count: messages.filter((m) => m.status === "replied").length,
+              },
+              { key: "all", label: "All", count: messages.length },
+            ]}
+          />
 
-      {loading ? (
-        <div className="flex justify-center py-16">
-          <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        </div>
-      ) : activeTab === "contacts" ? (
-        filteredMessages.length === 0 ? (
-          <div className="text-center py-16 bg-card border border-border/80 rounded-3xl">
-            <MessageSquare className="w-10 h-10 mx-auto mb-3 text-muted-foreground/40" />
-            <p className="text-muted-foreground text-xs font-bold">No {filter} contact messages found.</p>
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {filteredMessages.map((msg) => (
-              <div
-                key={msg.id}
-                className={`bg-card border rounded-2xl p-5 shadow-sm transition ${
-                  msg.status === "unread" ? "border-blue-500/40 bg-blue-500/5" : "border-border"
-                }`}
-              >
-                <div className="flex items-start justify-between gap-4 flex-wrap">
-                  <div className="space-y-2 flex-1 min-w-0">
+          {loading ? (
+            <AdminLoadingBox label="Loading contact messages..." />
+          ) : filteredMessages.length === 0 ? (
+            <AdminEmptyState
+              icon={MessageSquare}
+              message={CONTACT_EMPTY_COPY[contactFilter]}
+            />
+          ) : (
+            <div className="space-y-3">
+              {filteredMessages.map((msg) => (
+                <AdminRow key={msg.id} highlighted={msg.status === "unread"}>
+                  <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
+                      <AdminBadge
+                        variant={
                           msg.status === "unread"
-                            ? "bg-blue-500/10 text-blue-500"
+                            ? "primary"
                             : msg.status === "replied"
-                            ? "bg-emerald-500/10 text-emerald-500"
-                            : "bg-muted text-muted-foreground"
-                        }`}
+                            ? "success"
+                            : "neutral"
+                        }
                       >
                         {msg.status}
-                      </span>
-                      <span className="font-bold text-sm text-foreground">{msg.subject}</span>
+                      </AdminBadge>
+                      <span className="text-sm font-semibold text-foreground">{msg.subject}</span>
                     </div>
+
                     <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-                      <span className="flex items-center gap-1 font-semibold">
-                        <Mail className="w-3.5 h-3.5 text-primary" /> {msg.name} ({msg.email})
-                      </span>
-                      {msg.phone && (
-                        <span className="flex items-center gap-1 font-semibold">
-                          <Phone className="w-3.5 h-3.5 text-emerald-500" /> {msg.phone}
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Mail className="w-4 h-4 text-primary shrink-0" />
+                        <span>
+                          {msg.name} ({msg.email})
                         </span>
-                      )}
+                      </span>
+                      {msg.phone ? (
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span>{msg.phone}</span>
+                        </span>
+                      ) : null}
                     </div>
-                    <p className="text-xs text-muted-foreground bg-muted/40 rounded-xl p-3 whitespace-pre-wrap leading-relaxed font-mono">
+
+                    <p className="text-sm text-foreground bg-muted/40 border border-border rounded-lg p-3 whitespace-pre-wrap leading-relaxed">
                       {msg.message}
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2 flex-shrink-0">
-                    {msg.status === "unread" && (
-                      <button
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+                    {msg.status === "unread" ? (
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
                         onClick={() => handleStatusMsg(msg.id, "read")}
-                        className="px-3 py-1.5 text-xs font-bold bg-muted rounded-xl hover:bg-muted/80 transition"
                       >
                         Mark Read
-                      </button>
-                    )}
-                    {msg.status !== "replied" && (
-                      <button
+                      </AdminActionButton>
+                    ) : null}
+
+                    {msg.status !== "replied" ? (
+                      <AdminActionButton
+                        variant="success-ghost"
+                        size="icon"
+                        icon={CheckCircle2}
                         onClick={() => handleStatusMsg(msg.id, "replied")}
-                        className="p-2 hover:bg-emerald-500/10 rounded-xl text-muted-foreground hover:text-emerald-500 transition"
                         title="Mark replied"
-                      >
-                        <CheckCircle2 className="w-4 h-4" />
-                      </button>
-                    )}
+                        aria-label="Mark replied"
+                      />
+                    ) : null}
+
                     <a
                       href={`mailto:${msg.email}?subject=Re: ${msg.subject}`}
-                      className="px-3 py-1.5 text-xs font-extrabold bg-primary/10 text-primary rounded-xl hover:bg-primary/20 transition"
+                      className={adminButtonClasses("primary", "sm")}
                     >
                       Reply
                     </a>
-                    <button
-                      onClick={() => handleDeleteMsg(msg.id)}
-                      className="p-2 hover:bg-destructive/10 rounded-xl text-muted-foreground hover:text-destructive transition"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-        )
-      ) : filteredComplaints.length === 0 ? (
-        <div className="text-center py-16 bg-card border border-border/80 rounded-3xl">
-          <AlertCircle className="w-10 h-10 mx-auto mb-3 text-destructive/40" />
-          <p className="text-muted-foreground text-xs font-bold">No {filter} complaints found.</p>
-        </div>
-      ) : (
-        <div className="space-y-3">
-          {filteredComplaints.map((comp) => (
-            <div
-              key={comp.id}
-              className={`bg-card border rounded-2xl p-5 shadow-sm transition ${
-                comp.status === "pending"
-                  ? "border-destructive/40 bg-destructive/5"
-                  : "border-border"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-4 flex-wrap">
-                <div className="space-y-2 flex-1 min-w-0">
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span
-                      className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                        comp.status === "pending"
-                          ? "bg-destructive/10 text-destructive"
-                          : comp.status === "investigating"
-                          ? "bg-amber-500/10 text-amber-500"
-                          : comp.status === "resolved"
-                          ? "bg-emerald-500/10 text-emerald-500"
-                          : "bg-muted text-muted-foreground"
-                      }`}
-                    >
-                      {comp.status}
-                    </span>
-                    <span className="font-bold text-sm text-foreground">{comp.subject}</span>
-                  </div>
-                  <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap font-semibold">
-                    <span className="flex items-center gap-1">
-                      <Mail className="w-3.5 h-3.5 text-destructive" /> {comp.name} ({comp.email})
-                    </span>
-                    {comp.phone && (
-                      <span className="flex items-center gap-1">
-                        <Phone className="w-3.5 h-3.5 text-emerald-500" /> {comp.phone}
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs text-muted-foreground bg-muted/40 rounded-xl p-3 whitespace-pre-wrap leading-relaxed font-mono">
-                    {comp.message}
-                  </p>
-                </div>
 
-                <div className="flex items-center gap-2 flex-shrink-0">
-                  <select
-                    value={comp.status}
-                    onChange={(e) =>
-                      handleStatusComp(comp.id, e.target.value as Complaint["status"])
-                    }
-                    className="px-3 py-1.5 bg-background border border-border rounded-xl text-xs font-bold outline-none cursor-pointer"
-                  >
-                    <option value="pending">Pending</option>
-                    <option value="investigating">Investigating</option>
-                    <option value="resolved">Resolved</option>
-                    <option value="dismissed">Dismissed</option>
-                  </select>
-                  <a
-                    href={`mailto:${comp.email}?subject=Re: Complaint - ${comp.subject}`}
-                    className="px-3 py-1.5 text-xs font-extrabold bg-destructive/10 text-destructive rounded-xl hover:bg-destructive/20 transition"
-                  >
-                    Respond
-                  </a>
-                  <button
-                    onClick={() => handleDeleteComp(comp.id)}
-                    className="p-2 hover:bg-destructive/10 rounded-xl text-muted-foreground hover:text-destructive transition"
-                  >
-                    <Trash2 className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
+                    <AdminActionButton
+                      variant="danger-ghost"
+                      size="icon"
+                      icon={Trash2}
+                      onClick={() => handleDeleteMsg(msg.id)}
+                      title="Delete message"
+                      aria-label="Delete message"
+                    />
+                  </div>
+                </AdminRow>
+              ))}
             </div>
-          ))}
-        </div>
+          )}
+        </AdminCard>
+      ) : (
+        <AdminCard className="space-y-4">
+          <AdminFilterPills
+            activeKey={complaintFilter}
+            onSelect={setComplaintFilter}
+            items={[
+              {
+                key: "pending",
+                label: "Pending",
+                count: complaints.filter((c) => c.status === "pending").length,
+              },
+              {
+                key: "investigating",
+                label: "Investigating",
+                count: complaints.filter((c) => c.status === "investigating").length,
+              },
+              {
+                key: "resolved",
+                label: "Resolved",
+                count: complaints.filter((c) => c.status === "resolved").length,
+              },
+              {
+                key: "dismissed",
+                label: "Dismissed",
+                count: complaints.filter((c) => c.status === "dismissed").length,
+              },
+              { key: "all", label: "All", count: complaints.length },
+            ]}
+          />
+
+          {loading ? (
+            <AdminLoadingBox label="Loading official complaints..." />
+          ) : filteredComplaints.length === 0 ? (
+            <AdminEmptyState
+              icon={AlertCircle}
+              message={COMPLAINT_EMPTY_COPY[complaintFilter]}
+            />
+          ) : (
+            <div className="space-y-3">
+              {filteredComplaints.map((comp) => (
+                <AdminRow key={comp.id} highlighted={comp.status === "pending"}>
+                  <div className="min-w-0 flex-1 space-y-2">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <AdminBadge
+                        variant={
+                          comp.status === "pending"
+                            ? "danger"
+                            : comp.status === "investigating"
+                            ? "warning"
+                            : comp.status === "resolved"
+                            ? "success"
+                            : "neutral"
+                        }
+                      >
+                        {comp.status}
+                      </AdminBadge>
+                      <span className="text-sm font-semibold text-foreground">{comp.subject}</span>
+                    </div>
+
+                    <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
+                      <span className="inline-flex items-center gap-1.5 font-medium">
+                        <Mail className="w-4 h-4 text-primary shrink-0" />
+                        <span>
+                          {comp.name} ({comp.email})
+                        </span>
+                      </span>
+                      {comp.phone ? (
+                        <span className="inline-flex items-center gap-1.5 font-medium">
+                          <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span>{comp.phone}</span>
+                        </span>
+                      ) : null}
+                    </div>
+
+                    <p className="text-sm text-foreground bg-muted/40 border border-border rounded-lg p-3 whitespace-pre-wrap leading-relaxed">
+                      {comp.message}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+                    <select
+                      value={comp.status}
+                      onChange={(e) =>
+                        handleStatusComp(comp.id, e.target.value as Complaint["status"])
+                      }
+                      aria-label="Update complaint status"
+                      className={`${ADMIN_SELECT_CLASS} w-auto h-9 text-xs font-semibold`}
+                    >
+                      <option value="pending">Pending</option>
+                      <option value="investigating">Investigating</option>
+                      <option value="resolved">Resolved</option>
+                      <option value="dismissed">Dismissed</option>
+                    </select>
+
+                    <a
+                      href={`mailto:${comp.email}?subject=Re: Complaint - ${comp.subject}`}
+                      className={adminButtonClasses("primary", "sm")}
+                    >
+                      Respond
+                    </a>
+
+                    <AdminActionButton
+                      variant="danger-ghost"
+                      size="icon"
+                      icon={Trash2}
+                      onClick={() => handleDeleteComp(comp.id)}
+                      title="Delete complaint"
+                      aria-label="Delete complaint"
+                    />
+                  </div>
+                </AdminRow>
+              ))}
+            </div>
+          )}
+        </AdminCard>
       )}
-      {/* Delete Record Confirmation Dialog */}
+
       <ConfirmDialog
         open={!!deleteConfirm}
         onOpenChange={(open) => !open && setDeleteConfirm(null)}
         title={deleteConfirm?.type === "message" ? "Delete Contact Message" : "Delete Complaint Record"}
-        description={`Are you sure you want to permanently delete this ${deleteConfirm?.type || "record"}? This action cannot be undone.`}
+        description={`Are you sure you want to permanently delete this ${
+          deleteConfirm?.type || "record"
+        }? This action cannot be undone.`}
         confirmText="Delete"
         cancelText="Cancel"
         variant="destructive"
         onConfirm={confirmDeleteAction}
       />
-    </div>
+    </AdminShell>
   );
 }

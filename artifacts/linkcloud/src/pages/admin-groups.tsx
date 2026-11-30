@@ -31,17 +31,30 @@ import type { Group, GroupStatus, UserProfile } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
-import AdminNav from "@/components/admin-nav";
+import {
+  AdminShell,
+  AdminActionButton,
+  AdminCard,
+  AdminFilterPills,
+  AdminRow,
+  AdminBadge,
+  AdminField,
+  AdminModal,
+  AdminEmptyState,
+  AdminLoadingBox,
+  ADMIN_INPUT_CLASS,
+  ADMIN_INPUT_MONO_CLASS,
+  ADMIN_TEXTAREA_CLASS,
+  ADMIN_SELECT_CLASS,
+} from "@/components/admin/AdminConsoleUI";
 import { PlatformIcon } from "@/components/platform-icon";
 import { CategoryIcon } from "@/components/category-icon";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import {
-  Loader2,
   CheckCircle2,
   XCircle,
   Trash2,
-  ExternalLink,
   Search,
   Filter,
   Eye,
@@ -53,14 +66,11 @@ import {
   CheckSquare,
   Square,
   ShieldCheck,
-  Link as LinkIcon,
-  X,
   AlertCircle,
   User,
   Mail,
   Phone,
   Shield,
-  Calendar,
   MapPin,
   BadgeCheck,
   Download,
@@ -81,7 +91,7 @@ export default function AdminGroups() {
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const [filter, setFilter] = useState<FilterTab>("pending");
+  const [filter, setFilter] = useState<FilterTab>("all");
   const [search, setSearch] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
@@ -526,1058 +536,1090 @@ export default function AdminGroups() {
   };
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-20 px-4 sm:px-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <h1 className="text-3xl font-extrabold tracking-tight flex items-center gap-3">
-            <ShieldCheck className="w-8 h-8 text-primary" /> Group Management Console
-          </h1>
-          <p className="text-sm text-muted-foreground mt-1">
-            Complete Webmaster authority: approve, reject, edit, feature, pin, hide, or bulk manage.
-          </p>
+    <AdminShell
+      title="Groups"
+      subtitle="Approve, reject, edit, feature, pin, hide, or bulk-manage community listings."
+      icon={ShieldCheck}
+      actions={
+        <AdminActionButton
+          variant="secondary"
+          icon={Download}
+          onClick={handleExportCSV}
+          title="Export filtered groups to CSV"
+        >
+          Export CSV
+        </AdminActionButton>
+      }
+      navStats={{ pendingGroups: counts.pending }}
+    >
+      <AdminCard className="space-y-4">
+        <AdminFilterPills
+          activeKey={filter}
+          onSelect={(next) => {
+            setFilter(next);
+            setSelectedIds([]);
+          }}
+          items={[
+            { key: "all", label: "All", count: counts.all },
+            { key: "pending", label: "Pending", count: counts.pending },
+            { key: "approved", label: "Approved", count: counts.approved },
+            { key: "rejected", label: "Rejected", count: counts.rejected },
+            { key: "featured", label: "Featured", count: counts.featured },
+            { key: "hidden", label: "Hidden", count: counts.hidden },
+            { key: "inactive", label: "Inactive", count: counts.inactive },
+          ]}
+        />
+
+        {/* Full-Width Search Input */}
+        <div className="relative w-full">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <input
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Search groups by name, submitter, platform, or tag..."
+            className={`${ADMIN_INPUT_CLASS} pl-10`}
+          />
         </div>
-      </div>
 
-      {/* Admin Navigation */}
-      <AdminNav stats={{ pendingGroups: counts.pending }} />
-
-      {/* Filter Tabs */}
-      <div className="flex gap-2 overflow-x-auto pb-2 scrollbar-none">
-        {(["all", "pending", "approved", "rejected", "featured", "hidden", "inactive"] as FilterTab[]).map(
-          (f) => (
+        {/* Select-All & Bulk Actions Toolbar */}
+        {filtered.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <button
-              key={f}
-              onClick={() => {
-                setFilter(f);
-                setSelectedIds([]);
-              }}
-              className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold capitalize transition-all whitespace-nowrap ${
-                filter === f
-                  ? "bg-primary text-primary-foreground shadow-sm"
-                  : "bg-muted/70 text-muted-foreground hover:text-foreground"
-              }`}
+              type="button"
+              onClick={toggleSelectAll}
+              className="inline-flex items-center gap-2 text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer py-1"
             >
-              {f}
-              <span
-                className={`text-[10px] font-extrabold px-1.5 py-0.2 rounded-full ${
-                  filter === f ? "bg-white/20 text-white" : "bg-background text-foreground"
-                }`}
-              >
-                {counts[f]}
+              {selectedIds.length === filtered.length ? (
+                <CheckSquare className="w-4 h-4 text-primary" />
+              ) : (
+                <Square className="w-4 h-4" />
+              )}
+              <span>
+                {selectedIds.length === filtered.length
+                  ? `Deselect All (${filtered.length})`
+                  : `Select All (${filtered.length})`}
               </span>
             </button>
-          )
-        )}
-      </div>
 
-      {/* Search Bar & Bulk Actions Bar & CSV Export */}
-      <div className="flex flex-col md:flex-row items-center justify-between gap-3">
-        <div className="flex items-center gap-3 w-full md:w-auto">
-          <div className="relative w-full md:w-80">
-            <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Search groups by name, submitter, platform..."
-              className="w-full pl-10 pr-4 py-2.5 bg-card border border-border rounded-xl text-xs focus:ring-2 focus:ring-primary outline-none"
-            />
-          </div>
-          <button
-            onClick={handleExportCSV}
-            className="px-4 py-2.5 bg-card border border-border hover:bg-muted text-foreground font-bold rounded-xl text-xs flex items-center gap-2 transition-colors whitespace-nowrap shadow-sm"
-            title="Export filtered groups to CSV"
-          >
-            <Download className="w-4 h-4 text-primary" />
-            <span>Export CSV</span>
-          </button>
-        </div>
-
-        {/* Bulk Actions Toolbar */}
-        {selectedIds.length > 0 && (
-          <div className="flex items-center gap-2 flex-wrap bg-primary/10 border border-primary/20 p-2 rounded-2xl w-full md:w-auto">
-            <span className="text-xs font-bold text-primary px-2.5 py-1 bg-primary/10 rounded-xl">
-              {selectedIds.length} group{selectedIds.length > 1 ? "s" : ""} selected
-            </span>
-            <button
-              onClick={() => openBulkModal("approve")}
-              className="px-2.5 py-1.5 bg-emerald-600 text-white rounded-lg text-xs font-bold hover:bg-emerald-700 transition-colors flex items-center gap-1.5"
-            >
-              <CheckCircle2 className="w-3.5 h-3.5" /> Approve
-            </button>
-            <button
-              onClick={() => openBulkModal("reject")}
-              className="px-2.5 py-1.5 bg-amber-600 text-white rounded-lg text-xs font-bold hover:bg-amber-700 transition-colors flex items-center gap-1.5"
-            >
-              <XCircle className="w-3.5 h-3.5" /> Reject
-            </button>
-            <button
-              onClick={() => openBulkModal("hide")}
-              className="px-2.5 py-1.5 bg-slate-700 text-white rounded-lg text-xs font-bold hover:bg-slate-800 transition-colors flex items-center gap-1.5"
-            >
-              <EyeOff className="w-3.5 h-3.5" /> Hide
-            </button>
-            <button
-              onClick={() => openBulkModal("feature")}
-              className="px-2.5 py-1.5 bg-purple-600 text-white rounded-lg text-xs font-bold hover:bg-purple-700 transition-colors flex items-center gap-1.5"
-            >
-              <Star className="w-3.5 h-3.5" /> Feature
-            </button>
-            <button
-              onClick={() => openBulkModal("delete")}
-              className="px-2.5 py-1.5 bg-destructive text-destructive-foreground rounded-lg text-xs font-bold hover:bg-destructive/90 transition-colors flex items-center gap-1.5"
-            >
-              <Trash2 className="w-3.5 h-3.5" /> Delete
-            </button>
-            <button
-              onClick={() => setSelectedIds([])}
-              className="px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-lg transition-colors ml-auto md:ml-0"
-              title="Deselect all"
-            >
-              Clear
-            </button>
+            {selectedIds.length > 0 && (
+              <div className="flex flex-wrap items-center gap-2 bg-primary/5 border border-primary/20 p-2 rounded-xl w-full sm:w-auto">
+                <AdminBadge variant="primary">
+                  {selectedIds.length} group{selectedIds.length > 1 ? "s" : ""} selected
+                </AdminBadge>
+                <AdminActionButton
+                  variant="success-ghost"
+                  size="sm"
+                  icon={CheckCircle2}
+                  onClick={() => openBulkModal("approve")}
+                >
+                  Approve
+                </AdminActionButton>
+                <AdminActionButton
+                  variant="warning-ghost"
+                  size="sm"
+                  icon={XCircle}
+                  onClick={() => openBulkModal("reject")}
+                >
+                  Reject
+                </AdminActionButton>
+                <AdminActionButton
+                  variant="secondary"
+                  size="sm"
+                  icon={EyeOff}
+                  onClick={() => openBulkModal("hide")}
+                >
+                  Hide
+                </AdminActionButton>
+                <AdminActionButton
+                  variant="primary"
+                  size="sm"
+                  icon={Star}
+                  onClick={() => openBulkModal("feature")}
+                >
+                  Feature
+                </AdminActionButton>
+                <AdminActionButton
+                  variant="danger-ghost"
+                  size="sm"
+                  icon={Trash2}
+                  onClick={() => openBulkModal("delete")}
+                >
+                  Delete
+                </AdminActionButton>
+                <AdminActionButton
+                  variant="subtle"
+                  size="sm"
+                  onClick={() => setSelectedIds([])}
+                >
+                  Clear
+                </AdminActionButton>
+              </div>
+            )}
           </div>
         )}
-      </div>
 
-      {/* Table Display */}
-      {loading ? (
-        <div className="flex justify-center py-20">
-          <Loader2 className="w-8 h-8 animate-spin text-primary" />
-        </div>
-      ) : filtered.length === 0 ? (
-        <div className="text-center py-20 bg-card border border-border rounded-3xl text-muted-foreground">
-          <Filter className="w-12 h-12 mx-auto mb-3 opacity-20" />
-          <p className="font-bold text-base">No groups match your current filter</p>
-        </div>
-      ) : (
-        <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-sm">
-          <div className="overflow-x-auto">
-            <table className="w-full text-xs">
-              <thead className="border-b border-border bg-muted/30">
-                <tr>
-                  <th className="px-4 py-3 text-left w-10">
-                    <button onClick={toggleSelectAll} className="p-1 text-muted-foreground hover:text-foreground">
-                      {selectedIds.length === filtered.length ? (
+        {/* Group Directory List */}
+        {loading ? (
+          <AdminLoadingBox label="Loading groups..." />
+        ) : filtered.length === 0 ? (
+          <AdminEmptyState icon={Filter} message="No groups match your current filter." />
+        ) : (
+          <div className="space-y-3">
+            {filtered.map((group) => {
+              const isSelected = selectedIds.includes(group.id);
+              const isBusy = actionLoading === group.id;
+
+              return (
+                <AdminRow key={group.id} highlighted={isSelected}>
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <button
+                      type="button"
+                      onClick={() => toggleSelect(group.id)}
+                      aria-label={`Select ${group.name}`}
+                      className="mt-2 p-1 text-muted-foreground hover:text-foreground shrink-0 cursor-pointer"
+                    >
+                      {isSelected ? (
                         <CheckSquare className="w-4 h-4 text-primary" />
                       ) : (
                         <Square className="w-4 h-4" />
                       )}
                     </button>
-                  </th>
-                  <th className="px-4 py-3 font-bold text-left uppercase text-muted-foreground tracking-wider">Group</th>
-                  <th className="px-3 py-3 font-bold text-left uppercase text-muted-foreground tracking-wider hidden sm:table-cell">Platform</th>
-                  <th className="px-3 py-3 font-bold text-left uppercase text-muted-foreground tracking-wider hidden md:table-cell">Submitter</th>
-                  <th className="px-3 py-3 font-bold text-left uppercase text-muted-foreground tracking-wider">Status</th>
-                  <th className="px-3 py-3 font-bold text-left uppercase text-muted-foreground tracking-wider hidden lg:table-cell">Flags</th>
-                  <th className="px-4 py-3 font-bold text-right uppercase text-muted-foreground tracking-wider">Webmaster Control</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {filtered.map((group) => {
-                  const isSelected = selectedIds.includes(group.id);
-                  return (
-                    <tr
-                      key={group.id}
-                      className={`hover:bg-muted/20 transition-colors ${
-                        isSelected ? "bg-primary/5" : ""
-                      }`}
-                    >
-                      <td className="px-4 py-3">
-                        <button onClick={() => toggleSelect(group.id)} className="p-1">
-                          {isSelected ? (
-                            <CheckSquare className="w-4 h-4 text-primary" />
-                          ) : (
-                            <Square className="w-4 h-4 text-muted-foreground" />
-                          )}
-                        </button>
-                      </td>
 
-                      <td className="px-4 py-3 min-w-[200px]">
-                        <div className="flex items-center gap-3">
-                          <div className="w-10 h-10 rounded-xl bg-muted border border-border flex items-center justify-center font-extrabold text-xs overflow-hidden flex-shrink-0">
-                            {group.logoUrl ? (
-                              <img src={group.logoUrl} alt="" className="w-full h-full object-cover" />
-                            ) : (
-                              group.name.substring(0, 2).toUpperCase()
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="font-bold text-foreground truncate max-w-[200px]">{group.name}</p>
-                            <p className="text-[11px] text-muted-foreground truncate flex items-center gap-1 mt-0.5">
-                              <CategoryIcon name={group.categoryName} className="w-3 h-3 text-primary shrink-0" />
-                              <span className="truncate">{group.categoryName}</span>
-                            </p>
-                          </div>
-                        </div>
-                      </td>
+                    <div className="w-10 h-10 rounded-lg bg-muted border border-border flex items-center justify-center font-semibold text-xs overflow-hidden shrink-0">
+                      {group.logoUrl ? (
+                        <img src={group.logoUrl} alt="" className="w-full h-full object-cover" />
+                      ) : (
+                        group.name.substring(0, 2).toUpperCase()
+                      )}
+                    </div>
 
-                      <td className="px-3 py-3 font-medium text-muted-foreground hidden sm:table-cell">
-                        <span className="flex items-center gap-1.5">
+                    <div className="min-w-0 flex-1 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <p className="text-sm font-semibold text-foreground truncate">
+                          {group.name}
+                        </p>
+                        <StatusBadge
+                          status={group.status}
+                          changesRequested={group.changesRequested}
+                        />
+                        {group.featured && <AdminBadge variant="warning">Featured</AdminBadge>}
+                        {group.pinned && <AdminBadge variant="primary">Pinned</AdminBadge>}
+                        {group.hidden && <AdminBadge variant="neutral">Hidden</AdminBadge>}
+                        {group.linkStatus === "inactive" && (
+                          <AdminBadge variant="danger">Broken Link</AdminBadge>
+                        )}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
+                        <span className="inline-flex items-center gap-1.5">
                           <PlatformIcon platform={group.platform} className="w-4 h-4 shrink-0" />
                           <span>{group.platform}</span>
                         </span>
-                      </td>
-
-                      <td className="px-3 py-3 hidden md:table-cell">
+                        <span className="inline-flex items-center gap-1.5">
+                          <CategoryIcon
+                            name={group.categoryName}
+                            className="w-3.5 h-3.5 text-primary shrink-0"
+                          />
+                          <span>{group.categoryName}</span>
+                        </span>
                         <button
+                          type="button"
                           onClick={() => handleInspectSubmitter(group.submittedBy)}
-                          className="text-left hover:bg-muted/60 p-1.5 rounded-xl transition-colors group/sub"
-                          title="Click to view submitter profile & submission history"
+                          className="inline-flex items-center gap-1 text-primary hover:underline font-medium cursor-pointer"
+                          title="Inspect submitter profile & submission history"
                         >
-                          <p className="font-semibold text-foreground group-hover/sub:text-primary transition-colors truncate max-w-[140px]">
-                            {group.submittedByName || "User"}
-                          </p>
-                          <p className="text-[10px] text-muted-foreground truncate max-w-[140px]">
-                            {group.submittedByEmail || group.submittedBy}
-                          </p>
+                          <User className="w-3.5 h-3.5 shrink-0" />
+                          <span className="truncate max-w-[180px]">
+                            {group.submittedByName || group.submittedByEmail || "User"}
+                          </span>
                         </button>
-                      </td>
+                      </div>
+                    </div>
+                  </div>
 
-                      <td className="px-3 py-3 font-bold">
-                        <StatusBadge status={group.status} changesRequested={group.changesRequested} />
-                      </td>
-
-                      <td className="px-3 py-3 hidden lg:table-cell">
-                        <div className="flex items-center gap-1">
-                          {group.featured && (
-                            <span className="p-1 bg-amber-500/10 text-amber-500 rounded-md" title="Featured">
-                              <Star className="w-3.5 h-3.5 fill-amber-500" />
-                            </span>
-                          )}
-                          {group.pinned && (
-                            <span className="p-1 bg-blue-500/10 text-blue-500 rounded-md" title="Pinned">
-                              <Pin className="w-3.5 h-3.5" />
-                            </span>
-                          )}
-                          {group.hidden && (
-                            <span className="p-1 bg-slate-500/10 text-slate-500 rounded-md" title="Hidden">
-                              <EyeOff className="w-3.5 h-3.5" />
-                            </span>
-                          )}
-                          {group.linkStatus === "inactive" && (
-                            <span className="p-1 bg-destructive/10 text-destructive rounded-md" title="Broken Link">
-                              <AlertCircle className="w-3.5 h-3.5" />
-                            </span>
-                          )}
-                        </div>
-                      </td>
-
-                      <td className="px-4 py-3 text-right">
-                        <div className="flex items-center justify-end gap-1">
-                          <button
-                            onClick={() => setViewGroup(group)}
-                            className="p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground"
-                            title="Quick View"
-                          >
-                            <Eye className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            onClick={() => {
-                              setEditGroup(group);
-                              setEditTagsInput(Array.isArray(group.tags) ? group.tags.join(", ") : "");
-                            }}
-                            className="p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-primary"
-                            title="Edit Group"
-                          >
-                            <Edit3 className="w-4 h-4" />
-                          </button>
-
-                          {group.status !== "approved" && (
-                            <button
-                              onClick={() => handleApprove(group.id)}
-                              disabled={actionLoading === group.id}
-                              className="p-1.5 hover:bg-emerald-500/10 rounded-lg text-muted-foreground hover:text-emerald-500"
-                              title="Approve"
-                            >
-                              <CheckCircle2 className="w-4 h-4" />
-                            </button>
-                          )}
-
-                          {group.status !== "rejected" && (
-                            <button
-                              onClick={() => handleReject(group.id)}
-                              disabled={actionLoading === group.id}
-                              className="p-1.5 hover:bg-destructive/10 rounded-lg text-muted-foreground hover:text-destructive"
-                              title="Reject"
-                            >
-                              <XCircle className="w-4 h-4" />
-                            </button>
-                          )}
-
-                          <button
-                            onClick={() => {
-                              setChangesGroup(group);
-                              setChangesMsg(group.changesRequestedMessage || "");
-                            }}
-                            className="p-1.5 hover:bg-blue-500/10 rounded-lg text-muted-foreground hover:text-blue-500"
-                            title="Request Changes"
-                          >
-                            <MessageSquare className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            onClick={() => handleToggleFeature(group.id, group.featured)}
-                            className={`p-1.5 rounded-lg transition-colors ${
-                              group.featured
-                                ? "bg-amber-500/10 text-amber-500"
-                                : "hover:bg-muted text-muted-foreground hover:text-amber-500"
-                            }`}
-                            title="Toggle Featured"
-                          >
-                            <Star className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            onClick={() => handleTogglePin(group.id, group.pinned)}
-                            disabled={actionLoading === group.id}
-                            className={`p-1.5 rounded-lg transition-colors ${
-                              group.pinned
-                                ? "bg-primary/15 text-primary"
-                                : "hover:bg-muted text-muted-foreground hover:text-primary"
-                            }`}
-                            title={group.pinned ? "Unpin Group" : "Pin to Top"}
-                          >
-                            <Pin className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            onClick={() => handleToggleHide(group.id, group.hidden)}
-                            className={`p-1.5 rounded-lg transition-colors ${
-                              group.hidden
-                                ? "bg-slate-500/10 text-slate-500"
-                                : "hover:bg-muted text-muted-foreground hover:text-foreground"
-                            }`}
-                            title="Toggle Visibility (Hide/Unhide)"
-                          >
-                            <EyeOff className="w-4 h-4" />
-                          </button>
-
-                          <button
-                            onClick={() => handleDelete(group.id)}
-                            disabled={actionLoading === group.id}
-                            className="p-1.5 hover:bg-destructive/10 rounded-lg text-muted-foreground hover:text-destructive"
-                            title="Permanently Delete"
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  {/* Right Action Cluster */}
+                  <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
+                    <AdminActionButton
+                      variant="secondary"
+                      size="icon"
+                      icon={Eye}
+                      onClick={() => setViewGroup(group)}
+                      title="Quick View"
+                      aria-label="Quick View"
+                    />
+                    <AdminActionButton
+                      variant="secondary"
+                      size="icon"
+                      icon={Edit3}
+                      onClick={() => {
+                        setEditGroup(group);
+                        setEditTagsInput(Array.isArray(group.tags) ? group.tags.join(", ") : "");
+                      }}
+                      title="Edit Group"
+                      aria-label="Edit Group"
+                    />
+                    {group.status !== "approved" && (
+                      <AdminActionButton
+                        variant="success-ghost"
+                        size="icon"
+                        icon={CheckCircle2}
+                        disabled={isBusy}
+                        onClick={() => handleApprove(group.id)}
+                        title="Approve"
+                        aria-label="Approve"
+                      />
+                    )}
+                    {group.status !== "rejected" && (
+                      <AdminActionButton
+                        variant="danger-ghost"
+                        size="icon"
+                        icon={XCircle}
+                        disabled={isBusy}
+                        onClick={() => handleReject(group.id)}
+                        title="Reject"
+                        aria-label="Reject"
+                      />
+                    )}
+                    <AdminActionButton
+                      variant="subtle"
+                      size="icon"
+                      icon={MessageSquare}
+                      onClick={() => {
+                        setChangesGroup(group);
+                        setChangesMsg(group.changesRequestedMessage || "");
+                      }}
+                      title="Request Changes"
+                      aria-label="Request Changes"
+                    />
+                    <AdminActionButton
+                      variant={group.featured ? "warning-ghost" : "secondary"}
+                      size="icon"
+                      icon={Star}
+                      onClick={() => handleToggleFeature(group.id, group.featured)}
+                      title="Toggle Featured"
+                      aria-label="Toggle Featured"
+                    />
+                    <AdminActionButton
+                      variant={group.pinned ? "primary" : "secondary"}
+                      size="icon"
+                      icon={Pin}
+                      disabled={isBusy}
+                      onClick={() => handleTogglePin(group.id, group.pinned)}
+                      title={group.pinned ? "Unpin Group" : "Pin to Top"}
+                      aria-label={group.pinned ? "Unpin Group" : "Pin to Top"}
+                    />
+                    <AdminActionButton
+                      variant={group.hidden ? "warning-ghost" : "secondary"}
+                      size="icon"
+                      icon={EyeOff}
+                      onClick={() => handleToggleHide(group.id, group.hidden)}
+                      title="Toggle Visibility (Hide/Unhide)"
+                      aria-label="Toggle Visibility"
+                    />
+                    <AdminActionButton
+                      variant="danger-ghost"
+                      size="icon"
+                      icon={Trash2}
+                      disabled={isBusy}
+                      onClick={() => handleDelete(group.id)}
+                      title="Permanently Delete"
+                      aria-label="Permanently Delete"
+                    />
+                  </div>
+                </AdminRow>
+              );
+            })}
           </div>
-        </div>
-      )}
+        )}
+      </AdminCard>
 
       {/* Modal: View Group Details */}
-      {viewGroup && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-xl w-full space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h2 className="text-lg font-bold">Group Overview</h2>
-              <button onClick={() => setViewGroup(null)} className="p-1.5 hover:bg-muted rounded-xl">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-3 text-xs">
+      <AdminModal
+        open={!!viewGroup}
+        onClose={() => setViewGroup(null)}
+        title="Group Overview"
+        icon={Eye}
+        maxWidthClass="max-w-xl"
+      >
+        {viewGroup && (
+          <>
+            <div className="space-y-4 text-sm">
               <div className="flex items-center gap-3">
                 {viewGroup.logoUrl ? (
-                  <img src={viewGroup.logoUrl} alt="" className="w-12 h-12 rounded-xl object-cover border border-border" />
+                  <img
+                    src={viewGroup.logoUrl}
+                    alt=""
+                    className="w-12 h-12 rounded-xl object-cover border border-border shrink-0"
+                  />
                 ) : (
-                  <div className="w-12 h-12 rounded-xl bg-muted border border-border flex items-center justify-center flex-shrink-0">
+                  <div className="w-12 h-12 rounded-xl bg-muted border border-border flex items-center justify-center shrink-0">
                     <PlatformIcon platform={viewGroup.platform} className="w-6 h-6" />
                   </div>
                 )}
-                <div>
-                  <h3 className="text-base font-bold">{viewGroup.name}</h3>
-                  <p className="text-muted-foreground">{viewGroup.platform} • {viewGroup.categoryName}</p>
+                <div className="min-w-0">
+                  <h3 className="text-base font-semibold text-foreground">{viewGroup.name}</h3>
+                  <p className="text-xs text-muted-foreground">
+                    {viewGroup.platform} • {viewGroup.categoryName}
+                  </p>
                 </div>
               </div>
 
-              <div className="p-3 bg-muted/40 rounded-xl space-y-2">
-                <div className="flex items-center justify-between">
-                  <p><strong>Submitter:</strong> {viewGroup.submittedByName} ({viewGroup.submittedByEmail || "No Email"})</p>
-                  <button
+              <div className="p-4 bg-muted/30 border border-border rounded-xl space-y-2 text-xs">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p>
+                    <strong className="text-foreground">Submitter:</strong>{" "}
+                    {viewGroup.submittedByName} ({viewGroup.submittedByEmail || "No Email"})
+                  </p>
+                  <AdminActionButton
+                    variant="secondary"
+                    size="sm"
+                    icon={User}
                     onClick={() => handleInspectSubmitter(viewGroup.submittedBy)}
-                    className="px-2.5 py-1 bg-primary/10 hover:bg-primary/20 text-primary rounded-lg text-[11px] font-bold transition-colors flex items-center gap-1"
                   >
-                    <User className="w-3 h-3" /> Inspect Submitter
-                  </button>
+                    Inspect Submitter
+                  </AdminActionButton>
                 </div>
-                <p><strong>Submitter UID:</strong> <span className="font-mono text-[10px] text-muted-foreground">{viewGroup.submittedBy}</span></p>
-                <p><strong>Join URL:</strong> <a href={viewGroup.joinUrl} target="_blank" rel="noreferrer" className="text-primary underline">{viewGroup.joinUrl}</a></p>
-                <p><strong>Location:</strong> {[viewGroup.city, viewGroup.district, viewGroup.state].filter(Boolean).join(", ") || "All India"}</p>
-                <p><strong>Language:</strong> {viewGroup.language || "Hindi"}</p>
+                <p>
+                  <strong className="text-foreground">Submitter UID:</strong>{" "}
+                  <span className="font-mono text-muted-foreground">{viewGroup.submittedBy}</span>
+                </p>
+                <p>
+                  <strong className="text-foreground">Join URL:</strong>{" "}
+                  <a
+                    href={viewGroup.joinUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="text-primary font-mono underline break-all"
+                  >
+                    {viewGroup.joinUrl}
+                  </a>
+                </p>
+                <p>
+                  <strong className="text-foreground">Location:</strong>{" "}
+                  {[viewGroup.city, viewGroup.district, viewGroup.state].filter(Boolean).join(", ") ||
+                    "All India"}
+                </p>
+                <p>
+                  <strong className="text-foreground">Language:</strong>{" "}
+                  {viewGroup.language || "Hindi"}
+                </p>
+                <div className="flex flex-wrap items-center gap-2 pt-1">
+                  <strong className="text-foreground">Link Status:</strong>
+                  <AdminBadge variant={viewGroup.linkStatus === "inactive" ? "danger" : "success"}>
+                    {viewGroup.linkStatus || "active"}
+                  </AdminBadge>
+                  <AdminActionButton
+                    variant="secondary"
+                    size="sm"
+                    disabled={actionLoading === viewGroup.id}
+                    onClick={() => handleToggleLinkStatus(viewGroup.id, viewGroup.linkStatus)}
+                  >
+                    {viewGroup.linkStatus === "inactive" ? "Mark Active" : "Mark Inactive"}
+                  </AdminActionButton>
+                </div>
               </div>
 
-              <div>
-                <p className="font-bold mb-1">Description:</p>
-                <p className="p-3 bg-muted/20 rounded-xl whitespace-pre-wrap">{viewGroup.description || "No description."}</p>
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Description
+                </p>
+                <p className="p-3 bg-muted/20 border border-border rounded-lg text-sm text-foreground whitespace-pre-wrap leading-relaxed">
+                  {viewGroup.description || "No description."}
+                </p>
               </div>
             </div>
 
-            <div className="flex justify-end pt-3">
-              <button onClick={() => setViewGroup(null)} className="px-4 py-2 bg-muted text-foreground rounded-xl text-xs font-bold">
+            <div className="flex justify-end pt-2 border-t border-border">
+              <AdminActionButton variant="secondary" onClick={() => setViewGroup(null)}>
                 Close
-              </button>
+              </AdminActionButton>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AdminModal>
 
       {/* Modal: Request Changes */}
-      {changesGroup && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-lg w-full space-y-4 shadow-xl">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <MessageSquare className="w-5 h-5 text-blue-500" /> Request Changes from Owner
-              </h2>
-              <button onClick={() => setChangesGroup(null)} className="p-1.5 hover:bg-muted rounded-xl">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <p className="text-xs text-muted-foreground">
-              Provide feedback to <strong>{changesGroup.name}</strong> owner. They will see this message in their dashboard and can update their group.
+      <AdminModal
+        open={!!changesGroup}
+        onClose={() => setChangesGroup(null)}
+        title="Request Changes from Owner"
+        icon={MessageSquare}
+        maxWidthClass="max-w-lg"
+      >
+        {changesGroup && (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Provide feedback to <strong className="text-foreground">{changesGroup.name}</strong>{" "}
+              owner. They will see this message in their dashboard and can update their group.
             </p>
 
             <textarea
               value={changesMsg}
               onChange={(e) => setChangesMsg(e.target.value)}
               placeholder="e.g. Please upload a high-quality community logo and provide valid rules..."
-              className="w-full h-28 p-3 bg-muted/30 border border-border rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary"
+              className={ADMIN_TEXTAREA_CLASS}
             />
 
-            <div className="flex justify-end gap-2 pt-2">
-              <button onClick={() => setChangesGroup(null)} className="px-4 py-2 bg-muted rounded-xl text-xs font-bold">
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <AdminActionButton variant="secondary" onClick={() => setChangesGroup(null)}>
                 Cancel
-              </button>
-              <button onClick={handleRequestChanges} className="px-4 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-bold">
+              </AdminActionButton>
+              <AdminActionButton
+                variant="primary"
+                loading={actionLoading === changesGroup.id}
+                onClick={handleRequestChanges}
+              >
                 Send Request
-              </button>
+              </AdminActionButton>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AdminModal>
 
       {/* Modal: Edit Group */}
-      {editGroup && (() => {
-        const editDistricts = editGroup.state ? getDistrictsForState(editGroup.state) : [];
-        const editCities = editGroup.state ? getCitiesForDistrict(editGroup.state, editGroup.district) : [];
-        return (
-          <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <form onSubmit={handleSaveGroupEdit} className="bg-card border border-border rounded-3xl p-6 max-w-2xl w-full space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-border pb-3">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <Edit3 className="w-5 h-5 text-primary" /> Edit Community Details
-                </h2>
-                <button type="button" onClick={() => setEditGroup(null)} className="p-1.5 hover:bg-muted rounded-xl">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-bold text-muted-foreground block">Group Name</label>
-                    <span className="text-[10px] text-muted-foreground font-semibold">
-                      {(editGroup.name || "").length} / {groupLimits.nameMaxLength}
-                    </span>
-                  </div>
-                  <input
-                    value={editGroup.name}
-                    maxLength={groupLimits.nameMaxLength}
-                    onChange={(e) => setEditGroup({ ...editGroup, name: e.target.value })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                    required
-                  />
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-bold text-muted-foreground block">Short Tagline (Optional)</label>
-                    <span className="text-[10px] text-muted-foreground font-semibold">
-                      {(editGroup.tagline || "").length} / {groupLimits.taglineMaxLength}
-                    </span>
-                  </div>
-                  <input
-                    value={editGroup.tagline || ""}
-                    maxLength={groupLimits.taglineMaxLength}
-                    onChange={(e) => setEditGroup({ ...editGroup, tagline: e.target.value })}
-                    placeholder="Concise one-line summary of the community"
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  />
-                </div>
-
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Platform</label>
-                  <select
-                    value={editGroup.platform}
-                    onChange={(e) => setEditGroup({ ...editGroup, platform: e.target.value })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                    required
-                  >
-                    {platforms.map((p) => (
-                      <option key={p.id || p.name} value={p.name}>
-                        {p.name}
-                      </option>
-                    ))}
-                    {editGroup.platform && !platforms.some((p) => p.name === editGroup.platform) && (
-                      <option value={editGroup.platform}>{editGroup.platform}</option>
-                    )}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Category</label>
-                  <select
-                    value={editGroup.categoryId}
-                    onChange={(e) => {
-                      const cat = categories.find((c) => c.id === e.target.value);
-                      setEditGroup({
-                        ...editGroup,
-                        categoryId: e.target.value,
-                        categoryName: cat?.name || editGroup.categoryName,
-                      });
-                    }}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                    required
-                  >
-                    <option value="">Select Category</option>
-                    {categories.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Content Type</label>
-                  <select
-                    value={editGroup.contentType || ""}
-                    onChange={(e) => setEditGroup({ ...editGroup, contentType: e.target.value })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  >
-                    <option value="">Select Content Type</option>
-                    {contentTypes.map((ct) => (
-                      <option key={ct.id || ct.name} value={ct.name}>
-                        {ct.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Language</label>
-                  <select
-                    value={editGroup.language || ""}
-                    onChange={(e) => setEditGroup({ ...editGroup, language: e.target.value })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  >
-                    <option value="">Select Language</option>
-                    {languages.map((l) => (
-                      <option key={l.id || l.name} value={l.name}>
-                        {l.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Minimum Age</label>
-                  <select
-                    value={editGroup.minimumAge ? String(editGroup.minimumAge) : "All Ages"}
-                    onChange={(e) => setEditGroup({ ...editGroup, minimumAge: e.target.value })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  >
-                    {["All Ages", "13+", "16+", "18+", "21+"].map((age) => (
-                      <option key={age} value={age}>
-                        {age}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">State (India)</label>
-                  <select
-                    value={editGroup.state || ""}
-                    onChange={(e) =>
-                      setEditGroup({
-                        ...editGroup,
-                        state: e.target.value,
-                        district: "",
-                        city: "",
-                      })
+      <AdminModal
+        open={!!editGroup}
+        onClose={() => setEditGroup(null)}
+        title="Edit Community Details"
+        icon={Edit3}
+        maxWidthClass="max-w-2xl"
+      >
+        {editGroup &&
+          (() => {
+            const editDistricts = editGroup.state ? getDistrictsForState(editGroup.state) : [];
+            const editCities = editGroup.state
+              ? getCitiesForDistrict(editGroup.state, editGroup.district)
+              : [];
+            return (
+              <form onSubmit={handleSaveGroupEdit} className="space-y-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                  <AdminField
+                    label="Group Name"
+                    rightLabel={
+                      <span className="text-xs text-muted-foreground font-medium">
+                        {(editGroup.name || "").length} / {groupLimits.nameMaxLength}
+                      </span>
                     }
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
                   >
-                    <option value="">All India / Select State</option>
-                    {activeStates.map((s) => (
-                      <option key={s.id} value={s.name}>
-                        {s.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <input
+                      value={editGroup.name}
+                      maxLength={groupLimits.nameMaxLength}
+                      onChange={(e) => setEditGroup({ ...editGroup, name: e.target.value })}
+                      className={ADMIN_INPUT_CLASS}
+                      required
+                    />
+                  </AdminField>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">District</label>
-                  <select
-                    value={editGroup.district || ""}
-                    disabled={!editGroup.state}
-                    onChange={(e) => setEditGroup({ ...editGroup, district: e.target.value, city: "" })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none disabled:opacity-50"
+                  <AdminField
+                    label="Short Tagline (Optional)"
+                    rightLabel={
+                      <span className="text-xs text-muted-foreground font-medium">
+                        {(editGroup.tagline || "").length} / {groupLimits.taglineMaxLength}
+                      </span>
+                    }
                   >
-                    <option value="">{editGroup.state ? "Select District" : "Select State First"}</option>
-                    {editDistricts.map((d) => (
-                      <option key={d.id} value={d.name}>
-                        {d.name}
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                    <input
+                      value={editGroup.tagline || ""}
+                      maxLength={groupLimits.taglineMaxLength}
+                      onChange={(e) => setEditGroup({ ...editGroup, tagline: e.target.value })}
+                      placeholder="Concise one-line summary of the community"
+                      className={ADMIN_INPUT_CLASS}
+                    />
+                  </AdminField>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">City</label>
-                  {editCities.length > 0 ? (
+                  <AdminField label="Platform">
                     <select
-                      value={editGroup.city || ""}
-                      onChange={(e) => setEditGroup({ ...editGroup, city: e.target.value })}
-                      className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
+                      value={editGroup.platform}
+                      onChange={(e) => setEditGroup({ ...editGroup, platform: e.target.value })}
+                      className={ADMIN_SELECT_CLASS}
+                      required
                     >
-                      <option value="">Select City</option>
-                      {editCities.map((c) => (
-                        <option key={c.id} value={c.name}>
+                      {platforms.map((p) => (
+                        <option key={p.id || p.name} value={p.name}>
+                          {p.name}
+                        </option>
+                      ))}
+                      {editGroup.platform &&
+                        !platforms.some((p) => p.name === editGroup.platform) && (
+                          <option value={editGroup.platform}>{editGroup.platform}</option>
+                        )}
+                    </select>
+                  </AdminField>
+
+                  <AdminField label="Category">
+                    <select
+                      value={editGroup.categoryId}
+                      onChange={(e) => {
+                        const cat = categories.find((c) => c.id === e.target.value);
+                        setEditGroup({
+                          ...editGroup,
+                          categoryId: e.target.value,
+                          categoryName: cat?.name || editGroup.categoryName,
+                        });
+                      }}
+                      className={ADMIN_SELECT_CLASS}
+                      required
+                    >
+                      <option value="">Select Category</option>
+                      {categories.map((c) => (
+                        <option key={c.id} value={c.id}>
                           {c.name}
                         </option>
                       ))}
-                      {editGroup.city && !editCities.some((c) => c.name === editGroup.city) && (
-                        <option value={editGroup.city}>{editGroup.city}</option>
-                      )}
                     </select>
-                  ) : (
-                    <input
-                      value={editGroup.city || ""}
-                      onChange={(e) => setEditGroup({ ...editGroup, city: e.target.value })}
-                      placeholder="City / Town"
-                      className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                    />
-                  )}
-                </div>
+                  </AdminField>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Invite Link</label>
-                  <input
-                    value={editGroup.joinUrl}
-                    onChange={(e) => setEditGroup({ ...editGroup, joinUrl: e.target.value })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                    required
-                  />
-                </div>
+                  <AdminField label="Content Type">
+                    <select
+                      value={editGroup.contentType || ""}
+                      onChange={(e) =>
+                        setEditGroup({ ...editGroup, contentType: e.target.value })
+                      }
+                      className={ADMIN_SELECT_CLASS}
+                    >
+                      <option value="">Select Content Type</option>
+                      {contentTypes.map((ct) => (
+                        <option key={ct.id || ct.name} value={ct.name}>
+                          {ct.name}
+                        </option>
+                      ))}
+                    </select>
+                  </AdminField>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Status</label>
-                  <select
-                    value={editGroup.status}
-                    onChange={(e) => setEditGroup({ ...editGroup, status: e.target.value as GroupStatus })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  >
-                    <option value="pending">Pending</option>
-                    <option value="approved">Approved</option>
-                    <option value="rejected">Rejected</option>
-                  </select>
-                </div>
+                  <AdminField label="Language">
+                    <select
+                      value={editGroup.language || ""}
+                      onChange={(e) => setEditGroup({ ...editGroup, language: e.target.value })}
+                      className={ADMIN_SELECT_CLASS}
+                    >
+                      <option value="">Select Language</option>
+                      {languages.map((l) => (
+                        <option key={l.id || l.name} value={l.name}>
+                          {l.name}
+                        </option>
+                      ))}
+                    </select>
+                  </AdminField>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Link Health</label>
-                  <select
-                    value={editGroup.linkStatus || "active"}
-                    onChange={(e) => setEditGroup({ ...editGroup, linkStatus: e.target.value as any })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  >
-                    <option value="active">Active</option>
-                    <option value="inactive">Inactive / Expired</option>
-                  </select>
-                </div>
+                  <AdminField label="Minimum Age">
+                    <select
+                      value={editGroup.minimumAge ? String(editGroup.minimumAge) : "All Ages"}
+                      onChange={(e) => setEditGroup({ ...editGroup, minimumAge: e.target.value })}
+                      className={ADMIN_SELECT_CLASS}
+                    >
+                      {["All Ages", "13+", "16+", "18+", "21+"].map((age) => (
+                        <option key={age} value={age}>
+                          {age}
+                        </option>
+                      ))}
+                    </select>
+                  </AdminField>
 
-                <div className="md:col-span-2">
-                  <label className="font-bold text-muted-foreground mb-1 block">Logo Image URL</label>
-                  <input
-                    value={editGroup.logoUrl}
-                    onChange={(e) => setEditGroup({ ...editGroup, logoUrl: e.target.value })}
-                    className="w-full p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  />
-                </div>
-
-                <div className="md:col-span-2">
-                  {(() => {
-                    const tagStats = getLiveTagStats(editTagsInput, groupLimits.maxTags);
-                    const tagCheck = editTagsInput.trim()
-                      ? parseAndValidateTags(editTagsInput, {
-                          required: false,
-                          maxTags: groupLimits.maxTags,
+                  <AdminField label="State (India)">
+                    <select
+                      value={editGroup.state || ""}
+                      onChange={(e) =>
+                        setEditGroup({
+                          ...editGroup,
+                          state: e.target.value,
+                          district: "",
+                          city: "",
                         })
-                      : null;
-                    return (
-                      <>
-                        <div className="flex items-center justify-between mb-1">
-                          <label className="font-bold text-muted-foreground block">
-                            Tags (Comma-separated)
-                          </label>
-                          <span
-                            className={`text-[11px] font-bold ${
-                              tagStats.count > groupLimits.maxTags || (tagCheck && !tagCheck.valid)
-                                ? "text-destructive"
-                                : "text-muted-foreground"
+                      }
+                      className={ADMIN_SELECT_CLASS}
+                    >
+                      <option value="">All India / Select State</option>
+                      {activeStates.map((s) => (
+                        <option key={s.id} value={s.name}>
+                          {s.name}
+                        </option>
+                      ))}
+                    </select>
+                  </AdminField>
+
+                  <AdminField label="District">
+                    <select
+                      value={editGroup.district || ""}
+                      disabled={!editGroup.state}
+                      onChange={(e) =>
+                        setEditGroup({ ...editGroup, district: e.target.value, city: "" })
+                      }
+                      className={ADMIN_SELECT_CLASS}
+                    >
+                      <option value="">
+                        {editGroup.state ? "Select District" : "Select State First"}
+                      </option>
+                      {editDistricts.map((d) => (
+                        <option key={d.id} value={d.name}>
+                          {d.name}
+                        </option>
+                      ))}
+                    </select>
+                  </AdminField>
+
+                  <AdminField label="City">
+                    {editCities.length > 0 ? (
+                      <select
+                        value={editGroup.city || ""}
+                        onChange={(e) => setEditGroup({ ...editGroup, city: e.target.value })}
+                        className={ADMIN_SELECT_CLASS}
+                      >
+                        <option value="">Select City</option>
+                        {editCities.map((c) => (
+                          <option key={c.id} value={c.name}>
+                            {c.name}
+                          </option>
+                        ))}
+                        {editGroup.city &&
+                          !editCities.some((c) => c.name === editGroup.city) && (
+                            <option value={editGroup.city}>{editGroup.city}</option>
+                          )}
+                      </select>
+                    ) : (
+                      <input
+                        value={editGroup.city || ""}
+                        onChange={(e) => setEditGroup({ ...editGroup, city: e.target.value })}
+                        placeholder="City / Town"
+                        className={ADMIN_INPUT_CLASS}
+                      />
+                    )}
+                  </AdminField>
+
+                  <AdminField label="Invite Link">
+                    <input
+                      value={editGroup.joinUrl}
+                      onChange={(e) => setEditGroup({ ...editGroup, joinUrl: e.target.value })}
+                      className={ADMIN_INPUT_MONO_CLASS}
+                      required
+                    />
+                  </AdminField>
+
+                  <AdminField label="Status">
+                    <select
+                      value={editGroup.status}
+                      onChange={(e) =>
+                        setEditGroup({ ...editGroup, status: e.target.value as GroupStatus })
+                      }
+                      className={ADMIN_SELECT_CLASS}
+                    >
+                      <option value="pending">Pending</option>
+                      <option value="approved">Approved</option>
+                      <option value="rejected">Rejected</option>
+                    </select>
+                  </AdminField>
+
+                  <AdminField label="Link Health">
+                    <select
+                      value={editGroup.linkStatus || "active"}
+                      onChange={(e) =>
+                        setEditGroup({ ...editGroup, linkStatus: e.target.value as any })
+                      }
+                      className={ADMIN_SELECT_CLASS}
+                    >
+                      <option value="active">Active</option>
+                      <option value="inactive">Inactive / Expired</option>
+                    </select>
+                  </AdminField>
+
+                  <AdminField label="Logo Image URL" className="md:col-span-2">
+                    <input
+                      value={editGroup.logoUrl}
+                      onChange={(e) => setEditGroup({ ...editGroup, logoUrl: e.target.value })}
+                      className={ADMIN_INPUT_MONO_CLASS}
+                    />
+                  </AdminField>
+
+                  <div className="md:col-span-2">
+                    {(() => {
+                      const tagStats = getLiveTagStats(editTagsInput, groupLimits.maxTags);
+                      const tagCheck = editTagsInput.trim()
+                        ? parseAndValidateTags(editTagsInput, {
+                            required: false,
+                            maxTags: groupLimits.maxTags,
+                          })
+                        : null;
+                      return (
+                        <AdminField
+                          label="Tags (Comma-separated)"
+                          rightLabel={
+                            <span
+                              className={`text-xs font-semibold ${
+                                tagStats.count > groupLimits.maxTags ||
+                                (tagCheck && !tagCheck.valid)
+                                  ? "text-destructive"
+                                  : "text-muted-foreground"
+                              }`}
+                            >
+                              {tagStats.count} / {groupLimits.maxTags} Tags ({tagStats.remaining}{" "}
+                              remaining)
+                            </span>
+                          }
+                          helper={
+                            tagCheck && !tagCheck.valid ? (
+                              <span className="text-destructive font-medium">
+                                {tagCheck.error}
+                              </span>
+                            ) : (
+                              `Max ${groupLimits.maxTags} tags, max ${MAX_TAG_LENGTH} characters each, no empty or duplicate tags.`
+                            )
+                          }
+                        >
+                          <input
+                            value={editTagsInput}
+                            onChange={(e) => setEditTagsInput(e.target.value)}
+                            placeholder="jobs, tech, news"
+                            className={`${ADMIN_INPUT_CLASS} ${
+                              tagCheck && !tagCheck.valid ? "border-destructive" : ""
                             }`}
-                          >
-                            {tagStats.count} / {groupLimits.maxTags} Tags ({tagStats.remaining} remaining)
-                          </span>
-                        </div>
-                        <input
-                          value={editTagsInput}
-                          onChange={(e) => setEditTagsInput(e.target.value)}
-                          placeholder="jobs, tech, news"
-                          className={`w-full p-2.5 bg-muted/30 border rounded-xl outline-none ${
-                            tagCheck && !tagCheck.valid ? "border-destructive" : "border-border"
-                          }`}
-                        />
-                        {tagCheck && !tagCheck.valid ? (
-                          <p className="text-[11px] font-medium text-destructive mt-1">
-                            {tagCheck.error}
-                          </p>
-                        ) : (
-                          <p className="text-[11px] text-muted-foreground mt-1">
-                            Max {groupLimits.maxTags} tags, max {MAX_TAG_LENGTH} characters each, no empty or duplicate tags.
-                          </p>
-                        )}
-                      </>
-                    );
-                  })()}
-                </div>
-
-                <div className="md:col-span-2">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-bold text-muted-foreground block">Description</label>
-                    <span className="text-[11px] text-muted-foreground font-semibold">
-                      {(editGroup.description || "").length} / {groupLimits.descriptionMaxLength}
-                    </span>
+                          />
+                        </AdminField>
+                      );
+                    })()}
                   </div>
-                  <textarea
-                    value={editGroup.description}
-                    maxLength={groupLimits.descriptionMaxLength}
-                    onChange={(e) => setEditGroup({ ...editGroup, description: e.target.value })}
-                    className="w-full h-24 p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  />
-                </div>
 
-                <div className="md:col-span-2">
-                  <div className="flex items-center justify-between mb-1">
-                    <label className="font-bold text-muted-foreground block">Rules & Guidelines</label>
-                    <span className="text-[11px] text-muted-foreground font-semibold">
-                      {(editGroup.rules || "").length} / {groupLimits.rulesMaxLength}
-                    </span>
+                  <AdminField
+                    label="Description"
+                    className="md:col-span-2"
+                    rightLabel={
+                      <span className="text-xs text-muted-foreground font-medium">
+                        {(editGroup.description || "").length} / {groupLimits.descriptionMaxLength}
+                      </span>
+                    }
+                  >
+                    <textarea
+                      value={editGroup.description}
+                      maxLength={groupLimits.descriptionMaxLength}
+                      onChange={(e) =>
+                        setEditGroup({ ...editGroup, description: e.target.value })
+                      }
+                      className={ADMIN_TEXTAREA_CLASS}
+                    />
+                  </AdminField>
+
+                  <AdminField
+                    label="Rules & Guidelines"
+                    className="md:col-span-2"
+                    rightLabel={
+                      <span className="text-xs text-muted-foreground font-medium">
+                        {(editGroup.rules || "").length} / {groupLimits.rulesMaxLength}
+                      </span>
+                    }
+                  >
+                    <textarea
+                      value={editGroup.rules || ""}
+                      maxLength={groupLimits.rulesMaxLength}
+                      onChange={(e) => setEditGroup({ ...editGroup, rules: e.target.value })}
+                      className={ADMIN_TEXTAREA_CLASS}
+                    />
+                  </AdminField>
+
+                  <div className="md:col-span-2 flex flex-wrap gap-5 pt-1 text-sm font-medium">
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editGroup.featured)}
+                        onChange={(e) =>
+                          setEditGroup({ ...editGroup, featured: e.target.checked })
+                        }
+                        className="rounded accent-primary w-4 h-4"
+                      />
+                      Featured
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editGroup.pinned)}
+                        onChange={(e) =>
+                          setEditGroup({ ...editGroup, pinned: e.target.checked })
+                        }
+                        className="rounded accent-primary w-4 h-4"
+                      />
+                      Pinned
+                    </label>
+                    <label className="flex items-center gap-2 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={Boolean(editGroup.hidden)}
+                        onChange={(e) =>
+                          setEditGroup({ ...editGroup, hidden: e.target.checked })
+                        }
+                        className="rounded accent-primary w-4 h-4"
+                      />
+                      Hidden from Directory
+                    </label>
                   </div>
-                  <textarea
-                    value={editGroup.rules || ""}
-                    maxLength={groupLimits.rulesMaxLength}
-                    onChange={(e) => setEditGroup({ ...editGroup, rules: e.target.value })}
-                    className="w-full h-20 p-2.5 bg-muted/30 border border-border rounded-xl outline-none"
-                  />
                 </div>
 
-                <div className="md:col-span-2 flex flex-wrap gap-4 pt-1">
-                  <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(editGroup.featured)}
-                      onChange={(e) => setEditGroup({ ...editGroup, featured: e.target.checked })}
-                      className="rounded accent-primary"
-                    />
-                    Featured
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(editGroup.pinned)}
-                      onChange={(e) => setEditGroup({ ...editGroup, pinned: e.target.checked })}
-                      className="rounded accent-primary"
-                    />
-                    Pinned
-                  </label>
-                  <label className="flex items-center gap-2 cursor-pointer font-semibold">
-                    <input
-                      type="checkbox"
-                      checked={Boolean(editGroup.hidden)}
-                      onChange={(e) => setEditGroup({ ...editGroup, hidden: e.target.checked })}
-                      className="rounded accent-primary"
-                    />
-                    Hidden from Directory
-                  </label>
+                <div className="flex justify-end gap-2 pt-3 border-t border-border">
+                  <AdminActionButton variant="secondary" onClick={() => setEditGroup(null)}>
+                    Cancel
+                  </AdminActionButton>
+                  <AdminActionButton
+                    type="submit"
+                    variant="primary"
+                    loading={actionLoading === editGroup.id}
+                  >
+                    Save Changes
+                  </AdminActionButton>
                 </div>
-              </div>
-
-              <div className="flex justify-end gap-2 pt-3 border-t border-border">
-                <button type="button" onClick={() => setEditGroup(null)} className="px-4 py-2 bg-muted rounded-xl text-xs font-bold">
-                  Cancel
-                </button>
-                <button type="submit" className="px-4 py-2 bg-primary text-primary-foreground rounded-xl text-xs font-bold">
-                  Save Changes
-                </button>
-              </div>
-            </form>
-          </div>
-        );
-      })()}
+              </form>
+            );
+          })()}
+      </AdminModal>
 
       {/* Modal: Bulk Action Confirmation */}
-      {bulkModalAction && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-lg w-full space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                {bulkModalAction === "approve" && <CheckCircle2 className="w-5 h-5 text-emerald-500" />}
-                {bulkModalAction === "reject" && <XCircle className="w-5 h-5 text-amber-500" />}
-                {bulkModalAction === "delete" && <Trash2 className="w-5 h-5 text-destructive" />}
-                {bulkModalAction === "hide" && <EyeOff className="w-5 h-5 text-slate-500" />}
-                {bulkModalAction === "unhide" && <Eye className="w-5 h-5 text-blue-500" />}
-                {bulkModalAction === "feature" && <Star className="w-5 h-5 text-amber-400 fill-amber-400" />}
-                {bulkModalAction === "unfeature" && <Star className="w-5 h-5 text-muted-foreground" />}
-                <span className="capitalize">Confirm Bulk {bulkModalAction}</span>
-              </h2>
-              <button
-                type="button"
-                onClick={() => setBulkModalAction(null)}
-                disabled={isProcessingBulk}
-                className="p-1.5 hover:bg-muted rounded-xl transition-colors"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
+      <AdminModal
+        open={!!bulkModalAction}
+        onClose={() => !isProcessingBulk && setBulkModalAction(null)}
+        title={
+          bulkModalAction
+            ? `Confirm Bulk ${bulkModalAction.charAt(0).toUpperCase() + bulkModalAction.slice(1)}`
+            : ""
+        }
+        icon={
+          bulkModalAction === "approve"
+            ? CheckCircle2
+            : bulkModalAction === "reject"
+            ? XCircle
+            : bulkModalAction === "delete"
+            ? Trash2
+            : bulkModalAction === "hide"
+            ? EyeOff
+            : bulkModalAction === "unhide"
+            ? Eye
+            : Star
+        }
+        maxWidthClass="max-w-lg"
+      >
+        {bulkModalAction && (
+          <>
             <div className="space-y-3">
-              <p className="text-xs text-muted-foreground leading-relaxed">
+              <p className="text-sm text-muted-foreground leading-relaxed">
                 {bulkModalAction === "delete" && (
                   <>
-                    Are you sure you want to <strong className="text-destructive font-bold">PERMANENTLY DELETE</strong>{" "}
-                    <strong>{selectedIds.length}</strong> selected group{selectedIds.length > 1 ? "s" : ""}? This action cannot be undone.
+                    Are you sure you want to{" "}
+                    <strong className="text-destructive font-bold">PERMANENTLY DELETE</strong>{" "}
+                    <strong>{selectedIds.length}</strong> selected group
+                    {selectedIds.length > 1 ? "s" : ""}? This action cannot be undone.
                   </>
                 )}
                 {bulkModalAction === "approve" && (
                   <>
-                    Are you sure you want to approve <strong>{selectedIds.length}</strong> selected group{selectedIds.length > 1 ? "s" : ""}?
-                    These communities will immediately become visible to all users.
+                    Are you sure you want to approve <strong>{selectedIds.length}</strong> selected
+                    group{selectedIds.length > 1 ? "s" : ""}? These communities will immediately
+                    become visible to all users.
                   </>
                 )}
                 {bulkModalAction === "reject" && (
                   <>
-                    Are you sure you want to reject <strong>{selectedIds.length}</strong> selected group{selectedIds.length > 1 ? "s" : ""}?
-                    Their status will be changed to rejected.
+                    Are you sure you want to reject <strong>{selectedIds.length}</strong> selected
+                    group{selectedIds.length > 1 ? "s" : ""}? Their status will be changed to
+                    rejected.
                   </>
                 )}
                 {bulkModalAction === "hide" && (
                   <>
-                    Hide <strong>{selectedIds.length}</strong> selected group{selectedIds.length > 1 ? "s" : ""} from public view?
+                    Hide <strong>{selectedIds.length}</strong> selected group
+                    {selectedIds.length > 1 ? "s" : ""} from public view?
                   </>
                 )}
                 {bulkModalAction === "unhide" && (
                   <>
-                    Unhide <strong>{selectedIds.length}</strong> selected group{selectedIds.length > 1 ? "s" : ""}?
+                    Unhide <strong>{selectedIds.length}</strong> selected group
+                    {selectedIds.length > 1 ? "s" : ""}?
                   </>
                 )}
                 {bulkModalAction === "feature" && (
                   <>
-                    Mark <strong>{selectedIds.length}</strong> selected group{selectedIds.length > 1 ? "s" : ""} as featured?
+                    Mark <strong>{selectedIds.length}</strong> selected group
+                    {selectedIds.length > 1 ? "s" : ""} as featured?
                   </>
                 )}
                 {bulkModalAction === "unfeature" && (
                   <>
-                    Remove featured badge from <strong>{selectedIds.length}</strong> selected group{selectedIds.length > 1 ? "s" : ""}?
+                    Remove featured badge from <strong>{selectedIds.length}</strong> selected group
+                    {selectedIds.length > 1 ? "s" : ""}?
                   </>
                 )}
               </p>
 
-              {/* Selected Groups Preview List */}
-              <div className="border border-border rounded-2xl bg-muted/30 p-3 max-h-48 overflow-y-auto space-y-2">
-                <div className="flex justify-between items-center text-[11px] font-bold text-muted-foreground border-b border-border/50 pb-1.5 mb-2">
+              <div className="border border-border rounded-xl bg-muted/30 p-3 max-h-48 overflow-y-auto space-y-2">
+                <div className="flex justify-between items-center text-xs font-semibold text-muted-foreground border-b border-border pb-1.5">
                   <span>Selected Items ({selectedIds.length})</span>
                   <span>Platform</span>
                 </div>
                 {groups
                   .filter((g) => selectedIds.includes(g.id))
                   .map((g) => (
-                    <div key={g.id} className="flex items-center justify-between gap-2 text-xs py-1 px-1 rounded-lg hover:bg-background/50">
+                    <div
+                      key={g.id}
+                      className="flex items-center justify-between gap-2 text-xs py-1"
+                    >
                       <div className="min-w-0 flex items-center gap-2">
-                        <div className="w-6 h-6 rounded-md bg-muted border border-border flex items-center justify-center font-bold text-[10px] flex-shrink-0 overflow-hidden">
-                          {g.logoUrl ? <img src={g.logoUrl} alt="" className="w-full h-full object-cover" /> : g.name.substring(0, 1)}
+                        <div className="w-6 h-6 rounded bg-muted border border-border flex items-center justify-center font-semibold shrink-0 overflow-hidden">
+                          {g.logoUrl ? (
+                            <img src={g.logoUrl} alt="" className="w-full h-full object-cover" />
+                          ) : (
+                            g.name.substring(0, 1)
+                          )}
                         </div>
                         <span className="font-semibold text-foreground truncate">{g.name}</span>
                       </div>
-                      <span className="text-[10px] text-muted-foreground font-medium px-2 py-0.5 rounded-full bg-muted border border-border flex-shrink-0">
-                        {g.platform}
-                      </span>
+                      <AdminBadge variant="neutral">{g.platform}</AdminBadge>
                     </div>
                   ))}
               </div>
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-border">
-              <button
-                type="button"
-                onClick={() => setBulkModalAction(null)}
+              <AdminActionButton
+                variant="secondary"
                 disabled={isProcessingBulk}
-                className="px-4 py-2 bg-muted text-foreground rounded-xl text-xs font-bold hover:bg-muted/80 transition-colors"
+                onClick={() => setBulkModalAction(null)}
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </AdminActionButton>
+              <AdminActionButton
+                variant={bulkModalAction === "delete" ? "danger" : "primary"}
+                loading={isProcessingBulk}
                 onClick={executeBulkAction}
-                disabled={isProcessingBulk}
-                className={`px-5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
-                  bulkModalAction === "delete"
-                    ? "bg-destructive text-destructive-foreground hover:bg-destructive/90"
-                    : bulkModalAction === "approve"
-                    ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                    : bulkModalAction === "reject"
-                    ? "bg-amber-600 text-white hover:bg-amber-700"
-                    : "bg-primary text-primary-foreground hover:bg-primary/90"
-                }`}
               >
-                {isProcessingBulk ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    Processing...
-                  </>
-                ) : (
-                  <>
-                    Confirm {bulkModalAction.charAt(0).toUpperCase() + bulkModalAction.slice(1)} ({selectedIds.length})
-                  </>
-                )}
-              </button>
+                Confirm {bulkModalAction.charAt(0).toUpperCase() + bulkModalAction.slice(1)} (
+                {selectedIds.length})
+              </AdminActionButton>
             </div>
-          </div>
-        </div>
-      )}
+          </>
+        )}
+      </AdminModal>
 
       {/* Modal: Submitter Inspector */}
-      {inspectSubmitterUid && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-2xl w-full space-y-5 shadow-2xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <User className="w-5 h-5 text-primary" /> Submitter Identity & History (Webmaster Only)
-              </h2>
-              <button onClick={() => setInspectSubmitterUid(null)} className="p-1.5 hover:bg-muted rounded-xl">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            {submitterLoading ? (
-              <div className="py-12 flex justify-center">
-                <Loader2 className="w-8 h-8 animate-spin text-primary" />
+      <AdminModal
+        open={!!inspectSubmitterUid}
+        onClose={() => setInspectSubmitterUid(null)}
+        title="Submitter Identity & History"
+        icon={User}
+        maxWidthClass="max-w-2xl"
+      >
+        {submitterLoading ? (
+          <AdminLoadingBox label="Loading submitter details..." />
+        ) : (
+          <div className="space-y-5 text-xs">
+            <div className="flex items-start gap-4 p-4 bg-muted/30 border border-border rounded-xl">
+              <div className="w-12 h-12 rounded-xl bg-primary/10 text-primary font-bold text-lg flex items-center justify-center overflow-hidden border border-border shrink-0">
+                {submitterProfile?.photoURL ? (
+                  <img
+                    src={submitterProfile.photoURL}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  (submitterProfile?.displayName || "U").substring(0, 2).toUpperCase()
+                )}
               </div>
-            ) : (
-              <div className="space-y-5 text-xs">
-                {/* Profile Header */}
-                <div className="flex items-start gap-4 p-4 bg-muted/30 border border-border rounded-2xl">
-                  <div className="w-14 h-14 rounded-2xl bg-primary/10 text-primary font-extrabold text-xl flex items-center justify-center overflow-hidden border border-border flex-shrink-0">
-                    {submitterProfile?.photoURL ? (
-                      <img src={submitterProfile.photoURL} alt="" className="w-full h-full object-cover" />
-                    ) : (
-                      (submitterProfile?.displayName || "U").substring(0, 2).toUpperCase()
-                    )}
-                  </div>
 
-                  <div className="flex-1 space-y-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <h3 className="text-base font-bold text-foreground">
-                        {submitterProfile?.displayName || "User Profile"}
-                      </h3>
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-primary/10 text-primary">
-                        {submitterProfile?.role || "user"}
-                      </span>
-                      {submitterProfile?.emailVerified && (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-semibold bg-emerald-500/10 text-emerald-600 flex items-center gap-1">
-                          <BadgeCheck className="w-3 h-3" /> Email Verified
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-muted-foreground pt-1">
-                      <p className="flex items-center gap-1.5 truncate">
-                        <Mail className="w-3.5 h-3.5 text-primary flex-shrink-0" /> {submitterProfile?.email || "No email"}
-                      </p>
-                      <p className="flex items-center gap-1.5 truncate">
-                        <Phone className="w-3.5 h-3.5 text-blue-500 flex-shrink-0" /> {(submitterProfile as any)?.phoneNumber || submitterProfile?.phone || "No phone"}
-                      </p>
-                      <p className="flex items-center gap-1.5 truncate">
-                        <Shield className="w-3.5 h-3.5 text-purple-500 flex-shrink-0" /> UID: {inspectSubmitterUid}
-                      </p>
-                      <p className="flex items-center gap-1.5 truncate">
-                        <MapPin className="w-3.5 h-3.5 text-amber-500 flex-shrink-0" /> {[submitterProfile?.city, submitterProfile?.district, submitterProfile?.state].filter(Boolean).join(", ") || "Not specified"}
-                      </p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Submission History Header */}
-                <div className="space-y-3">
-                  <div className="flex items-center justify-between">
-                    <h4 className="font-bold text-sm text-foreground">
-                      Submission History ({submitterHistory.length} groups)
-                    </h4>
-                    <Link
-                      href="/webmaster/users"
-                      className="text-xs text-primary hover:underline font-semibold"
-                    >
-                      View in User Management →
-                    </Link>
-                  </div>
-
-                  {submitterHistory.length === 0 ? (
-                    <p className="p-4 bg-muted/20 rounded-xl text-muted-foreground text-center">
-                      No group submissions found for this user.
-                    </p>
-                  ) : (
-                    <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-                      {submitterHistory.map((g) => (
-                        <div key={g.id} className="p-3 bg-card border border-border rounded-xl flex items-center justify-between gap-3">
-                          <div className="min-w-0">
-                            <p className="font-bold text-foreground truncate">{g.name}</p>
-                            <p className="text-[10px] text-muted-foreground">{g.platform} • {g.categoryName} • Joins: {g.joinCount || 0}</p>
-                          </div>
-                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
-                            g.status === "approved" ? "bg-emerald-500/10 text-emerald-600" :
-                            g.status === "rejected" ? "bg-destructive/10 text-destructive" :
-                            "bg-amber-500/10 text-amber-600"
-                          }`}>
-                            {g.status}
-                          </span>
-                        </div>
-                      ))}
-                    </div>
+              <div className="flex-1 space-y-1.5 min-w-0">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="text-base font-semibold text-foreground">
+                    {submitterProfile?.displayName || "User Profile"}
+                  </h3>
+                  <AdminBadge variant="primary">
+                    {submitterProfile?.role || "user"}
+                  </AdminBadge>
+                  {submitterProfile?.emailVerified && (
+                    <AdminBadge variant="success">
+                      <BadgeCheck className="w-3 h-3" /> Email Verified
+                    </AdminBadge>
                   )}
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-muted-foreground pt-1">
+                  <p className="flex items-center gap-1.5 truncate">
+                    <Mail className="w-4 h-4 text-primary shrink-0" />
+                    <span className="truncate">{submitterProfile?.email || "No email"}</span>
+                  </p>
+                  <p className="flex items-center gap-1.5 truncate">
+                    <Phone className="w-4 h-4 text-primary shrink-0" />
+                    <span className="truncate">
+                      {(submitterProfile as any)?.phoneNumber ||
+                        submitterProfile?.phone ||
+                        "No phone"}
+                    </span>
+                  </p>
+                  <p className="flex items-center gap-1.5 truncate">
+                    <Shield className="w-4 h-4 text-primary shrink-0" />
+                    <span className="font-mono truncate">UID: {inspectSubmitterUid}</span>
+                  </p>
+                  <p className="flex items-center gap-1.5 truncate">
+                    <MapPin className="w-4 h-4 text-amber-500 shrink-0" />
+                    <span className="truncate">
+                      {[submitterProfile?.city, submitterProfile?.district, submitterProfile?.state]
+                        .filter(Boolean)
+                        .join(", ") || "Not specified"}
+                    </span>
+                  </p>
+                </div>
               </div>
-            )}
+            </div>
+
+            <div className="space-y-3">
+              <div className="flex items-center justify-between">
+                <h4 className="font-semibold text-sm text-foreground">
+                  Submission History ({submitterHistory.length} groups)
+                </h4>
+                <Link
+                  href="/webmaster/users"
+                  className="text-xs text-primary hover:underline font-semibold"
+                >
+                  View in User Management →
+                </Link>
+              </div>
+
+              {submitterHistory.length === 0 ? (
+                <AdminEmptyState
+                  icon={AlertCircle}
+                  message="No group submissions found for this user."
+                />
+              ) : (
+                <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
+                  {submitterHistory.map((g) => (
+                    <div
+                      key={g.id}
+                      className="p-3 bg-card border border-border rounded-xl flex items-center justify-between gap-3"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-foreground truncate">{g.name}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {g.platform} • {g.categoryName} • Joins: {g.joinCount || 0}
+                        </p>
+                      </div>
+                      <AdminBadge
+                        variant={
+                          g.status === "approved"
+                            ? "success"
+                            : g.status === "rejected"
+                            ? "danger"
+                            : "warning"
+                        }
+                      >
+                        {g.status}
+                      </AdminBadge>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="flex justify-end pt-2 border-t border-border">
-              <button onClick={() => setInspectSubmitterUid(null)} className="px-4 py-2 bg-muted text-foreground rounded-xl text-xs font-bold">
+              <AdminActionButton
+                variant="secondary"
+                onClick={() => setInspectSubmitterUid(null)}
+              >
                 Close
-              </button>
+              </AdminActionButton>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
 
       {/* Delete Group Permanent Confirmation Dialog */}
       <ConfirmDialog
@@ -1591,36 +1633,20 @@ export default function AdminGroups() {
         onConfirm={confirmDeleteAction}
         loading={actionLoading === deleteConfirmId}
       />
-    </div>
+    </AdminShell>
   );
 }
 
 function StatusBadge({ status, changesRequested }: { status: GroupStatus; changesRequested?: boolean }) {
   if (changesRequested) {
-    return (
-      <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-blue-500/10 text-blue-500">
-        Changes Requested
-      </span>
-    );
+    return <AdminBadge variant="primary">Changes Requested</AdminBadge>;
   }
   switch (status) {
     case "approved":
-      return (
-        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-500">
-          Approved
-        </span>
-      );
+      return <AdminBadge variant="success">Approved</AdminBadge>;
     case "rejected":
-      return (
-        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-destructive/10 text-destructive">
-          Rejected
-        </span>
-      );
+      return <AdminBadge variant="danger">Rejected</AdminBadge>;
     default:
-      return (
-        <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-500">
-          Pending
-        </span>
-      );
+      return <AdminBadge variant="warning">Pending</AdminBadge>;
   }
 }

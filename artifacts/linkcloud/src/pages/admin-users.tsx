@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import {
   getAllUsers,
-  updateUserRole,
   updateUserStatus,
   updateUserProfile,
   deleteUserAccountAdmin,
@@ -14,13 +13,18 @@ import {
   getUserFavorites,
   getUserNotifications,
 } from "@/lib/firestore";
-import type { UserProfile, DeletionRequest, AccountStatus, Group, Favorite, Notification } from "@/lib/types";
+import type {
+  UserProfile,
+  DeletionRequest,
+  AccountStatus,
+  Group,
+  Favorite,
+  Notification,
+} from "@/lib/types";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import { useAuth } from "@/contexts/AuthContext";
-import AdminNav from "@/components/admin-nav";
 import { toast } from "sonner";
 import {
-  Loader2,
   Users,
   Shield,
   Search,
@@ -31,28 +35,40 @@ import {
   Trash2,
   Edit3,
   Eye,
-  Mail,
-  Phone,
   Check,
   X,
   Folder,
   Heart,
   Bell,
-  MapPin,
   ShieldAlert,
   Download,
   BadgeCheck,
-  Filter,
   RotateCcw,
   UserX,
-  Calendar,
   RefreshCw,
   Info,
 } from "lucide-react";
+import {
+  ADMIN_INPUT_CLASS,
+  ADMIN_SELECT_CLASS,
+  ADMIN_TEXTAREA_CLASS,
+  AdminActionButton,
+  AdminBadge,
+  AdminCard,
+  AdminEmptyState,
+  AdminField,
+  AdminLoadingBox,
+  AdminModal,
+  AdminRow,
+  AdminShell,
+  AdminStatCard,
+  AdminSubTabs,
+} from "@/components/admin/AdminConsoleUI";
 
 export default function AdminUsers() {
   const { user: currentUser } = useAuth();
-  const { states, activeStates, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
+  const { states, activeStates, getDistrictsForState, getCitiesForDistrict } =
+    useAppLocation();
   const [tab, setTab] = useState<"users" | "deletions">("users");
 
   const [users, setUsers] = useState<UserProfile[]>([]);
@@ -84,16 +100,21 @@ export default function AdminUsers() {
   const [banTargetUser, setBanTargetUser] = useState<UserProfile | null>(null);
 
   // Approve deletion confirmation modal
-  const [approveTargetRequest, setApproveTargetRequest] = useState<DeletionRequest | null>(null);
+  const [approveTargetRequest, setApproveTargetRequest] =
+    useState<DeletionRequest | null>(null);
 
   // Deletion request reject modal
-  const [rejectTargetRequest, setRejectTargetRequest] = useState<DeletionRequest | null>(null);
+  const [rejectTargetRequest, setRejectTargetRequest] =
+    useState<DeletionRequest | null>(null);
   const [rejectReasonInput, setRejectReasonInput] = useState("");
 
   const loadData = async () => {
     setLoading(true);
     try {
-      const [uData, dData] = await Promise.all([getAllUsers(), getDeletionRequests()]);
+      const [uData, dData] = await Promise.all([
+        getAllUsers(),
+        getDeletionRequests(),
+      ]);
       setUsers(uData);
       setDeletions(dData);
     } catch (err) {
@@ -141,7 +162,9 @@ export default function AdminUsers() {
 
   const handleSetUserStatus = async (uid: string, targetStatus: AccountStatus) => {
     if (isSelf(uid)) {
-      toast.error("Self-Protection: You cannot change status, suspend, or ban your active Webmaster account.");
+      toast.error(
+        "Self-Protection: You cannot change status, suspend, or ban your active Webmaster account."
+      );
       setSuspendTargetUser(null);
       setBanTargetUser(null);
       return;
@@ -181,9 +204,15 @@ export default function AdminUsers() {
       }
       setSuspendTargetUser(null);
       setBanTargetUser(null);
-      const actionLabel = targetStatus === "active" ? "activated & unsuspended" : targetStatus === "suspended" ? "suspended" : "banned";
-      toast.success(`User account successfully ${actionLabel} in Firestore & Firebase Authentication.`);
-      // Refresh list to keep counters and timestamps fully synchronized
+      const actionLabel =
+        targetStatus === "active"
+          ? "activated & unsuspended"
+          : targetStatus === "suspended"
+          ? "suspended"
+          : "banned";
+      toast.success(
+        `User account successfully ${actionLabel} in Firestore & Firebase Authentication.`
+      );
       loadData();
     } catch (err: any) {
       console.error("Failed to update user status:", err);
@@ -204,12 +233,18 @@ export default function AdminUsers() {
         toggleUserPhoneVerified(uid, true, webmasterEmail, webmasterUid),
       ]);
       setUsers((prev) =>
-        prev.map((u) => (u.uid === uid ? { ...u, emailVerified: true, phoneVerified: true } : u))
+        prev.map((u) =>
+          u.uid === uid ? { ...u, emailVerified: true, phoneVerified: true } : u
+        )
       );
       if (viewUser?.uid === uid) {
-        setViewUser((prev) => (prev ? { ...prev, emailVerified: true, phoneVerified: true } : null));
+        setViewUser((prev) =>
+          prev ? { ...prev, emailVerified: true, phoneVerified: true } : null
+        );
       }
-      toast.success("User verified (Email & Phone verified in Firestore profile).");
+      toast.success(
+        "User verified (Email & Phone verified in Firestore profile)."
+      );
     } catch (err: any) {
       console.error("Failed to verify user:", err);
       toast.error(err?.message || "Failed to verify user.");
@@ -225,11 +260,19 @@ export default function AdminUsers() {
     setUpdating(uid);
     try {
       await toggleUserEmailVerified(uid, !current, webmasterEmail, webmasterUid);
-      setUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, emailVerified: !current } : u)));
+      setUsers((prev) =>
+        prev.map((u) => (u.uid === uid ? { ...u, emailVerified: !current } : u))
+      );
       if (viewUser?.uid === uid) {
-        setViewUser((prev) => (prev ? { ...prev, emailVerified: !current } : null));
+        setViewUser((prev) =>
+          prev ? { ...prev, emailVerified: !current } : null
+        );
       }
-      toast.success(!current ? "Email verified in profile" : "Email marked unverified in profile");
+      toast.success(
+        !current
+          ? "Email verified in profile"
+          : "Email marked unverified in profile"
+      );
     } catch (err: any) {
       console.error("Failed to toggle email verification:", err);
       toast.error(err?.message || "Failed to update email verification");
@@ -245,11 +288,19 @@ export default function AdminUsers() {
     setUpdating(uid);
     try {
       await toggleUserPhoneVerified(uid, !current, webmasterEmail, webmasterUid);
-      setUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, phoneVerified: !current } : u)));
+      setUsers((prev) =>
+        prev.map((u) => (u.uid === uid ? { ...u, phoneVerified: !current } : u))
+      );
       if (viewUser?.uid === uid) {
-        setViewUser((prev) => (prev ? { ...prev, phoneVerified: !current } : null));
+        setViewUser((prev) =>
+          prev ? { ...prev, phoneVerified: !current } : null
+        );
       }
-      toast.success(!current ? "Phone verified in profile" : "Phone marked unverified in profile");
+      toast.success(
+        !current
+          ? "Phone verified in profile"
+          : "Phone marked unverified in profile"
+      );
     } catch (err: any) {
       console.error("Failed to toggle phone verification:", err);
       toast.error(err?.message || "Failed to update phone verification");
@@ -263,7 +314,9 @@ export default function AdminUsers() {
     const uid = deleteTargetUser.uid;
 
     if (isSelf(uid)) {
-      toast.error("Self-Protection: You cannot delete your active Webmaster account.");
+      toast.error(
+        "Self-Protection: You cannot delete your active Webmaster account."
+      );
       setDeleteTargetUser(null);
       return;
     }
@@ -277,7 +330,9 @@ export default function AdminUsers() {
       setUsers((prev) => prev.filter((u) => u.uid !== uid));
       if (viewUser?.uid === uid) setViewUser(null);
       setDeleteTargetUser(null);
-      toast.success("User account and associated application records permanently deleted from Firestore and Authentication.");
+      toast.success(
+        "User account and associated application records permanently deleted from Firestore and Authentication."
+      );
       loadData();
     } catch (err: any) {
       console.error("Failed to delete user account:", err);
@@ -293,7 +348,9 @@ export default function AdminUsers() {
     const uid = approveTargetRequest.uid;
 
     if (isSelf(uid)) {
-      toast.error("Self-Protection: You cannot approve deletion of your active Webmaster account.");
+      toast.error(
+        "Self-Protection: You cannot approve deletion of your active Webmaster account."
+      );
       setApproveTargetRequest(null);
       return;
     }
@@ -308,7 +365,9 @@ export default function AdminUsers() {
       setUsers((prev) => prev.filter((u) => u.uid !== uid));
       if (viewUser?.uid === uid) setViewUser(null);
       setApproveTargetRequest(null);
-      toast.success("Account deletion request approved. User profile, records, and auth credentials permanently purged.");
+      toast.success(
+        "Account deletion request approved. User profile, records, and auth credentials permanently purged."
+      );
       loadData();
     } catch (err: any) {
       console.error("Failed to approve deletion request:", err);
@@ -340,13 +399,21 @@ export default function AdminUsers() {
         rejectReasonInput.trim()
       );
       setDeletions((prev) => prev.filter((d) => d.id !== requestId));
-      setUsers((prev) => prev.map((u) => (u.uid === uid ? { ...u, deletionRequested: false } : u)));
+      setUsers((prev) =>
+        prev.map((u) =>
+          u.uid === uid ? { ...u, deletionRequested: false } : u
+        )
+      );
       if (viewUser?.uid === uid) {
-        setViewUser((prev) => (prev ? { ...prev, deletionRequested: false } : null));
+        setViewUser((prev) =>
+          prev ? { ...prev, deletionRequested: false } : null
+        );
       }
       setRejectTargetRequest(null);
       setRejectReasonInput("");
-      toast.success("Account deletion request rejected. User notified and 7-day cooldown applied.");
+      toast.success(
+        "Account deletion request rejected. User notified and 7-day cooldown applied."
+      );
       loadData();
     } catch (err: any) {
       console.error("Failed to reject deletion request:", err);
@@ -475,7 +542,10 @@ export default function AdminUsers() {
       `"${(u.bio || "").replace(/"/g, '""')}"`,
     ]);
 
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const csvContent = [
+      headers.join(","),
+      ...rows.map((r) => r.join(",")),
+    ].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -485,7 +555,9 @@ export default function AdminUsers() {
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
-    toast.success(`Exported ${filteredUsers.length} user records to linkcloud-users-${dateStr}.csv`);
+    toast.success(
+      `Exported ${filteredUsers.length} user records to linkcloud-users-${dateStr}.csv`
+    );
   };
 
   const resetFilters = () => {
@@ -532,126 +604,102 @@ export default function AdminUsers() {
   });
 
   const pendingDeletions = deletions.filter((d) => d.status === "pending");
-  const activeCount = users.filter((u) => !u.status || u.status === "active").length;
+  const activeCount = users.filter(
+    (u) => !u.status || u.status === "active"
+  ).length;
   const suspendedCount = users.filter((u) => u.status === "suspended").length;
   const bannedCount = users.filter((u) => u.status === "banned").length;
-  const unverifiedCount = users.filter((u) => !u.emailVerified || !u.phoneVerified).length;
-  const hasActiveFilters = search || statusFilter !== "all" || stateFilter !== "all" || districtFilter !== "all";
+  const hasActiveFilters = Boolean(
+    search ||
+      statusFilter !== "all" ||
+      stateFilter !== "all" ||
+      districtFilter !== "all"
+  );
 
   return (
-    <div className="max-w-7xl mx-auto space-y-6 pb-20 px-4 sm:px-6">
-      {/* Page Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border pb-5">
-        <div>
-          <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight flex items-center gap-3">
-            <Users className="w-8 h-8 text-primary" /> User Management Console
-          </h1>
-          <p className="text-xs sm:text-sm text-muted-foreground mt-1">
-            Manage registered accounts, verifications, status, and deletion requests. Single Webmaster security active.
-          </p>
-        </div>
-
-        <button
-          onClick={loadData}
-          disabled={loading}
-          className="px-3.5 py-2 bg-muted/60 hover:bg-muted text-foreground text-xs font-bold rounded-xl transition flex items-center gap-2 self-start sm:self-auto disabled:opacity-50"
-          title="Reload User Data from Firestore"
-        >
-          <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} /> Refresh Data
-        </button>
-      </div>
-
-      {/* Admin Nav */}
-      <AdminNav stats={{ pendingDeletions: pendingDeletions.length }} />
-
+    <AdminShell
+      title="Users"
+      subtitle="Manage registered accounts, verifications, account status, and deletion requests."
+      icon={Users}
+      navStats={{ pendingDeletions: pendingDeletions.length }}
+      actions={
+        <>
+          <AdminActionButton
+            variant="secondary"
+            icon={RefreshCw}
+            loading={loading}
+            onClick={loadData}
+          >
+            Refresh Data
+          </AdminActionButton>
+          <AdminActionButton
+            variant="primary"
+            icon={Download}
+            onClick={handleExportCSV}
+          >
+            Export CSV
+          </AdminActionButton>
+        </>
+      }
+    >
       {/* Metrics Summary Bar */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-        <div className="bg-card border border-border p-4 rounded-2xl flex items-center gap-3 shadow-xs">
-          <div className="p-2.5 rounded-xl bg-primary/10 text-primary">
-            <Users className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Total Users</p>
-            <p className="text-xl font-extrabold">{users.length}</p>
-          </div>
-        </div>
-
-        <div className="bg-card border border-border p-4 rounded-2xl flex items-center gap-3 shadow-xs">
-          <div className="p-2.5 rounded-xl bg-emerald-500/10 text-emerald-600">
-            <CheckCircle2 className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Active Users</p>
-            <p className="text-xl font-extrabold text-emerald-600">{activeCount}</p>
-          </div>
-        </div>
-
-        <div className="bg-card border border-border p-4 rounded-2xl flex items-center gap-3 shadow-xs">
-          <div className="p-2.5 rounded-xl bg-amber-500/10 text-amber-600">
-            <Ban className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Suspended / Banned</p>
-            <p className="text-xl font-extrabold text-amber-600">{suspendedCount + bannedCount}</p>
-          </div>
-        </div>
-
-        <div className="bg-card border border-border p-4 rounded-2xl flex items-center gap-3 shadow-xs">
-          <div className="p-2.5 rounded-xl bg-rose-500/10 text-rose-600">
-            <AlertTriangle className="w-5 h-5" />
-          </div>
-          <div>
-            <p className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wider">Deletion Requests</p>
-            <p className="text-xl font-extrabold text-rose-600">{pendingDeletions.length}</p>
-          </div>
-        </div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <AdminStatCard icon={Users} label="Total Users" value={users.length} />
+        <AdminStatCard
+          icon={CheckCircle2}
+          label="Active Users"
+          value={activeCount}
+          tone="success"
+        />
+        <AdminStatCard
+          icon={Ban}
+          label="Suspended"
+          value={suspendedCount + bannedCount}
+          tone="warning"
+        />
+        <AdminStatCard
+          icon={AlertTriangle}
+          label="Deletion Requests"
+          value={pendingDeletions.length}
+          tone="danger"
+          highlight={pendingDeletions.length > 0}
+        />
       </div>
 
       {/* Sub-Tabs */}
-      <div className="flex items-center gap-2 border-b border-border pb-3">
-        <button
-          onClick={() => setTab("users")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all ${
-            tab === "users"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "bg-muted text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          All Users ({users.length})
-        </button>
-
-        <button
-          onClick={() => setTab("deletions")}
-          className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-            tab === "deletions"
-              ? "bg-primary text-primary-foreground shadow-sm"
-              : "bg-muted text-muted-foreground hover:text-foreground"
-          }`}
-        >
-          <AlertTriangle className="w-3.5 h-3.5 text-amber-500" /> Account Deletion Requests ({pendingDeletions.length})
-        </button>
-      </div>
+      <AdminSubTabs
+        activeKey={tab}
+        onSelect={setTab}
+        items={[
+          { key: "users", label: "All Users", count: users.length },
+          {
+            key: "deletions",
+            label: "Account Deletion Requests",
+            count: pendingDeletions.length,
+            icon: AlertTriangle,
+          },
+        ]}
+      />
 
       {tab === "users" && (
-        <div className="space-y-4">
-          {/* Controls Bar: Search, Status Filter, State Filter, District Filter, CSV Export */}
-          <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-3 p-4 bg-card border border-border rounded-2xl shadow-xs">
-            <div className="flex flex-wrap items-center gap-2.5 flex-1">
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+        <AdminCard className="space-y-4">
+          {/* Controls Bar: Search, Status Filter, State Filter (+ District & Reset) */}
+          <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="relative">
+                <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground pointer-events-none" />
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search name, email, phone, state, district, UID..."
-                  className="w-full pl-10 pr-4 py-2 bg-background border border-border rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary"
+                  placeholder="Search name, email, phone, location, UID..."
+                  className={`${ADMIN_INPUT_CLASS} pl-10`}
                 />
               </div>
 
-              {/* Status Filter */}
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value)}
-                className="py-2 px-3 bg-background border border-border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-primary cursor-pointer"
+                className={ADMIN_SELECT_CLASS}
               >
                 <option value="all">All Statuses</option>
                 <option value="active">Active</option>
@@ -661,14 +709,13 @@ export default function AdminUsers() {
                 <option value="pending_verification">Unverified Accounts</option>
               </select>
 
-              {/* State Filter */}
               <select
                 value={stateFilter}
                 onChange={(e) => {
                   setStateFilter(e.target.value);
                   setDistrictFilter("all");
                 }}
-                className="py-2 px-3 bg-background border border-border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-primary cursor-pointer"
+                className={ADMIN_SELECT_CLASS}
               >
                 <option value="all">All States</option>
                 {states.map((s) => (
@@ -677,450 +724,488 @@ export default function AdminUsers() {
                   </option>
                 ))}
               </select>
-
-              {/* District Filter */}
-              {stateFilter !== "all" && (
-                <select
-                  value={districtFilter}
-                  onChange={(e) => setDistrictFilter(e.target.value)}
-                  className="py-2 px-3 bg-background border border-border rounded-xl text-xs font-medium outline-none focus:ring-2 focus:ring-primary cursor-pointer"
-                >
-                  <option value="all">All Districts</option>
-                  {getDistrictsForState(stateFilter).map((d) => (
-                    <option key={d.id} value={d.name}>
-                      {d.name}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              {hasActiveFilters && (
-                <button
-                  onClick={resetFilters}
-                  className="p-2 text-muted-foreground hover:text-foreground bg-muted/60 hover:bg-muted rounded-xl text-xs font-semibold flex items-center gap-1 transition"
-                  title="Reset all search filters"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> Reset
-                </button>
-              )}
             </div>
 
-            <button
-              onClick={handleExportCSV}
-              className="px-4 py-2 bg-primary text-primary-foreground font-semibold text-xs rounded-xl hover:bg-primary/90 transition flex items-center justify-center gap-2 shadow-sm whitespace-nowrap"
-            >
-              <Download className="w-4 h-4" /> Export CSV ({filteredUsers.length})
-            </button>
+            {(stateFilter !== "all" || hasActiveFilters) && (
+              <div className="flex flex-wrap items-center gap-3">
+                {stateFilter !== "all" && (
+                  <select
+                    value={districtFilter}
+                    onChange={(e) => setDistrictFilter(e.target.value)}
+                    className={`${ADMIN_SELECT_CLASS} sm:w-64`}
+                  >
+                    <option value="all">All Districts</option>
+                    {getDistrictsForState(stateFilter).map((d) => (
+                      <option key={d.id} value={d.name}>
+                        {d.name}
+                      </option>
+                    ))}
+                  </select>
+                )}
+
+                {hasActiveFilters && (
+                  <AdminActionButton
+                    variant="secondary"
+                    size="sm"
+                    icon={RotateCcw}
+                    onClick={resetFilters}
+                    title="Reset all search filters"
+                  >
+                    Reset Filters
+                  </AdminActionButton>
+                )}
+              </div>
+            )}
           </div>
 
           {loading ? (
-            <div className="flex justify-center py-20">
-              <Loader2 className="w-8 h-8 animate-spin text-primary" />
-            </div>
+            <AdminLoadingBox label="Loading registered accounts..." />
           ) : filteredUsers.length === 0 ? (
-            <div className="bg-card border border-border rounded-3xl p-12 text-center text-muted-foreground">
-              <UserX className="w-10 h-10 mx-auto text-muted-foreground mb-3 opacity-50" />
-              <p className="font-bold text-base">No user accounts found matching criteria.</p>
-              <p className="text-xs text-muted-foreground mt-1">Try clearing filters or search terms.</p>
-              {hasActiveFilters && (
-                <button
-                  onClick={resetFilters}
-                  className="mt-4 px-4 py-2 bg-muted hover:bg-muted/80 rounded-xl text-xs font-bold text-foreground"
-                >
-                  Clear Filters
-                </button>
-              )}
-            </div>
+            <AdminEmptyState
+              icon={UserX}
+              message="No user accounts found matching criteria."
+              helper="Try clearing filters or search terms."
+              action={
+                hasActiveFilters ? (
+                  <AdminActionButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={resetFilters}
+                  >
+                    Clear Filters
+                  </AdminActionButton>
+                ) : undefined
+              }
+            />
           ) : (
-            <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-xs">
-              <div className="divide-y divide-border">
-                {filteredUsers.map((u) => {
-                  const self = isSelf(u.uid);
-                  const isSuspended = u.status === "suspended";
-                  const isBanned = u.status === "banned";
-                  const isDeleted = u.status === "deleted";
+            <div className="space-y-3">
+              {filteredUsers.map((u) => {
+                const self = isSelf(u.uid);
+                const isSuspended = u.status === "suspended";
+                const isBanned = u.status === "banned";
+                const isDeleted = u.status === "deleted";
 
-                  return (
-                    <div
-                      key={u.uid}
-                      className={`flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 p-4 hover:bg-muted/20 transition-colors ${
-                        self ? "bg-primary/5" : ""
-                      }`}
-                    >
-                      <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-10 h-10 rounded-full bg-muted border border-border flex items-center justify-center font-bold text-xs uppercase overflow-hidden flex-shrink-0">
-                          {u.photoURL ? (
-                            <img src={u.photoURL} alt="" className="w-full h-full object-cover" />
-                          ) : (
-                            u.displayName?.substring(0, 2) || "US"
-                          )}
-                        </div>
-
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <p className="font-bold text-sm truncate">{u.displayName || "Anonymous User"}</p>
-
-                            {self && (
-                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20 flex items-center gap-1">
-                                <Shield className="w-3 h-3" /> Current Webmaster
-                              </span>
-                            )}
-
-                            {isSuspended && (
-                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-amber-500/10 text-amber-600 border border-amber-500/20">
-                                Suspended
-                              </span>
-                            )}
-
-                            {isBanned && (
-                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-destructive/10 text-destructive border border-destructive/20">
-                                Banned
-                              </span>
-                            )}
-
-                            {isDeleted && (
-                              <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">
-                                Deleted
-                              </span>
-                            )}
-
-                            {u.emailVerified ? (
-                              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 flex items-center gap-0.5" title="Email Verified in Firestore Profile">
-                                <Check className="w-3 h-3" /> Email
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground flex items-center gap-0.5" title="Email Unverified">
-                                <X className="w-3 h-3" /> Email
-                              </span>
-                            )}
-
-                            {u.phoneVerified ? (
-                              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-blue-500/10 text-blue-600 flex items-center gap-0.5" title="Phone Verified in Firestore Profile">
-                                <Check className="w-3 h-3" /> Phone
-                              </span>
-                            ) : (
-                              <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground flex items-center gap-0.5" title="Phone Unverified">
-                                <X className="w-3 h-3" /> Phone
-                              </span>
-                            )}
-                          </div>
-
-                          <p className="text-xs text-muted-foreground truncate flex items-center gap-2 mt-0.5">
-                            <span>{u.email || u.phone || "No Contact"}</span>
-                            {u.accountUid && (
-                              <span className="font-mono text-[10px] bg-muted/60 px-1.5 py-0.5 rounded text-foreground/80" title="Immutable Account UID">
-                                {u.accountUid}
-                              </span>
-                            )}
-                            {u.state && <span className="opacity-75">• {u.state}{u.district ? `, ${u.district}` : ""}</span>}
-                          </p>
-                        </div>
+                return (
+                  <AdminRow key={u.uid} highlighted={self}>
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-10 h-10 rounded-full bg-muted border border-border flex items-center justify-center font-semibold text-xs uppercase overflow-hidden shrink-0">
+                        {u.photoURL ? (
+                          <img
+                            src={u.photoURL}
+                            alt=""
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          u.displayName?.substring(0, 2) || "US"
+                        )}
                       </div>
 
-                      <div className="flex items-center gap-2 flex-wrap sm:flex-nowrap w-full sm:w-auto justify-end">
-                        <span className={`text-[10px] font-extrabold uppercase px-2.5 py-1 rounded-full ${
-                          u.role === "webmaster" ? "bg-primary/10 text-primary border border-primary/20" : "bg-muted text-muted-foreground"
-                        }`}>
-                          {u.role === "webmaster" ? (
-                            <span className="flex items-center gap-1"><Shield className="w-3 h-3" /> Webmaster</span>
-                          ) : (
-                            "User"
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <p className="font-semibold text-sm text-foreground truncate">
+                            {u.displayName || "Anonymous User"}
+                          </p>
+
+                          {self && (
+                            <AdminBadge variant="primary">
+                              <Shield className="w-3 h-3" /> Current Webmaster
+                            </AdminBadge>
                           )}
-                        </span>
 
-                        {/* Verify Button if Unverified */}
-                        {(!u.emailVerified || !u.phoneVerified) && (
-                          <button
-                            onClick={() => handleVerifyUserFully(u.uid)}
-                            disabled={updating === u.uid}
-                            className="px-2.5 py-1.5 bg-emerald-500/10 text-emerald-600 hover:bg-emerald-500/20 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                            title="Verify Email & Phone for this account"
+                          {isSuspended && (
+                            <AdminBadge variant="warning">Suspended</AdminBadge>
+                          )}
+                          {isBanned && (
+                            <AdminBadge variant="danger">Banned</AdminBadge>
+                          )}
+                          {isDeleted && (
+                            <AdminBadge variant="neutral">Deleted</AdminBadge>
+                          )}
+
+                          <AdminBadge
+                            variant={u.emailVerified ? "success" : "neutral"}
                           >
-                            {updating === u.uid ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <><BadgeCheck className="w-3.5 h-3.5" /> Verify</>}
-                          </button>
-                        )}
-
-                        {!self ? (
-                          <>
-                            {/* Suspend / Unsuspend */}
-                            {isSuspended ? (
-                              <button
-                                onClick={() => handleSetUserStatus(u.uid, "active")}
-                                disabled={updating === u.uid}
-                                className="px-2.5 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                                title="Unsuspend and activate user account"
-                              >
-                                {updating === u.uid ? (
-                                  <>
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Activating...
-                                  </>
-                                ) : (
-                                  <>
-                                    <UserCheck className="w-3.5 h-3.5" /> Unsuspend
-                                  </>
-                                )}
-                              </button>
+                            {u.emailVerified ? (
+                              <Check className="w-3 h-3" />
                             ) : (
-                              <button
-                                onClick={() => setSuspendTargetUser(u)}
-                                disabled={updating === u.uid}
-                                className="px-2.5 py-1.5 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                                title="Suspend account access temporarily"
-                              >
-                                {updating === u.uid ? (
-                                  <>
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Suspending...
-                                  </>
-                                ) : (
-                                  <>
-                                    <Ban className="w-3.5 h-3.5" /> Suspend
-                                  </>
-                                )}
-                              </button>
+                              <X className="w-3 h-3" />
                             )}
+                            Email
+                          </AdminBadge>
 
-                            {/* Ban / Unban */}
-                            {isBanned ? (
-                              <button
-                                onClick={() => handleSetUserStatus(u.uid, "active")}
-                                disabled={updating === u.uid}
-                                className="px-2.5 py-1.5 bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                                title="Unban user account"
-                              >
-                                {updating === u.uid ? (
-                                  <>
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Activating...
-                                  </>
-                                ) : (
-                                  <>
-                                    <UserCheck className="w-3.5 h-3.5" /> Unban
-                                  </>
-                                )}
-                              </button>
-                            ) : (
-                              <button
-                                onClick={() => setBanTargetUser(u)}
-                                disabled={updating === u.uid}
-                                className="px-2.5 py-1.5 bg-destructive/10 text-destructive hover:bg-destructive/20 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
-                                title="Ban user account from platform"
-                              >
-                                {updating === u.uid ? (
-                                  <>
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Banning...
-                                  </>
-                                ) : (
-                                  <>
-                                    <ShieldAlert className="w-3.5 h-3.5" /> Ban
-                                  </>
-                                )}
-                              </button>
-                            )}
-                          </>
-                        ) : null}
-
-                        <button
-                          onClick={() => handleInspectUser(u)}
-                          className="p-1.5 bg-muted/60 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground text-xs font-semibold flex items-center gap-1 transition"
-                          title="View Full User Details & Activity"
-                        >
-                          <Eye className="w-3.5 h-3.5" /> View
-                        </button>
-
-                        <button
-                          onClick={() => setEditUser(u)}
-                          className="p-1.5 bg-muted/60 hover:bg-muted rounded-lg text-muted-foreground hover:text-primary text-xs font-semibold transition"
-                          title="Edit User Profile"
-                        >
-                          <Edit3 className="w-3.5 h-3.5" /> Edit
-                        </button>
-
-                        {!self && (
-                          <button
-                            onClick={() => setDeleteTargetUser(u)}
-                            disabled={updating === u.uid}
-                            className="p-1.5 hover:bg-destructive/10 text-muted-foreground hover:text-destructive rounded-lg transition disabled:opacity-50"
-                            title="Delete User Permanently"
+                          <AdminBadge
+                            variant={u.phoneVerified ? "primary" : "neutral"}
                           >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                            {u.phoneVerified ? (
+                              <Check className="w-3 h-3" />
+                            ) : (
+                              <X className="w-3 h-3" />
+                            )}
+                            Phone
+                          </AdminBadge>
+
+                          <AdminBadge
+                            variant={u.role === "webmaster" ? "primary" : "neutral"}
+                          >
+                            {u.role === "webmaster" ? "Webmaster" : "User"}
+                          </AdminBadge>
+                        </div>
+
+                        <p className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <span className="truncate">
+                            {u.email || u.phone || "No Contact"}
+                          </span>
+                          {u.accountUid && (
+                            <span
+                              className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded border border-border text-foreground"
+                              title="Immutable Account UID"
+                            >
+                              {u.accountUid}
+                            </span>
+                          )}
+                          {u.state && (
+                            <span>
+                              • {u.state}
+                              {u.district ? `, ${u.district}` : ""}
+                            </span>
+                          )}
+                        </p>
                       </div>
                     </div>
-                  );
-                })}
-              </div>
+
+                    <div className="flex items-center gap-2 flex-wrap justify-end w-full sm:w-auto shrink-0">
+                      {(!u.emailVerified || !u.phoneVerified) && (
+                        <AdminActionButton
+                          variant="success-ghost"
+                          size="sm"
+                          icon={BadgeCheck}
+                          loading={updating === u.uid}
+                          onClick={() => handleVerifyUserFully(u.uid)}
+                          title="Verify Email & Phone for this account"
+                        >
+                          Verify
+                        </AdminActionButton>
+                      )}
+
+                      {!self ? (
+                        <>
+                          {isSuspended ? (
+                            <AdminActionButton
+                              variant="success-ghost"
+                              size="sm"
+                              icon={UserCheck}
+                              loading={updating === u.uid}
+                              onClick={() =>
+                                handleSetUserStatus(u.uid, "active")
+                              }
+                              title="Unsuspend and activate user account"
+                            >
+                              Unsuspend
+                            </AdminActionButton>
+                          ) : (
+                            <AdminActionButton
+                              variant="warning-ghost"
+                              size="sm"
+                              icon={Ban}
+                              disabled={updating === u.uid}
+                              onClick={() => setSuspendTargetUser(u)}
+                              title="Suspend account access temporarily"
+                            >
+                              Suspend
+                            </AdminActionButton>
+                          )}
+
+                          {isBanned ? (
+                            <AdminActionButton
+                              variant="success-ghost"
+                              size="sm"
+                              icon={UserCheck}
+                              loading={updating === u.uid}
+                              onClick={() =>
+                                handleSetUserStatus(u.uid, "active")
+                              }
+                              title="Unban user account"
+                            >
+                              Unban
+                            </AdminActionButton>
+                          ) : (
+                            <AdminActionButton
+                              variant="danger-ghost"
+                              size="sm"
+                              icon={ShieldAlert}
+                              disabled={updating === u.uid}
+                              onClick={() => setBanTargetUser(u)}
+                              title="Ban user account from platform"
+                            >
+                              Ban
+                            </AdminActionButton>
+                          )}
+                        </>
+                      ) : null}
+
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
+                        icon={Eye}
+                        onClick={() => handleInspectUser(u)}
+                        title="View Full User Details & Activity"
+                      >
+                        View
+                      </AdminActionButton>
+
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
+                        icon={Edit3}
+                        onClick={() => setEditUser(u)}
+                        title="Edit User Profile"
+                      >
+                        Edit
+                      </AdminActionButton>
+
+                      {!self && (
+                        <AdminActionButton
+                          variant="danger-ghost"
+                          size="icon"
+                          icon={Trash2}
+                          disabled={updating === u.uid}
+                          onClick={() => setDeleteTargetUser(u)}
+                          title="Delete User Permanently"
+                          aria-label={`Delete ${u.displayName || "user"}`}
+                        />
+                      )}
+                    </div>
+                  </AdminRow>
+                );
+              })}
             </div>
           )}
-        </div>
+        </AdminCard>
       )}
 
       {tab === "deletions" && (
-        <div className="space-y-4">
+        <AdminCard className="space-y-4">
           {pendingDeletions.length === 0 ? (
-            <div className="bg-card border border-border rounded-3xl p-12 text-center text-muted-foreground">
-              <CheckCircle2 className="w-10 h-10 mx-auto text-emerald-500 mb-2 opacity-50" />
-              <p className="font-bold text-base">No pending account deletion requests.</p>
-              <p className="text-xs text-muted-foreground mt-1">All user account deletion requests have been processed.</p>
-            </div>
+            <AdminEmptyState
+              icon={CheckCircle2}
+              message="No pending account deletion requests."
+              helper="All user account deletion requests have been processed."
+            />
           ) : (
-            <div className="bg-card border border-border rounded-3xl overflow-hidden shadow-xs divide-y divide-border">
+            <div className="space-y-3">
               {pendingDeletions.map((d) => (
-                <div key={d.id} className="p-5 space-y-3">
+                <AdminRow
+                  key={d.id}
+                  className="flex-col sm:flex-col items-stretch sm:items-stretch gap-3"
+                >
                   <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                    <div>
-                      <h3 className="font-bold text-base">{d.displayName || "LinkCloud User"}</h3>
-                      <p className="text-xs text-muted-foreground">{d.email} | {d.phone || "No Phone"} | UID: {d.uid}</p>
+                    <div className="min-w-0 space-y-0.5">
+                      <h3 className="font-semibold text-sm text-foreground">
+                        {d.displayName || "LinkCloud User"}
+                      </h3>
+                      <p className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
+                        <span>{d.email}</span>
+                        <span>•</span>
+                        <span>{d.phone || "No Phone"}</span>
+                        <span>•</span>
+                        <span className="font-mono text-foreground">
+                          UID: {d.uid}
+                        </span>
+                      </p>
                     </div>
-                    <span className="text-[10px] font-extrabold uppercase px-2.5 py-1 bg-amber-500/10 text-amber-600 rounded-full w-max">
-                      Pending Approval
+                    <AdminBadge variant="warning">Pending Approval</AdminBadge>
+                  </div>
+
+                  <div className="p-3 bg-muted/40 border border-border rounded-lg text-xs text-foreground">
+                    <span className="font-semibold">Reason for Deletion: </span>
+                    <span>
+                      "{d.reason || "No explicit reason provided"}"
                     </span>
                   </div>
 
-                  <div className="p-3 bg-muted/40 rounded-xl text-xs text-foreground font-mono">
-                    <strong>Reason for Deletion:</strong> "{d.reason || "No explicit reason provided"}"
-                  </div>
-
-                  <div className="flex items-center gap-2 pt-1">
-                    <button
+                  <div className="flex flex-wrap items-center gap-2">
+                    <AdminActionButton
+                      variant="danger"
+                      size="sm"
+                      icon={Trash2}
+                      loading={updating === d.id}
                       onClick={() => setApproveTargetRequest(d)}
-                      disabled={updating === d.id}
-                      className="px-4 py-2 bg-destructive text-destructive-foreground hover:bg-destructive/90 rounded-xl text-xs font-bold flex items-center gap-1.5 disabled:opacity-50 transition"
                     >
-                      {updating === d.id ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Approving...
-                        </>
-                      ) : (
-                        <>
-                          <Trash2 className="w-3.5 h-3.5" /> Approve Deletion
-                        </>
-                      )}
-                    </button>
+                      Approve Deletion
+                    </AdminActionButton>
 
-                    <button
+                    <AdminActionButton
+                      variant="secondary"
+                      size="sm"
+                      disabled={updating === d.id}
                       onClick={() => {
                         setRejectTargetRequest(d);
                         setRejectReasonInput("");
                       }}
-                      disabled={updating === d.id}
-                      className="px-4 py-2 bg-muted text-foreground hover:bg-muted/80 rounded-xl text-xs font-bold disabled:opacity-50 transition"
                     >
-                      {updating === d.id ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> Rejecting...
-                        </>
-                      ) : (
-                        "Reject Request"
-                      )}
-                    </button>
+                      Reject Request
+                    </AdminActionButton>
                   </div>
-                </div>
+                </AdminRow>
               ))}
             </div>
           )}
-        </div>
+        </AdminCard>
       )}
 
       {/* Inspect User Drawer Modal */}
-      {viewUser && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-2xl w-full space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <h2 className="text-lg font-bold flex items-center gap-2">
-                <Eye className="w-5 h-5 text-primary" /> User Inspector Profile
-              </h2>
-              <button onClick={() => setViewUser(null)} className="p-1.5 hover:bg-muted rounded-xl">
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-4 p-4 bg-muted/30 rounded-2xl">
-              <div className="w-14 h-14 rounded-full bg-primary/10 text-primary font-bold text-lg flex items-center justify-center overflow-hidden flex-shrink-0">
-                {viewUser.photoURL ? <img src={viewUser.photoURL} alt="" className="w-full h-full object-cover" /> : viewUser.displayName?.substring(0, 2) || "US"}
+      <AdminModal
+        open={Boolean(viewUser)}
+        onClose={() => setViewUser(null)}
+        title="User Inspector Profile"
+        icon={Eye}
+        maxWidthClass="max-w-2xl"
+      >
+        {viewUser && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-4 p-4 bg-muted/30 border border-border rounded-xl">
+              <div className="w-12 h-12 rounded-full bg-primary/10 text-primary font-semibold text-base flex items-center justify-center overflow-hidden shrink-0">
+                {viewUser.photoURL ? (
+                  <img
+                    src={viewUser.photoURL}
+                    alt=""
+                    className="w-full h-full object-cover"
+                  />
+                ) : (
+                  viewUser.displayName?.substring(0, 2) || "US"
+                )}
               </div>
-              <div className="min-w-0 flex-1">
-                <h3 className="font-extrabold text-base flex items-center gap-2">
-                  {viewUser.displayName || "No Name"}
+              <div className="min-w-0 flex-1 space-y-1.5">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h3 className="font-semibold text-base text-foreground">
+                    {viewUser.displayName || "No Name"}
+                  </h3>
                   {isSelf(viewUser.uid) && (
-                    <span className="text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full bg-primary/10 text-primary border border-primary/20">
-                      You (Webmaster)
-                    </span>
+                    <AdminBadge variant="primary">You (Webmaster)</AdminBadge>
                   )}
-                </h3>
-                <p className="text-xs text-muted-foreground">{viewUser.email || "No Email"} | {viewUser.phone || "No phone"}</p>
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  {viewUser.email || "No Email"} |{" "}
+                  {viewUser.phone || "No phone"}
+                </p>
 
-                <div className="flex items-center gap-2 mt-2 flex-wrap">
-                  <button
-                    onClick={() => handleToggleEmailVerify(viewUser.uid, Boolean(viewUser.emailVerified))}
+                <div className="flex items-center gap-2 flex-wrap pt-1">
+                  <AdminActionButton
+                    variant={viewUser.emailVerified ? "success-ghost" : "secondary"}
+                    size="sm"
                     disabled={updating === viewUser.uid}
-                    className={`text-[10px] font-bold px-2.5 py-1 rounded-full border transition ${
-                      viewUser.emailVerified ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/30 hover:bg-emerald-500/20" : "bg-muted text-muted-foreground hover:bg-muted/80"
-                    }`}
+                    onClick={() =>
+                      handleToggleEmailVerify(
+                        viewUser.uid,
+                        Boolean(viewUser.emailVerified)
+                      )
+                    }
                     title="Toggle LinkCloud Profile Email Verification"
                   >
-                    {viewUser.emailVerified ? "✓ Email Verified (Click to Revoke)" : "× Verify Email"}
-                  </button>
-                  <button
-                    onClick={() => handleTogglePhoneVerify(viewUser.uid, Boolean(viewUser.phoneVerified))}
+                    {viewUser.emailVerified
+                      ? "Email Verified (Click to Revoke)"
+                      : "Verify Email"}
+                  </AdminActionButton>
+
+                  <AdminActionButton
+                    variant={viewUser.phoneVerified ? "primary" : "secondary"}
+                    size="sm"
                     disabled={updating === viewUser.uid}
-                    className={`text-[10px] font-bold px-2.5 py-1 rounded-full border transition ${
-                      viewUser.phoneVerified ? "bg-blue-500/10 text-blue-600 border-blue-500/30 hover:bg-blue-500/20" : "bg-muted text-muted-foreground hover:bg-muted/80"
-                    }`}
+                    onClick={() =>
+                      handleTogglePhoneVerify(
+                        viewUser.uid,
+                        Boolean(viewUser.phoneVerified)
+                      )
+                    }
                     title="Toggle LinkCloud Profile Phone Verification"
                   >
-                    {viewUser.phoneVerified ? "✓ Phone Verified (Click to Revoke)" : "× Verify Phone"}
-                  </button>
+                    {viewUser.phoneVerified
+                      ? "Phone Verified (Click to Revoke)"
+                      : "Verify Phone"}
+                  </AdminActionButton>
                 </div>
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3 text-xs p-3 bg-card border border-border rounded-xl">
-              <div>
-                <span className="text-muted-foreground font-semibold">Account UID (Immutable):</span>
-                <p className="font-mono text-[11px] select-all truncate text-primary font-bold">{viewUser.accountUid || "None (Legacy)"}</p>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs p-4 bg-muted/20 border border-border rounded-xl">
+              <div className="space-y-0.5">
+                <span className="text-muted-foreground font-semibold">
+                  Account UID (Immutable)
+                </span>
+                <p className="font-mono select-all truncate text-primary font-semibold">
+                  {viewUser.accountUid || "None (Legacy)"}
+                </p>
               </div>
-              <div>
-                <span className="text-muted-foreground font-semibold">Firebase Auth UID:</span>
-                <p className="font-mono text-[11px] select-all truncate">{viewUser.uid}</p>
+              <div className="space-y-0.5">
+                <span className="text-muted-foreground font-semibold">
+                  Firebase Auth UID
+                </span>
+                <p className="font-mono select-all truncate text-foreground">
+                  {viewUser.uid}
+                </p>
               </div>
-              <div>
-                <span className="text-muted-foreground font-semibold">Role / Status:</span>
-                <p className="font-bold capitalize">{viewUser.role || "user"} ({viewUser.status || "active"})</p>
+              <div className="space-y-0.5">
+                <span className="text-muted-foreground font-semibold">
+                  Role / Status
+                </span>
+                <p className="font-semibold capitalize text-foreground">
+                  {viewUser.role || "user"} ({viewUser.status || "active"})
+                </p>
               </div>
-              <div>
-                <span className="text-muted-foreground font-semibold">Location:</span>
-                <p className="font-medium">{viewUser.state ? `${viewUser.state}${viewUser.district ? `, ${viewUser.district}` : ""}${viewUser.city ? `, ${viewUser.city}` : ""}` : "Not provided"}</p>
+              <div className="space-y-0.5">
+                <span className="text-muted-foreground font-semibold">
+                  Location
+                </span>
+                <p className="font-medium text-foreground">
+                  {viewUser.state
+                    ? `${viewUser.state}${
+                        viewUser.district ? `, ${viewUser.district}` : ""
+                      }${viewUser.city ? `, ${viewUser.city}` : ""}`
+                    : "Not provided"}
+                </p>
               </div>
-              <div className="col-span-2">
-                <span className="text-muted-foreground font-semibold">Bio:</span>
-                <p className="font-medium italic truncate">{viewUser.bio || "No bio"}</p>
+              <div className="sm:col-span-2 space-y-0.5">
+                <span className="text-muted-foreground font-semibold">Bio</span>
+                <p className="text-foreground">
+                  {viewUser.bio || "No bio provided."}
+                </p>
               </div>
             </div>
 
             {modalLoading ? (
-              <div className="flex justify-center py-10">
-                <Loader2 className="w-6 h-6 animate-spin text-primary" />
-              </div>
+              <AdminLoadingBox label="Loading user activity records..." />
             ) : (
               <div className="space-y-4 text-xs">
                 <div>
-                  <h4 className="font-bold text-muted-foreground mb-2 flex items-center gap-1.5">
-                    <Folder className="w-4 h-4 text-primary" /> Submitted Groups ({userGroups.length})
+                  <h4 className="font-semibold text-muted-foreground mb-2 flex items-center gap-1.5">
+                    <Folder className="w-4 h-4 text-primary" /> Submitted Groups (
+                    {userGroups.length})
                   </h4>
                   {userGroups.length === 0 ? (
-                    <p className="text-muted-foreground italic bg-muted/20 p-3 rounded-xl">No groups submitted yet by this account.</p>
+                    <p className="text-muted-foreground bg-muted/30 border border-border p-3 rounded-lg">
+                      No groups submitted yet by this account.
+                    </p>
                   ) : (
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    <div className="space-y-2 max-h-40 overflow-y-auto">
                       {userGroups.map((g) => (
-                        <div key={g.id} className="p-2.5 bg-muted/40 rounded-xl flex items-center justify-between gap-2">
-                          <span className="font-bold truncate">{g.name}</span>
-                          <div className="flex items-center gap-2">
-                            <span className={`text-[10px] font-extrabold uppercase px-2 py-0.5 rounded-full ${
-                              g.status === "approved" ? "bg-emerald-500/10 text-emerald-600" : g.status === "pending" ? "bg-amber-500/10 text-amber-600" : "bg-destructive/10 text-destructive"
-                            }`}>
-                              {g.status}
-                            </span>
-                          </div>
+                        <div
+                          key={g.id}
+                          className="p-2.5 bg-muted/30 border border-border rounded-lg flex items-center justify-between gap-2"
+                        >
+                          <span className="font-semibold text-foreground truncate">
+                            {g.name}
+                          </span>
+                          <AdminBadge
+                            variant={
+                              g.status === "approved"
+                                ? "success"
+                                : g.status === "pending"
+                                ? "warning"
+                                : "danger"
+                            }
+                          >
+                            {g.status}
+                          </AdminBadge>
                         </div>
                       ))}
                     </div>
@@ -1128,189 +1213,185 @@ export default function AdminUsers() {
                 </div>
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="p-3 bg-muted/30 rounded-xl">
-                    <h4 className="font-bold text-muted-foreground mb-1 flex items-center gap-1.5">
-                      <Heart className="w-4 h-4 text-rose-500" /> Favorites
+                  <div className="p-3 bg-muted/30 border border-border rounded-xl space-y-1">
+                    <h4 className="font-semibold text-muted-foreground flex items-center gap-1.5">
+                      <Heart className="w-4 h-4 text-destructive" /> Favorites
                     </h4>
-                    <p className="font-extrabold text-base">{userFavs.length} Bookmarks</p>
+                    <p className="font-bold text-base text-foreground">
+                      {userFavs.length} Bookmarks
+                    </p>
                   </div>
 
-                  <div className="p-3 bg-muted/30 rounded-xl">
-                    <h4 className="font-bold text-muted-foreground mb-1 flex items-center gap-1.5">
-                      <Bell className="w-4 h-4 text-blue-500" /> Notifications
+                  <div className="p-3 bg-muted/30 border border-border rounded-xl space-y-1">
+                    <h4 className="font-semibold text-muted-foreground flex items-center gap-1.5">
+                      <Bell className="w-4 h-4 text-primary" /> Notifications
                     </h4>
-                    <p className="font-extrabold text-base">{userNotifs.length} Sent</p>
+                    <p className="font-bold text-base text-foreground">
+                      {userNotifs.length} Sent
+                    </p>
                   </div>
                 </div>
               </div>
             )}
 
-            <div className="flex items-center justify-between pt-3 border-t border-border flex-wrap gap-2">
+            <div className="flex items-center justify-between pt-4 border-t border-border flex-wrap gap-2">
               <div className="flex items-center gap-2 flex-wrap">
-                <button
+                <AdminActionButton
+                  variant="primary"
+                  size="sm"
+                  icon={Edit3}
                   onClick={() => {
                     setEditUser(viewUser);
                     setViewUser(null);
                   }}
-                  className="px-3.5 py-2 bg-primary/10 text-primary hover:bg-primary/20 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
                 >
-                  <Edit3 className="w-3.5 h-3.5" /> Edit Profile
-                </button>
+                  Edit Profile
+                </AdminActionButton>
 
                 {!isSelf(viewUser.uid) && (
                   <>
                     {viewUser.status === "suspended" ? (
-                      <button
-                        onClick={() => handleSetUserStatus(viewUser.uid, "active")}
-                        disabled={updating === viewUser.uid}
-                        className="px-3 py-2 bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
+                      <AdminActionButton
+                        variant="success-ghost"
+                        size="sm"
+                        icon={UserCheck}
+                        loading={updating === viewUser.uid}
+                        onClick={() =>
+                          handleSetUserStatus(viewUser.uid, "active")
+                        }
                       >
-                        {updating === viewUser.uid ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Activating...
-                          </>
-                        ) : (
-                          <>
-                            <UserCheck className="w-3.5 h-3.5" /> Unsuspend
-                          </>
-                        )}
-                      </button>
+                        Unsuspend
+                      </AdminActionButton>
                     ) : (
-                      <button
-                        onClick={() => setSuspendTargetUser(viewUser)}
+                      <AdminActionButton
+                        variant="warning-ghost"
+                        size="sm"
+                        icon={Ban}
                         disabled={updating === viewUser.uid}
-                        className="px-3 py-2 bg-amber-500/10 text-amber-600 hover:bg-amber-500/20 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
+                        onClick={() => setSuspendTargetUser(viewUser)}
                       >
-                        {updating === viewUser.uid ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Suspending...
-                          </>
-                        ) : (
-                          <>
-                            <Ban className="w-3.5 h-3.5" /> Suspend
-                          </>
-                        )}
-                      </button>
+                        Suspend
+                      </AdminActionButton>
                     )}
 
                     {viewUser.status === "banned" ? (
-                      <button
-                        onClick={() => handleSetUserStatus(viewUser.uid, "active")}
-                        disabled={updating === viewUser.uid}
-                        className="px-3 py-2 bg-emerald-600 text-white hover:bg-emerald-700 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
+                      <AdminActionButton
+                        variant="success-ghost"
+                        size="sm"
+                        icon={UserCheck}
+                        loading={updating === viewUser.uid}
+                        onClick={() =>
+                          handleSetUserStatus(viewUser.uid, "active")
+                        }
                       >
-                        {updating === viewUser.uid ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Activating...
-                          </>
-                        ) : (
-                          <>
-                            <UserCheck className="w-3.5 h-3.5" /> Unban
-                          </>
-                        )}
-                      </button>
+                        Unban
+                      </AdminActionButton>
                     ) : (
-                      <button
-                        onClick={() => setBanTargetUser(viewUser)}
+                      <AdminActionButton
+                        variant="danger-ghost"
+                        size="sm"
+                        icon={ShieldAlert}
                         disabled={updating === viewUser.uid}
-                        className="px-3 py-2 bg-destructive/10 text-destructive hover:bg-destructive/20 rounded-xl text-xs font-bold transition flex items-center gap-1 disabled:opacity-50"
+                        onClick={() => setBanTargetUser(viewUser)}
                       >
-                        {updating === viewUser.uid ? (
-                          <>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" /> Banning...
-                          </>
-                        ) : (
-                          <>
-                            <ShieldAlert className="w-3.5 h-3.5" /> Ban
-                          </>
-                        )}
-                      </button>
+                        Ban
+                      </AdminActionButton>
                     )}
 
-                    <button
+                    <AdminActionButton
+                      variant="danger-ghost"
+                      size="sm"
+                      icon={Trash2}
                       onClick={() => {
                         setDeleteTargetUser(viewUser);
                         setViewUser(null);
                       }}
-                      className="px-3 py-2 bg-destructive/10 text-destructive hover:bg-destructive/20 rounded-xl text-xs font-bold transition flex items-center gap-1"
                     >
-                      <Trash2 className="w-3.5 h-3.5" /> Delete
-                    </button>
+                      Delete
+                    </AdminActionButton>
                   </>
                 )}
               </div>
 
-              <button onClick={() => setViewUser(null)} className="px-4 py-2 bg-muted hover:bg-muted/80 rounded-xl text-xs font-bold transition">
+              <AdminActionButton
+                variant="secondary"
+                size="sm"
+                onClick={() => setViewUser(null)}
+              >
                 Close
-              </button>
+              </AdminActionButton>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
 
       {/* Edit User Modal */}
-      {editUser && (() => {
-        const editDistricts = editUser.state ? getDistrictsForState(editUser.state) : [];
-        const editCities = editUser.state ? getCitiesForDistrict(editUser.state, editUser.district) : [];
-        return (
-          <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-            <form onSubmit={handleSaveUserEdit} className="bg-card border border-border rounded-3xl p-6 max-w-lg w-full space-y-4 shadow-xl max-h-[90vh] overflow-y-auto">
-              <div className="flex items-center justify-between border-b border-border pb-3">
-                <h2 className="text-lg font-bold flex items-center gap-2">
-                  <Edit3 className="w-5 h-5 text-primary" /> Edit User Profile
-                </h2>
-                <button type="button" onClick={() => setEditUser(null)} className="p-1.5 hover:bg-muted rounded-xl">
-                  <X className="w-5 h-5" />
-                </button>
-              </div>
-
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Full Name</label>
+      <AdminModal
+        open={Boolean(editUser)}
+        onClose={() => setEditUser(null)}
+        title="Edit User Profile"
+        icon={Edit3}
+        maxWidthClass="max-w-lg"
+      >
+        {editUser &&
+          (() => {
+            const editDistricts = editUser.state
+              ? getDistrictsForState(editUser.state)
+              : [];
+            const editCities = editUser.state
+              ? getCitiesForDistrict(editUser.state, editUser.district)
+              : [];
+            return (
+              <form onSubmit={handleSaveUserEdit} className="space-y-4">
+                <AdminField label="Full Name">
                   <input
                     value={editUser.displayName || ""}
-                    onChange={(e) => setEditUser({ ...editUser, displayName: e.target.value })}
-                    className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary"
+                    onChange={(e) =>
+                      setEditUser({ ...editUser, displayName: e.target.value })
+                    }
+                    className={ADMIN_INPUT_CLASS}
                     required
                   />
-                </div>
+                </AdminField>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">
-                    Email Address <span className="text-[10px] font-normal text-muted-foreground">(Managed via Auth)</span>
-                  </label>
+                <AdminField
+                  label="Email Address"
+                  helper="Managed via Firebase Authentication."
+                >
                   <input
                     type="email"
                     value={editUser.email || ""}
                     disabled
-                    className="w-full p-2.5 bg-muted/40 border border-border rounded-xl outline-none text-muted-foreground cursor-not-allowed"
+                    className={ADMIN_INPUT_CLASS}
                   />
-                </div>
+                </AdminField>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <label className="font-bold text-muted-foreground mb-1 block">Mobile Phone Number</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <AdminField label="Mobile Phone Number">
                     <input
                       value={editUser.phone || ""}
-                      onChange={(e) => setEditUser({ ...editUser, phone: e.target.value })}
-                      className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary"
+                      onChange={(e) =>
+                        setEditUser({ ...editUser, phone: e.target.value })
+                      }
+                      className={ADMIN_INPUT_CLASS}
                       placeholder="+91 9876543210"
                     />
-                  </div>
-                  <div>
-                    <label className="font-bold text-muted-foreground mb-1 block">Date of Birth</label>
+                  </AdminField>
+
+                  <AdminField label="Date of Birth">
                     <input
                       type="date"
                       value={editUser.dob || ""}
-                      onChange={(e) => setEditUser({ ...editUser, dob: e.target.value })}
-                      className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary"
+                      onChange={(e) =>
+                        setEditUser({ ...editUser, dob: e.target.value })
+                      }
+                      className={ADMIN_INPUT_CLASS}
                     />
-                  </div>
+                  </AdminField>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                  <div>
-                    <label className="font-bold text-muted-foreground mb-1 block">State</label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <AdminField label="State">
                     <select
                       value={editUser.state || ""}
                       onChange={(e) =>
@@ -1321,7 +1402,7 @@ export default function AdminUsers() {
                           city: "",
                         })
                       }
-                      className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary"
+                      className={ADMIN_SELECT_CLASS}
                     >
                       <option value="">Select State</option>
                       {activeStates.map((s) => (
@@ -1329,13 +1410,16 @@ export default function AdminUsers() {
                           {s.name}
                         </option>
                       ))}
-                      {editUser.state && !activeStates.some((s) => s.name === editUser.state) && (
-                        <option value={editUser.state}>{editUser.state}</option>
-                      )}
+                      {editUser.state &&
+                        !activeStates.some((s) => s.name === editUser.state) && (
+                          <option value={editUser.state}>
+                            {editUser.state}
+                          </option>
+                        )}
                     </select>
-                  </div>
-                  <div>
-                    <label className="font-bold text-muted-foreground mb-1 block">District</label>
+                  </AdminField>
+
+                  <AdminField label="District">
                     <select
                       value={editUser.district || ""}
                       disabled={!editUser.state}
@@ -1346,29 +1430,39 @@ export default function AdminUsers() {
                           city: "",
                         })
                       }
-                      className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
+                      className={ADMIN_SELECT_CLASS}
                     >
-                      <option value="">{editUser.state ? "Select District" : "Select State First"}</option>
+                      <option value="">
+                        {editUser.state
+                          ? "Select District"
+                          : "Select State First"}
+                      </option>
                       {editDistricts.map((d) => (
                         <option key={d.id} value={d.name}>
                           {d.name}
                         </option>
                       ))}
-                      {editUser.district && !editDistricts.some((d) => d.name === editUser.district) && (
-                        <option value={editUser.district}>{editUser.district}</option>
-                      )}
+                      {editUser.district &&
+                        !editDistricts.some(
+                          (d) => d.name === editUser.district
+                        ) && (
+                          <option value={editUser.district}>
+                            {editUser.district}
+                          </option>
+                        )}
                     </select>
-                  </div>
+                  </AdminField>
                 </div>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">City / Town</label>
+                <AdminField label="City / Town">
                   {editCities.length > 0 ? (
                     <select
                       value={editUser.city || ""}
                       disabled={!editUser.state}
-                      onChange={(e) => setEditUser({ ...editUser, city: e.target.value })}
-                      className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary disabled:opacity-50"
+                      onChange={(e) =>
+                        setEditUser({ ...editUser, city: e.target.value })
+                      }
+                      className={ADMIN_SELECT_CLASS}
                     >
                       <option value="">Select City</option>
                       {editCities.map((c) => (
@@ -1376,345 +1470,360 @@ export default function AdminUsers() {
                           {c.name}
                         </option>
                       ))}
-                      {editUser.city && !editCities.some((c) => c.name === editUser.city) && (
-                        <option value={editUser.city}>{editUser.city}</option>
-                      )}
+                      {editUser.city &&
+                        !editCities.some((c) => c.name === editUser.city) && (
+                          <option value={editUser.city}>{editUser.city}</option>
+                        )}
                     </select>
                   ) : (
                     <input
                       value={editUser.city || ""}
-                      onChange={(e) => setEditUser({ ...editUser, city: e.target.value })}
+                      onChange={(e) =>
+                        setEditUser({ ...editUser, city: e.target.value })
+                      }
                       placeholder="City / Town"
-                      className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary"
+                      className={ADMIN_INPUT_CLASS}
                     />
                   )}
-                </div>
+                </AdminField>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Address</label>
+                <AdminField label="Address">
                   <textarea
                     value={editUser.address || ""}
-                    onChange={(e) => setEditUser({ ...editUser, address: e.target.value })}
+                    onChange={(e) =>
+                      setEditUser({ ...editUser, address: e.target.value })
+                    }
                     rows={2}
-                    className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary"
+                    className={ADMIN_TEXTAREA_CLASS}
                     placeholder="Street address or locality..."
                   />
-                </div>
+                </AdminField>
 
-                <div>
-                  <label className="font-bold text-muted-foreground mb-1 block">Bio / Notes</label>
+                <AdminField label="Bio / Notes">
                   <textarea
                     value={editUser.bio || ""}
-                    onChange={(e) => setEditUser({ ...editUser, bio: e.target.value })}
+                    onChange={(e) =>
+                      setEditUser({ ...editUser, bio: e.target.value })
+                    }
                     rows={2}
-                    className="w-full p-2.5 bg-background border border-border rounded-xl outline-none focus:ring-2 focus:ring-primary"
+                    className={ADMIN_TEXTAREA_CLASS}
                     placeholder="Short user description or administrative notes..."
                   />
-                </div>
-              </div>
+                </AdminField>
 
-              <div className="flex justify-end gap-2 pt-3 border-t border-border">
-                <button type="button" onClick={() => setEditUser(null)} className="px-4 py-2 bg-muted rounded-xl text-xs font-bold transition hover:bg-muted/80">
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  disabled={updating === editUser.uid}
-                  className="px-4 py-2 bg-primary text-primary-foreground hover:bg-primary/90 rounded-xl text-xs font-bold flex items-center gap-1.5 transition"
-                >
-                  {updating === editUser.uid ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Save Changes"}
-                </button>
-              </div>
-            </form>
-          </div>
-        );
-      })()}
+                <div className="flex justify-end gap-2 pt-3 border-t border-border">
+                  <AdminActionButton
+                    variant="secondary"
+                    onClick={() => setEditUser(null)}
+                  >
+                    Cancel
+                  </AdminActionButton>
+                  <AdminActionButton
+                    type="submit"
+                    variant="primary"
+                    loading={updating === editUser.uid}
+                  >
+                    Save Changes
+                  </AdminActionButton>
+                </div>
+              </form>
+            );
+          })()}
+      </AdminModal>
 
       {/* Delete Confirmation Modal */}
-      {deleteTargetUser && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-4 shadow-xl">
-            <div className="flex items-center gap-3 text-destructive">
-              <div className="p-3 bg-destructive/10 rounded-2xl">
-                <Trash2 className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-base">Permanently Delete Account?</h3>
-                <p className="text-xs text-muted-foreground">This action cannot be undone.</p>
-              </div>
+      <AdminModal
+        open={Boolean(deleteTargetUser)}
+        onClose={() => setDeleteTargetUser(null)}
+        title="Permanently Delete Account"
+        icon={Trash2}
+        maxWidthClass="max-w-md"
+      >
+        {deleteTargetUser && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1.5">
+              <p>
+                <span className="font-semibold">User: </span>
+                <span>{deleteTargetUser.displayName || "Unknown"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">Email: </span>
+                <span>{deleteTargetUser.email || "None"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">UID: </span>
+                <span className="font-mono">{deleteTargetUser.uid}</span>
+              </p>
             </div>
 
-            <div className="p-3 bg-muted/40 rounded-2xl text-xs space-y-1.5 font-mono">
-              <p><strong>User:</strong> {deleteTargetUser.displayName || "Unknown"}</p>
-              <p><strong>Email:</strong> {deleteTargetUser.email || "None"}</p>
-              <p><strong>UID:</strong> {deleteTargetUser.uid}</p>
-            </div>
-
-            <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-xs text-amber-700 dark:text-amber-400 space-y-1">
-              <div className="flex items-center gap-1.5 font-bold">
-                <Info className="w-4 h-4" /> Data Purge Scope
+            <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-800 dark:text-amber-300 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <Info className="w-4 h-4 shrink-0" /> Data Purge Scope
               </div>
               <p>
-                This will permanently delete the user's Firestore profile, saved bookmarks/favorites, notifications, and account deletion requests.
+                This will permanently delete the user's Firestore profile, saved
+                bookmarks/favorites, notifications, and account deletion requests.
               </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
+              <AdminActionButton
+                variant="secondary"
                 onClick={() => setDeleteTargetUser(null)}
-                className="px-4 py-2 bg-muted rounded-xl text-xs font-bold hover:bg-muted/80 transition"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </AdminActionButton>
+              <AdminActionButton
+                variant="danger"
+                icon={Trash2}
+                loading={updating === deleteTargetUser.uid}
                 onClick={executeDeleteUserPermanently}
-                disabled={updating === deleteTargetUser.uid}
-                className="px-4 py-2 bg-destructive text-destructive-foreground hover:bg-destructive/90 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
               >
-                {updating === deleteTargetUser.uid ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                ) : (
-                  <>
-                    <Trash2 className="w-3.5 h-3.5" /> Confirm Permanent Deletion
-                  </>
-                )}
-              </button>
+                Confirm Permanent Deletion
+              </AdminActionButton>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
 
       {/* Reject Deletion Request Modal */}
-      {rejectTargetRequest && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-4 shadow-xl">
-            <div className="flex items-center gap-3 text-amber-600">
-              <div className="p-3 bg-amber-500/10 rounded-2xl">
-                <AlertTriangle className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-base">Reject Account Deletion Request</h3>
-                <p className="text-xs text-muted-foreground">Provide reason for rejection</p>
-              </div>
+      <AdminModal
+        open={Boolean(rejectTargetRequest)}
+        onClose={() => {
+          setRejectTargetRequest(null);
+          setRejectReasonInput("");
+        }}
+        title="Reject Account Deletion Request"
+        icon={AlertTriangle}
+        maxWidthClass="max-w-md"
+      >
+        {rejectTargetRequest && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1.5">
+              <p>
+                <span className="font-semibold">User: </span>
+                <span>{rejectTargetRequest.displayName || "Unknown"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">Email: </span>
+                <span>{rejectTargetRequest.email}</span>
+              </p>
+              <p>
+                <span className="font-semibold">User Reason: </span>
+                <span>"{rejectTargetRequest.reason}"</span>
+              </p>
             </div>
 
-            <div className="p-3 bg-muted/40 rounded-2xl text-xs space-y-1.5 font-mono">
-              <p><strong>User:</strong> {rejectTargetRequest.displayName || "Unknown"}</p>
-              <p><strong>Email:</strong> {rejectTargetRequest.email}</p>
-              <p><strong>User Reason:</strong> "{rejectTargetRequest.reason}"</p>
-            </div>
-
-            <div>
-              <label className="font-bold text-xs text-muted-foreground mb-1 block">Rejection Reason / Notes</label>
+            <AdminField label="Rejection Reason / Notes">
               <textarea
                 value={rejectReasonInput}
                 onChange={(e) => setRejectReasonInput(e.target.value)}
-                rows={2}
+                rows={3}
                 placeholder="E.g., User has active pending group submissions; identity could not be verified."
-                className="w-full p-2.5 bg-background border border-border rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary"
+                className={ADMIN_TEXTAREA_CLASS}
               />
-            </div>
+            </AdminField>
 
             <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
+              <AdminActionButton
+                variant="secondary"
                 onClick={() => {
                   setRejectTargetRequest(null);
                   setRejectReasonInput("");
                 }}
-                className="px-4 py-2 bg-muted rounded-xl text-xs font-bold hover:bg-muted/80 transition"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </AdminActionButton>
+              <AdminActionButton
+                variant="primary"
+                loading={updating === rejectTargetRequest.id}
                 onClick={executeRejectDeletion}
-                disabled={updating === rejectTargetRequest.id}
-                className="px-4 py-2 bg-primary text-primary-foreground hover:bg-primary/90 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
               >
-                {updating === rejectTargetRequest.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "Confirm Rejection"}
-              </button>
+                Confirm Rejection
+              </AdminActionButton>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
 
       {/* Suspend Confirmation Modal */}
-      {suspendTargetUser && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-4 shadow-xl">
-            <div className="flex items-center gap-3 text-amber-600">
-              <div className="p-3 bg-amber-500/10 rounded-2xl">
-                <Ban className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-base">Suspend User Account?</h3>
-                <p className="text-xs text-muted-foreground">Temporarily restrict platform access</p>
-              </div>
+      <AdminModal
+        open={Boolean(suspendTargetUser)}
+        onClose={() => setSuspendTargetUser(null)}
+        title="Suspend User Account"
+        icon={Ban}
+        maxWidthClass="max-w-md"
+      >
+        {suspendTargetUser && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1.5">
+              <p>
+                <span className="font-semibold">User: </span>
+                <span>{suspendTargetUser.displayName || "Unknown"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">Email: </span>
+                <span>{suspendTargetUser.email || "None"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">UID: </span>
+                <span className="font-mono">{suspendTargetUser.uid}</span>
+              </p>
             </div>
 
-            <div className="p-3 bg-muted/40 rounded-2xl text-xs space-y-1.5 font-mono">
-              <p><strong>User:</strong> {suspendTargetUser.displayName || "Unknown"}</p>
-              <p><strong>Email:</strong> {suspendTargetUser.email || "None"}</p>
-              <p><strong>UID:</strong> {suspendTargetUser.uid}</p>
-            </div>
-
-            <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-2xl text-xs text-amber-700 dark:text-amber-400 space-y-1">
-              <div className="flex items-center gap-1.5 font-bold">
-                <Info className="w-4 h-4" /> Suspension Scope & Firebase Admin SDK Action
+            <div className="p-3 bg-amber-500/10 border border-amber-500/20 rounded-xl text-xs text-amber-800 dark:text-amber-300 space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <Info className="w-4 h-4 shrink-0" /> Suspension Scope &amp;
+                Firebase Admin SDK Action
               </div>
               <p>
-                The user account status will be set to suspended in Firestore and their Firebase Authentication account will be disabled with session tokens revoked. The user will be blocked from creating or modifying groups, reviews, and bookmarks.
+                The user account status will be set to suspended in Firestore and
+                their Firebase Authentication account will be disabled with
+                session tokens revoked. The user will be blocked from creating
+                or modifying groups, reviews, and bookmarks.
               </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
+              <AdminActionButton
+                variant="secondary"
                 onClick={() => setSuspendTargetUser(null)}
-                className="px-4 py-2 bg-muted rounded-xl text-xs font-bold hover:bg-muted/80 transition"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
-                onClick={() => handleSetUserStatus(suspendTargetUser.uid, "suspended")}
-                disabled={updating === suspendTargetUser.uid}
-                className="px-4 py-2 bg-amber-600 text-white hover:bg-amber-700 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
+              </AdminActionButton>
+              <AdminActionButton
+                variant="warning-ghost"
+                icon={Ban}
+                loading={updating === suspendTargetUser.uid}
+                onClick={() =>
+                  handleSetUserStatus(suspendTargetUser.uid, "suspended")
+                }
               >
-                {updating === suspendTargetUser.uid ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Suspending...
-                  </>
-                ) : (
-                  <>
-                    <Ban className="w-3.5 h-3.5" /> Confirm Suspension
-                  </>
-                )}
-              </button>
+                Confirm Suspension
+              </AdminActionButton>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
 
       {/* Ban Confirmation Modal */}
-      {banTargetUser && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-4 shadow-xl">
-            <div className="flex items-center gap-3 text-destructive">
-              <div className="p-3 bg-destructive/10 rounded-2xl">
-                <ShieldAlert className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-base">Ban User Account?</h3>
-                <p className="text-xs text-muted-foreground">Block user account access permanently</p>
-              </div>
+      <AdminModal
+        open={Boolean(banTargetUser)}
+        onClose={() => setBanTargetUser(null)}
+        title="Ban User Account"
+        icon={ShieldAlert}
+        maxWidthClass="max-w-md"
+      >
+        {banTargetUser && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1.5">
+              <p>
+                <span className="font-semibold">User: </span>
+                <span>{banTargetUser.displayName || "Unknown"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">Email: </span>
+                <span>{banTargetUser.email || "None"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">UID: </span>
+                <span className="font-mono">{banTargetUser.uid}</span>
+              </p>
             </div>
 
-            <div className="p-3 bg-muted/40 rounded-2xl text-xs space-y-1.5 font-mono">
-              <p><strong>User:</strong> {banTargetUser.displayName || "Unknown"}</p>
-              <p><strong>Email:</strong> {banTargetUser.email || "None"}</p>
-              <p><strong>UID:</strong> {banTargetUser.uid}</p>
-            </div>
-
-            <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-2xl text-xs text-destructive space-y-1">
-              <div className="flex items-center gap-1.5 font-bold">
-                <AlertTriangle className="w-4 h-4" /> Banning Scope & Firebase Admin SDK Action
+            <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-xl text-xs text-destructive space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="w-4 h-4 shrink-0" /> Banning Scope
+                &amp; Firebase Admin SDK Action
               </div>
               <p>
-                The account status will be permanently set to banned in Firestore and disabled via Firebase Authentication with all session tokens revoked. The user will be immediately barred from accessing protected LinkCloud features.
+                The account status will be permanently set to banned in
+                Firestore and disabled via Firebase Authentication with all
+                session tokens revoked. The user will be immediately barred from
+                accessing protected LinkCloud features.
               </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
+              <AdminActionButton
+                variant="secondary"
                 onClick={() => setBanTargetUser(null)}
-                className="px-4 py-2 bg-muted rounded-xl text-xs font-bold hover:bg-muted/80 transition"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </AdminActionButton>
+              <AdminActionButton
+                variant="danger"
+                icon={ShieldAlert}
+                loading={updating === banTargetUser.uid}
                 onClick={() => handleSetUserStatus(banTargetUser.uid, "banned")}
-                disabled={updating === banTargetUser.uid}
-                className="px-4 py-2 bg-destructive text-destructive-foreground hover:bg-destructive/90 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
               >
-                {updating === banTargetUser.uid ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Banning...
-                  </>
-                ) : (
-                  <>
-                    <ShieldAlert className="w-3.5 h-3.5" /> Confirm Ban
-                  </>
-                )}
-              </button>
+                Confirm Ban
+              </AdminActionButton>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </AdminModal>
 
       {/* Approve Deletion Request Modal */}
-      {approveTargetRequest && (
-        <div className="fixed inset-0 bg-background/80 backdrop-blur-sm z-50 flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full space-y-4 shadow-xl">
-            <div className="flex items-center gap-3 text-destructive">
-              <div className="p-3 bg-destructive/10 rounded-2xl">
-                <Trash2 className="w-6 h-6" />
-              </div>
-              <div>
-                <h3 className="font-extrabold text-base">Approve Permanent Account Deletion?</h3>
-                <p className="text-xs text-muted-foreground">Irreversible Firestore data purge</p>
-              </div>
+      <AdminModal
+        open={Boolean(approveTargetRequest)}
+        onClose={() => setApproveTargetRequest(null)}
+        title="Approve Permanent Account Deletion"
+        icon={Trash2}
+        maxWidthClass="max-w-md"
+      >
+        {approveTargetRequest && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1.5">
+              <p>
+                <span className="font-semibold">User: </span>
+                <span>{approveTargetRequest.displayName || "Unknown"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">Email: </span>
+                <span>{approveTargetRequest.email}</span>
+              </p>
+              <p>
+                <span className="font-semibold">UID: </span>
+                <span className="font-mono">{approveTargetRequest.uid}</span>
+              </p>
+              <p>
+                <span className="font-semibold">User Reason: </span>
+                <span>"{approveTargetRequest.reason || "None"}"</span>
+              </p>
             </div>
 
-            <div className="p-3 bg-muted/40 rounded-2xl text-xs space-y-1.5 font-mono">
-              <p><strong>User:</strong> {approveTargetRequest.displayName || "Unknown"}</p>
-              <p><strong>Email:</strong> {approveTargetRequest.email}</p>
-              <p><strong>UID:</strong> {approveTargetRequest.uid}</p>
-              <p><strong>User Reason:</strong> "{approveTargetRequest.reason || "None"}"</p>
-            </div>
-
-            <div className="p-3 bg-rose-500/10 border border-rose-500/20 rounded-2xl text-xs text-rose-700 dark:text-rose-400 space-y-1">
-              <div className="flex items-center gap-1.5 font-bold">
-                <AlertTriangle className="w-4 h-4" /> Permanent Purge Action
+            <div className="p-3 bg-destructive/10 border border-destructive/20 rounded-xl text-xs text-destructive space-y-1">
+              <div className="flex items-center gap-1.5 font-semibold">
+                <AlertTriangle className="w-4 h-4 shrink-0" /> Permanent Purge
+                Action
               </div>
               <p>
-                Approving this request will permanently remove the user's Firestore profile, bookmarks, notifications, and mark this deletion request as approved.
+                Approving this request will permanently remove the user's
+                Firestore profile, bookmarks, notifications, and mark this
+                deletion request as approved.
               </p>
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
-              <button
-                type="button"
+              <AdminActionButton
+                variant="secondary"
                 onClick={() => setApproveTargetRequest(null)}
-                className="px-4 py-2 bg-muted rounded-xl text-xs font-bold hover:bg-muted/80 transition"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
+              </AdminActionButton>
+              <AdminActionButton
+                variant="danger"
+                icon={Trash2}
+                loading={updating === approveTargetRequest.id}
                 onClick={executeApproveDeletion}
-                disabled={updating === approveTargetRequest.id}
-                className="px-4 py-2 bg-destructive text-destructive-foreground hover:bg-destructive/90 rounded-xl text-xs font-bold flex items-center gap-1.5 transition disabled:opacity-50"
               >
-                {updating === approveTargetRequest.id ? (
-                  <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Approving...
-                  </>
-                ) : (
-                  <>
-                    <Trash2 className="w-3.5 h-3.5" /> Approve & Permanently Delete
-                  </>
-                )}
-              </button>
+                Approve &amp; Permanently Delete
+              </AdminActionButton>
             </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </AdminModal>
+    </AdminShell>
   );
 }

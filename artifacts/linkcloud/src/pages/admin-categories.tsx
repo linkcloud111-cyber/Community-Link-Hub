@@ -21,10 +21,17 @@ import {
   seedDefaultTaxonomies,
   slugify,
 } from "@/lib/firestore";
-import type { Category, PlatformItem, ContentTypeItem, LanguageItem } from "@/lib/types";
-import AdminNav from "@/components/admin-nav";
+import type {
+  Category,
+  PlatformItem,
+  ContentTypeItem,
+  LanguageItem,
+} from "@/lib/types";
 import { TaxonomyBadge } from "@/components/taxonomy-badge";
-import { COMMON_ICON_OPTIONS, getTaxonomyVisual, getDeterministicColor } from "@/lib/taxonomy-visuals";
+import {
+  COMMON_ICON_OPTIONS,
+  getTaxonomyVisual,
+} from "@/lib/taxonomy-visuals";
 import { resolveTaxonomyInput } from "@/lib/taxonomy-resolver";
 import { toast } from "sonner";
 import {
@@ -34,7 +41,6 @@ import {
   Trash2,
   Edit2,
   Check,
-  X,
   Share2,
   Globe,
   FileText,
@@ -49,6 +55,22 @@ import {
   CheckCircle2,
   RotateCcw,
 } from "lucide-react";
+import {
+  ADMIN_INPUT_CLASS,
+  ADMIN_INPUT_MONO_CLASS,
+  ADMIN_SELECT_CLASS,
+  AdminActionButton,
+  AdminBadge,
+  AdminCard,
+  AdminCardTitle,
+  AdminEmptyState,
+  AdminField,
+  AdminLoadingBox,
+  AdminModal,
+  AdminRow,
+  AdminShell,
+  AdminSubTabs,
+} from "@/components/admin/AdminConsoleUI";
 
 type TaxonomyTab = "categories" | "platforms" | "contentTypes" | "languages";
 
@@ -118,7 +140,9 @@ export default function AdminCategories() {
     slug?: string;
   } | null>(null);
   const [deleteUsageCount, setDeleteUsageCount] = useState<number>(0);
-  const [sampleGroups, setSampleGroups] = useState<{ id: string; name: string }[]>([]);
+  const [sampleGroups, setSampleGroups] = useState<
+    { id: string; name: string }[]
+  >([]);
   const [reassignTargetId, setReassignTargetId] = useState<string>("");
   const [reassignTargetName, setReassignTargetName] = useState<string>("");
   const [isDeleting, setIsDeleting] = useState(false);
@@ -149,7 +173,6 @@ export default function AdminCategories() {
 
   // ─── SMART AUTO-RESOLVER EFFECTS ──────────────────────────────────────────
 
-  // Category Auto Resolver
   useEffect(() => {
     if (tab !== "categories") return;
     if (editingCatId || !catName.trim()) {
@@ -186,7 +209,6 @@ export default function AdminCategories() {
     return () => clearTimeout(timer);
   }, [catName, editingCatId, categories, tab]);
 
-  // Platform Auto Resolver
   useEffect(() => {
     if (tab !== "platforms") return;
     if (editingPlatId || !platName.trim()) {
@@ -225,7 +247,6 @@ export default function AdminCategories() {
     return () => clearTimeout(timer);
   }, [platName, editingPlatId, platforms, tab]);
 
-  // Content Type Auto Resolver
   useEffect(() => {
     if (tab !== "contentTypes") return;
     if (editingCtId || !ctName.trim()) {
@@ -248,7 +269,9 @@ export default function AdminCategories() {
             ct.name.toLowerCase().trim() === ctName.toLowerCase().trim()
         );
         if (dup) {
-          setDupWarning(`Content Type "${res.name}" (${res.slug}) already exists.`);
+          setDupWarning(
+            `Content Type "${res.name}" (${res.slug}) already exists.`
+          );
         } else {
           setDupWarning(null);
         }
@@ -262,7 +285,6 @@ export default function AdminCategories() {
     return () => clearTimeout(timer);
   }, [ctName, editingCtId, contentTypes, tab]);
 
-  // Language Auto Resolver
   useEffect(() => {
     if (tab !== "languages") return;
     if (editingLangId || !langName.trim()) {
@@ -300,7 +322,6 @@ export default function AdminCategories() {
     return () => clearTimeout(timer);
   }, [langName, editingLangId, languages, tab]);
 
-  // Manual Auto-Resolve Trigger (e.g. for Edit mode or explicit refresh)
   const handleTriggerAutoResolve = async (taxonomyType: TaxonomyTab) => {
     setIsResolving(true);
     try {
@@ -343,7 +364,8 @@ export default function AdminCategories() {
     setSeeding(true);
     try {
       const res = await seedDefaultTaxonomies();
-      const total = res.categories + res.platforms + res.contentTypes + res.languages;
+      const total =
+        res.categories + res.platforms + res.contentTypes + res.languages;
       if (total > 0) {
         toast.success(
           `Seeded default taxonomies: ${res.categories} categories, ${res.platforms} platforms, ${res.contentTypes} content types, ${res.languages} languages.`
@@ -420,14 +442,20 @@ export default function AdminCategories() {
     setCatIcon(c.icon || "Folder");
     setCatColor(c.color || c.themeColor || "#3b82f6");
     setCatOrder(c.displayOrder ?? (c as any).order ?? 1);
-    setCatStatus(c.status === "disabled" || c.enabled === false ? "disabled" : "active");
+    setCatStatus(
+      c.status === "disabled" || c.enabled === false ? "disabled" : "active"
+    );
     setDupWarning(null);
   };
 
   const toggleCategoryStatus = async (c: Category) => {
-    const nextStatus = c.status === "active" && c.enabled !== false ? "disabled" : "active";
+    const nextStatus =
+      c.status === "active" && c.enabled !== false ? "disabled" : "active";
     try {
-      await updateCategory(c.id, { status: nextStatus, enabled: nextStatus === "active" });
+      await updateCategory(c.id, {
+        status: nextStatus,
+        enabled: nextStatus === "active",
+      });
       toast.success(`Category "${c.name}" is now ${nextStatus}`);
       await loadAllTaxonomies();
     } catch {
@@ -502,14 +530,20 @@ export default function AdminCategories() {
     setPlatInvitePattern(p.invitePattern || "");
     setPlatHelpText(p.helpText || "");
     setPlatOrder(p.displayOrder ?? p.order ?? 1);
-    setPlatStatus(p.status === "disabled" || p.enabled === false ? "disabled" : "active");
+    setPlatStatus(
+      p.status === "disabled" || p.enabled === false ? "disabled" : "active"
+    );
     setDupWarning(null);
   };
 
   const togglePlatformStatus = async (p: PlatformItem) => {
-    const nextStatus = p.status === "active" && p.enabled !== false ? "disabled" : "active";
+    const nextStatus =
+      p.status === "active" && p.enabled !== false ? "disabled" : "active";
     try {
-      await updateCustomPlatform(p.id, { status: nextStatus, enabled: nextStatus === "active" });
+      await updateCustomPlatform(p.id, {
+        status: nextStatus,
+        enabled: nextStatus === "active",
+      });
       toast.success(`Platform "${p.name}" is now ${nextStatus}`);
       await loadAllTaxonomies();
     } catch {
@@ -582,14 +616,20 @@ export default function AdminCategories() {
     setCtColor(ct.color || ct.themeColor || "#8b5cf6");
     setCtCategory(ct.categoryId || "");
     setCtOrder(ct.displayOrder ?? ct.order ?? 1);
-    setCtStatus(ct.status === "disabled" || ct.enabled === false ? "disabled" : "active");
+    setCtStatus(
+      ct.status === "disabled" || ct.enabled === false ? "disabled" : "active"
+    );
     setDupWarning(null);
   };
 
   const toggleContentTypeStatus = async (ct: ContentTypeItem) => {
-    const nextStatus = ct.status === "active" && ct.enabled !== false ? "disabled" : "active";
+    const nextStatus =
+      ct.status === "active" && ct.enabled !== false ? "disabled" : "active";
     try {
-      await updateCustomContentType(ct.id, { status: nextStatus, enabled: nextStatus === "active" });
+      await updateCustomContentType(ct.id, {
+        status: nextStatus,
+        enabled: nextStatus === "active",
+      });
       toast.success(`Content Type "${ct.name}" is now ${nextStatus}`);
       await loadAllTaxonomies();
     } catch {
@@ -662,14 +702,20 @@ export default function AdminCategories() {
     setLangIcon(l.icon || "");
     setLangColor(l.color || l.themeColor || "#f97316");
     setLangOrder(l.displayOrder ?? l.order ?? 1);
-    setLangStatus(l.status === "disabled" || l.enabled === false ? "disabled" : "active");
+    setLangStatus(
+      l.status === "disabled" || l.enabled === false ? "disabled" : "active"
+    );
     setDupWarning(null);
   };
 
   const toggleLanguageStatus = async (l: LanguageItem) => {
-    const nextStatus = l.status === "active" && l.enabled !== false ? "disabled" : "active";
+    const nextStatus =
+      l.status === "active" && l.enabled !== false ? "disabled" : "active";
     try {
-      await updateCustomLanguage(l.id, { status: nextStatus, enabled: nextStatus === "active" });
+      await updateCustomLanguage(l.id, {
+        status: nextStatus,
+        enabled: nextStatus === "active",
+      });
       toast.success(`Language "${l.name}" is now ${nextStatus}`);
       await loadAllTaxonomies();
     } catch {
@@ -692,25 +738,33 @@ export default function AdminCategories() {
       setSampleGroups(usage.sampleGroups);
 
       if (type === "category") {
-        const active = categories.filter((c) => c.id !== item.id && c.status !== "disabled");
+        const active = categories.filter(
+          (c) => c.id !== item.id && c.status !== "disabled"
+        );
         if (active.length > 0) {
           setReassignTargetId(active[0].id);
           setReassignTargetName(active[0].name);
         }
       } else if (type === "platform") {
-        const active = platforms.filter((p) => p.id !== item.id && p.status !== "disabled");
+        const active = platforms.filter(
+          (p) => p.id !== item.id && p.status !== "disabled"
+        );
         if (active.length > 0) {
           setReassignTargetId(active[0].id);
           setReassignTargetName(active[0].name);
         }
       } else if (type === "contentType") {
-        const active = contentTypes.filter((ct) => ct.id !== item.id && ct.status !== "disabled");
+        const active = contentTypes.filter(
+          (ct) => ct.id !== item.id && ct.status !== "disabled"
+        );
         if (active.length > 0) {
           setReassignTargetId(active[0].id);
           setReassignTargetName(active[0].name);
         }
       } else if (type === "language") {
-        const active = languages.filter((l) => l.id !== item.id && l.status !== "disabled");
+        const active = languages.filter(
+          (l) => l.id !== item.id && l.status !== "disabled"
+        );
         if (active.length > 0) {
           setReassignTargetId(active[0].id);
           setReassignTargetName(active[0].name);
@@ -740,12 +794,18 @@ export default function AdminCategories() {
           deleteTarget.id,
           deleteTarget.name
         );
-        toast.success(`Reassigned ${deleteUsageCount} community/communities and deleted "${deleteTarget.name}"`);
+        toast.success(
+          `Reassigned ${deleteUsageCount} community/communities and deleted "${deleteTarget.name}"`
+        );
       } else {
-        if (deleteTarget.type === "category") await deleteCategory(deleteTarget.id);
-        else if (deleteTarget.type === "platform") await deleteCustomPlatform(deleteTarget.id);
-        else if (deleteTarget.type === "contentType") await deleteCustomContentType(deleteTarget.id);
-        else if (deleteTarget.type === "language") await deleteCustomLanguage(deleteTarget.id);
+        if (deleteTarget.type === "category")
+          await deleteCategory(deleteTarget.id);
+        else if (deleteTarget.type === "platform")
+          await deleteCustomPlatform(deleteTarget.id);
+        else if (deleteTarget.type === "contentType")
+          await deleteCustomContentType(deleteTarget.id);
+        else if (deleteTarget.type === "language")
+          await deleteCustomLanguage(deleteTarget.id);
         toast.success(`Deleted "${deleteTarget.name}"`);
       }
 
@@ -786,1241 +846,1341 @@ export default function AdminCategories() {
   );
 
   return (
-    <div className="min-h-screen bg-background text-foreground flex flex-col">
-      <AdminNav />
+    <AdminShell
+      title="Taxonomy Management"
+      subtitle="Add and organize categories, platforms, content types, and languages."
+      icon={FolderTree}
+      actions={
+        <AdminActionButton
+          variant="secondary"
+          icon={Sparkles}
+          loading={seeding}
+          onClick={handleSeedDefaults}
+        >
+          {seeding ? "Seeding System..." : "Seed Default Taxonomies"}
+        </AdminActionButton>
+      }
+    >
+      {/* Taxonomy Sub-Tabs */}
+      <AdminSubTabs
+        activeKey={tab}
+        onSelect={(next) => {
+          setTab(next);
+          setDupWarning(null);
+        }}
+        items={[
+          {
+            key: "categories",
+            label: "Categories",
+            count: categories.length,
+            icon: FolderTree,
+          },
+          {
+            key: "platforms",
+            label: "Platforms",
+            count: platforms.length,
+            icon: Share2,
+          },
+          {
+            key: "contentTypes",
+            label: "Content Types",
+            count: contentTypes.length,
+            icon: FileText,
+          },
+          {
+            key: "languages",
+            label: "Languages",
+            count: languages.length,
+            icon: Globe,
+          },
+        ]}
+      />
 
-      <main className="flex-1 max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-        {/* Header Module */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4 bg-card border border-border p-6 rounded-2xl shadow-sm">
-          <div>
-            <div className="flex items-center gap-2 text-xs font-semibold text-primary uppercase tracking-wider mb-1">
-              <FolderTree className="h-4 w-4" />
-              Taxonomy Architecture
-            </div>
-            <h1 className="text-2xl font-bold tracking-tight flex items-center gap-2">
-              Smart Dynamic Taxonomy System
-              <span className="text-xs font-semibold bg-primary/10 text-primary border border-primary/20 px-2.5 py-0.5 rounded-full flex items-center gap-1">
-                <Wand2 className="w-3 h-3 text-amber-500" /> Auto-Resolve Active
-              </span>
-            </h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              Webmaster enters name — system automatically resolves icon, brand colors, URL validation regex, and ISO codes.
-            </p>
-          </div>
-
-          <div className="flex items-center gap-3">
-            <button
-              onClick={handleSeedDefaults}
-              disabled={seeding}
-              className="px-4 py-2 bg-secondary text-secondary-foreground text-xs font-semibold rounded-xl hover:bg-secondary/80 border border-border transition-colors flex items-center gap-2 shadow-xs disabled:opacity-50"
-            >
-              {seeding ? <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" /> : <Sparkles className="h-3.5 w-3.5 text-amber-500" />}
-              {seeding ? "Seeding System..." : "Seed Default Taxonomies"}
-            </button>
-          </div>
+      {/* Search Bar & Concise Auto-Resolve Notice */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+        <div className="lg:col-span-5 relative">
+          <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" />
+          <input
+            type="text"
+            placeholder="Search taxonomy by name, slug, or code..."
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className={`${ADMIN_INPUT_CLASS} pl-10`}
+          />
         </div>
-
-        {/* Tab Navigation & Search */}
-        <div className="flex flex-col sm:flex-row items-center justify-between gap-4 border-b border-border pb-4">
-          <div className="flex items-center gap-1 bg-muted/60 p-1 rounded-xl border border-border w-full sm:w-auto overflow-x-auto">
-            <button
-              onClick={() => {
-                setTab("categories");
-                setDupWarning(null);
-              }}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 whitespace-nowrap ${
-                tab === "categories" ? "bg-background text-foreground shadow-xs border border-border/80" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <FolderTree className="h-3.5 w-3.5 text-blue-500" />
-              Categories ({categories.length})
-            </button>
-            <button
-              onClick={() => {
-                setTab("platforms");
-                setDupWarning(null);
-              }}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 whitespace-nowrap ${
-                tab === "platforms" ? "bg-background text-foreground shadow-xs border border-border/80" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Share2 className="h-3.5 w-3.5 text-emerald-500" />
-              Platforms ({platforms.length})
-            </button>
-            <button
-              onClick={() => {
-                setTab("contentTypes");
-                setDupWarning(null);
-              }}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 whitespace-nowrap ${
-                tab === "contentTypes" ? "bg-background text-foreground shadow-xs border border-border/80" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <FileText className="h-3.5 w-3.5 text-purple-500" />
-              Content Types ({contentTypes.length})
-            </button>
-            <button
-              onClick={() => {
-                setTab("languages");
-                setDupWarning(null);
-              }}
-              className={`px-4 py-2 text-xs font-semibold rounded-lg transition-all flex items-center gap-2 whitespace-nowrap ${
-                tab === "languages" ? "bg-background text-foreground shadow-xs border border-border/80" : "text-muted-foreground hover:text-foreground"
-              }`}
-            >
-              <Globe className="h-3.5 w-3.5 text-sky-500" />
-              Languages ({languages.length})
-            </button>
-          </div>
-
-          <div className="relative w-full sm:w-64">
-            <Search className="absolute left-3 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder="Search taxonomy..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 bg-background border border-border rounded-lg text-xs focus:outline-none focus:ring-2 focus:ring-primary/20"
-            />
-          </div>
+        <div className="lg:col-span-7">
+          <AdminCard compact className="flex items-center gap-2.5 text-xs text-muted-foreground">
+            <Wand2 className="w-4 h-4 text-primary shrink-0" />
+            <span>
+              <strong className="text-foreground font-semibold">
+                Auto-Resolve Active:
+              </strong>{" "}
+              Entering a taxonomy name automatically resolves icons, slugs, brand
+              colors, and validation patterns.
+            </span>
+          </AdminCard>
         </div>
+      </div>
 
-        {loading ? (
-          <div className="py-20 flex flex-col items-center justify-center gap-3 text-muted-foreground text-sm">
-            <Loader2 className="h-6 w-6 animate-spin text-primary" />
-            Loading taxonomy architecture...
-          </div>
-        ) : (
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            {/* Left: Form Module */}
-            <div className="lg:col-span-4 bg-card border border-border p-5 rounded-2xl shadow-sm space-y-4 sticky top-20">
-              {tab === "categories" && (
-                <form onSubmit={handleSaveCategory} className="space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-border">
-                    <h2 className="text-base font-bold flex items-center gap-2">
-                      <FolderTree className="h-4 w-4 text-blue-500" />
-                      {editingCatId ? "Edit Category" : "Add New Category"}
-                    </h2>
-                    {editingCatId && (
-                      <button type="button" onClick={resetCatForm} className="text-xs text-muted-foreground hover:text-foreground">
+      {loading ? (
+        <AdminLoadingBox label="Loading taxonomy catalog..." />
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
+          {/* Left: Form Module */}
+          <AdminCard className="lg:col-span-4 space-y-4 lg:sticky lg:top-6">
+            {tab === "categories" && (
+              <form onSubmit={handleSaveCategory} className="space-y-4">
+                <AdminCardTitle
+                  icon={FolderTree}
+                  title={editingCatId ? "Edit Category" : "Add New Category"}
+                  right={
+                    editingCatId ? (
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={resetCatForm}
+                      >
                         Cancel
-                      </button>
+                      </AdminActionButton>
+                    ) : undefined
+                  }
+                />
+
+                <AdminField
+                  label="Category Name *"
+                  rightLabel={
+                    <span className="text-xs text-primary flex items-center gap-1 font-medium">
+                      <Wand2 className="w-3.5 h-3.5" /> Auto-Resolve
+                    </span>
+                  }
+                >
+                  <div className="relative">
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Photography or AI & Tech"
+                      value={catName}
+                      onChange={(e) => setCatName(e.target.value)}
+                      className={`${ADMIN_INPUT_CLASS} pr-9`}
+                    />
+                    {isResolving && (
+                      <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-primary" />
                     )}
                   </div>
+                </AdminField>
 
-                  {/* Smart Name Input */}
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-between">
-                      <span>Category Name *</span>
-                      <span className="text-[10px] text-primary flex items-center gap-1 font-normal">
-                        <Wand2 className="w-3 h-3 text-amber-500" /> Smart Auto-Resolve
+                {catName.trim() && (
+                  <div className="p-3 bg-muted/40 border border-border rounded-xl space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs uppercase tracking-wide text-muted-foreground font-semibold flex items-center gap-1.5">
+                        <Eye className="w-3.5 h-3.5 text-primary" /> Live UI
+                        Badge Preview
                       </span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Photography or AI & Tech"
-                        value={catName}
-                        onChange={(e) => setCatName(e.target.value)}
-                        className="w-full pl-3 pr-8 py-2 bg-background border border-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
+                      {editingCatId && (
+                        <button
+                          type="button"
+                          onClick={() => handleTriggerAutoResolve("categories")}
+                          className="text-xs text-primary hover:underline flex items-center gap-1 font-medium cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Re-resolve
+                        </button>
+                      )}
+                    </div>
+                    <div className="pt-0.5 flex items-center gap-2">
+                      <TaxonomyBadge
+                        type="category"
+                        name={catName.trim()}
+                        color={catColor}
+                        icon={catIcon}
+                        size="md"
                       />
-                      {isResolving && (
-                        <Loader2 className="absolute right-2.5 top-2.5 w-4 h-4 animate-spin text-primary" />
-                      )}
                     </div>
-                  </div>
-
-                  {/* Auto-Resolve Status & Feedback */}
-                  {catName.trim() && (
-                    <div className="p-3 bg-muted/40 border border-border rounded-xl space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1">
-                          <Eye className="w-3 h-3 text-primary" /> Live UI Badge Preview
-                        </div>
-                        {editingCatId && (
-                          <button
-                            type="button"
-                            onClick={() => handleTriggerAutoResolve("categories")}
-                            className="text-[11px] text-primary hover:underline flex items-center gap-1 font-medium"
-                          >
-                            <RotateCcw className="w-3 h-3" /> Re-resolve
-                          </button>
-                        )}
-                      </div>
-                      <div className="pt-0.5 flex items-center gap-2">
-                        <TaxonomyBadge
-                          type="category"
-                          name={catName.trim()}
-                          color={catColor}
-                          icon={catIcon}
-                          size="md"
-                        />
-                      </div>
-                      {!isResolving && (
-                        <div className="pt-1 text-[11px] text-muted-foreground flex flex-wrap gap-2 border-t border-border/60">
-                          <span className="flex items-center gap-1 text-emerald-500 font-medium">
-                            <CheckCircle2 className="w-3 h-3" /> Icon: {catIcon}
-                          </span>
-                          <span className="flex items-center gap-1 text-emerald-500 font-medium">
-                            <CheckCircle2 className="w-3 h-3" /> Slug: {catSlug}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Duplicate Warning */}
-                  {dupWarning && !editingCatId && (
-                    <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-500 rounded-xl text-xs flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>{dupWarning}</span>
-                    </div>
-                  )}
-
-                  {/* Advanced Settings Collapsible */}
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowAdvanced(!showAdvanced)}
-                      className="text-xs text-muted-foreground hover:text-foreground flex items-center justify-between w-full py-1 font-semibold"
-                    >
-                      <span>Advanced Settings (Optional)</span>
-                      {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                    </button>
-
-                    {showAdvanced && (
-                      <div className="space-y-3 pt-2 border-t border-border mt-1">
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Slug Override</label>
-                          <input
-                            type="text"
-                            placeholder="e.g. photography"
-                            value={catSlug}
-                            onChange={(e) => setCatSlug(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Icon Name</label>
-                          <div className="space-y-1.5">
-                            <select
-                              value={catIcon}
-                              onChange={(e) => setCatIcon(e.target.value)}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            >
-                              <option value="">Choose standard icon...</option>
-                              {COMMON_ICON_OPTIONS.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            <input
-                              type="text"
-                              placeholder="Or Lucide icon name (e.g. Camera, Cpu)"
-                              value={catIcon}
-                              onChange={(e) => setCatIcon(e.target.value)}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Theme Color</label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="color"
-                              value={catColor || "#3b82f6"}
-                              onChange={(e) => setCatColor(e.target.value)}
-                              className="h-8 w-8 rounded border border-border cursor-pointer bg-background p-0.5 shrink-0"
-                            />
-                            <input
-                              type="text"
-                              value={catColor}
-                              onChange={(e) => setCatColor(e.target.value)}
-                              placeholder="#3B82F6"
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono uppercase"
-                            />
-                          </div>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Display Order</label>
-                            <input
-                              type="number"
-                              min="1"
-                              value={catOrder}
-                              onChange={(e) => setCatOrder(parseInt(e.target.value) || 1)}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Status</label>
-                            <select
-                              value={catStatus}
-                              onChange={(e) => setCatStatus(e.target.value as "active" | "disabled")}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            >
-                              <option value="active">Active</option>
-                              <option value="disabled">Disabled</option>
-                            </select>
-                          </div>
-                        </div>
+                    {!isResolving && (
+                      <div className="pt-2 text-xs text-muted-foreground flex flex-wrap gap-3 border-t border-border">
+                        <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Icon:{" "}
+                          <span className="font-mono">{catIcon}</span>
+                        </span>
+                        <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Slug:{" "}
+                          <span className="font-mono">{catSlug}</span>
+                        </span>
                       </div>
                     )}
                   </div>
+                )}
 
+                {dupWarning && !editingCatId && (
+                  <div className="p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-xl text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{dupWarning}</span>
+                  </div>
+                )}
+
+                <div className="pt-1">
                   <button
-                    type="submit"
-                    disabled={isResolving || (!!dupWarning && !editingCatId)}
-                    className="w-full py-2.5 px-4 bg-primary text-primary-foreground font-medium text-sm rounded-lg hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+                    type="button"
+                    onClick={() => setShowAdvanced(!showAdvanced)}
+                    className="text-xs text-muted-foreground hover:text-foreground flex items-center justify-between w-full py-1.5 font-semibold cursor-pointer"
                   >
-                    {editingCatId ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                    {editingCatId ? "Update Category" : "Save Category"}
+                    <span>Advanced Settings (Optional)</span>
+                    {showAdvanced ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
                   </button>
-                </form>
-              )}
 
-              {tab === "platforms" && (
-                <form onSubmit={handleSavePlatform} className="space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-border">
-                    <h2 className="text-base font-bold flex items-center gap-2">
-                      <Share2 className="h-4 w-4 text-emerald-500" />
-                      {editingPlatId ? "Edit Platform" : "Add New Platform"}
-                    </h2>
-                    {editingPlatId && (
-                      <button type="button" onClick={resetPlatForm} className="text-xs text-muted-foreground hover:text-foreground">
-                        Cancel
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Smart Name Input */}
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-between">
-                      <span>Platform Name *</span>
-                      <span className="text-[10px] text-emerald-500 flex items-center gap-1 font-normal">
-                        <Wand2 className="w-3 h-3 text-amber-500" /> Auto Brand Specs
-                      </span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Snapchat Groups or Signal"
-                        value={platName}
-                        onChange={(e) => setPlatName(e.target.value)}
-                        className="w-full pl-3 pr-8 py-2 bg-background border border-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-                      />
-                      {isResolving && (
-                        <Loader2 className="absolute right-2.5 top-2.5 w-4 h-4 animate-spin text-primary" />
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Live Visual Preview & Auto Specs */}
-                  {platName.trim() && (
-                    <div className="p-3 bg-muted/40 border border-border rounded-xl space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1">
-                          <Eye className="w-3 h-3 text-emerald-500" /> Live UI Badge Preview
-                        </div>
-                        {editingPlatId && (
-                          <button
-                            type="button"
-                            onClick={() => handleTriggerAutoResolve("platforms")}
-                            className="text-[11px] text-emerald-500 hover:underline flex items-center gap-1 font-medium"
-                          >
-                            <RotateCcw className="w-3 h-3" /> Re-resolve Brand
-                          </button>
-                        )}
-                      </div>
-                      <div className="pt-0.5 flex items-center gap-2">
-                        <TaxonomyBadge
-                          type="platform"
-                          name={platName.trim()}
-                          color={platColor}
-                          icon={platIcon}
-                          size="md"
+                  {showAdvanced && (
+                    <div className="space-y-3 pt-3 border-t border-border mt-2">
+                      <AdminField label="Slug Override">
+                        <input
+                          type="text"
+                          placeholder="e.g. photography"
+                          value={catSlug}
+                          onChange={(e) => setCatSlug(e.target.value)}
+                          className={ADMIN_INPUT_MONO_CLASS}
                         />
-                      </div>
-                      {!isResolving && (
-                        <div className="pt-1 text-[11px] text-muted-foreground space-y-1 border-t border-border/60">
-                          <div className="flex flex-wrap gap-2">
-                            <span className="flex items-center gap-1 text-emerald-500 font-medium">
-                              <CheckCircle2 className="w-3 h-3" /> Icon: {platIcon || "Official SVG Logo"}
-                            </span>
-                            <span className="flex items-center gap-1 text-emerald-500 font-medium">
-                              <CheckCircle2 className="w-3 h-3" /> Color: {platColor}
-                            </span>
-                          </div>
-                          {platHelpText && (
-                            <p className="text-[11px] text-foreground/80 font-mono italic truncate">
-                              Help: {platHelpText}
-                            </p>
-                          )}
-                        </div>
-                      )}
-                    </div>
-                  )}
+                      </AdminField>
 
-                  {/* Duplicate Warning */}
-                  {dupWarning && !editingPlatId && (
-                    <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-500 rounded-xl text-xs flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>{dupWarning}</span>
-                    </div>
-                  )}
-
-                  {/* Advanced Settings Collapsible */}
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowAdvanced(!showAdvanced)}
-                      className="text-xs text-muted-foreground hover:text-foreground flex items-center justify-between w-full py-1 font-semibold"
-                    >
-                      <span>Advanced Settings (Optional)</span>
-                      {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                    </button>
-
-                    {showAdvanced && (
-                      <div className="space-y-3 pt-2 border-t border-border mt-1">
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Slug</label>
-                          <input
-                            type="text"
-                            placeholder="e.g. snapchat-groups"
-                            value={platSlug}
-                            onChange={(e) => setPlatSlug(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Custom Icon Identifier</label>
-                          <input
-                            type="text"
-                            placeholder="e.g. snapchat, Share2, MessageSquare"
-                            value={platIcon}
-                            onChange={(e) => setPlatIcon(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Theme Color</label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="color"
-                              value={platColor || "#22c55e"}
-                              onChange={(e) => setPlatColor(e.target.value)}
-                              className="h-8 w-8 rounded border border-border cursor-pointer bg-background p-0.5 shrink-0"
-                            />
-                            <input
-                              type="text"
-                              value={platColor}
-                              onChange={(e) => setPlatColor(e.target.value)}
-                              placeholder="#22C55E"
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono uppercase"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Invite URL Validation Regex</label>
-                          <input
-                            type="text"
-                            placeholder="e.g. ^https?:\/\/(snapchat\.com)\/.+"
-                            value={platInvitePattern}
-                            onChange={(e) => setPlatInvitePattern(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Submission Help Text</label>
-                          <input
-                            type="text"
-                            placeholder="e.g. Enter a valid Snapchat group invite link."
-                            value={platHelpText}
-                            onChange={(e) => setPlatHelpText(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                          />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Display Order</label>
-                            <input
-                              type="number"
-                              min="1"
-                              value={platOrder}
-                              onChange={(e) => setPlatOrder(parseInt(e.target.value) || 1)}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Status</label>
-                            <select
-                              value={platStatus}
-                              onChange={(e) => setPlatStatus(e.target.value as "active" | "disabled")}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            >
-                              <option value="active">Active</option>
-                              <option value="disabled">Disabled</option>
-                            </select>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isResolving || (!!dupWarning && !editingPlatId)}
-                    className="w-full py-2.5 px-4 bg-primary text-primary-foreground font-medium text-sm rounded-lg hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
-                  >
-                    {editingPlatId ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                    {editingPlatId ? "Update Platform" : "Save Platform"}
-                  </button>
-                </form>
-              )}
-
-              {tab === "contentTypes" && (
-                <form onSubmit={handleSaveContentType} className="space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-border">
-                    <h2 className="text-base font-bold flex items-center gap-2">
-                      <FileText className="h-4 w-4 text-purple-500" />
-                      {editingCtId ? "Edit Content Type" : "Add New Content Type"}
-                    </h2>
-                    {editingCtId && (
-                      <button type="button" onClick={resetCtForm} className="text-xs text-muted-foreground hover:text-foreground">
-                        Cancel
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Smart Name Input */}
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-between">
-                      <span>Content Type Name *</span>
-                      <span className="text-[10px] text-purple-500 flex items-center gap-1 font-normal">
-                        <Wand2 className="w-3 h-3 text-amber-500" /> Auto Semantic Specs
-                      </span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. Masterclass & Webinars"
-                        value={ctName}
-                        onChange={(e) => setCtName(e.target.value)}
-                        className="w-full pl-3 pr-8 py-2 bg-background border border-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-                      />
-                      {isResolving && (
-                        <Loader2 className="absolute right-2.5 top-2.5 w-4 h-4 animate-spin text-primary" />
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Live Visual Preview */}
-                  {ctName.trim() && (
-                    <div className="p-3 bg-muted/40 border border-border rounded-xl space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1">
-                          <Eye className="w-3 h-3 text-purple-500" /> Live UI Badge Preview
-                        </div>
-                        {editingCtId && (
-                          <button
-                            type="button"
-                            onClick={() => handleTriggerAutoResolve("contentTypes")}
-                            className="text-[11px] text-purple-500 hover:underline flex items-center gap-1 font-medium"
-                          >
-                            <RotateCcw className="w-3 h-3" /> Re-resolve
-                          </button>
-                        )}
-                      </div>
-                      <div className="pt-0.5 flex items-center gap-2">
-                        <TaxonomyBadge
-                          type="contentType"
-                          name={ctName.trim()}
-                          color={ctColor}
-                          icon={ctIcon}
-                          size="md"
-                        />
-                      </div>
-                      {!isResolving && (
-                        <div className="pt-1 text-[11px] text-muted-foreground flex flex-wrap gap-2 border-t border-border/60">
-                          <span className="flex items-center gap-1 text-emerald-500 font-medium">
-                            <CheckCircle2 className="w-3 h-3" /> Icon: {ctIcon}
-                          </span>
-                          <span className="flex items-center gap-1 text-emerald-500 font-medium">
-                            <CheckCircle2 className="w-3 h-3" /> Slug: {ctSlug}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Duplicate Warning */}
-                  {dupWarning && !editingCtId && (
-                    <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-500 rounded-xl text-xs flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>{dupWarning}</span>
-                    </div>
-                  )}
-
-                  {/* Advanced Settings Collapsible */}
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowAdvanced(!showAdvanced)}
-                      className="text-xs text-muted-foreground hover:text-foreground flex items-center justify-between w-full py-1 font-semibold"
-                    >
-                      <span>Advanced Settings (Optional)</span>
-                      {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                    </button>
-
-                    {showAdvanced && (
-                      <div className="space-y-3 pt-2 border-t border-border mt-1">
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Slug</label>
-                          <input
-                            type="text"
-                            placeholder="e.g. masterclass-webinars"
-                            value={ctSlug}
-                            onChange={(e) => setCtSlug(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Icon Name</label>
-                          <input
-                            type="text"
-                            placeholder="e.g. GraduationCap, BookOpen, MessageCircle"
-                            value={ctIcon}
-                            onChange={(e) => setCtIcon(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                          />
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Theme Color</label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="color"
-                              value={ctColor || "#8b5cf6"}
-                              onChange={(e) => setCtColor(e.target.value)}
-                              className="h-8 w-8 rounded border border-border cursor-pointer bg-background p-0.5 shrink-0"
-                            />
-                            <input
-                              type="text"
-                              value={ctColor}
-                              onChange={(e) => setCtColor(e.target.value)}
-                              placeholder="#8B5CF6"
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono uppercase"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Category Link (Optional)</label>
+                      <AdminField label="Icon Name">
+                        <div className="space-y-2">
                           <select
-                            value={ctCategory}
-                            onChange={(e) => setCtCategory(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
+                            value={catIcon}
+                            onChange={(e) => setCatIcon(e.target.value)}
+                            className={ADMIN_SELECT_CLASS}
                           >
-                            <option value="">Global (Applies to all categories)</option>
-                            {categories.map((c) => (
-                              <option key={c.id} value={c.id}>
-                                {c.name}
+                            <option value="">Choose standard icon...</option>
+                            {COMMON_ICON_OPTIONS.map((opt) => (
+                              <option key={opt.value} value={opt.value}>
+                                {opt.label}
                               </option>
                             ))}
                           </select>
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Display Order</label>
-                            <input
-                              type="number"
-                              min="1"
-                              value={ctOrder}
-                              onChange={(e) => setCtOrder(parseInt(e.target.value) || 1)}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Status</label>
-                            <select
-                              value={ctStatus}
-                              onChange={(e) => setCtStatus(e.target.value as "active" | "disabled")}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            >
-                              <option value="active">Active</option>
-                              <option value="disabled">Disabled</option>
-                            </select>
-                          </div>
-                        </div>
-                      </div>
-                    )}
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={isResolving || (!!dupWarning && !editingCtId)}
-                    className="w-full py-2.5 px-4 bg-primary text-primary-foreground font-medium text-sm rounded-lg hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
-                  >
-                    {editingCtId ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                    {editingCtId ? "Update Content Type" : "Save Content Type"}
-                  </button>
-                </form>
-              )}
-
-              {tab === "languages" && (
-                <form onSubmit={handleSaveLanguage} className="space-y-4">
-                  <div className="flex items-center justify-between pb-3 border-b border-border">
-                    <h2 className="text-base font-bold flex items-center gap-2">
-                      <Globe className="h-4 w-4 text-sky-500" />
-                      {editingLangId ? "Edit Language" : "Add New Language"}
-                    </h2>
-                    {editingLangId && (
-                      <button type="button" onClick={resetLangForm} className="text-xs text-muted-foreground hover:text-foreground">
-                        Cancel
-                      </button>
-                    )}
-                  </div>
-
-                  {/* Smart Name Input */}
-                  <div>
-                    <label className="block text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-1 flex items-center justify-between">
-                      <span>Language Name *</span>
-                      <span className="text-[10px] text-sky-500 flex items-center gap-1 font-normal">
-                        <Wand2 className="w-3 h-3 text-amber-500" /> Auto ISO & Specs
-                      </span>
-                    </label>
-                    <div className="relative">
-                      <input
-                        type="text"
-                        required
-                        placeholder="e.g. French, Spanish, Hindi"
-                        value={langName}
-                        onChange={(e) => setLangName(e.target.value)}
-                        className="w-full pl-3 pr-8 py-2 bg-background border border-border rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary/20"
-                      />
-                      {isResolving && (
-                        <Loader2 className="absolute right-2.5 top-2.5 w-4 h-4 animate-spin text-primary" />
-                      )}
-                    </div>
-                  </div>
-
-                  {/* Live Visual Preview & ISO Badge */}
-                  {langName.trim() && (
-                    <div className="p-3 bg-muted/40 border border-border rounded-xl space-y-2">
-                      <div className="flex items-center justify-between">
-                        <div className="text-[10px] uppercase tracking-wider text-muted-foreground font-semibold flex items-center gap-1">
-                          <Eye className="w-3 h-3 text-sky-500" /> Live UI Badge Preview
-                        </div>
-                        {editingLangId && (
-                          <button
-                            type="button"
-                            onClick={() => handleTriggerAutoResolve("languages")}
-                            className="text-[11px] text-sky-500 hover:underline flex items-center gap-1 font-medium"
-                          >
-                            <RotateCcw className="w-3 h-3" /> Re-resolve
-                          </button>
-                        )}
-                      </div>
-                      <div className="pt-0.5 flex items-center gap-2">
-                        <TaxonomyBadge
-                          type="language"
-                          name={langName.trim()}
-                          color={langColor}
-                          icon={langIcon}
-                          size="md"
-                        />
-                        {langCode && (
-                          <span className="text-[10px] font-mono bg-sky-500/10 text-sky-500 border border-sky-500/20 px-2 py-0.5 rounded font-bold uppercase">
-                            ISO: {langCode}
-                          </span>
-                        )}
-                      </div>
-                      {!isResolving && (
-                        <div className="pt-1 text-[11px] text-muted-foreground flex flex-wrap gap-2 border-t border-border/60">
-                          <span className="flex items-center gap-1 text-emerald-500 font-medium">
-                            <CheckCircle2 className="w-3 h-3" /> Icon: {langIcon}
-                          </span>
-                          <span className="flex items-center gap-1 text-emerald-500 font-medium">
-                            <CheckCircle2 className="w-3 h-3" /> Slug: {langSlug}
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Duplicate Warning */}
-                  {dupWarning && !editingLangId && (
-                    <div className="p-3 bg-red-500/10 border border-red-500/20 text-red-500 rounded-xl text-xs flex items-center gap-2">
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
-                      <span>{dupWarning}</span>
-                    </div>
-                  )}
-
-                  {/* Advanced Settings Collapsible */}
-                  <div className="pt-1">
-                    <button
-                      type="button"
-                      onClick={() => setShowAdvanced(!showAdvanced)}
-                      className="text-xs text-muted-foreground hover:text-foreground flex items-center justify-between w-full py-1 font-semibold"
-                    >
-                      <span>Advanced Settings (Optional)</span>
-                      {showAdvanced ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
-                    </button>
-
-                    {showAdvanced && (
-                      <div className="space-y-3 pt-2 border-t border-border mt-1">
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Slug</label>
-                            <input
-                              type="text"
-                              placeholder="e.g. french"
-                              value={langSlug}
-                              onChange={(e) => setLangSlug(e.target.value)}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">ISO Code</label>
-                            <input
-                              type="text"
-                              placeholder="e.g. fr"
-                              value={langCode}
-                              onChange={(e) => setLangCode(e.target.value)}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs uppercase font-mono"
-                            />
-                          </div>
-                        </div>
-
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Icon Name</label>
                           <input
                             type="text"
-                            placeholder="e.g. Globe, Languages"
-                            value={langIcon}
-                            onChange={(e) => setLangIcon(e.target.value)}
-                            className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
+                            placeholder="Or Lucide icon name (e.g. Camera, Cpu)"
+                            value={catIcon}
+                            onChange={(e) => setCatIcon(e.target.value)}
+                            className={ADMIN_INPUT_CLASS}
                           />
                         </div>
+                      </AdminField>
 
-                        <div>
-                          <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Theme Color</label>
-                          <div className="flex items-center gap-2">
-                            <input
-                              type="color"
-                              value={langColor || "#f97316"}
-                              onChange={(e) => setLangColor(e.target.value)}
-                              className="h-8 w-8 rounded border border-border cursor-pointer bg-background p-0.5 shrink-0"
-                            />
-                            <input
-                              type="text"
-                              value={langColor}
-                              onChange={(e) => setLangColor(e.target.value)}
-                              placeholder="#F97316"
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs font-mono uppercase"
-                            />
-                          </div>
+                      <AdminField label="Theme Color">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={catColor || "#3b82f6"}
+                            onChange={(e) => setCatColor(e.target.value)}
+                            className="h-11 w-11 rounded-lg border border-border cursor-pointer bg-background p-1 shrink-0"
+                          />
+                          <input
+                            type="text"
+                            value={catColor}
+                            onChange={(e) => setCatColor(e.target.value)}
+                            placeholder="#3B82F6"
+                            className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
+                          />
                         </div>
+                      </AdminField>
 
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Display Order</label>
-                            <input
-                              type="number"
-                              min="1"
-                              value={langOrder}
-                              onChange={(e) => setLangOrder(parseInt(e.target.value) || 1)}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-semibold uppercase tracking-wider text-muted-foreground mb-1">Status</label>
-                            <select
-                              value={langStatus}
-                              onChange={(e) => setLangStatus(e.target.value as "active" | "disabled")}
-                              className="w-full px-3 py-1.5 bg-background border border-border rounded-lg text-xs"
-                            >
-                              <option value="active">Active</option>
-                              <option value="disabled">Disabled</option>
-                            </select>
-                          </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <AdminField label="Display Order">
+                          <input
+                            type="number"
+                            min="1"
+                            value={catOrder}
+                            onChange={(e) =>
+                              setCatOrder(parseInt(e.target.value) || 1)
+                            }
+                            className={ADMIN_INPUT_CLASS}
+                          />
+                        </AdminField>
+                        <AdminField label="Status">
+                          <select
+                            value={catStatus}
+                            onChange={(e) =>
+                              setCatStatus(
+                                e.target.value as "active" | "disabled"
+                              )
+                            }
+                            className={ADMIN_SELECT_CLASS}
+                          >
+                            <option value="active">Active</option>
+                            <option value="disabled">Disabled</option>
+                          </select>
+                        </AdminField>
+                      </div>
+                    </div>
+                  )}
+                </div>
+
+                <AdminActionButton
+                  type="submit"
+                  variant="primary"
+                  size="submit"
+                  icon={editingCatId ? Check : Plus}
+                  disabled={isResolving || (!!dupWarning && !editingCatId)}
+                >
+                  {editingCatId ? "Update Category" : "Save Category"}
+                </AdminActionButton>
+              </form>
+            )}
+
+            {tab === "platforms" && (
+              <form onSubmit={handleSavePlatform} className="space-y-4">
+                <AdminCardTitle
+                  icon={Share2}
+                  title={editingPlatId ? "Edit Platform" : "Add New Platform"}
+                  right={
+                    editingPlatId ? (
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={resetPlatForm}
+                      >
+                        Cancel
+                      </AdminActionButton>
+                    ) : undefined
+                  }
+                />
+
+                <AdminField
+                  label="Platform Name *"
+                  rightLabel={
+                    <span className="text-xs text-primary flex items-center gap-1 font-medium">
+                      <Wand2 className="w-3.5 h-3.5" /> Auto Brand Specs
+                    </span>
+                  }
+                >
+                  <div className="relative">
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Snapchat Groups or Signal"
+                      value={platName}
+                      onChange={(e) => setPlatName(e.target.value)}
+                      className={`${ADMIN_INPUT_CLASS} pr-9`}
+                    />
+                    {isResolving && (
+                      <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-primary" />
+                    )}
+                  </div>
+                </AdminField>
+
+                {platName.trim() && (
+                  <div className="p-3 bg-muted/40 border border-border rounded-xl space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs uppercase tracking-wide text-muted-foreground font-semibold flex items-center gap-1.5">
+                        <Eye className="w-3.5 h-3.5 text-primary" /> Live UI
+                        Badge Preview
+                      </span>
+                      {editingPlatId && (
+                        <button
+                          type="button"
+                          onClick={() => handleTriggerAutoResolve("platforms")}
+                          className="text-xs text-primary hover:underline flex items-center gap-1 font-medium cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Re-resolve Brand
+                        </button>
+                      )}
+                    </div>
+                    <div className="pt-0.5 flex items-center gap-2">
+                      <TaxonomyBadge
+                        type="platform"
+                        name={platName.trim()}
+                        color={platColor}
+                        icon={platIcon}
+                        size="md"
+                      />
+                    </div>
+                    {!isResolving && (
+                      <div className="pt-2 text-xs text-muted-foreground space-y-1 border-t border-border">
+                        <div className="flex flex-wrap gap-3">
+                          <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Icon:{" "}
+                            <span className="font-mono">
+                              {platIcon || "Official SVG Logo"}
+                            </span>
+                          </span>
+                          <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Color:{" "}
+                            <span className="font-mono">{platColor}</span>
+                          </span>
                         </div>
+                        {platHelpText && (
+                          <p className="text-xs text-foreground/80 truncate">
+                            Help: {platHelpText}
+                          </p>
+                        )}
                       </div>
                     )}
                   </div>
+                )}
 
+                {dupWarning && !editingPlatId && (
+                  <div className="p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-xl text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{dupWarning}</span>
+                  </div>
+                )}
+
+                <div className="pt-1">
                   <button
-                    type="submit"
-                    disabled={isResolving || (!!dupWarning && !editingLangId)}
-                    className="w-full py-2.5 px-4 bg-primary text-primary-foreground font-medium text-sm rounded-lg hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 shadow-sm disabled:opacity-50"
+                    type="button"
+                    onClick={() => setShowAdvanced(!showAdvanced)}
+                    className="text-xs text-muted-foreground hover:text-foreground flex items-center justify-between w-full py-1.5 font-semibold cursor-pointer"
                   >
-                    {editingLangId ? <Check className="h-4 w-4" /> : <Plus className="h-4 w-4" />}
-                    {editingLangId ? "Update Language" : "Save Language"}
+                    <span>Advanced Settings (Optional)</span>
+                    {showAdvanced ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
                   </button>
-                </form>
-              )}
-            </div>
 
-            {/* Right: Catalog Table / Cards Module */}
-            <div className="lg:col-span-8 space-y-4">
-              {tab === "categories" && (
-                <div className="bg-card border border-border rounded-xl overflow-hidden shadow-sm">
-                  <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/40">
-                    <span className="font-semibold text-sm">Category Catalog ({filteredCategories.length})</span>
-                    <span className="text-xs text-muted-foreground">Disabled items are hidden from submission forms and public filters.</span>
-                  </div>
+                  {showAdvanced && (
+                    <div className="space-y-3 pt-3 border-t border-border mt-2">
+                      <AdminField label="Slug">
+                        <input
+                          type="text"
+                          placeholder="e.g. snapchat-groups"
+                          value={platSlug}
+                          onChange={(e) => setPlatSlug(e.target.value)}
+                          className={ADMIN_INPUT_MONO_CLASS}
+                        />
+                      </AdminField>
 
-                  {filteredCategories.length === 0 ? (
-                    <div className="p-8 text-center text-muted-foreground text-sm">No categories found matching your search.</div>
-                  ) : (
-                    <div className="divide-y divide-border">
-                      {filteredCategories.map((c) => {
-                        const isDisabled = c.status === "disabled" || c.enabled === false;
-                        const visual = getTaxonomyVisual("category", c.name, c.color || c.themeColor, c.icon);
-                        return (
-                          <div key={c.id} className={`p-4 flex items-center justify-between gap-4 transition-colors ${isDisabled ? "bg-muted/20 opacity-75" : "hover:bg-muted/30"}`}>
-                            <div className="flex items-center gap-3 min-w-0">
-                              <TaxonomyBadge type="category" name={c.name} color={c.color || c.themeColor} icon={c.icon} size="lg" />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[10px] font-mono bg-muted border border-border px-1.5 py-0.5 rounded text-muted-foreground">
-                                    {c.slug || slugify(c.name)}
-                                  </span>
-                                  {isDisabled ? (
-                                    <span className="text-[10px] bg-amber-500/10 text-amber-500 border border-amber-500/20 px-2 py-0.5 rounded-full font-medium">
-                                      Disabled
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium">
-                                      Active
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
-                                  <span>Order: #{c.displayOrder ?? 1}</span>
-                                  <span>•</span>
-                                  <span className="font-mono text-[11px] text-foreground/80">Icon: {c.icon || visual.iconName}</span>
-                                </div>
-                              </div>
-                            </div>
+                      <AdminField label="Custom Icon Identifier">
+                        <input
+                          type="text"
+                          placeholder="e.g. snapchat, Share2, MessageSquare"
+                          value={platIcon}
+                          onChange={(e) => setPlatIcon(e.target.value)}
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                onClick={() => toggleCategoryStatus(c)}
-                                title={isDisabled ? "Enable Category" : "Disable Category"}
-                                className={`p-2 rounded-lg border transition-colors ${
-                                  isDisabled
-                                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500/20"
-                                    : "bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500/20"
-                                }`}
-                              >
-                                <Power className="h-4 w-4" />
-                              </button>
-                              <button
-                                onClick={() => startEditCategory(c)}
-                                title="Edit Category"
-                                className="p-2 rounded-lg border border-border bg-background hover:bg-muted transition-colors text-foreground"
-                              >
-                                <Edit2 className="h-4 w-4" />
-                              </button>
-                              <button
-                                onClick={() => openDeleteModal("category", c)}
-                                title="Delete Category"
-                                className="p-2 rounded-lg border border-red-500/20 bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                      <AdminField label="Theme Color">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={platColor || "#22c55e"}
+                            onChange={(e) => setPlatColor(e.target.value)}
+                            className="h-11 w-11 rounded-lg border border-border cursor-pointer bg-background p-1 shrink-0"
+                          />
+                          <input
+                            type="text"
+                            value={platColor}
+                            onChange={(e) => setPlatColor(e.target.value)}
+                            placeholder="#22C55E"
+                            className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
+                          />
+                        </div>
+                      </AdminField>
+
+                      <AdminField label="Invite URL Validation Regex">
+                        <input
+                          type="text"
+                          placeholder="e.g. ^https?:\/\/(snapchat\.com)\/.+"
+                          value={platInvitePattern}
+                          onChange={(e) => setPlatInvitePattern(e.target.value)}
+                          className={ADMIN_INPUT_MONO_CLASS}
+                        />
+                      </AdminField>
+
+                      <AdminField label="Submission Help Text">
+                        <input
+                          type="text"
+                          placeholder="e.g. Enter a valid Snapchat group invite link."
+                          value={platHelpText}
+                          onChange={(e) => setPlatHelpText(e.target.value)}
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <AdminField label="Display Order">
+                          <input
+                            type="number"
+                            min="1"
+                            value={platOrder}
+                            onChange={(e) =>
+                              setPlatOrder(parseInt(e.target.value) || 1)
+                            }
+                            className={ADMIN_INPUT_CLASS}
+                          />
+                        </AdminField>
+                        <AdminField label="Status">
+                          <select
+                            value={platStatus}
+                            onChange={(e) =>
+                              setPlatStatus(
+                                e.target.value as "active" | "disabled"
+                              )
+                            }
+                            className={ADMIN_SELECT_CLASS}
+                          >
+                            <option value="active">Active</option>
+                            <option value="disabled">Disabled</option>
+                          </select>
+                        </AdminField>
+                      </div>
                     </div>
                   )}
                 </div>
-              )}
 
-              {tab === "platforms" && (
-                <div className="bg-card border border-border rounded-xl overflow-hidden shadow-sm">
-                  <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/40">
-                    <span className="font-semibold text-sm">Platform Catalog ({filteredPlatforms.length})</span>
-                    <span className="text-xs text-muted-foreground font-mono">Dynamic Brand Logos & Regex URL Validation</span>
+                <AdminActionButton
+                  type="submit"
+                  variant="primary"
+                  size="submit"
+                  icon={editingPlatId ? Check : Plus}
+                  disabled={isResolving || (!!dupWarning && !editingPlatId)}
+                >
+                  {editingPlatId ? "Update Platform" : "Save Platform"}
+                </AdminActionButton>
+              </form>
+            )}
+
+            {tab === "contentTypes" && (
+              <form onSubmit={handleSaveContentType} className="space-y-4">
+                <AdminCardTitle
+                  icon={FileText}
+                  title={editingCtId ? "Edit Content Type" : "Add New Content Type"}
+                  right={
+                    editingCtId ? (
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={resetCtForm}
+                      >
+                        Cancel
+                      </AdminActionButton>
+                    ) : undefined
+                  }
+                />
+
+                <AdminField
+                  label="Content Type Name *"
+                  rightLabel={
+                    <span className="text-xs text-primary flex items-center gap-1 font-medium">
+                      <Wand2 className="w-3.5 h-3.5" /> Auto Semantic Specs
+                    </span>
+                  }
+                >
+                  <div className="relative">
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. Masterclass & Webinars"
+                      value={ctName}
+                      onChange={(e) => setCtName(e.target.value)}
+                      className={`${ADMIN_INPUT_CLASS} pr-9`}
+                    />
+                    {isResolving && (
+                      <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-primary" />
+                    )}
                   </div>
+                </AdminField>
 
-                  {filteredPlatforms.length === 0 ? (
-                    <div className="p-8 text-center text-muted-foreground text-sm">No platforms found matching your search.</div>
-                  ) : (
-                    <div className="divide-y divide-border">
-                      {filteredPlatforms.map((p) => {
-                        const isDisabled = p.status === "disabled" || p.enabled === false;
-                        return (
-                          <div key={p.id} className={`p-4 flex items-center justify-between gap-4 transition-colors ${isDisabled ? "bg-muted/20 opacity-75" : "hover:bg-muted/30"}`}>
-                            <div className="flex items-center gap-3 min-w-0">
-                              <TaxonomyBadge type="platform" name={p.name} color={p.color || p.themeColor} icon={p.icon} size="lg" />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[10px] font-mono bg-muted border border-border px-1.5 py-0.5 rounded text-muted-foreground">
-                                    {p.slug || slugify(p.name)}
-                                  </span>
-                                  {isDisabled ? (
-                                    <span className="text-[10px] bg-amber-500/10 text-amber-500 border border-amber-500/20 px-2 py-0.5 rounded-full font-medium">
-                                      Disabled
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium">
-                                      Active
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-xs text-muted-foreground mt-1 flex flex-col gap-0.5">
-                                  <span>Order: #{p.displayOrder ?? p.order ?? 1}</span>
-                                  {p.invitePattern && (
-                                    <span className="font-mono text-[11px] text-primary/80 truncate">Regex: {p.invitePattern}</span>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
+                {ctName.trim() && (
+                  <div className="p-3 bg-muted/40 border border-border rounded-xl space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs uppercase tracking-wide text-muted-foreground font-semibold flex items-center gap-1.5">
+                        <Eye className="w-3.5 h-3.5 text-primary" /> Live UI
+                        Badge Preview
+                      </span>
+                      {editingCtId && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleTriggerAutoResolve("contentTypes")
+                          }
+                          className="text-xs text-primary hover:underline flex items-center gap-1 font-medium cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Re-resolve
+                        </button>
+                      )}
+                    </div>
+                    <div className="pt-0.5 flex items-center gap-2">
+                      <TaxonomyBadge
+                        type="contentType"
+                        name={ctName.trim()}
+                        color={ctColor}
+                        icon={ctIcon}
+                        size="md"
+                      />
+                    </div>
+                    {!isResolving && (
+                      <div className="pt-2 text-xs text-muted-foreground flex flex-wrap gap-3 border-t border-border">
+                        <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Icon:{" "}
+                          <span className="font-mono">{ctIcon}</span>
+                        </span>
+                        <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Slug:{" "}
+                          <span className="font-mono">{ctSlug}</span>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                onClick={() => togglePlatformStatus(p)}
-                                title={isDisabled ? "Enable Platform" : "Disable Platform"}
-                                className={`p-2 rounded-lg border transition-colors ${
-                                  isDisabled
-                                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500/20"
-                                    : "bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500/20"
-                                }`}
-                              >
-                                <Power className="h-4 w-4" />
-                              </button>
-                              <button
-                                onClick={() => startEditPlatform(p)}
-                                title="Edit Platform"
-                                className="p-2 rounded-lg border border-border bg-background hover:bg-muted transition-colors text-foreground"
-                              >
-                                <Edit2 className="h-4 w-4" />
-                              </button>
-                              <button
-                                onClick={() => openDeleteModal("platform", p)}
-                                title="Delete Platform"
-                                className="p-2 rounded-lg border border-red-500/20 bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                {dupWarning && !editingCtId && (
+                  <div className="p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-xl text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{dupWarning}</span>
+                  </div>
+                )}
+
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced(!showAdvanced)}
+                    className="text-xs text-muted-foreground hover:text-foreground flex items-center justify-between w-full py-1.5 font-semibold cursor-pointer"
+                  >
+                    <span>Advanced Settings (Optional)</span>
+                    {showAdvanced ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="space-y-3 pt-3 border-t border-border mt-2">
+                      <AdminField label="Slug">
+                        <input
+                          type="text"
+                          placeholder="e.g. masterclass-webinars"
+                          value={ctSlug}
+                          onChange={(e) => setCtSlug(e.target.value)}
+                          className={ADMIN_INPUT_MONO_CLASS}
+                        />
+                      </AdminField>
+
+                      <AdminField label="Icon Name">
+                        <input
+                          type="text"
+                          placeholder="e.g. GraduationCap, BookOpen, MessageCircle"
+                          value={ctIcon}
+                          onChange={(e) => setCtIcon(e.target.value)}
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
+
+                      <AdminField label="Theme Color">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={ctColor || "#8b5cf6"}
+                            onChange={(e) => setCtColor(e.target.value)}
+                            className="h-11 w-11 rounded-lg border border-border cursor-pointer bg-background p-1 shrink-0"
+                          />
+                          <input
+                            type="text"
+                            value={ctColor}
+                            onChange={(e) => setCtColor(e.target.value)}
+                            placeholder="#8B5CF6"
+                            className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
+                          />
+                        </div>
+                      </AdminField>
+
+                      <AdminField label="Category Link (Optional)">
+                        <select
+                          value={ctCategory}
+                          onChange={(e) => setCtCategory(e.target.value)}
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          <option value="">
+                            Global (Applies to all categories)
+                          </option>
+                          {categories.map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                        </select>
+                      </AdminField>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <AdminField label="Display Order">
+                          <input
+                            type="number"
+                            min="1"
+                            value={ctOrder}
+                            onChange={(e) =>
+                              setCtOrder(parseInt(e.target.value) || 1)
+                            }
+                            className={ADMIN_INPUT_CLASS}
+                          />
+                        </AdminField>
+                        <AdminField label="Status">
+                          <select
+                            value={ctStatus}
+                            onChange={(e) =>
+                              setCtStatus(
+                                e.target.value as "active" | "disabled"
+                              )
+                            }
+                            className={ADMIN_SELECT_CLASS}
+                          >
+                            <option value="active">Active</option>
+                            <option value="disabled">Disabled</option>
+                          </select>
+                        </AdminField>
+                      </div>
                     </div>
                   )}
                 </div>
-              )}
 
-              {tab === "contentTypes" && (
-                <div className="bg-card border border-border rounded-xl overflow-hidden shadow-sm">
-                  <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/40">
-                    <span className="font-semibold text-sm">Content Types ({filteredContentTypes.length})</span>
+                <AdminActionButton
+                  type="submit"
+                  variant="primary"
+                  size="submit"
+                  icon={editingCtId ? Check : Plus}
+                  disabled={isResolving || (!!dupWarning && !editingCtId)}
+                >
+                  {editingCtId ? "Update Content Type" : "Save Content Type"}
+                </AdminActionButton>
+              </form>
+            )}
+
+            {tab === "languages" && (
+              <form onSubmit={handleSaveLanguage} className="space-y-4">
+                <AdminCardTitle
+                  icon={Globe}
+                  title={editingLangId ? "Edit Language" : "Add New Language"}
+                  right={
+                    editingLangId ? (
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={resetLangForm}
+                      >
+                        Cancel
+                      </AdminActionButton>
+                    ) : undefined
+                  }
+                />
+
+                <AdminField
+                  label="Language Name *"
+                  rightLabel={
+                    <span className="text-xs text-primary flex items-center gap-1 font-medium">
+                      <Wand2 className="w-3.5 h-3.5" /> Auto ISO &amp; Specs
+                    </span>
+                  }
+                >
+                  <div className="relative">
+                    <input
+                      type="text"
+                      required
+                      placeholder="e.g. French, Spanish, Hindi"
+                      value={langName}
+                      onChange={(e) => setLangName(e.target.value)}
+                      className={`${ADMIN_INPUT_CLASS} pr-9`}
+                    />
+                    {isResolving && (
+                      <Loader2 className="absolute right-3 top-1/2 -translate-y-1/2 w-4 h-4 animate-spin text-primary" />
+                    )}
                   </div>
+                </AdminField>
 
-                  {filteredContentTypes.length === 0 ? (
-                    <div className="p-8 text-center text-muted-foreground text-sm">No content types found matching your search.</div>
-                  ) : (
-                    <div className="divide-y divide-border">
-                      {filteredContentTypes.map((ct) => {
-                        const isDisabled = ct.status === "disabled" || ct.enabled === false;
-                        const linkedCat = categories.find((c) => c.id === ct.categoryId);
-                        return (
-                          <div key={ct.id} className={`p-4 flex items-center justify-between gap-4 transition-colors ${isDisabled ? "bg-muted/20 opacity-75" : "hover:bg-muted/30"}`}>
-                            <div className="flex items-center gap-3 min-w-0">
-                              <TaxonomyBadge type="contentType" name={ct.name} color={ct.color || ct.themeColor} icon={ct.icon} size="lg" />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  <span className="text-[10px] font-mono bg-muted border border-border px-1.5 py-0.5 rounded text-muted-foreground">
-                                    {ct.slug || slugify(ct.name)}
-                                  </span>
-                                  {isDisabled ? (
-                                    <span className="text-[10px] bg-amber-500/10 text-amber-500 border border-amber-500/20 px-2 py-0.5 rounded-full font-medium">
-                                      Disabled
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium">
-                                      Active
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
-                                  <span>Order: #{ct.displayOrder ?? ct.order ?? 1}</span>
-                                  {linkedCat && (
-                                    <>
-                                      <span>•</span>
-                                      <span className="text-primary font-medium">Linked Category: {linkedCat.name}</span>
-                                    </>
-                                  )}
-                                </div>
-                              </div>
-                            </div>
+                {langName.trim() && (
+                  <div className="p-3 bg-muted/40 border border-border rounded-xl space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs uppercase tracking-wide text-muted-foreground font-semibold flex items-center gap-1.5">
+                        <Eye className="w-3.5 h-3.5 text-primary" /> Live UI
+                        Badge Preview
+                      </span>
+                      {editingLangId && (
+                        <button
+                          type="button"
+                          onClick={() => handleTriggerAutoResolve("languages")}
+                          className="text-xs text-primary hover:underline flex items-center gap-1 font-medium cursor-pointer"
+                        >
+                          <RotateCcw className="w-3 h-3" /> Re-resolve
+                        </button>
+                      )}
+                    </div>
+                    <div className="pt-0.5 flex items-center gap-2 flex-wrap">
+                      <TaxonomyBadge
+                        type="language"
+                        name={langName.trim()}
+                        color={langColor}
+                        icon={langIcon}
+                        size="md"
+                      />
+                      {langCode && (
+                        <AdminBadge variant="primary" className="font-mono">
+                          ISO: {langCode}
+                        </AdminBadge>
+                      )}
+                    </div>
+                    {!isResolving && (
+                      <div className="pt-2 text-xs text-muted-foreground flex flex-wrap gap-3 border-t border-border">
+                        <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Icon:{" "}
+                          <span className="font-mono">{langIcon}</span>
+                        </span>
+                        <span className="flex items-center gap-1 text-emerald-700 dark:text-emerald-400 font-medium">
+                          <CheckCircle2 className="w-3.5 h-3.5" /> Slug:{" "}
+                          <span className="font-mono">{langSlug}</span>
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                onClick={() => toggleContentTypeStatus(ct)}
-                                title={isDisabled ? "Enable Content Type" : "Disable Content Type"}
-                                className={`p-2 rounded-lg border transition-colors ${
-                                  isDisabled
-                                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500/20"
-                                    : "bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500/20"
-                                }`}
-                              >
-                                <Power className="h-4 w-4" />
-                              </button>
-                              <button
-                                onClick={() => startEditContentType(ct)}
-                                title="Edit Content Type"
-                                className="p-2 rounded-lg border border-border bg-background hover:bg-muted transition-colors text-foreground"
-                              >
-                                <Edit2 className="h-4 w-4" />
-                              </button>
-                              <button
-                                onClick={() => openDeleteModal("contentType", ct)}
-                                title="Delete Content Type"
-                                className="p-2 rounded-lg border border-red-500/20 bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
+                {dupWarning && !editingLangId && (
+                  <div className="p-3 bg-destructive/10 border border-destructive/20 text-destructive rounded-xl text-xs flex items-center gap-2">
+                    <AlertTriangle className="w-4 h-4 shrink-0" />
+                    <span>{dupWarning}</span>
+                  </div>
+                )}
+
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced(!showAdvanced)}
+                    className="text-xs text-muted-foreground hover:text-foreground flex items-center justify-between w-full py-1.5 font-semibold cursor-pointer"
+                  >
+                    <span>Advanced Settings (Optional)</span>
+                    {showAdvanced ? (
+                      <ChevronUp className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
+
+                  {showAdvanced && (
+                    <div className="space-y-3 pt-3 border-t border-border mt-2">
+                      <div className="grid grid-cols-2 gap-3">
+                        <AdminField label="Slug">
+                          <input
+                            type="text"
+                            placeholder="e.g. french"
+                            value={langSlug}
+                            onChange={(e) => setLangSlug(e.target.value)}
+                            className={ADMIN_INPUT_MONO_CLASS}
+                          />
+                        </AdminField>
+                        <AdminField label="ISO Code">
+                          <input
+                            type="text"
+                            placeholder="e.g. fr"
+                            value={langCode}
+                            onChange={(e) => setLangCode(e.target.value)}
+                            className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
+                          />
+                        </AdminField>
+                      </div>
+
+                      <AdminField label="Icon Name">
+                        <input
+                          type="text"
+                          placeholder="e.g. Globe, Languages"
+                          value={langIcon}
+                          onChange={(e) => setLangIcon(e.target.value)}
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
+
+                      <AdminField label="Theme Color">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            value={langColor || "#f97316"}
+                            onChange={(e) => setLangColor(e.target.value)}
+                            className="h-11 w-11 rounded-lg border border-border cursor-pointer bg-background p-1 shrink-0"
+                          />
+                          <input
+                            type="text"
+                            value={langColor}
+                            onChange={(e) => setLangColor(e.target.value)}
+                            placeholder="#F97316"
+                            className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
+                          />
+                        </div>
+                      </AdminField>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <AdminField label="Display Order">
+                          <input
+                            type="number"
+                            min="1"
+                            value={langOrder}
+                            onChange={(e) =>
+                              setLangOrder(parseInt(e.target.value) || 1)
+                            }
+                            className={ADMIN_INPUT_CLASS}
+                          />
+                        </AdminField>
+                        <AdminField label="Status">
+                          <select
+                            value={langStatus}
+                            onChange={(e) =>
+                              setLangStatus(
+                                e.target.value as "active" | "disabled"
+                              )
+                            }
+                            className={ADMIN_SELECT_CLASS}
+                          >
+                            <option value="active">Active</option>
+                            <option value="disabled">Disabled</option>
+                          </select>
+                        </AdminField>
+                      </div>
                     </div>
                   )}
                 </div>
-              )}
 
-              {tab === "languages" && (
-                <div className="bg-card border border-border rounded-xl overflow-hidden shadow-sm">
-                  <div className="px-6 py-4 border-b border-border flex items-center justify-between bg-muted/40">
-                    <span className="font-semibold text-sm">Languages ({filteredLanguages.length})</span>
-                  </div>
+                <AdminActionButton
+                  type="submit"
+                  variant="primary"
+                  size="submit"
+                  icon={editingLangId ? Check : Plus}
+                  disabled={isResolving || (!!dupWarning && !editingLangId)}
+                >
+                  {editingLangId ? "Update Language" : "Save Language"}
+                </AdminActionButton>
+              </form>
+            )}
+          </AdminCard>
 
-                  {filteredLanguages.length === 0 ? (
-                    <div className="p-8 text-center text-muted-foreground text-sm">No languages found matching your search.</div>
-                  ) : (
-                    <div className="divide-y divide-border">
-                      {filteredLanguages.map((l) => {
-                        const isDisabled = l.status === "disabled" || l.enabled === false;
-                        return (
-                          <div key={l.id} className={`p-4 flex items-center justify-between gap-4 transition-colors ${isDisabled ? "bg-muted/20 opacity-75" : "hover:bg-muted/30"}`}>
-                            <div className="flex items-center gap-3 min-w-0">
-                              <TaxonomyBadge type="language" name={l.name} color={l.color || l.themeColor} icon={l.icon} size="lg" />
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2">
-                                  {l.code && (
-                                    <span className="text-[10px] font-mono bg-primary/10 text-primary border border-primary/20 px-1.5 py-0.5 rounded font-bold uppercase">
-                                      {l.code}
-                                    </span>
-                                  )}
-                                  <span className="text-[10px] font-mono bg-muted border border-border px-1.5 py-0.5 rounded text-muted-foreground">
-                                    {l.slug || slugify(l.name)}
+          {/* Right: Catalog Module */}
+          <div className="lg:col-span-8">
+            {tab === "categories" && (
+              <AdminCard>
+                <AdminCardTitle
+                  icon={FolderTree}
+                  title={`Category Catalog (${filteredCategories.length})`}
+                  helper="Disabled items are hidden from submission forms and public filters."
+                />
+
+                {filteredCategories.length === 0 ? (
+                  <AdminEmptyState
+                    icon={FolderTree}
+                    message="No categories found matching your search."
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {filteredCategories.map((c) => {
+                      const isDisabled =
+                        c.status === "disabled" || c.enabled === false;
+                      const visual = getTaxonomyVisual(
+                        "category",
+                        c.name,
+                        c.color || c.themeColor,
+                        c.icon
+                      );
+                      return (
+                        <AdminRow key={c.id} dimmed={isDisabled}>
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <TaxonomyBadge
+                              type="category"
+                              name={c.name}
+                              color={c.color || c.themeColor}
+                              icon={c.icon}
+                              size="lg"
+                            />
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-mono bg-muted border border-border px-2 py-0.5 rounded text-muted-foreground">
+                                  {c.slug || slugify(c.name)}
+                                </span>
+                                <AdminBadge
+                                  variant={isDisabled ? "warning" : "success"}
+                                >
+                                  {isDisabled ? "Disabled" : "Active"}
+                                </AdminBadge>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                <span>Order: #{c.displayOrder ?? 1}</span>
+                                <span>•</span>
+                                <span>
+                                  Icon:{" "}
+                                  <span className="font-mono text-foreground">
+                                    {c.icon || visual.iconName}
                                   </span>
-                                  {isDisabled ? (
-                                    <span className="text-[10px] bg-amber-500/10 text-amber-500 border border-amber-500/20 px-2 py-0.5 rounded-full font-medium">
-                                      Disabled
-                                    </span>
-                                  ) : (
-                                    <span className="text-[10px] bg-emerald-500/10 text-emerald-500 border border-emerald-500/20 px-2 py-0.5 rounded-full font-medium">
-                                      Active
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="text-xs text-muted-foreground mt-1">Order: #{l.displayOrder ?? l.order ?? 1}</div>
+                                </span>
                               </div>
                             </div>
+                          </div>
 
-                            <div className="flex items-center gap-2 shrink-0">
-                              <button
-                                onClick={() => toggleLanguageStatus(l)}
-                                title={isDisabled ? "Enable Language" : "Disable Language"}
-                                className={`p-2 rounded-lg border transition-colors ${
-                                  isDisabled
-                                    ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/20 hover:bg-emerald-500/20"
-                                    : "bg-amber-500/10 text-amber-500 border-amber-500/20 hover:bg-amber-500/20"
-                                }`}
-                              >
-                                <Power className="h-4 w-4" />
-                              </button>
-                              <button
-                                onClick={() => startEditLanguage(l)}
-                                title="Edit Language"
-                                className="p-2 rounded-lg border border-border bg-background hover:bg-muted transition-colors text-foreground"
-                              >
-                                <Edit2 className="h-4 w-4" />
-                              </button>
-                              <button
-                                onClick={() => openDeleteModal("language", l)}
-                                title="Delete Language"
-                                className="p-2 rounded-lg border border-red-500/20 bg-red-500/10 text-red-500 hover:bg-red-500/20 transition-colors"
-                              >
-                                <Trash2 className="h-4 w-4" />
-                              </button>
+                          <div className="flex items-center gap-2 shrink-0">
+                            <AdminActionButton
+                              variant={
+                                isDisabled ? "success-ghost" : "warning-ghost"
+                              }
+                              size="icon"
+                              icon={Power}
+                              onClick={() => toggleCategoryStatus(c)}
+                              title={
+                                isDisabled
+                                  ? "Enable Category"
+                                  : "Disable Category"
+                              }
+                              aria-label={
+                                isDisabled
+                                  ? `Enable ${c.name}`
+                                  : `Disable ${c.name}`
+                              }
+                            />
+                            <AdminActionButton
+                              variant="secondary"
+                              size="icon"
+                              icon={Edit2}
+                              onClick={() => startEditCategory(c)}
+                              title="Edit Category"
+                              aria-label={`Edit ${c.name}`}
+                            />
+                            <AdminActionButton
+                              variant="danger-ghost"
+                              size="icon"
+                              icon={Trash2}
+                              onClick={() => openDeleteModal("category", c)}
+                              title="Delete Category"
+                              aria-label={`Delete ${c.name}`}
+                            />
+                          </div>
+                        </AdminRow>
+                      );
+                    })}
+                  </div>
+                )}
+              </AdminCard>
+            )}
+
+            {tab === "platforms" && (
+              <AdminCard>
+                <AdminCardTitle
+                  icon={Share2}
+                  title={`Platform Catalog (${filteredPlatforms.length})`}
+                  helper="Brand icons and invite link validation regex patterns."
+                />
+
+                {filteredPlatforms.length === 0 ? (
+                  <AdminEmptyState
+                    icon={Share2}
+                    message="No platforms found matching your search."
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {filteredPlatforms.map((p) => {
+                      const isDisabled =
+                        p.status === "disabled" || p.enabled === false;
+                      return (
+                        <AdminRow key={p.id} dimmed={isDisabled}>
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <TaxonomyBadge
+                              type="platform"
+                              name={p.name}
+                              color={p.color || p.themeColor}
+                              icon={p.icon}
+                              size="lg"
+                            />
+                            <div className="min-w-0 space-y-1 flex-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-mono bg-muted border border-border px-2 py-0.5 rounded text-muted-foreground">
+                                  {p.slug || slugify(p.name)}
+                                </span>
+                                <AdminBadge
+                                  variant={isDisabled ? "warning" : "success"}
+                                >
+                                  {isDisabled ? "Disabled" : "Active"}
+                                </AdminBadge>
+                              </div>
+                              <div className="text-xs text-muted-foreground space-y-0.5">
+                                <p>Order: #{p.displayOrder ?? p.order ?? 1}</p>
+                                {p.invitePattern && (
+                                  <p className="font-mono text-primary truncate">
+                                    Regex: {p.invitePattern}
+                                  </p>
+                                )}
+                              </div>
                             </div>
                           </div>
-                        );
-                      })}
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <AdminActionButton
+                              variant={
+                                isDisabled ? "success-ghost" : "warning-ghost"
+                              }
+                              size="icon"
+                              icon={Power}
+                              onClick={() => togglePlatformStatus(p)}
+                              title={
+                                isDisabled
+                                  ? "Enable Platform"
+                                  : "Disable Platform"
+                              }
+                              aria-label={
+                                isDisabled
+                                  ? `Enable ${p.name}`
+                                  : `Disable ${p.name}`
+                              }
+                            />
+                            <AdminActionButton
+                              variant="secondary"
+                              size="icon"
+                              icon={Edit2}
+                              onClick={() => startEditPlatform(p)}
+                              title="Edit Platform"
+                              aria-label={`Edit ${p.name}`}
+                            />
+                            <AdminActionButton
+                              variant="danger-ghost"
+                              size="icon"
+                              icon={Trash2}
+                              onClick={() => openDeleteModal("platform", p)}
+                              title="Delete Platform"
+                              aria-label={`Delete ${p.name}`}
+                            />
+                          </div>
+                        </AdminRow>
+                      );
+                    })}
+                  </div>
+                )}
+              </AdminCard>
+            )}
+
+            {tab === "contentTypes" && (
+              <AdminCard>
+                <AdminCardTitle
+                  icon={FileText}
+                  title={`Content Types (${filteredContentTypes.length})`}
+                  helper="Disabled items are hidden from submission forms and public filters."
+                />
+
+                {filteredContentTypes.length === 0 ? (
+                  <AdminEmptyState
+                    icon={FileText}
+                    message="No content types found matching your search."
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {filteredContentTypes.map((ct) => {
+                      const isDisabled =
+                        ct.status === "disabled" || ct.enabled === false;
+                      const linkedCat = categories.find(
+                        (c) => c.id === ct.categoryId
+                      );
+                      return (
+                        <AdminRow key={ct.id} dimmed={isDisabled}>
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <TaxonomyBadge
+                              type="contentType"
+                              name={ct.name}
+                              color={ct.color || ct.themeColor}
+                              icon={ct.icon}
+                              size="lg"
+                            />
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                <span className="text-xs font-mono bg-muted border border-border px-2 py-0.5 rounded text-muted-foreground">
+                                  {ct.slug || slugify(ct.name)}
+                                </span>
+                                <AdminBadge
+                                  variant={isDisabled ? "warning" : "success"}
+                                >
+                                  {isDisabled ? "Disabled" : "Active"}
+                                </AdminBadge>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                                <span>
+                                  Order: #{ct.displayOrder ?? ct.order ?? 1}
+                                </span>
+                                {linkedCat && (
+                                  <>
+                                    <span>•</span>
+                                    <span className="text-primary font-medium">
+                                      Linked Category: {linkedCat.name}
+                                    </span>
+                                  </>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <AdminActionButton
+                              variant={
+                                isDisabled ? "success-ghost" : "warning-ghost"
+                              }
+                              size="icon"
+                              icon={Power}
+                              onClick={() => toggleContentTypeStatus(ct)}
+                              title={
+                                isDisabled
+                                  ? "Enable Content Type"
+                                  : "Disable Content Type"
+                              }
+                              aria-label={
+                                isDisabled
+                                  ? `Enable ${ct.name}`
+                                  : `Disable ${ct.name}`
+                              }
+                            />
+                            <AdminActionButton
+                              variant="secondary"
+                              size="icon"
+                              icon={Edit2}
+                              onClick={() => startEditContentType(ct)}
+                              title="Edit Content Type"
+                              aria-label={`Edit ${ct.name}`}
+                            />
+                            <AdminActionButton
+                              variant="danger-ghost"
+                              size="icon"
+                              icon={Trash2}
+                              onClick={() => openDeleteModal("contentType", ct)}
+                              title="Delete Content Type"
+                              aria-label={`Delete ${ct.name}`}
+                            />
+                          </div>
+                        </AdminRow>
+                      );
+                    })}
+                  </div>
+                )}
+              </AdminCard>
+            )}
+
+            {tab === "languages" && (
+              <AdminCard>
+                <AdminCardTitle
+                  icon={Globe}
+                  title={`Languages (${filteredLanguages.length})`}
+                  helper="Manage supported languages and ISO codes across directory filters."
+                />
+
+                {filteredLanguages.length === 0 ? (
+                  <AdminEmptyState
+                    icon={Globe}
+                    message="No languages found matching your search."
+                  />
+                ) : (
+                  <div className="space-y-3">
+                    {filteredLanguages.map((l) => {
+                      const isDisabled =
+                        l.status === "disabled" || l.enabled === false;
+                      return (
+                        <AdminRow key={l.id} dimmed={isDisabled}>
+                          <div className="flex items-center gap-3 min-w-0 flex-1">
+                            <TaxonomyBadge
+                              type="language"
+                              name={l.name}
+                              color={l.color || l.themeColor}
+                              icon={l.icon}
+                              size="lg"
+                            />
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-center gap-2 flex-wrap">
+                                {l.code && (
+                                  <AdminBadge
+                                    variant="primary"
+                                    className="font-mono"
+                                  >
+                                    {l.code}
+                                  </AdminBadge>
+                                )}
+                                <span className="text-xs font-mono bg-muted border border-border px-2 py-0.5 rounded text-muted-foreground">
+                                  {l.slug || slugify(l.name)}
+                                </span>
+                                <AdminBadge
+                                  variant={isDisabled ? "warning" : "success"}
+                                >
+                                  {isDisabled ? "Disabled" : "Active"}
+                                </AdminBadge>
+                              </div>
+                              <div className="text-xs text-muted-foreground">
+                                Order: #{l.displayOrder ?? l.order ?? 1}
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 shrink-0">
+                            <AdminActionButton
+                              variant={
+                                isDisabled ? "success-ghost" : "warning-ghost"
+                              }
+                              size="icon"
+                              icon={Power}
+                              onClick={() => toggleLanguageStatus(l)}
+                              title={
+                                isDisabled
+                                  ? "Enable Language"
+                                  : "Disable Language"
+                              }
+                              aria-label={
+                                isDisabled
+                                  ? `Enable ${l.name}`
+                                  : `Disable ${l.name}`
+                              }
+                            />
+                            <AdminActionButton
+                              variant="secondary"
+                              size="icon"
+                              icon={Edit2}
+                              onClick={() => startEditLanguage(l)}
+                              title="Edit Language"
+                              aria-label={`Edit ${l.name}`}
+                            />
+                            <AdminActionButton
+                              variant="danger-ghost"
+                              size="icon"
+                              icon={Trash2}
+                              onClick={() => openDeleteModal("language", l)}
+                              title="Delete Language"
+                              aria-label={`Delete ${l.name}`}
+                            />
+                          </div>
+                        </AdminRow>
+                      );
+                    })}
+                  </div>
+                )}
+              </AdminCard>
+            )}
           </div>
-        )}
-      </main>
+        </div>
+      )}
 
-      {/* ─── SAFE DELETE MODAL ─── */}
-      {deleteModalOpen && deleteTarget && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-xl p-6 max-w-lg w-full shadow-xl space-y-4">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                <div className="h-10 w-10 rounded-xl bg-red-500/10 border border-red-500/20 flex items-center justify-center text-red-500">
-                  <AlertTriangle className="h-5 w-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base">Delete {deleteTarget.type}?</h3>
-                  <p className="text-xs text-muted-foreground font-mono">ID: {deleteTarget.id}</p>
-                </div>
-              </div>
-              <button
-                onClick={() => setDeleteModalOpen(false)}
-                className="text-muted-foreground hover:text-foreground p-1 rounded-lg"
-              >
-                <X className="h-4 w-4" />
-              </button>
-            </div>
+      {/* Safe Delete / Reassign Modal */}
+      <AdminModal
+        open={Boolean(deleteModalOpen && deleteTarget)}
+        onClose={() => setDeleteModalOpen(false)}
+        title={deleteTarget ? `Delete ${deleteTarget.type}?` : "Delete Taxonomy"}
+        icon={AlertTriangle}
+        maxWidthClass="max-w-lg"
+      >
+        {deleteTarget && (
+          <div className="space-y-4">
+            <p className="text-xs text-muted-foreground">
+              ID: <span className="font-mono text-foreground">{deleteTarget.id}</span>
+            </p>
 
             {deleteUsageCount > 0 ? (
-              <div className="space-y-3 bg-amber-500/10 border border-amber-500/20 p-4 rounded-xl text-xs text-amber-200">
-                <div className="font-semibold text-amber-500 flex items-center gap-1.5">
+              <div className="space-y-3 bg-amber-500/10 border border-amber-500/20 p-4 rounded-xl text-xs text-amber-800 dark:text-amber-200">
+                <div className="font-semibold text-amber-700 dark:text-amber-400 flex items-center gap-1.5">
                   <AlertTriangle className="h-4 w-4 shrink-0" />
                   Warning: In Use by {deleteUsageCount} Community/Communities
                 </div>
                 <p>
-                  Deleting <strong className="text-foreground">{deleteTarget.name}</strong> will leave existing communities without a taxonomy association.
+                  Deleting{" "}
+                  <strong className="text-foreground">{deleteTarget.name}</strong>{" "}
+                  will leave existing communities without a taxonomy association.
                 </p>
                 {sampleGroups.length > 0 && (
                   <div>
-                    <span className="font-semibold text-muted-foreground">Sample Communities:</span>
+                    <span className="font-semibold text-foreground">
+                      Sample Communities:
+                    </span>
                     <ul className="list-disc list-inside mt-1 space-y-0.5 text-foreground/80">
                       {sampleGroups.map((g) => (
                         <li key={g.id} className="truncate">
@@ -2032,88 +2192,91 @@ export default function AdminCategories() {
                 )}
 
                 <div className="pt-2 border-t border-amber-500/20 space-y-1.5">
-                  <label className="block text-xs font-semibold text-foreground">
-                    Reassign all {deleteUsageCount} communities to:
-                  </label>
-                  <select
-                    value={reassignTargetId}
-                    onChange={(e) => {
-                      setReassignTargetId(e.target.value);
-                      const selected =
-                        deleteTarget.type === "category"
-                          ? categories.find((c) => c.id === e.target.value)?.name
-                          : deleteTarget.type === "platform"
-                          ? platforms.find((p) => p.id === e.target.value)?.name
-                          : deleteTarget.type === "contentType"
-                          ? contentTypes.find((ct) => ct.id === e.target.value)?.name
-                          : languages.find((l) => l.id === e.target.value)?.name;
-                      if (selected) setReassignTargetName(selected);
-                    }}
-                    className="w-full px-3 py-2 bg-background border border-border rounded-lg text-xs text-foreground focus:outline-none focus:ring-2 focus:ring-primary/20"
+                  <AdminField
+                    label={`Reassign all ${deleteUsageCount} communities to:`}
                   >
-                    <option value="">Select replacement...</option>
-                    {deleteTarget.type === "category" &&
-                      categories
-                        .filter((c) => c.id !== deleteTarget.id)
-                        .map((c) => (
-                          <option key={c.id} value={c.id}>
-                            {c.name}
-                          </option>
-                        ))}
-                    {deleteTarget.type === "platform" &&
-                      platforms
-                        .filter((p) => p.id !== deleteTarget.id)
-                        .map((p) => (
-                          <option key={p.id} value={p.id}>
-                            {p.name}
-                          </option>
-                        ))}
-                    {deleteTarget.type === "contentType" &&
-                      contentTypes
-                        .filter((ct) => ct.id !== deleteTarget.id)
-                        .map((ct) => (
-                          <option key={ct.id} value={ct.id}>
-                            {ct.name}
-                          </option>
-                        ))}
-                    {deleteTarget.type === "language" &&
-                      languages
-                        .filter((l) => l.id !== deleteTarget.id)
-                        .map((l) => (
-                          <option key={l.id} value={l.id}>
-                            {l.name}
-                          </option>
-                        ))}
-                  </select>
+                    <select
+                      value={reassignTargetId}
+                      onChange={(e) => {
+                        setReassignTargetId(e.target.value);
+                        const selected =
+                          deleteTarget.type === "category"
+                            ? categories.find((c) => c.id === e.target.value)
+                                ?.name
+                            : deleteTarget.type === "platform"
+                            ? platforms.find((p) => p.id === e.target.value)
+                                ?.name
+                            : deleteTarget.type === "contentType"
+                            ? contentTypes.find((ct) => ct.id === e.target.value)
+                                ?.name
+                            : languages.find((l) => l.id === e.target.value)
+                                ?.name;
+                        if (selected) setReassignTargetName(selected);
+                      }}
+                      className={ADMIN_SELECT_CLASS}
+                    >
+                      <option value="">Select replacement...</option>
+                      {deleteTarget.type === "category" &&
+                        categories
+                          .filter((c) => c.id !== deleteTarget.id)
+                          .map((c) => (
+                            <option key={c.id} value={c.id}>
+                              {c.name}
+                            </option>
+                          ))}
+                      {deleteTarget.type === "platform" &&
+                        platforms
+                          .filter((p) => p.id !== deleteTarget.id)
+                          .map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name}
+                            </option>
+                          ))}
+                      {deleteTarget.type === "contentType" &&
+                        contentTypes
+                          .filter((ct) => ct.id !== deleteTarget.id)
+                          .map((ct) => (
+                            <option key={ct.id} value={ct.id}>
+                              {ct.name}
+                            </option>
+                          ))}
+                      {deleteTarget.type === "language" &&
+                        languages
+                          .filter((l) => l.id !== deleteTarget.id)
+                          .map((l) => (
+                            <option key={l.id} value={l.id}>
+                              {l.name}
+                            </option>
+                          ))}
+                    </select>
+                  </AdminField>
                 </div>
               </div>
             ) : (
-              <p className="text-xs text-muted-foreground">
-                This item is currently not used by any community. Safe to delete immediately.
+              <p className="text-sm text-muted-foreground">
+                This item is currently not used by any community. Safe to delete
+                immediately.
               </p>
             )}
 
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <AdminActionButton
+                variant="secondary"
                 onClick={() => setDeleteModalOpen(false)}
-                className="px-4 py-2 border border-border bg-background rounded-lg text-xs font-semibold hover:bg-muted transition-colors"
               >
                 Cancel
-              </button>
-              <button
-                type="button"
-                disabled={isDeleting}
+              </AdminActionButton>
+              <AdminActionButton
+                variant="danger"
+                loading={isDeleting}
                 onClick={handleConfirmDeleteOrReassign}
-                className="px-4 py-2 bg-red-500 text-white rounded-lg text-xs font-semibold hover:bg-red-600 transition-colors flex items-center gap-1.5 disabled:opacity-50"
               >
-                {isDeleting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
                 {deleteUsageCount > 0 ? "Reassign & Delete" : "Confirm Delete"}
-              </button>
+              </AdminActionButton>
             </div>
           </div>
-        </div>
-      )}
-    </div>
+        )}
+      </AdminModal>
+    </AdminShell>
   );
 }
