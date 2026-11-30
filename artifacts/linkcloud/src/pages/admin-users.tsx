@@ -60,10 +60,10 @@ import {
   AdminLoadingBox,
   AdminModal,
   AdminRow,
-  AdminShell,
   AdminStatCard,
   AdminSubTabs,
 } from "@/components/admin/AdminConsoleUI";
+import { AdminShell } from "@/components/admin/AdminShell";
 
 export default function AdminUsers() {
   const { user: currentUser } = useAuth();
@@ -621,6 +621,7 @@ export default function AdminUsers() {
       title="Users"
       subtitle="Manage registered accounts, verifications, account status, and deletion requests."
       icon={Users}
+      activeTab="users"
       navStats={{ pendingDeletions: pendingDeletions.length }}
       actions={
         <>

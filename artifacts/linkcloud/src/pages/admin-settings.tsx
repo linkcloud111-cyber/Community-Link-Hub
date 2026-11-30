@@ -112,9 +112,9 @@ import {
   AdminLoadingBox,
   AdminModal,
   AdminRow,
-  AdminShell,
   AdminSubTabs,
 } from "@/components/admin/AdminConsoleUI";
+import { AdminShell } from "@/components/admin/AdminShell";
 
 type SettingsTab =
   | "general"
@@ -939,6 +939,7 @@ export default function AdminSettings() {
       title="Settings & SEO"
       subtitle="Manage branding, homepage layout, CMS pages, SEO, toggles, and audit logs."
       icon={Settings}
+      activeTab="settings"
       actions={
         isSiteSettingsTab ? (
           <AdminActionButton

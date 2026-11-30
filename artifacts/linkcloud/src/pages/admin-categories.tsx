@@ -68,9 +68,9 @@ import {
   AdminLoadingBox,
   AdminModal,
   AdminRow,
-  AdminShell,
   AdminSubTabs,
 } from "@/components/admin/AdminConsoleUI";
+import { AdminShell } from "@/components/admin/AdminShell";
 
 type TaxonomyTab = "categories" | "platforms" | "contentTypes" | "languages";
 
@@ -850,6 +850,7 @@ export default function AdminCategories() {
       title="Taxonomy Management"
       subtitle="Add and organize categories, platforms, content types, and languages."
       icon={FolderTree}
+      activeTab="categories"
       actions={
         <AdminActionButton
           variant="secondary"

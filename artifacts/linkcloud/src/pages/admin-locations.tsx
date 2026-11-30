@@ -34,8 +34,8 @@ import {
 } from "@/lib/firestore";
 import type { LocationState, LocationDistrict, LocationCity } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
+import { AdminShell } from "@/components/admin/AdminShell";
 import {
-  AdminShell,
   AdminActionButton,
   AdminCard,
   AdminStatCard,
@@ -382,6 +382,7 @@ export default function AdminLocations() {
       title="Locations"
       subtitle="Manage Indian states, districts, and custom cities stored in Firestore."
       icon={MapPin}
+      activeTab="locations"
       actions={
         <>
           <AdminActionButton

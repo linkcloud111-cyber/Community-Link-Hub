@@ -9,8 +9,8 @@ import {
   toggleGroupHide,
 } from "@/lib/firestore";
 import type { Report, Group } from "@/lib/types";
+import { AdminShell } from "@/components/admin/AdminShell";
 import {
-  AdminShell,
   AdminActionButton,
   AdminCard,
   AdminSubTabs,
@@ -185,6 +185,7 @@ export default function AdminReports() {
       title="Reports & Link Health"
       subtitle="Audit user abuse reports and monitor community invite link status."
       icon={ShieldAlert}
+      activeTab="reports"
       actions={
         <AdminActionButton
           variant="secondary"

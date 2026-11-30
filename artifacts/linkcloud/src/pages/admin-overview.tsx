@@ -1,8 +1,8 @@
 import { useState, useEffect } from "react";
 import { Link } from "wouter";
 import { getAdminStats } from "@/lib/firestore";
+import { AdminShell } from "@/components/admin/AdminShell";
 import {
-  AdminShell,
   AdminActionButton,
   AdminCard,
   AdminCardTitle,
@@ -83,6 +83,7 @@ export default function AdminOverview() {
       title="Webmaster Overview"
       subtitle="Platform health metrics, moderation queues, and directory insights."
       icon={ShieldCheck}
+      activeTab="overview"
       actions={
         <AdminActionButton
           variant="secondary"

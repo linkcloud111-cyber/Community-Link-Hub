@@ -31,8 +31,8 @@ import type { Group, GroupStatus, UserProfile } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
+import { AdminShell } from "@/components/admin/AdminShell";
 import {
-  AdminShell,
   AdminActionButton,
   AdminCard,
   AdminFilterPills,
@@ -540,6 +540,7 @@ export default function AdminGroups() {
       title="Groups"
       subtitle="Approve, reject, edit, feature, pin, hide, or bulk-manage community listings."
       icon={ShieldCheck}
+      activeTab="groups"
       actions={
         <AdminActionButton
           variant="secondary"

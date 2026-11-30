@@ -174,7 +174,24 @@ export function AdminPageHeader({
 
 // ─── 2. AdminTabBar (9 Locked Tabs in Exact Order) ─────────────────────────────
 
-export function AdminTabBar({ stats: initialStats }: { stats?: AdminNavStats }) {
+export type AdminTabId =
+  | "overview"
+  | "groups"
+  | "users"
+  | "categories"
+  | "locations"
+  | "reports"
+  | "contacts"
+  | "notifications"
+  | "settings";
+
+export function AdminTabBar({
+  activeTab,
+  stats: initialStats,
+}: {
+  activeTab?: AdminTabId;
+  stats?: AdminNavStats;
+}) {
   const [location] = useLocation();
   const [stats, setStats] = useState<AdminNavStats | undefined>(initialStats);
 
@@ -196,14 +213,16 @@ export function AdminTabBar({ stats: initialStats }: { stats?: AdminNavStats }) 
   }, [initialStats]);
 
   const navItems: Array<{
+    id: AdminTabId;
     href: string;
     label: string;
     icon: LucideIcon;
     count?: number;
     badgeTone?: "warning" | "danger" | "primary";
   }> = [
-    { href: "/webmaster", label: "Overview", icon: ShieldCheck },
+    { id: "overview", href: "/webmaster", label: "Overview", icon: ShieldCheck },
     {
+      id: "groups",
       href: "/webmaster/groups",
       label: "Groups",
       icon: LayoutGrid,
@@ -211,15 +230,17 @@ export function AdminTabBar({ stats: initialStats }: { stats?: AdminNavStats }) 
       badgeTone: "warning",
     },
     {
+      id: "users",
       href: "/webmaster/users",
       label: "Users",
       icon: Users,
       count: stats?.pendingDeletions,
       badgeTone: "danger",
     },
-    { href: "/webmaster/categories", label: "Taxonomy", icon: FolderTree },
-    { href: "/webmaster/locations", label: "Locations", icon: MapPin },
+    { id: "categories", href: "/webmaster/categories", label: "Taxonomy", icon: FolderTree },
+    { id: "locations", href: "/webmaster/locations", label: "Locations", icon: MapPin },
     {
+      id: "reports",
       href: "/webmaster/reports",
       label: "Reports & Links",
       icon: ShieldAlert,
@@ -227,14 +248,15 @@ export function AdminTabBar({ stats: initialStats }: { stats?: AdminNavStats }) 
       badgeTone: "danger",
     },
     {
+      id: "contacts",
       href: "/webmaster/contacts",
       label: "Inbox & Grievances",
       icon: MessageSquare,
       count: stats?.unreadContacts,
       badgeTone: "primary",
     },
-    { href: "/webmaster/notifications", label: "Broadcasts", icon: Bell },
-    { href: "/webmaster/settings", label: "Settings & SEO", icon: Settings },
+    { id: "notifications", href: "/webmaster/notifications", label: "Broadcasts", icon: Bell },
+    { id: "settings", href: "/webmaster/settings", label: "Settings & SEO", icon: Settings },
   ];
 
   return (
@@ -244,11 +266,12 @@ export function AdminTabBar({ stats: initialStats }: { stats?: AdminNavStats }) 
     >
       {navItems.map((item) => {
         const Icon = item.icon;
-        const isActive =
-          location === item.href ||
-          (item.href === "/webmaster" &&
-            (location === "/webmaster/dashboard" || location === "/webmaster")) ||
-          (item.href !== "/webmaster" && location.startsWith(item.href));
+        const isActive = activeTab
+          ? item.id === activeTab
+          : location === item.href ||
+            (item.href === "/webmaster" &&
+              (location === "/webmaster/dashboard" || location === "/webmaster")) ||
+            (item.href !== "/webmaster" && location.startsWith(item.href));
 
         const inactiveBadgeClass =
           item.badgeTone === "danger"
@@ -285,41 +308,6 @@ export function AdminTabBar({ stats: initialStats }: { stats?: AdminNavStats }) 
         );
       })}
     </nav>
-  );
-}
-
-// ─── 3. AdminShell ────────────────────────────────────────────────────────────
-
-export interface AdminShellProps {
-  title: string;
-  subtitle: string;
-  icon: LucideIcon;
-  actions?: React.ReactNode;
-  navStats?: AdminNavStats;
-  children: React.ReactNode;
-}
-
-export function AdminShell({
-  title,
-  subtitle,
-  icon,
-  actions,
-  navStats,
-  children,
-}: AdminShellProps) {
-  return (
-    <div className="admin-console -mx-2 sm:-mx-6 lg:-mx-8 -my-3 sm:-my-8">
-      <div className={ADMIN_CONTAINER_CLASS}>
-        <AdminPageHeader
-          title={title}
-          subtitle={subtitle}
-          icon={icon}
-          actions={actions}
-        />
-        <AdminTabBar stats={navStats} />
-        <div className="space-y-6 pt-6 pb-10">{children}</div>
-      </div>
-    </div>
   );
 }
 

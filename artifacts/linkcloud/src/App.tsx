@@ -233,11 +233,46 @@ const ProtectedRoute = ({
   return <Component />;
 };
 
+const ADMIN_SHELL_PATHS = new Set([
+  '/webmaster',
+  '/webmaster/dashboard',
+  '/webmaster/groups',
+  '/webmaster/submissions',
+  '/webmaster/users',
+  '/webmaster/categories',
+  '/webmaster/taxonomy',
+  '/webmaster/locations',
+  '/webmaster/reports',
+  '/webmaster/links',
+  '/webmaster/contacts',
+  '/webmaster/complaints',
+  '/webmaster/grievances',
+  '/webmaster/notifications',
+  '/webmaster/settings',
+  '/webmaster/announcements',
+  '/webmaster/security',
+  '/webmaster/change-password',
+  '/admin',
+  '/admin/dashboard',
+  '/admin/groups',
+  '/admin/users',
+  '/admin/categories',
+  '/admin/locations',
+  '/admin/reports',
+  '/admin/contacts',
+  '/admin/notifications',
+  '/admin/settings',
+  '/admin/security',
+]);
+
 function Router() {
   useGlobalSEO();
   const [location] = useLocation();
   const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
+
+  const normalizedLocation = location.length > 1 ? location.replace(/\/+$/, '') : location;
+  const isAdminShellRoute = ADMIN_SHELL_PATHS.has(normalizedLocation);
 
   const isMaintenanceBypassRoute =
     location === '/webmaster/login' ||
@@ -250,6 +285,118 @@ function Router() {
     settings?.maintenanceMode && !isWebmaster && !isMaintenanceBypassRoute
   );
 
+  const routeContent = showGlobalMaintenance ? (
+    <div className="min-h-[70vh] flex flex-col items-center justify-center text-center p-6 space-y-6">
+      <div className="w-20 h-20 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center border border-amber-500/20 shadow-xl">
+        <Wrench className="w-10 h-10 animate-bounce" />
+      </div>
+      <div className="max-w-md space-y-2">
+        <h1 className="text-3xl font-extrabold text-foreground">Under Maintenance</h1>
+        <p className="text-sm text-muted-foreground leading-relaxed">
+          {settings?.maintenanceMessage?.trim() ||
+            "LinkCloud is currently undergoing scheduled system upgrades and database optimization. We will be back online shortly!"}
+        </p>
+      </div>
+      <div className="pt-4 flex items-center gap-2 text-xs font-mono text-muted-foreground bg-muted/30 px-4 py-2 rounded-xl border border-border">
+        <ShieldAlert className="w-4 h-4 text-amber-500" /> Directory access is temporarily paused during maintenance
+      </div>
+    </div>
+  ) : (
+    <RouteErrorBoundary>
+      <Suspense
+        fallback={
+          <div className="min-h-[50vh] flex items-center justify-center">
+            <Loader2 className="w-8 h-8 animate-spin text-primary" />
+          </div>
+        }
+      >
+        <Switch>
+          <Route path="/" component={Home} />
+          <Route path="/groups" component={GroupsPage} />
+          <Route path="/groups/:id" component={GroupDetail} />
+          <Route path="/login" component={Login} />
+          <Route path="/register" component={Register} />
+          <Route path="/verify-email" component={VerifyEmail} />
+          <Route path="/email-action" component={EmailActionPage} />
+          <Route path="/verify-handler" component={VerifyHandlerPage} />
+          
+          <Route path="/about" component={AboutPage} />
+          <Route path="/faq" component={FAQPage} />
+          <Route path="/help" component={HelpPage} />
+          <Route path="/privacy" component={PrivacyPage} />
+          <Route path="/terms" component={TermsPage} />
+          <Route path="/dmca" component={DMCAPage} />
+          <Route path="/disclaimer" component={DisclaimerPage} />
+          <Route path="/contact" component={ContactPage} />
+          <Route path="/complaint" component={ComplaintPage} />
+
+          <Route path="/submit" component={PublicSubmitPage} />
+          <Route path="/dashboard" component={ProtectedDashboard} />
+          <Route path="/dashboard/groups" component={ProtectedDashboard} />
+          <Route path="/dashboard/saved" component={ProtectedDashboard} />
+          <Route path="/dashboard/profile" component={ProtectedDashboard} />
+          <Route path="/dashboard/settings" component={ProtectedDashboard} />
+          <Route path="/dashboard/security" component={ProtectedDashboard} />
+          <Route path="/dashboard/notifications" component={ProtectedDashboard} />
+          <Route path="/dashboard/messages" component={ProtectedDashboard} />
+          <Route path="/dashboard/activity" component={ProtectedDashboard} />
+          <Route path="/dashboard/help" component={ProtectedDashboard} />
+          <Route path="/dashboard/complaint" component={ProtectedDashboard} />
+          <Route path="/my-groups" component={ProtectedDashboard} />
+          <Route path="/profile" component={ProtectedDashboard} />
+          <Route path="/settings" component={ProtectedDashboard} />
+          <Route path="/submitted-groups" component={ProtectedDashboard} />
+          <Route path="/my-submitted-groups" component={ProtectedDashboard} />
+          <Route path="/my-profile" component={ProtectedDashboard} />
+          <Route path="/profile-settings" component={ProtectedDashboard} />
+          <Route path="/change-password" component={ProtectedDashboard} />
+          <Route path="/account-security" component={ProtectedDashboard} />
+          <Route path="/favorites" component={ProtectedDashboard} />
+          <Route path="/notifications" component={ProtectedDashboard} />
+          <Route path="/dashboard/submit" component={ProtectedDashboardSubmit} />
+          <Route path="/dashboard/edit/:id" component={ProtectedDashboardEdit} />
+          
+          {/* Single Webmaster Protected Routes */}
+          <Route path="/webmaster/login" component={WebmasterLogin} />
+          <Route path="/webmaster" component={ProtectedWebmasterOverview} />
+          <Route path="/webmaster/dashboard" component={ProtectedWebmasterOverview} />
+          <Route path="/webmaster/groups" component={ProtectedWebmasterGroups} />
+          <Route path="/webmaster/submissions" component={ProtectedWebmasterGroups} />
+          <Route path="/webmaster/users" component={ProtectedWebmasterUsers} />
+          <Route path="/webmaster/categories" component={ProtectedWebmasterCategories} />
+          <Route path="/webmaster/taxonomy" component={ProtectedWebmasterCategories} />
+          <Route path="/webmaster/locations" component={ProtectedWebmasterLocations} />
+          <Route path="/webmaster/reports" component={ProtectedWebmasterReports} />
+          <Route path="/webmaster/links" component={ProtectedWebmasterReports} />
+          <Route path="/webmaster/contacts" component={ProtectedWebmasterContacts} />
+          <Route path="/webmaster/complaints" component={ProtectedWebmasterContacts} />
+          <Route path="/webmaster/grievances" component={ProtectedWebmasterContacts} />
+          <Route path="/webmaster/notifications" component={ProtectedWebmasterNotifications} />
+          <Route path="/webmaster/settings" component={ProtectedWebmasterSettings} />
+          <Route path="/webmaster/announcements" component={ProtectedWebmasterSettings} />
+          <Route path="/webmaster/security" component={ProtectedWebmasterSecurity} />
+          <Route path="/webmaster/change-password" component={ProtectedWebmasterChangePassword} />
+          <Route path="/webmaster/my-groups" component={ProtectedWebmasterMyGroups} />
+          
+          {/* Legacy Admin Aliases (Webmaster Protected) */}
+          <Route path="/admin" component={ProtectedWebmasterOverview} />
+          <Route path="/admin/dashboard" component={ProtectedWebmasterOverview} />
+          <Route path="/admin/groups" component={ProtectedWebmasterGroups} />
+          <Route path="/admin/users" component={ProtectedWebmasterUsers} />
+          <Route path="/admin/categories" component={ProtectedWebmasterCategories} />
+          <Route path="/admin/locations" component={ProtectedWebmasterLocations} />
+          <Route path="/admin/reports" component={ProtectedWebmasterReports} />
+          <Route path="/admin/contacts" component={ProtectedWebmasterContacts} />
+          <Route path="/admin/notifications" component={ProtectedWebmasterNotifications} />
+          <Route path="/admin/settings" component={ProtectedWebmasterSettings} />
+          <Route path="/admin/security" component={ProtectedWebmasterSecurity} />
+          
+          <Route component={NotFound} />
+        </Switch>
+      </Suspense>
+    </RouteErrorBoundary>
+  );
+
   return (
     <div className="flex flex-col min-h-screen bg-background relative overflow-hidden text-foreground">
       {/* Abstract Background Elements */}
@@ -258,122 +405,20 @@ function Router() {
         <div className="absolute bottom-0 right-1/4 w-[600px] h-[600px] bg-blue-500/20 rounded-full blur-[150px] mix-blend-screen opacity-50 dark:opacity-20" />
       </div>
 
-      <AnnouncementBanner />
-      <Navbar />
-      <main id="main-content" tabIndex={-1} className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8 z-10 min-w-0 outline-none">
-        {showGlobalMaintenance ? (
-          <div className="min-h-[70vh] flex flex-col items-center justify-center text-center p-6 space-y-6">
-            <div className="w-20 h-20 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center border border-amber-500/20 shadow-xl">
-              <Wrench className="w-10 h-10 animate-bounce" />
-            </div>
-            <div className="max-w-md space-y-2">
-              <h1 className="text-3xl font-extrabold text-foreground">Under Maintenance</h1>
-              <p className="text-sm text-muted-foreground leading-relaxed">
-                {settings?.maintenanceMessage?.trim() ||
-                  "LinkCloud is currently undergoing scheduled system upgrades and database optimization. We will be back online shortly!"}
-              </p>
-            </div>
-            <div className="pt-4 flex items-center gap-2 text-xs font-mono text-muted-foreground bg-muted/30 px-4 py-2 rounded-xl border border-border">
-              <ShieldAlert className="w-4 h-4 text-amber-500" /> Directory access is temporarily paused during maintenance
-            </div>
-          </div>
-        ) : (
-        <RouteErrorBoundary>
-          <Suspense
-            fallback={
-              <div className="min-h-[50vh] flex items-center justify-center">
-                <Loader2 className="w-8 h-8 animate-spin text-primary" />
-              </div>
-            }
-          >
-            <Switch>
-              <Route path="/" component={Home} />
-              <Route path="/groups" component={GroupsPage} />
-              <Route path="/groups/:id" component={GroupDetail} />
-              <Route path="/login" component={Login} />
-              <Route path="/register" component={Register} />
-              <Route path="/verify-email" component={VerifyEmail} />
-              <Route path="/email-action" component={EmailActionPage} />
-              <Route path="/verify-handler" component={VerifyHandlerPage} />
-              
-              <Route path="/about" component={AboutPage} />
-              <Route path="/faq" component={FAQPage} />
-              <Route path="/help" component={HelpPage} />
-              <Route path="/privacy" component={PrivacyPage} />
-              <Route path="/terms" component={TermsPage} />
-              <Route path="/dmca" component={DMCAPage} />
-              <Route path="/disclaimer" component={DisclaimerPage} />
-              <Route path="/contact" component={ContactPage} />
-              <Route path="/complaint" component={ComplaintPage} />
-
-              <Route path="/submit" component={PublicSubmitPage} />
-              <Route path="/dashboard" component={ProtectedDashboard} />
-              <Route path="/dashboard/groups" component={ProtectedDashboard} />
-              <Route path="/dashboard/saved" component={ProtectedDashboard} />
-              <Route path="/dashboard/profile" component={ProtectedDashboard} />
-              <Route path="/dashboard/settings" component={ProtectedDashboard} />
-              <Route path="/dashboard/security" component={ProtectedDashboard} />
-              <Route path="/dashboard/notifications" component={ProtectedDashboard} />
-              <Route path="/dashboard/messages" component={ProtectedDashboard} />
-              <Route path="/dashboard/activity" component={ProtectedDashboard} />
-              <Route path="/dashboard/help" component={ProtectedDashboard} />
-              <Route path="/dashboard/complaint" component={ProtectedDashboard} />
-              <Route path="/my-groups" component={ProtectedDashboard} />
-              <Route path="/profile" component={ProtectedDashboard} />
-              <Route path="/settings" component={ProtectedDashboard} />
-              <Route path="/submitted-groups" component={ProtectedDashboard} />
-              <Route path="/my-submitted-groups" component={ProtectedDashboard} />
-              <Route path="/my-profile" component={ProtectedDashboard} />
-              <Route path="/profile-settings" component={ProtectedDashboard} />
-              <Route path="/change-password" component={ProtectedDashboard} />
-              <Route path="/account-security" component={ProtectedDashboard} />
-              <Route path="/favorites" component={ProtectedDashboard} />
-              <Route path="/notifications" component={ProtectedDashboard} />
-              <Route path="/dashboard/submit" component={ProtectedDashboardSubmit} />
-              <Route path="/dashboard/edit/:id" component={ProtectedDashboardEdit} />
-              
-              {/* Single Webmaster Protected Routes */}
-              <Route path="/webmaster/login" component={WebmasterLogin} />
-              <Route path="/webmaster" component={ProtectedWebmasterOverview} />
-              <Route path="/webmaster/dashboard" component={ProtectedWebmasterOverview} />
-              <Route path="/webmaster/groups" component={ProtectedWebmasterGroups} />
-              <Route path="/webmaster/submissions" component={ProtectedWebmasterGroups} />
-              <Route path="/webmaster/users" component={ProtectedWebmasterUsers} />
-              <Route path="/webmaster/categories" component={ProtectedWebmasterCategories} />
-              <Route path="/webmaster/taxonomy" component={ProtectedWebmasterCategories} />
-              <Route path="/webmaster/locations" component={ProtectedWebmasterLocations} />
-              <Route path="/webmaster/reports" component={ProtectedWebmasterReports} />
-              <Route path="/webmaster/links" component={ProtectedWebmasterReports} />
-              <Route path="/webmaster/contacts" component={ProtectedWebmasterContacts} />
-              <Route path="/webmaster/complaints" component={ProtectedWebmasterContacts} />
-              <Route path="/webmaster/grievances" component={ProtectedWebmasterContacts} />
-              <Route path="/webmaster/notifications" component={ProtectedWebmasterNotifications} />
-              <Route path="/webmaster/settings" component={ProtectedWebmasterSettings} />
-              <Route path="/webmaster/announcements" component={ProtectedWebmasterSettings} />
-              <Route path="/webmaster/security" component={ProtectedWebmasterSecurity} />
-              <Route path="/webmaster/change-password" component={ProtectedWebmasterChangePassword} />
-              <Route path="/webmaster/my-groups" component={ProtectedWebmasterMyGroups} />
-              
-              {/* Legacy Admin Aliases (Webmaster Protected) */}
-              <Route path="/admin" component={ProtectedWebmasterOverview} />
-              <Route path="/admin/dashboard" component={ProtectedWebmasterOverview} />
-              <Route path="/admin/groups" component={ProtectedWebmasterGroups} />
-              <Route path="/admin/users" component={ProtectedWebmasterUsers} />
-              <Route path="/admin/categories" component={ProtectedWebmasterCategories} />
-              <Route path="/admin/locations" component={ProtectedWebmasterLocations} />
-              <Route path="/admin/reports" component={ProtectedWebmasterReports} />
-              <Route path="/admin/contacts" component={ProtectedWebmasterContacts} />
-              <Route path="/admin/notifications" component={ProtectedWebmasterNotifications} />
-              <Route path="/admin/settings" component={ProtectedWebmasterSettings} />
-              <Route path="/admin/security" component={ProtectedWebmasterSecurity} />
-              
-              <Route component={NotFound} />
-            </Switch>
-          </Suspense>
-        </RouteErrorBoundary>
-        )}
-      </main>
-      <Footer />
+      {isAdminShellRoute ? (
+        <div className="flex-1 flex flex-col z-10 min-w-0">
+          {routeContent}
+        </div>
+      ) : (
+        <>
+          <AnnouncementBanner />
+          <Navbar />
+          <main id="main-content" tabIndex={-1} className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8 z-10 min-w-0 outline-none">
+            {routeContent}
+          </main>
+          <Footer />
+        </>
+      )}
     </div>
   );
 }

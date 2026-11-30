@@ -8,8 +8,8 @@ import {
   deleteComplaint,
 } from "@/lib/firestore";
 import type { ContactMessage, Complaint } from "@/lib/types";
+import { AdminShell } from "@/components/admin/AdminShell";
 import {
-  AdminShell,
   AdminActionButton,
   AdminCard,
   AdminSubTabs,
@@ -140,6 +140,7 @@ export default function AdminContacts() {
       title="Inbox & Grievances"
       subtitle="Review inquiries submitted via Contact Webmaster and official grievance forms."
       icon={MessageSquare}
+      activeTab="contacts"
       actions={
         <AdminActionButton
           variant="secondary"

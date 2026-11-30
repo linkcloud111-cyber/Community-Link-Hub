@@ -7,8 +7,8 @@ import {
   getAllUsers,
 } from "@/lib/firestore";
 import type { Notification, UserProfile } from "@/lib/types";
+import { AdminShell } from "@/components/admin/AdminShell";
 import {
-  AdminShell,
   AdminActionButton,
   AdminCard,
   AdminCardTitle,
@@ -63,7 +63,9 @@ export default function AdminNotifications() {
     setSendingBroadcast(true);
     try {
       await broadcastAnnouncement(broadcastTitle, broadcastMessage);
-      toast.success(`Broadcast announcement dispatched to all ${users.length} registered users`);
+      toast.success(
+        `Broadcast announcement dispatched to all ${users.length} registered ${users.length === 1 ? "user" : "users"}`
+      );
       setBroadcastTitle("");
       setBroadcastMessage("");
       await loadData();
@@ -110,6 +112,7 @@ export default function AdminNotifications() {
       title="Notifications & Broadcasts"
       subtitle="Send site-wide announcements or direct inbox alerts to registered users."
       icon={Bell}
+      activeTab="notifications"
       actions={
         <AdminActionButton
           variant="secondary"
