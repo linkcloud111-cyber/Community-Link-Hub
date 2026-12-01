@@ -618,7 +618,7 @@ export default function AdminUsers() {
 
   return (
     <AdminShell
-      title="Users"
+      title="User Management Console"
       subtitle="Manage registered accounts, verifications, account status, and deletion requests."
       icon={Users}
       activeTab="users"
@@ -638,25 +638,32 @@ export default function AdminUsers() {
             icon={Download}
             onClick={handleExportCSV}
           >
-            Export CSV
+            {`Export CSV (${filteredUsers.length})`}
           </AdminActionButton>
         </>
       }
     >
       {/* Metrics Summary Bar */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <AdminStatCard icon={Users} label="Total Users" value={users.length} />
+        <AdminStatCard
+          icon={Users}
+          label="Total Users"
+          value={users.length}
+          loading={loading && users.length === 0}
+        />
         <AdminStatCard
           icon={CheckCircle2}
           label="Active Users"
           value={activeCount}
           tone="success"
+          loading={loading && users.length === 0}
         />
         <AdminStatCard
           icon={Ban}
           label="Suspended"
           value={suspendedCount + bannedCount}
           tone="warning"
+          loading={loading && users.length === 0}
         />
         <AdminStatCard
           icon={AlertTriangle}
@@ -664,6 +671,7 @@ export default function AdminUsers() {
           value={pendingDeletions.length}
           tone="danger"
           highlight={pendingDeletions.length > 0}
+          loading={loading && users.length === 0}
         />
       </div>
 

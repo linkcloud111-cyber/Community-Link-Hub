@@ -16,6 +16,7 @@ import {
   ChevronDown,
 } from "lucide-react";
 import { getAdminNavBadgeCounts } from "@/lib/firestore";
+import { formatIndianNumber } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
 // ─── Shared Token Class Constants ─────────────────────────────────────────────
@@ -95,7 +96,7 @@ const BUTTON_SIZE_MAP: Record<AdminButtonSize, string> = {
   header: "h-10 px-4",
   card: "h-10 px-4",
   submit: "w-full h-11 px-4",
-  sm: "h-9 px-3",
+  sm: "h-10 px-3",
   icon: "h-9 w-9 p-0",
 };
 
@@ -105,7 +106,7 @@ export function adminButtonClasses(
   extra?: string
 ) {
   return cn(
-    "text-sm font-semibold rounded-lg inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer shrink-0",
+    "text-sm font-semibold rounded-lg inline-flex items-center justify-center gap-2 whitespace-nowrap transition-colors disabled:opacity-50 disabled:pointer-events-none cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
     BUTTON_VARIANT_MAP[variant],
     BUTTON_SIZE_MAP[size],
     extra
@@ -159,8 +160,8 @@ export function AdminPageHeader({
     <header className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between pt-6 pb-5 sm:min-h-[112px]">
       <div className="min-w-0 space-y-1.5">
         <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground flex items-center gap-2.5">
-          <Icon className="w-5 h-5 text-primary shrink-0" />
-          <span className="truncate sm:whitespace-normal">{title}</span>
+          <Icon className="w-6 h-6 text-primary shrink-0" />
+          <span className="break-words">{title}</span>
         </h1>
         <p className="text-sm text-muted-foreground leading-relaxed">{subtitle}</p>
       </div>
@@ -426,7 +427,7 @@ export function AdminTabBar({
                 href={item.href}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "relative h-16 px-2 py-1.5 rounded-lg text-xs font-semibold flex flex-col items-center justify-center gap-1 text-center transition-colors",
+                  "relative h-16 px-2 py-1.5 rounded-lg text-xs font-semibold flex flex-col items-center justify-center gap-1 text-center transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   isActive
                     ? "bg-primary text-primary-foreground shadow-sm"
                     : "bg-card border border-border text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -467,7 +468,7 @@ export function AdminTabBar({
                 href={item.href}
                 aria-current={isActive ? "page" : undefined}
                 className={cn(
-                  "h-10 px-3 rounded-lg text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors",
+                  "h-10 px-3 rounded-lg text-sm font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   isActive
                     ? "bg-primary text-primary-foreground"
                     : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -660,51 +661,81 @@ export function AdminStatCard({
   value,
   tone = "default",
   highlight = false,
+  loading = false,
+  error = false,
+  onRetry,
 }: {
   icon: LucideIcon;
   label: string;
-  value?: number | string;
+  value?: number | string | null;
   tone?: "default" | "primary" | "success" | "warning" | "danger";
   highlight?: boolean;
+  loading?: boolean;
+  error?: boolean;
+  onRetry?: () => void;
 }) {
-  const toneValueClass =
+  const toneTileClass =
     tone === "success"
-      ? "text-emerald-600 dark:text-emerald-400"
+      ? "bg-emerald-500/10 text-emerald-700 dark:text-emerald-400"
       : tone === "warning"
-      ? "text-amber-600 dark:text-amber-400"
+      ? "bg-amber-500/10 text-amber-700 dark:text-amber-400"
       : tone === "danger"
-      ? "text-destructive"
+      ? "bg-destructive/10 text-destructive"
       : tone === "primary"
-      ? "text-primary"
-      : "text-foreground";
+      ? "bg-primary/10 text-primary"
+      : "bg-muted text-muted-foreground";
 
-  const toneIconClass =
-    tone === "success"
-      ? "text-emerald-600 dark:text-emerald-400"
-      : tone === "warning"
-      ? "text-amber-600 dark:text-amber-400"
-      : tone === "danger"
-      ? "text-destructive"
-      : tone === "primary"
-      ? "text-primary"
-      : "text-muted-foreground";
+  const hasValue = value !== undefined && value !== null;
+  const formattedValue =
+    typeof value === "number" ? formatIndianNumber(value) : value;
 
   return (
     <div
       className={cn(
-        "rounded-xl border bg-card shadow-sm p-4 h-full flex flex-col justify-between gap-2",
+        "rounded-xl border bg-card shadow-sm p-4 h-full flex flex-col justify-between gap-3",
         highlight ? "border-amber-500/40" : "border-border"
       )}
     >
-      <div className="flex items-center gap-2 text-muted-foreground min-w-0">
-        <Icon className={cn("w-4 h-4 shrink-0", toneIconClass)} />
-        <span className="text-xs font-semibold uppercase tracking-wide whitespace-nowrap truncate">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div
+          className={cn(
+            "w-8 h-8 rounded-lg flex items-center justify-center shrink-0",
+            toneTileClass
+          )}
+        >
+          <Icon className="w-4 h-4 shrink-0" />
+        </div>
+        <span className="text-xs font-semibold uppercase tracking-wide text-muted-foreground leading-snug break-words">
           {label}
         </span>
       </div>
-      <p className={cn("text-2xl font-bold tracking-tight", toneValueClass)}>
-        {value ?? 0}
-      </p>
+
+      {loading ? (
+        <div
+          className="h-8 w-20 rounded-md skeleton-shimmer"
+          role="status"
+          aria-label={`Loading ${label}`}
+        />
+      ) : error || !hasValue ? (
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+            —
+          </span>
+          {onRetry ? (
+            <button
+              type="button"
+              onClick={onRetry}
+              className="text-xs font-semibold text-primary hover:underline cursor-pointer px-2 py-1 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              Retry
+            </button>
+          ) : null}
+        </div>
+      ) : (
+        <p className="text-2xl font-bold tracking-tight text-foreground tabular-nums">
+          {formattedValue}
+        </p>
+      )}
     </div>
   );
 }
@@ -740,7 +771,7 @@ export function AdminSubTabs<T extends string>({
             type="button"
             onClick={() => onSelect(item.key)}
             className={cn(
-              "h-9 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer",
+              "h-10 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               isActive
                 ? "bg-primary text-primary-foreground"
                 : "bg-muted text-muted-foreground hover:text-foreground hover:bg-muted/80"
@@ -751,13 +782,13 @@ export function AdminSubTabs<T extends string>({
             {typeof item.count === "number" ? (
               <span
                 className={cn(
-                  "rounded-full min-w-5 h-5 px-1.5 text-[11px] font-semibold inline-flex items-center justify-center",
+                  "rounded-full min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center tabular-nums",
                   isActive
                     ? "bg-white/20 text-white"
                     : "bg-background text-foreground border border-border"
                 )}
               >
-                {item.count}
+                {formatIndianNumber(item.count)}
               </span>
             ) : null}
           </button>
@@ -825,12 +856,16 @@ export function AdminEmptyState({
         className
       )}
     >
-      <Icon
+      <div
         className={cn(
-          "w-8 h-8",
-          tone === "danger" ? "text-destructive" : "text-muted-foreground/50"
+          "w-14 h-14 rounded-full flex items-center justify-center shrink-0",
+          tone === "danger"
+            ? "bg-destructive/10 text-destructive"
+            : "bg-muted text-muted-foreground"
         )}
-      />
+      >
+        <Icon className="w-6 h-6" />
+      </div>
       <div className="space-y-1 max-w-md">
         <p className="text-sm font-medium text-foreground">{message}</p>
         {helper ? <p className="text-xs text-muted-foreground">{helper}</p> : null}
@@ -898,7 +933,7 @@ export function AdminBadge({
   return (
     <span
       className={cn(
-        "inline-flex items-center gap-1 h-6 px-2 rounded-md text-[11px] font-semibold uppercase tracking-wide whitespace-nowrap",
+        "inline-flex items-center gap-1 h-6 px-2 rounded-md text-xs font-semibold uppercase tracking-wide whitespace-nowrap",
         BADGE_CLASSES[variant],
         className
       )}
@@ -945,7 +980,7 @@ export function AdminModal({
               type="button"
               onClick={onClose}
               aria-label="Close modal"
-              className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer"
+              className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               <X className="w-4 h-4" />
             </button>
@@ -959,9 +994,32 @@ export function AdminModal({
 
 export function AdminLoadingBox({ label = "Loading..." }: { label?: string }) {
   return (
-    <div className="min-h-[200px] flex flex-col items-center justify-center gap-3 py-12 text-sm text-muted-foreground">
-      <Loader2 className="w-6 h-6 animate-spin text-primary" />
-      <span>{label}</span>
+    <div
+      role="status"
+      aria-label={label}
+      className="space-y-3 py-2"
+    >
+      <span className="sr-only">{label}</span>
+      {[0, 1, 2].map((idx) => (
+        <div
+          key={idx}
+          className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 p-4 rounded-xl border border-border bg-card min-h-[72px]"
+          aria-hidden="true"
+        >
+          <div className="flex-1 min-w-0 space-y-2">
+            <div className="flex items-center gap-2">
+              <div className="h-5 w-16 rounded-md skeleton-shimmer" />
+              <div className="h-5 w-20 rounded-md skeleton-shimmer" />
+            </div>
+            <div className="h-4 w-2/3 max-w-xs rounded-md skeleton-shimmer" />
+            <div className="h-3 w-1/2 max-w-[200px] rounded-md skeleton-shimmer" />
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <div className="h-9 w-20 rounded-lg skeleton-shimmer" />
+            <div className="h-9 w-9 rounded-lg skeleton-shimmer" />
+          </div>
+        </div>
+      ))}
     </div>
   );
 }

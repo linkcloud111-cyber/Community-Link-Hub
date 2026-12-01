@@ -123,11 +123,13 @@ const APPROVED_GROUPS_CACHE_TTL_MS = 30_000;
 let approvedGroupsEpoch = 0;
 let cachedApprovedGroups: { data: Group[]; raw: Group[]; expiresAt: number; epoch: number } | null = null;
 let inFlightApprovedGroups: { promise: Promise<{ data: Group[]; raw: Group[] }>; epoch: number } | null = null;
+let lastApprovedGroupsError: unknown = null;
 
 export function invalidateApprovedGroupsCache(): void {
   approvedGroupsEpoch += 1;
   cachedApprovedGroups = null;
   inFlightApprovedGroups = null;
+  lastApprovedGroupsError = null;
 }
 
 async function fetchApprovedGroupsBundle(forceRefresh = false): Promise<{ data: Group[]; raw: Group[] }> {
@@ -138,6 +140,7 @@ async function fetchApprovedGroupsBundle(forceRefresh = false): Promise<{ data: 
     cachedApprovedGroups.epoch === approvedGroupsEpoch &&
     cachedApprovedGroups.expiresAt > now
   ) {
+    lastApprovedGroupsError = null;
     return { data: cachedApprovedGroups.data, raw: cachedApprovedGroups.raw };
   }
   if (!forceRefresh && inFlightApprovedGroups && inFlightApprovedGroups.epoch === approvedGroupsEpoch) {
@@ -145,6 +148,7 @@ async function fetchApprovedGroupsBundle(forceRefresh = false): Promise<{ data: 
   }
 
   const requestEpoch = approvedGroupsEpoch;
+  lastApprovedGroupsError = null;
   const run = (async (): Promise<{ data: Group[]; raw: Group[] }> => {
     try {
       if (!db || typeof db !== "object" || !("app" in db)) return { data: [], raw: [] };
@@ -206,6 +210,7 @@ async function fetchApprovedGroupsBundle(forceRefresh = false): Promise<{ data: 
 
       const result = { data: sortedPublic, raw: rawDocs };
       if (approvedGroupsEpoch === requestEpoch) {
+        lastApprovedGroupsError = null;
         cachedApprovedGroups = {
           ...result,
           epoch: requestEpoch,
@@ -215,6 +220,7 @@ async function fetchApprovedGroupsBundle(forceRefresh = false): Promise<{ data: 
       return result;
     } catch (err) {
       console.warn("Error getting approved groups:", err);
+      lastApprovedGroupsError = err;
       return { data: [], raw: [] };
     } finally {
       if (inFlightApprovedGroups?.epoch === requestEpoch) {
@@ -230,6 +236,14 @@ async function fetchApprovedGroupsBundle(forceRefresh = false): Promise<{ data: 
 // Fetch all approved groups (ignoring hidden groups for public directory)
 async function getAllApproved(): Promise<Group[]> {
   const bundle = await fetchApprovedGroupsBundle();
+  return bundle.data;
+}
+
+export async function getApprovedGroupsForStats(forceRefresh = false): Promise<Group[]> {
+  const bundle = await fetchApprovedGroupsBundle(forceRefresh);
+  if (lastApprovedGroupsError) {
+    throw lastApprovedGroupsError;
+  }
   return bundle.data;
 }
 

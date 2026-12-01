@@ -137,7 +137,7 @@ export default function AdminContacts() {
 
   return (
     <AdminShell
-      title="Inbox & Grievances"
+      title="Inbox & Grievance Console"
       subtitle="Review inquiries submitted via Contact Webmaster and official grievance forms."
       icon={MessageSquare}
       activeTab="contacts"

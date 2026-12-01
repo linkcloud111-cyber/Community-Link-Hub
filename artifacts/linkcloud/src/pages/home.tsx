@@ -1,20 +1,25 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo } from "react";
 import { Link, useLocation } from "wouter";
-import { useTaxonomy } from "@/contexts/TaxonomyContext";
-import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import {
   getApprovedGroups,
   getTrendingGroups,
   getFeaturedGroups,
   getLatestGroups,
-  getSiteSettings,
   logVisitorHit,
   logSearchQuery,
 } from "@/lib/firestore";
 import { fetchPublicFaqs } from "@/lib/cms-client";
-import type { Group, SiteSettings, FAQItem } from "@/lib/types";
+import type { Group, FAQItem } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useTaxonomy } from "@/contexts/TaxonomyContext";
+import { useSiteStats } from "@/hooks/useSiteStats";
+import {
+  formatCountLabel,
+  formatHeroSubtitleText,
+  formatIndianNumber,
+} from "@/lib/format";
+import { DEFAULT_SITE_SETTINGS } from "@/lib/default-site-settings";
 import GroupCard from "@/components/group-card";
 import SkeletonCard from "@/components/skeleton-card";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -28,18 +33,12 @@ import {
   Clock,
   ChevronDown,
   ChevronRight,
-  Plus,
   X,
-  TrendingUp,
   Layers,
   HelpCircle,
-  ExternalLink,
-  ShieldCheck,
-  Users,
-  MapPin,
-  MessageSquare,
   Wrench,
   ShieldAlert,
+  RefreshCw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
 import { usePageTitle } from "@/lib/page-meta";
@@ -48,18 +47,13 @@ export default function Home() {
   const { isWebmaster } = useAuth();
   usePageTitle("Discover & Join Verified Communities", "India's Public Community Directory");
   const [, setLocation] = useLocation();
-  const {
-    activeCategories: categories,
-    activePlatforms: platforms,
-  } = useTaxonomy();
-  const { activeStates } = useAppLocation();
+  const { activeCategories: categories } = useTaxonomy();
+  const siteStats = useSiteStats();
 
   const [search, setSearch] = useState("");
   const [featured, setFeatured] = useState<Group[]>([]);
   const [popular, setPopular] = useState<Group[]>([]);
   const [latest, setLatest] = useState<Group[]>([]);
-  const [allGroupsCount, setAllGroupsCount] = useState(0);
-  const [totalJoins, setTotalJoins] = useState(0);
   const [loadingInitial, setLoadingInitial] = useState(true);
   const [faqOpen, setFaqOpen] = useState<number | null>(0);
 
@@ -72,26 +66,20 @@ export default function Home() {
   const [showSuggestions, setShowSuggestions] = useState(false);
 
   useEffect(() => {
-    // Log Visitor Traffic Hit
     logVisitorHit();
 
     async function loadInitial() {
       try {
-        const [feat, trend, late, all, faqData] = await Promise.all([
+        const [feat, trend, late, faqData] = await Promise.all([
           getFeaturedGroups(),
           getTrendingGroups(),
           getLatestGroups(),
-          getApprovedGroups(),
           fetchPublicFaqs().catch((): FAQItem[] => []),
         ]);
         setFeatured(feat);
         setPopular(trend);
         setLatest(late);
-        setAllGroupsCount(all.length);
         setFaqs(faqData.filter((f) => f.enabled !== false && f.status !== "draft"));
-
-        const joins = all.reduce((sum, g) => sum + (g.joinCount ?? 0), 0);
-        setTotalJoins(joins);
       } catch (err) {
         console.error(err);
       } finally {
@@ -103,6 +91,15 @@ export default function Home() {
 
   const isSearchEnabled = settings?.searchEnabled !== false;
   const isPublicDirectoryVisible = settings?.publicDirectoryEnabled !== false || isWebmaster;
+
+  // Sort Top Categories by groupCount desc, then displayOrder asc
+  const sortedCategories = useMemo(() => {
+    return [...categories].sort((a, b) => {
+      const countDiff = (b.groupCount ?? 0) - (a.groupCount ?? 0);
+      if (countDiff !== 0) return countDiff;
+      return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+    });
+  }, [categories]);
 
   // Handle instant autocomplete suggestions
   useEffect(() => {
@@ -136,21 +133,80 @@ export default function Home() {
     }
   };
 
+  // Build dynamic Home stats items (hide 0 metrics; replace 0 joins slot with Verified Communities)
+  const visibleStatItems = useMemo(() => {
+    const items: Array<{ key: string; value: string; label: string }> = [];
+    const approved = siteStats.approvedGroups ?? 0;
+    const joins = siteStats.totalJoins ?? 0;
+
+    if (approved > 0) {
+      items.push({
+        key: "groups",
+        value: formatIndianNumber(approved),
+        label: "Active Groups",
+      });
+    }
+    if (siteStats.states > 0) {
+      items.push({
+        key: "states",
+        value: formatIndianNumber(siteStats.states),
+        label: "Indian States & UTs",
+      });
+    }
+    if (siteStats.platforms > 0) {
+      items.push({
+        key: "platforms",
+        value: formatIndianNumber(siteStats.platforms),
+        label: "Platforms",
+      });
+    }
+    if (joins > 0) {
+      items.push({
+        key: "joins",
+        value: formatIndianNumber(joins),
+        label: "Join Clicks",
+      });
+    } else if (approved > 0) {
+      items.push({
+        key: "verified",
+        value: formatIndianNumber(approved),
+        label: "Verified Communities",
+      });
+    }
+    return items;
+  }, [siteStats.approvedGroups, siteStats.states, siteStats.platforms, siteStats.totalJoins]);
+
+  const statsGridColsClass =
+    visibleStatItems.length === 1
+      ? "grid-cols-1"
+      : visibleStatItems.length === 2
+      ? "grid-cols-2"
+      : visibleStatItems.length === 3
+      ? "grid-cols-1 sm:grid-cols-3"
+      : "grid-cols-2 sm:grid-cols-4";
+
+  const heroSubtitleReady = siteStats.states > 0 || !siteStats.loading;
+  const heroSubtitleText = formatHeroSubtitleText(settings?.heroSubtitle, {
+    states: siteStats.states,
+    categories: siteStats.categories,
+    platforms: siteStats.platforms,
+  });
+
   // Maintenance Screen Bypass for Webmaster
   if (settings?.maintenanceMode && !isWebmaster) {
     return (
       <div className="min-h-[70vh] flex flex-col items-center justify-center text-center p-6 space-y-6">
-        <div className="w-20 h-20 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center border border-amber-500/20 shadow-xl">
-          <Wrench className="w-10 h-10 animate-bounce" />
+        <div className="w-20 h-20 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center border border-amber-500/20 shadow-sm">
+          <Wrench className="w-10 h-10" />
         </div>
         <div className="max-w-md space-y-2">
-          <h1 className="text-3xl font-extrabold text-foreground">Under Maintenance</h1>
+          <h1 className="text-3xl font-bold text-foreground">Under Maintenance</h1>
           <p className="text-sm text-muted-foreground leading-relaxed">
             {settings?.maintenanceMessage?.trim() ||
-              "LinkCloud is currently undergoing system upgrades and database optimization. We will be back online shortly!"}
+              "LinkCloud is currently undergoing scheduled system upgrades and database optimization. We will be back online shortly!"}
           </p>
         </div>
-        <div className="pt-4 flex items-center gap-2 text-xs font-mono text-muted-foreground bg-muted/30 px-4 py-2 rounded-xl border border-border">
+        <div className="pt-4 flex items-center gap-2 text-xs font-sans text-muted-foreground bg-muted/40 px-4 py-2 rounded-xl border border-border">
           <ShieldAlert className="w-4 h-4 text-amber-500" /> Webmaster Bypass Enabled in Header
         </div>
       </div>
@@ -158,116 +214,134 @@ export default function Home() {
   }
 
   return (
-    <div className="space-y-16 pb-20">
+    <div className="space-y-14 pb-20">
       {/* Hero Section */}
       {settings?.heroSectionEnabled !== false && (
-        <section className="relative pt-12 pb-6 flex flex-col items-center text-center overflow-hidden">
+        <section className="relative pt-10 sm:pt-12 pb-4 flex flex-col items-center text-center">
           <motion.div
-            initial={{ opacity: 0, y: 24 }}
+            initial={{ opacity: 0, y: 16 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.5 }}
-            className="max-w-3xl space-y-6 z-10 px-4"
+            transition={{ duration: 0.35 }}
+            className="w-full max-w-3xl space-y-5 z-10 px-1 sm:px-4"
           >
-            <span className="inline-flex items-center gap-2 px-4 py-1.5 rounded-full bg-primary/10 text-primary text-xs sm:text-sm font-semibold tracking-wide border border-primary/20 backdrop-blur-md">
-              🇮🇳 {settings?.siteTagline || "India's #1 Public Community Directory"}
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary/10 text-primary text-xs sm:text-sm font-semibold tracking-wide border border-primary/20">
+              <span aria-hidden="true">🇮🇳</span>
+              <span>{settings?.siteTagline || "India's Public Community Directory"}</span>
             </span>
-            <h1 className="text-4xl sm:text-6xl font-extrabold tracking-tight leading-[1.1]">
+
+            <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-[1.15] text-foreground">
               {settings?.heroTitle || "Discover & Join Verified Communities"}
             </h1>
-            <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-              {settings?.heroSubtitle || "Find active WhatsApp, Telegram, Discord, and social groups curated across India."}
-            </p>
 
-            {/* Search Bar with Instant Autocomplete Suggestions */}
+            {heroSubtitleReady ? (
+              <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed">
+                {heroSubtitleText}
+              </p>
+            ) : (
+              <div
+                className="h-6 w-80 max-w-full mx-auto rounded-md skeleton-shimmer"
+                aria-label="Loading directory summary"
+              />
+            )}
+
+            {/* Stacked Search Input + Full-Width Explore Groups Button */}
             {settings?.searchEnabled !== false && (
-            <div className="max-w-2xl mx-auto w-full mt-6 relative z-50">
-              <form onSubmit={handleSearchSubmit} className="relative group">
-                <div className="absolute -inset-0.5 bg-gradient-to-r from-primary to-blue-500 rounded-2xl blur opacity-25 group-hover:opacity-40 transition duration-500 pointer-events-none" />
-                <div className="relative flex items-center bg-card border border-border/80 rounded-2xl overflow-hidden shadow-2xl backdrop-blur-xl">
-                  <Search className="w-5 h-5 ml-4 text-muted-foreground flex-shrink-0" />
-                  <input
-                    type="text"
-                    value={search}
-                    onChange={(e) => setSearch(e.target.value)}
-                    onFocus={() => search.trim() && setShowSuggestions(true)}
-                    placeholder={
-                      settings?.searchPlaceholder?.trim() ||
-                      "Search WhatsApp groups, study circles, cities, tech..."
-                    }
-                    className="w-full p-4 bg-transparent border-none outline-none text-foreground placeholder:text-muted-foreground text-sm sm:text-base"
-                  />
-                  {search && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSearch("");
-                        setShowSuggestions(false);
-                      }}
-                      className="p-2.5 text-muted-foreground hover:text-foreground"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
+              <div className="max-w-xl mx-auto w-full pt-2 relative z-40">
+                <form onSubmit={handleSearchSubmit} className="flex flex-col gap-3 w-full">
+                  <div className="relative w-full">
+                    <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+                    <input
+                      type="text"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      onFocus={() => search.trim() && setShowSuggestions(true)}
+                      placeholder={
+                        settings?.searchPlaceholder?.trim() &&
+                        settings.searchPlaceholder.trim() !== DEFAULT_SITE_SETTINGS.searchPlaceholder
+                          ? settings.searchPlaceholder.trim()
+                          : "Search communities"
+                      }
+                      aria-label="Search communities"
+                      className="w-full h-12 pl-12 pr-10 bg-card border border-border rounded-xl text-sm sm:text-base text-foreground placeholder:text-muted-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring transition-colors"
+                    />
+                    {search && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSearch("");
+                          setShowSuggestions(false);
+                        }}
+                        aria-label="Clear search"
+                        className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    )}
+
+                    {/* Instant Suggestions Dropdown */}
+                    <AnimatePresence>
+                      {showSuggestions && suggestions.length > 0 && (
+                        <motion.div
+                          initial={{ opacity: 0, y: -6 }}
+                          animate={{ opacity: 1, y: 0 }}
+                          exit={{ opacity: 0, y: -6 }}
+                          className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-lg overflow-hidden text-left z-50 divide-y divide-border"
+                        >
+                          <div className="px-4 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider bg-muted/40">
+                            Top Live Matches
+                          </div>
+                          {suggestions.map((g) => (
+                            <Link
+                              key={g.id}
+                              href={`/groups/${g.id}`}
+                              onClick={() => setShowSuggestions(false)}
+                              className="flex items-center gap-3 p-3.5 hover:bg-muted/60 transition-colors group"
+                            >
+                              {g.logoUrl ? (
+                                <img
+                                  src={g.logoUrl}
+                                  alt={g.name}
+                                  className="w-9 h-9 rounded-xl object-cover border border-border flex-shrink-0"
+                                />
+                              ) : (
+                                <div className="w-9 h-9 rounded-xl bg-muted border border-border flex items-center justify-center flex-shrink-0">
+                                  <PlatformIcon platform={g.platform} className="w-4 h-4" />
+                                </div>
+                              )}
+                              <div className="flex-1 min-w-0">
+                                <p className="font-semibold text-sm text-foreground group-hover:text-primary truncate">
+                                  {g.name}
+                                </p>
+                                <p className="text-xs text-muted-foreground truncate">
+                                  {g.platform} • {g.categoryName}
+                                </p>
+                              </div>
+                              <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary shrink-0">
+                                Join
+                              </span>
+                            </Link>
+                          ))}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+                  </div>
+
                   <button
                     type="submit"
-                    className="m-1.5 px-6 py-3 bg-primary text-primary-foreground font-bold rounded-xl text-xs sm:text-sm shadow-md hover:bg-primary/90 transition-all flex items-center gap-1.5 flex-shrink-0"
+                    className="w-full h-12 px-6 bg-primary text-primary-foreground font-semibold rounded-xl text-sm shadow-sm hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span>{settings?.heroButtonText || "Search"}</span>
+                    <span>{settings?.heroButtonText || "Explore Groups"}</span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
-                </div>
-              </form>
-
-              {/* Instant Suggestions Dropdown */}
-              <AnimatePresence>
-                {showSuggestions && suggestions.length > 0 && (
-                  <motion.div
-                    initial={{ opacity: 0, y: -10 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    exit={{ opacity: 0, y: -10 }}
-                    className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-2xl shadow-2xl overflow-hidden text-left z-50 divide-y divide-border/40"
-                  >
-                    <div className="p-2 text-[10px] font-bold text-muted-foreground uppercase tracking-wider px-4 bg-muted/40">
-                      Top Live Matches
-                    </div>
-                    {suggestions.map((g) => (
-                      <Link
-                        key={g.id}
-                        href={`/groups/${g.id}`}
-                        onClick={() => setShowSuggestions(false)}
-                        className="flex items-center gap-3 p-3.5 hover:bg-muted/60 transition-colors group"
-                      >
-                        {g.logoUrl ? (
-                          <img
-                            src={g.logoUrl}
-                            alt={g.name}
-                            className="w-8 h-8 rounded-xl object-cover border border-border flex-shrink-0"
-                          />
-                        ) : (
-                          <div className="w-8 h-8 rounded-xl bg-muted border border-border flex items-center justify-center flex-shrink-0">
-                            <PlatformIcon platform={g.platform} className="w-4 h-4" />
-                          </div>
-                        )}
-                        <div className="flex-1 min-w-0">
-                          <p className="font-bold text-xs text-foreground group-hover:text-primary truncate">{g.name}</p>
-                          <p className="text-[10px] text-muted-foreground truncate">{g.platform} • {g.categoryName}</p>
-                        </div>
-                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary">
-                          Join
-                        </span>
-                      </Link>
-                    ))}
-                  </motion.div>
-                )}
-              </AnimatePresence>
-            </div>
+                </form>
+              </div>
             )}
 
             {settings?.searchEnabled === false && isPublicDirectoryVisible && (
-              <div className="pt-2">
+              <div className="max-w-xl mx-auto w-full pt-2">
                 <Link
                   href={settings?.heroButtonLink?.trim() || "/groups"}
-                  className="inline-flex items-center gap-2 px-7 py-3.5 bg-primary text-primary-foreground font-bold rounded-2xl text-sm shadow-lg shadow-primary/25 hover:bg-primary/90 transition"
+                  className="w-full h-12 px-6 bg-primary text-primary-foreground font-semibold rounded-xl text-sm shadow-sm hover:bg-primary/90 transition-colors inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span>{settings?.heroButtonText || "Explore Groups"}</span>
                   <ChevronRight className="w-4 h-4" />
@@ -279,8 +353,8 @@ export default function Home() {
       )}
 
       {!isPublicDirectoryVisible && (
-        <section className="max-w-2xl mx-auto p-8 rounded-3xl bg-card border border-amber-500/30 text-center space-y-3 shadow-sm">
-          <div className="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20">
+        <section className="max-w-2xl mx-auto p-8 rounded-2xl bg-card border border-amber-500/30 text-center space-y-3 shadow-sm">
+          <div className="w-12 h-12 rounded-xl bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center mx-auto border border-amber-500/20">
             <Compass className="w-6 h-6" />
           </div>
           <h2 className="text-xl font-bold text-foreground">Public Directory Temporarily Paused</h2>
@@ -290,24 +364,25 @@ export default function Home() {
         </section>
       )}
 
-      {/* Featured Groups Carousel Section */}
+      {/* Featured Groups Section */}
       {isPublicDirectoryVisible && settings?.featuredGroupsEnabled !== false && (loadingInitial || featured.length > 0) && (
         <section className="space-y-4">
-          <div className="flex items-center justify-between border-b border-border/80 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-amber-500/10 text-amber-500 flex items-center justify-center border border-amber-500/20">
+          <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center border border-amber-500/20 shrink-0">
                 <Sparkles className="w-4 h-4" />
               </div>
-              <div>
-                <h2 className="text-xl font-bold tracking-tight">Featured Communities</h2>
+              <div className="min-w-0">
+                <h2 className="text-xl font-bold tracking-tight text-foreground">Featured Communities</h2>
                 <p className="text-xs text-muted-foreground">Handpicked high-engagement verified groups</p>
               </div>
             </div>
             <Link
               href={settings?.filterSettings?.featuredFilterEnabled !== false ? "/groups?featured=true" : "/groups"}
-              className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
+              className="text-xs sm:text-sm font-semibold text-primary hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              View All Featured <ChevronRight className="w-3.5 h-3.5" />
+              <span>View all</span>
+              <ChevronRight className="w-4 h-4" />
             </Link>
           </div>
 
@@ -319,18 +394,28 @@ export default function Home() {
         </section>
       )}
 
-      {/* Popular Platforms Grid */}
-      {isPublicDirectoryVisible && settings?.popularPlatformsEnabled !== false && platforms.length > 0 && (
+      {/* Supported Platforms Grid */}
+      {isPublicDirectoryVisible && settings?.popularPlatformsEnabled !== false && siteStats.enabledPlatforms.length > 0 && (
         <section className="space-y-4">
-          <div className="border-b border-border/80 pb-3">
-            <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
-              <Layers className="w-5 h-5 text-primary" /> Supported Platforms
-            </h2>
-            <p className="text-xs text-muted-foreground">Browse active communities across messaging networks</p>
+          <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
+            <div className="min-w-0">
+              <h2 className="text-xl font-bold tracking-tight flex items-center gap-2 text-foreground">
+                <Layers className="w-5 h-5 text-primary shrink-0" />
+                <span>Supported Platforms</span>
+              </h2>
+              <p className="text-xs text-muted-foreground">Browse active communities across messaging networks</p>
+            </div>
+            <Link
+              href="/groups"
+              className="text-xs sm:text-sm font-semibold text-primary hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <span>View all</span>
+              <ChevronRight className="w-4 h-4" />
+            </Link>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-9 gap-3">
-            {platforms.map((p) => {
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-3">
+            {siteStats.enabledPlatforms.map((p) => {
               const pVisual = getPlatformVisual(p.name, p.themeColor, p.icon);
               const isPlatformFilterEnabled = settings?.filterSettings?.platformFilterEnabled !== false;
               const targetHref = isPlatformFilterEnabled
@@ -341,15 +426,15 @@ export default function Home() {
                 <Link
                   key={p.id || p.name}
                   href={targetHref}
-                  className="p-3.5 bg-card border border-border/80 hover:border-primary hover:scale-105 rounded-2xl transition-all flex flex-col items-center justify-center text-center gap-2 shadow-sm group"
+                  className="min-h-[96px] h-full p-3.5 bg-card border border-border hover:border-primary/50 hover:shadow-sm rounded-xl transition-colors flex flex-col items-center justify-center text-center gap-2 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div
-                    className="w-10 h-10 rounded-xl flex items-center justify-center border transition-all group-hover:scale-110"
+                    className="w-10 h-10 rounded-lg flex items-center justify-center border shrink-0"
                     style={{ backgroundColor: pVisual.bgColor, borderColor: pVisual.borderColor }}
                   >
                     <PlatformIcon platform={p.name} color={p.themeColor} icon={p.icon} className="w-5 h-5" style={pVisual.iconStyle} />
                   </div>
-                  <span className="text-xs font-bold truncate max-w-full text-foreground">{p.name.split(" ")[0]}</span>
+                  <span className="text-xs font-semibold truncate max-w-full text-foreground">{p.name.split(" ")[0]}</span>
                 </Link>
               );
             })}
@@ -358,22 +443,27 @@ export default function Home() {
       )}
 
       {/* Popular Categories Grid */}
-      {isPublicDirectoryVisible && settings?.popularCategoriesEnabled !== false && categories.length > 0 && (
+      {isPublicDirectoryVisible && settings?.popularCategoriesEnabled !== false && sortedCategories.length > 0 && (
         <section className="space-y-4">
-          <div className="flex items-center justify-between border-b border-border/80 pb-3">
-            <div>
-              <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
-                <Compass className="w-5 h-5 text-primary" /> Explore Top Categories
+          <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
+            <div className="min-w-0">
+              <h2 className="text-xl font-bold tracking-tight flex items-center gap-2 text-foreground">
+                <Compass className="w-5 h-5 text-primary shrink-0" />
+                <span>Explore Top Categories</span>
               </h2>
               <p className="text-xs text-muted-foreground">Discover groups by topic and interest</p>
             </div>
-            <Link href="/groups" className="text-xs font-bold text-primary hover:underline flex items-center gap-1">
-              All Categories <ChevronRight className="w-3.5 h-3.5" />
+            <Link
+              href="/groups"
+              className="text-xs sm:text-sm font-semibold text-primary hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
+            >
+              <span>View all</span>
+              <ChevronRight className="w-4 h-4" />
             </Link>
           </div>
 
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-            {categories.slice(0, 12).map((c) => {
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
+            {sortedCategories.slice(0, 12).map((c) => {
               const cVisual = getCategoryVisual(c.name, c.themeColor, c.icon);
               const isCategoryFilterEnabled = settings?.filterSettings?.categoryFilterEnabled !== false;
               const targetHref = isCategoryFilterEnabled
@@ -384,17 +474,21 @@ export default function Home() {
                 <Link
                   key={c.id}
                   href={targetHref}
-                  className="p-4 bg-card border border-border/80 hover:border-primary rounded-2xl transition-all hover:shadow-md flex items-center gap-3 group"
+                  className="p-3.5 bg-card border border-border hover:border-primary/50 hover:shadow-sm rounded-xl transition-colors flex items-center gap-3 group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <div
-                    className="w-9 h-9 rounded-xl flex items-center justify-center font-bold text-base transition-colors shrink-0 border"
+                    className="w-9 h-9 rounded-lg flex items-center justify-center shrink-0 border"
                     style={{ backgroundColor: cVisual.bgColor, borderColor: cVisual.borderColor, color: cVisual.color }}
                   >
                     <CategoryIcon icon={c.icon} name={c.name} color={c.themeColor} className="w-5 h-5" style={{ color: cVisual.color }} />
                   </div>
                   <div className="min-w-0">
-                    <p className="font-bold text-xs truncate group-hover:text-primary transition-colors">{c.name}</p>
-                    <p className="text-[10px] text-muted-foreground">{c.groupCount || 0} groups</p>
+                    <p className="font-semibold text-xs text-foreground truncate group-hover:text-primary transition-colors">
+                      {c.name}
+                    </p>
+                    <p className="text-xs text-muted-foreground tabular-nums">
+                      {formatCountLabel(c.groupCount ?? 0, "group")}
+                    </p>
                   </div>
                 </Link>
               );
@@ -406,21 +500,22 @@ export default function Home() {
       {/* Popular & Trending Section */}
       {isPublicDirectoryVisible && settings?.popularGroupsEnabled !== false && (loadingInitial || popular.length > 0) && (
         <section className="space-y-4">
-          <div className="flex items-center justify-between border-b border-border/80 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-rose-500/10 text-rose-500 flex items-center justify-center border border-rose-500/20">
+          <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center border border-rose-500/20 shrink-0">
                 <Flame className="w-4 h-4" />
               </div>
-              <div>
-                <h2 className="text-xl font-bold tracking-tight">Trending & Popular Groups</h2>
-                <p className="text-xs text-muted-foreground">Highest join activity in the last 24 hours</p>
+              <div className="min-w-0">
+                <h2 className="text-xl font-bold tracking-tight text-foreground">Trending &amp; Popular Groups</h2>
+                <p className="text-xs text-muted-foreground">Highest join activity across the directory</p>
               </div>
             </div>
             <Link
               href={settings?.filterSettings?.popularFilterEnabled !== false ? "/groups?sort=popular" : "/groups"}
-              className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
+              className="text-xs sm:text-sm font-semibold text-primary hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              View All Trending <ChevronRight className="w-3.5 h-3.5" />
+              <span>View all</span>
+              <ChevronRight className="w-4 h-4" />
             </Link>
           </div>
 
@@ -437,21 +532,22 @@ export default function Home() {
       {/* Latest Submissions */}
       {isPublicDirectoryVisible && settings?.latestGroupsEnabled !== false && (loadingInitial || latest.length > 0) && (
         <section className="space-y-4">
-          <div className="flex items-center justify-between border-b border-border/80 pb-3">
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center border border-blue-500/20">
+          <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="w-8 h-8 rounded-lg bg-primary/10 text-primary flex items-center justify-center border border-primary/20 shrink-0">
                 <Clock className="w-4 h-4" />
               </div>
-              <div>
-                <h2 className="text-xl font-bold tracking-tight">Recently Added Communities</h2>
-                <p className="text-xs text-muted-foreground">Freshly verified links added today</p>
+              <div className="min-w-0">
+                <h2 className="text-xl font-bold tracking-tight text-foreground">Recently Added Communities</h2>
+                <p className="text-xs text-muted-foreground">Freshly verified links added to the directory</p>
               </div>
             </div>
             <Link
               href={settings?.filterSettings?.newestFilterEnabled !== false ? "/groups?sort=latest" : "/groups"}
-              className="text-xs font-bold text-primary hover:underline flex items-center gap-1"
+              className="text-xs sm:text-sm font-semibold text-primary hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
-              View All Latest <ChevronRight className="w-3.5 h-3.5" />
+              <span>View all</span>
+              <ChevronRight className="w-4 h-4" />
             </Link>
           </div>
 
@@ -466,38 +562,54 @@ export default function Home() {
       )}
 
       {/* Live Directory Statistics Counter */}
-      {isPublicDirectoryVisible && settings?.statisticsSectionEnabled !== false && (
-        <section className="bg-card border border-border/80 rounded-3xl p-8 relative overflow-hidden shadow-xl">
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 text-center relative z-10">
-            <div className="space-y-1">
-              <p className="text-3xl sm:text-4xl font-extrabold text-primary">
-                {allGroupsCount > 0 ? `${allGroupsCount.toLocaleString()}+` : "0"}
-              </p>
-              <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Active Groups</p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-3xl sm:text-4xl font-extrabold text-emerald-500">{activeStates.length.toLocaleString()}</p>
-              <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Indian States & UTs</p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-3xl sm:text-4xl font-extrabold text-blue-500">{platforms.length.toLocaleString()}</p>
-              <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Platforms</p>
-            </div>
-            <div className="space-y-1">
-              <p className="text-3xl sm:text-4xl font-extrabold text-purple-500">
-                {totalJoins > 0 ? `${totalJoins.toLocaleString()}+` : "0"}
-              </p>
-              <p className="text-xs font-bold text-muted-foreground uppercase tracking-wider">Join Clicks</p>
-            </div>
-          </div>
-        </section>
-      )}
+      {isPublicDirectoryVisible &&
+        settings?.statisticsSectionEnabled !== false &&
+        (siteStats.loading || Boolean(siteStats.error) || visibleStatItems.length > 0) && (
+          <section className="bg-card border border-border rounded-2xl p-6 sm:p-8 shadow-sm">
+            {siteStats.loading ? (
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-6 text-center" aria-label="Loading live statistics">
+                {Array.from({ length: 4 }).map((_, i) => (
+                  <div key={i} className="space-y-2 flex flex-col items-center">
+                    <div className="h-9 w-20 rounded-md skeleton-shimmer" />
+                    <div className="h-3 w-28 rounded skeleton-shimmer" />
+                  </div>
+                ))}
+              </div>
+            ) : siteStats.error ? (
+              <div className="flex flex-col sm:flex-row items-center justify-center gap-3 text-center py-2">
+                <span className="text-2xl font-bold text-foreground tabular-nums">—</span>
+                <span className="text-xs text-muted-foreground">{siteStats.error}</span>
+                <button
+                  type="button"
+                  onClick={siteStats.retry}
+                  className="h-10 px-4 rounded-lg border border-border bg-background hover:bg-muted text-xs font-semibold text-primary inline-flex items-center gap-1.5 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Retry</span>
+                </button>
+              </div>
+            ) : (
+              <div className={`grid ${statsGridColsClass} gap-6 text-center`}>
+                {visibleStatItems.map((item) => (
+                  <div key={item.key} className="space-y-1">
+                    <p className="text-3xl sm:text-4xl font-bold text-foreground tabular-nums tracking-tight">
+                      {item.value}
+                    </p>
+                    <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                      {item.label}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
 
       {/* Dynamic FAQ Accordion */}
       {settings?.faqSectionEnabled !== false && faqs.length > 0 && (
         <section className="max-w-3xl mx-auto space-y-6">
           <div className="text-center space-y-2">
-            <h2 className="text-2xl font-extrabold tracking-tight flex items-center justify-center gap-2">
+            <h2 className="text-2xl font-bold tracking-tight flex items-center justify-center gap-2 text-foreground">
               <HelpCircle className="w-6 h-6 text-primary" /> Frequently Asked Questions
             </h2>
             <p className="text-xs text-muted-foreground">Everything you need to know about LinkCloud India</p>
@@ -509,17 +621,18 @@ export default function Home() {
               return (
                 <div
                   key={faq.id}
-                  className="bg-card border border-border/80 rounded-2xl overflow-hidden transition-all shadow-sm"
+                  className="bg-card border border-border rounded-xl overflow-hidden shadow-sm"
                 >
                   <button
+                    type="button"
                     onClick={() => setFaqOpen(isOpen ? null : idx)}
-                    className="w-full p-4 text-left font-bold text-sm flex items-center justify-between gap-4 text-foreground hover:text-primary transition-colors"
+                    className="w-full min-h-[48px] p-4 text-left font-semibold text-sm flex items-center justify-between gap-4 text-foreground hover:text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     <span>{faq.question}</span>
-                    <ChevronDown className={`w-4 h-4 transition-transform duration-300 text-muted-foreground ${isOpen ? "rotate-180 text-primary" : ""}`} />
+                    <ChevronDown className={`w-4 h-4 shrink-0 transition-transform duration-200 text-muted-foreground ${isOpen ? "rotate-180 text-primary" : ""}`} />
                   </button>
                   {isOpen && (
-                    <div className="px-4 pb-4 pt-1 text-xs text-muted-foreground leading-relaxed border-t border-border/40">
+                    <div className="px-4 pb-4 pt-2 text-xs text-muted-foreground leading-relaxed border-t border-border">
                       {faq.answer}
                     </div>
                   )}

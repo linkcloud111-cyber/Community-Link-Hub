@@ -26,6 +26,7 @@ import { getPlatformVisual, getCategoryVisual } from "@/lib/taxonomy-visuals";
 import ReportModal from "@/components/report-modal";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
+import { formatCountLabel } from "@/lib/format";
 import { toast } from "sonner";
 
 interface GroupCardProps {
@@ -101,21 +102,19 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
   return (
     <>
       <motion.div
-        initial={{ opacity: 0, y: 20 }}
+        initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35, delay }}
+        transition={{ duration: 0.25, delay }}
+        className="h-full"
       >
         <div
           onClick={() => setLocation(`/groups/${group.id}`)}
-          className="group relative h-full flex flex-col rounded-2xl border border-border/60 bg-card/70 backdrop-blur-md overflow-hidden hover:border-primary/50 transition-all duration-300 hover:shadow-xl hover:shadow-primary/5 cursor-pointer"
+          className="group relative h-full flex flex-col rounded-2xl border border-border bg-card overflow-hidden hover:border-primary/50 transition-colors shadow-sm hover:shadow-md cursor-pointer"
         >
-          {/* Top accent border line */}
-          <div className="absolute top-0 left-0 w-full h-1 bg-gradient-to-r from-primary/20 via-primary to-primary/20 opacity-0 group-hover:opacity-100 transition-opacity" />
-
-          <div className="p-5 flex-1 flex flex-col gap-3">
-            {/* Header row: logo + badges */}
+          <div className="p-4 sm:p-5 flex-1 flex flex-col gap-3">
+            {/* Header row: logo + wrapping badges */}
             <div className="flex items-start justify-between gap-3">
-              <div className="relative w-14 h-14 rounded-2xl overflow-hidden bg-muted flex-shrink-0 flex items-center justify-center border border-border/80 shadow-sm">
+              <div className="relative w-14 h-14 rounded-2xl overflow-hidden bg-muted flex-shrink-0 flex items-center justify-center border border-border shadow-sm">
                 {!imageError && group.logoUrl ? (
                   <img
                     src={group.logoUrl}
@@ -131,7 +130,7 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
                   />
                 )}
                 {/* Platform badge icon overlay */}
-                <div className="absolute -bottom-1 -right-1 w-5 h-5 bg-background rounded-full flex items-center justify-center shadow-sm border border-border">
+                <div className="absolute -bottom-1 -right-1 w-5 h-5 bg-card rounded-full flex items-center justify-center shadow-sm border border-border">
                   <PlatformIcon
                     platform={group.platform}
                     className="w-3 h-3"
@@ -140,74 +139,74 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
                 </div>
               </div>
 
-              <div className="flex flex-col items-end gap-1 min-w-0">
-                <div className="flex items-center gap-1">
-                  {group.pinned && (
-                    <span className="flex items-center gap-0.5 text-[10px] uppercase tracking-wider font-bold text-blue-500 bg-blue-500/10 px-2 py-0.5 rounded-full border border-blue-500/20 whitespace-nowrap">
-                      <Pin className="w-2.5 h-2.5" /> Pinned
-                    </span>
-                  )}
-                  {group.featured && (
-                    <span className="flex items-center gap-0.5 text-[10px] uppercase tracking-wider font-bold text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded-full border border-amber-500/20 whitespace-nowrap">
-                      <BadgeCheck className="w-3 h-3" /> Featured
-                    </span>
-                  )}
-                </div>
+              <div className="flex flex-wrap justify-end items-start gap-1.5 min-w-0">
+                {group.pinned && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary bg-primary/10 px-2 py-0.5 rounded-md border border-primary/20 whitespace-nowrap">
+                    <Pin className="w-3 h-3" /> Pinned
+                  </span>
+                )}
+                {group.featured && (
+                  <span className="inline-flex items-center gap-1 text-xs font-semibold text-amber-700 dark:text-amber-400 bg-amber-500/10 px-2 py-0.5 rounded-md border border-amber-500/20 whitespace-nowrap">
+                    <BadgeCheck className="w-3 h-3" /> Featured
+                  </span>
+                )}
                 <span
                   style={catVisual.badgeStyle}
-                  className="text-[10px] font-semibold px-2 py-0.5 rounded-full border truncate max-w-[120px] flex items-center gap-1"
+                  className="text-xs font-semibold px-2 py-0.5 rounded-md border max-w-full inline-flex items-center gap-1"
                 >
-                  <CategoryIcon name={group.categoryName} className="w-2.5 h-2.5 shrink-0" style={catVisual.iconStyle} />
+                  <CategoryIcon name={group.categoryName} className="w-3 h-3 shrink-0" style={catVisual.iconStyle} />
                   <span className="truncate">{group.categoryName}</span>
                 </span>
               </div>
             </div>
 
-            {/* Group Name, Tagline & Location */}
+            {/* Group Name (line-clamp-2), Tagline & Location */}
             <div>
-              <h3 className="text-base font-bold text-foreground leading-tight line-clamp-1 group-hover:text-primary transition-colors">
+              <h3 className="text-base font-bold text-foreground leading-snug line-clamp-2 group-hover:text-primary transition-colors">
                 <Link
                   href={`/groups/${group.id}`}
                   onClick={(e) => e.stopPropagation()}
-                  className="hover:underline focus:outline-none focus:underline"
+                  className="hover:underline focus-visible:outline-none focus-visible:underline"
                 >
                   {group.name}
                 </Link>
               </h3>
               {group.tagline && (
-                <p className="text-xs font-medium text-muted-foreground mt-0.5 line-clamp-1">
+                <p className="text-xs font-medium text-muted-foreground mt-1 line-clamp-1">
                   {group.tagline}
                 </p>
               )}
               {locationParts && (
-                <p className="text-xs text-muted-foreground mt-0.5 flex items-center gap-1 line-clamp-1">
-                  <MapPin className="w-3 h-3 flex-shrink-0 text-primary/70" />
-                  {locationParts}
+                <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1 line-clamp-1">
+                  <MapPin className="w-3.5 h-3.5 flex-shrink-0 text-primary/70" />
+                  <span className="truncate">{locationParts}</span>
                 </p>
               )}
             </div>
 
-            {/* Badges row: Content Type, Language, Active Status */}
+            {/* Badges row: Content Type, Language, Active Status (wrap cleanly) */}
             <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-              <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/50 flex items-center gap-1">
-                <Radio className="w-2.5 h-2.5" />
-                {group.contentType || "Public Community"}
+              <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-muted text-muted-foreground border border-border inline-flex items-center gap-1">
+                <Radio className="w-3 h-3 shrink-0" />
+                <span>{group.contentType || "Public Community"}</span>
               </span>
 
               {group.language && (
-                <span className="text-[10px] font-medium px-2 py-0.5 rounded-md bg-muted text-muted-foreground border border-border/50 flex items-center gap-1">
-                  <Globe className="w-2.5 h-2.5" />
-                  {group.language}
+                <span className="text-xs font-medium px-2 py-0.5 rounded-md bg-muted text-muted-foreground border border-border inline-flex items-center gap-1">
+                  <Globe className="w-3 h-3 shrink-0" />
+                  <span>{group.language}</span>
                 </span>
               )}
 
               {isLinkActive ? (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 border border-emerald-500/20 flex items-center gap-1">
-                  <CheckCircle2 className="w-2.5 h-2.5" /> Active Link
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20 inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3 shrink-0" />
+                  <span>Active Link</span>
                 </span>
               ) : (
-                <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-destructive/10 text-destructive border border-destructive/20 flex items-center gap-1">
-                  <XCircle className="w-2.5 h-2.5" /> Inactive
+                <span className="text-xs font-semibold px-2 py-0.5 rounded-md bg-destructive/10 text-destructive border border-destructive/20 inline-flex items-center gap-1">
+                  <XCircle className="w-3 h-3 shrink-0" />
+                  <span>Inactive</span>
                 </span>
               )}
             </div>
@@ -217,91 +216,94 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
               {group.description}
             </p>
 
-            {/* Tags preview */}
+            {/* Tags preview: first 3 tags + +n */}
             {group.tags && group.tags.length > 0 && (
-              <div className="flex flex-wrap gap-1 pt-1">
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                 {group.tags.slice(0, 3).map((tag, idx) => (
                   <span
                     key={idx}
-                    className="text-[10px] bg-primary/10 text-primary font-medium px-2 py-0.5 rounded-full"
+                    className="text-xs bg-primary/10 text-primary font-medium px-2 py-0.5 rounded-md"
                   >
                     #{tag}
                   </span>
                 ))}
                 {group.tags.length > 3 && (
-                  <span className="text-[10px] text-muted-foreground font-medium px-1">
+                  <span className="text-xs text-muted-foreground font-semibold px-1 tabular-nums">
                     +{group.tags.length - 3}
                   </span>
                 )}
               </div>
             )}
 
-            {/* Member/Join and View stats */}
-            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground font-medium pt-1 border-t border-border/40">
-              <span className="flex items-center gap-1">
-                <Users className="w-3.5 h-3.5 text-primary" />
-                {(group.joinCount ?? 0).toLocaleString()} joins
+            {/* Join and View stats (en-IN tabular-nums + singular/plural) */}
+            <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground font-medium pt-2 border-t border-border tabular-nums">
+              <span className="inline-flex items-center gap-1.5">
+                <Users className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span>{formatCountLabel(group.joinCount ?? 0, "join")}</span>
               </span>
-              <span className="flex items-center gap-1">
-                <Eye className="w-3.5 h-3.5 text-blue-500" />
-                {(group.viewsCount ?? 0).toLocaleString()} views
+              <span className="inline-flex items-center gap-1.5">
+                <Eye className="w-3.5 h-3.5 text-primary shrink-0" />
+                <span>{formatCountLabel(group.viewsCount ?? 0, "view")}</span>
               </span>
             </div>
           </div>
 
-          {/* Action Button Bar */}
-          <div className="px-3 pb-3 pt-2 border-t border-border/40 bg-muted/20 flex items-center justify-between gap-1">
-            {/* Join Button */}
+          {/* Action Button Bar: full-width Join (h-11) + icon buttons (h-11 w-11) on one row */}
+          <div className="px-3 pb-3 pt-2.5 border-t border-border bg-muted/30 flex items-center gap-1.5">
             <button
+              type="button"
               onClick={handleJoin}
               disabled={!isLinkActive}
-              className={`flex-1 flex items-center justify-center gap-1 py-1.5 px-2 rounded-xl text-xs font-bold transition-all shadow-sm ${
+              className={`flex-1 min-w-0 h-11 px-3 rounded-xl text-sm font-semibold inline-flex items-center justify-center gap-1.5 transition-colors shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 isLinkActive
-                  ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-primary/20"
+                  ? "bg-primary text-primary-foreground hover:bg-primary/90 cursor-pointer"
                   : "bg-muted text-muted-foreground cursor-not-allowed opacity-60"
               }`}
               title={isLinkActive ? "Join Group" : "Invite Link Currently Unavailable."}
             >
-              Join <ExternalLink className="w-3 h-3" />
+              <span>Join</span>
+              <ExternalLink className="w-3.5 h-3.5 shrink-0" />
             </button>
 
-            {/* View Details */}
             <Link
               href={`/groups/${group.id}`}
               onClick={(e) => e.stopPropagation()}
-              className="p-1.5 bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60 rounded-xl text-xs font-medium transition-colors flex items-center justify-center"
+              className="h-11 w-11 shrink-0 bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border rounded-xl transition-colors inline-flex items-center justify-center focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               title="View Details"
               aria-label={`View details for ${group.name}`}
             >
-              <Info className="w-3.5 h-3.5" />
+              <Info className="w-4 h-4" />
             </Link>
 
-            {/* Copy Link */}
             <button
+              type="button"
               onClick={handleCopyLink}
-              className="p-1.5 bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60 rounded-xl text-xs font-medium transition-colors"
+              className="h-11 w-11 shrink-0 bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border rounded-xl transition-colors inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               title="Copy Invite Link"
+              aria-label={`Copy invite link for ${group.name}`}
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+              {copied ? <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" /> : <Copy className="w-4 h-4" />}
             </button>
 
-            {/* Share */}
             <button
+              type="button"
               onClick={handleShare}
-              className="p-1.5 bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border/60 rounded-xl text-xs font-medium transition-colors"
+              className="h-11 w-11 shrink-0 bg-card hover:bg-muted text-muted-foreground hover:text-foreground border border-border rounded-xl transition-colors inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               title="Share Group"
+              aria-label={`Share ${group.name}`}
             >
-              <Share2 className="w-3.5 h-3.5" />
+              <Share2 className="w-4 h-4" />
             </button>
 
-            {/* Report */}
             {reportEnabled && (
               <button
+                type="button"
                 onClick={handleReport}
-                className="p-1.5 bg-card hover:bg-destructive/10 text-muted-foreground hover:text-destructive border border-border/60 rounded-xl text-xs font-medium transition-colors"
+                className="h-11 w-11 shrink-0 bg-card hover:bg-destructive/10 text-muted-foreground hover:text-destructive border border-border rounded-xl transition-colors inline-flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 title="Report Group"
+                aria-label={`Report ${group.name}`}
               >
-                <ShieldAlert className="w-3.5 h-3.5" />
+                <ShieldAlert className="w-4 h-4" />
               </button>
             )}
           </div>

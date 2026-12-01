@@ -936,7 +936,7 @@ export default function AdminSettings() {
 
   return (
     <AdminShell
-      title="Settings & SEO"
+      title="Webmaster Control & Settings"
       subtitle="Manage branding, homepage layout, CMS pages, SEO, toggles, and audit logs."
       icon={Settings}
       activeTab="settings"

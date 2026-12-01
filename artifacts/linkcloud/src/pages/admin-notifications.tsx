@@ -109,7 +109,7 @@ export default function AdminNotifications() {
 
   return (
     <AdminShell
-      title="Notifications & Broadcasts"
+      title="Notifications & Broadcast Center"
       subtitle="Send site-wide announcements or direct inbox alerts to registered users."
       icon={Bell}
       activeTab="notifications"

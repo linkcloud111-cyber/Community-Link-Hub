@@ -28,6 +28,7 @@ const authApiSrc = fs.readFileSync(path.join(appRoot, 'src/server/auth-api.ts'),
 const firestoreSrc = fs.readFileSync(path.join(appRoot, 'src/lib/firestore.ts'), 'utf8');
 const rulesContent = fs.readFileSync(path.join(projectRoot, 'firestore.rules'), 'utf8');
 const appSrc = fs.readFileSync(path.join(appRoot, 'src/App.tsx'), 'utf8');
+const appChromeSrc = fs.readFileSync(path.join(appRoot, 'src/components/app-chrome.tsx'), 'utf8');
 const wmLoginSrc = fs.readFileSync(path.join(appRoot, 'src/pages/webmaster-login.tsx'), 'utf8');
 const bannerSrc = fs.readFileSync(path.join(appRoot, 'src/components/announcement-banner.tsx'), 'utf8');
 const adminSettingsSrc = fs.readFileSync(path.join(appRoot, 'src/pages/admin-settings.tsx'), 'utf8');
@@ -314,7 +315,7 @@ check(44, 'Audit logging', auditLoggingActive ? 'PASS' : 'FAIL',
 
 // 45. Maintenance mode
 const maintenanceModeHandled = adminSettingsSrc.includes('maintenanceMode') &&
-  appSrc.includes('AnnouncementBanner');
+  (appSrc.includes('AnnouncementBanner') || (appSrc.includes('AppChrome') && appChromeSrc.includes('AnnouncementBanner')));
 check(45, 'Maintenance mode', maintenanceModeHandled ? 'PASS' : 'FAIL',
   'Maintenance announcement type and banner alert supported across platform');
 

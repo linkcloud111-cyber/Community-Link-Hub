@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
-import { getApprovedGroups } from "@/lib/firestore";
+import { getApprovedGroupsForStats } from "@/lib/firestore";
 import type { Group, PlatformItem } from "@/lib/types";
 
 export interface SiteStats {
@@ -37,7 +37,7 @@ async function fetchApprovedGroupAggregates(force = false): Promise<ApprovedStat
     return inFlightApprovedStats;
   }
 
-  const run = getApprovedGroups()
+  const run = getApprovedGroupsForStats(force)
     .then((groups: Group[]) => {
       const result: ApprovedStatsCache = {
         approvedGroups: groups.length,

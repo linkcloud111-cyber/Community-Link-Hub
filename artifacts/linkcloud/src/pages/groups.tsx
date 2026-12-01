@@ -14,6 +14,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { EmptyState } from "@/components/empty-state";
 import { usePageSEO } from "@/lib/page-meta";
+import { formatIndianNumber } from "@/lib/format";
 import {
   Search,
   X,
@@ -26,17 +27,16 @@ import {
   Clock,
   TrendingUp,
   Grid,
-  CheckCircle2,
   ChevronDown,
 } from "lucide-react";
 
 const SORT_OPTIONS: { value: "latest" | "popular" | "most_viewed" | "most_joined" | "featured" | "a-z" | "z-a" | "oldest"; label: string }[] = [
-  { value: "latest", label: "Latest (Recently Added)" },
-  { value: "popular", label: "Popular (Most Joins)" },
+  { value: "latest", label: "Latest" },
+  { value: "popular", label: "Most Popular" },
   { value: "most_viewed", label: "Most Viewed" },
   { value: "featured", label: "Featured First" },
-  { value: "a-z", label: "Name (A to Z)" },
-  { value: "z-a", label: "Name (Z to A)" },
+  { value: "a-z", label: "Name (A–Z)" },
+  { value: "z-a", label: "Name (Z–A)" },
   { value: "oldest", label: "Oldest First" },
 ];
 
@@ -517,11 +517,12 @@ export default function GroupsPage() {
           </p>
         </div>
 
-        {/* View Tabs: Featured, Popular, Latest, All */}
-        <div className="flex items-center gap-1.5 p-1.5 bg-card border border-border/80 rounded-2xl shadow-sm self-start md:self-auto">
+        {/* View Tabs: All Groups, Featured, Popular, Latest */}
+        <div className="flex flex-wrap items-center gap-1.5 p-1.5 bg-card border border-border rounded-xl shadow-sm self-start md:self-auto">
           <button
+            type="button"
             onClick={() => setViewTab("all")}
-            className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+            className={`min-h-10 px-3 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
               viewTab === "all"
                 ? "bg-primary text-primary-foreground shadow-sm"
                 : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -531,8 +532,9 @@ export default function GroupsPage() {
           </button>
           {filterSettings.featuredFilterEnabled !== false && (
             <button
+              type="button"
               onClick={() => setViewTab("featured")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+              className={`min-h-10 px-3 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 viewTab === "featured"
                   ? "bg-amber-500 text-white shadow-sm"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -543,8 +545,9 @@ export default function GroupsPage() {
           )}
           {filterSettings.popularFilterEnabled !== false && (
             <button
+              type="button"
               onClick={() => setViewTab("popular")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+              className={`min-h-10 px-3 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 viewTab === "popular"
                   ? "bg-rose-500 text-white shadow-sm"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
@@ -555,10 +558,11 @@ export default function GroupsPage() {
           )}
           {filterSettings.newestFilterEnabled !== false && (
             <button
+              type="button"
               onClick={() => setViewTab("latest")}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 ${
+              className={`min-h-10 px-3 py-2 rounded-lg text-xs font-semibold transition-colors inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 viewTab === "latest"
-                  ? "bg-blue-600 text-white shadow-sm"
+                  ? "bg-primary text-primary-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground hover:bg-muted"
               }`}
             >
@@ -569,63 +573,68 @@ export default function GroupsPage() {
       </div>
 
       {/* Main Filter & Search Bar */}
-      <div className="bg-card border border-border/80 rounded-3xl p-5 sm:p-6 shadow-sm space-y-5">
-        {/* Search Input & Sort Selector */}
+      <div className="bg-card border border-border rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+        {/* Full-Width Search + 2-Col Sort/Filters on Mobile */}
         <div className="flex flex-col md:flex-row gap-3">
           {settings?.searchEnabled !== false && (
-          <div className="relative flex-1">
-            <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
-            <input
-              type="text"
-              value={search}
-              onFocus={() => setSearchFocused(true)}
-              onBlur={() => setTimeout(() => setSearchFocused(false), 200)}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                settings?.searchPlaceholder?.trim() ||
-                "Realtime Search by group name, category, platform, state, city..."
-              }
-              className="w-full pl-12 pr-10 py-3 bg-background border border-border rounded-2xl text-sm focus:ring-2 focus:ring-primary outline-none transition"
-            />
-            {search && (
-              <button
-                onClick={() => setSearch("")}
-                className="absolute right-3 top-1/2 -translate-y-1/2 p-1 text-muted-foreground hover:text-foreground"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
+            <div className="relative w-full md:flex-1">
+              <Search className="w-5 h-5 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
+              <input
+                type="text"
+                value={search}
+                onFocus={() => setSearchFocused(true)}
+                onBlur={() => setTimeout(() => setSearchFocused(false), 200)}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder={
+                  settings?.searchPlaceholder?.trim() ||
+                  "Search communities by name, category, platform, or city..."
+                }
+                aria-label="Search communities"
+                className="w-full h-11 pl-11 pr-10 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-ring outline-none transition-colors"
+              />
+              {search && (
+                <button
+                  type="button"
+                  onClick={() => setSearch("")}
+                  aria-label="Clear search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 h-8 w-8 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
 
-            {/* Search Suggestions Dropdown */}
-            {searchFocused && searchSuggestions.length > 0 && (
-              <div className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-2xl shadow-xl z-20 overflow-hidden p-2 space-y-1">
-                <p className="text-[10px] uppercase font-bold text-muted-foreground px-3 py-1 tracking-wider">
-                  Suggestions
-                </p>
-                {searchSuggestions.map((item, idx) => (
-                  <button
-                    key={idx}
-                    onClick={() => {
-                      setSearch(item);
-                      setSearchFocused(false);
-                    }}
-                    className="w-full text-left px-3 py-2 rounded-xl text-xs font-semibold hover:bg-muted text-foreground transition-colors flex items-center justify-between"
-                  >
-                    <span>{item}</span>
-                    <TrendingUp className="w-3 h-3 text-muted-foreground" />
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
+              {/* Search Suggestions Dropdown */}
+              {searchFocused && searchSuggestions.length > 0 && (
+                <div className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-lg z-20 overflow-hidden p-2 space-y-1">
+                  <p className="text-xs uppercase font-semibold text-muted-foreground px-3 py-1 tracking-wider">
+                    Suggestions
+                  </p>
+                  {searchSuggestions.map((item, idx) => (
+                    <button
+                      type="button"
+                      key={idx}
+                      onClick={() => {
+                        setSearch(item);
+                        setSearchFocused(false);
+                      }}
+                      className="w-full text-left px-3 py-2 rounded-lg text-xs font-semibold hover:bg-muted text-foreground transition-colors flex items-center justify-between cursor-pointer"
+                    >
+                      <span>{item}</span>
+                      <TrendingUp className="w-3.5 h-3.5 text-muted-foreground" />
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
           )}
 
-          <div className="flex items-center gap-2">
-            <div className="relative min-w-[210px] flex-1 md:flex-none">
+          <div className="grid grid-cols-2 gap-3 md:flex md:items-center shrink-0">
+            <div className="relative w-full md:w-48">
               <select
                 value={effectiveDropdownSort}
                 onChange={(e) => setSortBy(e.target.value as any)}
-                className="w-full px-4 py-3 bg-background border border-border rounded-2xl text-sm font-semibold focus:ring-2 focus:ring-primary outline-none cursor-pointer appearance-none pr-8"
+                aria-label="Sort communities"
+                className="w-full h-11 px-3.5 pr-9 bg-background border border-border rounded-xl text-sm font-semibold focus:ring-2 focus:ring-ring outline-none cursor-pointer appearance-none"
               >
                 {availableSortOptions.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -637,43 +646,49 @@ export default function GroupsPage() {
             </div>
 
             <button
+              type="button"
               onClick={() => setShowFiltersMobile(!showFiltersMobile)}
-              className="md:hidden px-4 py-3 bg-secondary text-secondary-foreground rounded-2xl text-sm font-semibold border border-border flex items-center gap-2"
+              aria-expanded={showFiltersMobile}
+              className="md:hidden w-full h-11 px-3.5 bg-secondary text-secondary-foreground rounded-xl text-sm font-semibold border border-border flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Filter className="w-4 h-4" />
-              Filters {activeCount > 0 && `(${activeCount})`}
+              <Filter className="w-4 h-4 shrink-0" />
+              <span className="truncate">
+                Filters{activeCount > 0 ? ` (${activeCount})` : ""}
+              </span>
             </button>
           </div>
         </div>
 
-        {/* Platform Row Tabs */}
+        {/* Platform Row Chips (wrapped, no horizontal scroll) */}
         {filterSettings.platformFilterEnabled !== false && (
-          <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+          <div className="flex flex-wrap items-center gap-2">
             <button
+              type="button"
               onClick={() => setPlatform("All")}
-              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+              className={`min-h-10 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                 platform === "All"
-                  ? "bg-primary text-primary-foreground border-primary shadow-md shadow-primary/20"
-                  : "bg-muted/50 text-muted-foreground hover:bg-muted border-border/60 hover:text-foreground"
+                  ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                  : "bg-muted/50 text-muted-foreground hover:bg-muted border-border hover:text-foreground"
               }`}
             >
               <Compass className="w-3.5 h-3.5" />
-              All
+              <span>All</span>
             </button>
             {platforms.map((p) => {
               const isSelected = platform === p.name;
               return (
                 <button
+                  type="button"
                   key={p.id || p.name}
                   onClick={() => setPlatform(p.name)}
-                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-all border ${
+                  className={`min-h-10 flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-semibold whitespace-nowrap transition-colors border cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
                     isSelected
-                      ? "bg-primary text-primary-foreground border-primary shadow-md shadow-primary/20"
-                      : "bg-muted/50 text-muted-foreground hover:bg-muted border-border/60 hover:text-foreground"
+                      ? "bg-primary text-primary-foreground border-primary shadow-sm"
+                      : "bg-muted/50 text-muted-foreground hover:bg-muted border-border hover:text-foreground"
                   }`}
                 >
                   <PlatformIcon platform={p.name} className="w-3.5 h-3.5" />
-                  {p.name}
+                  <span>{p.name}</span>
                 </button>
               );
             })}
@@ -889,12 +904,35 @@ export default function GroupsPage() {
         )}
       </div>
 
-      {/* Results Count Header */}
+      {/* Results Count Header (rendered once above list) */}
       <div className="flex items-center justify-between px-1">
-        <p className="text-sm font-semibold text-muted-foreground">
-          Showing <span className="text-foreground font-bold">{visibleGroups.length}</span> of{" "}
-          <span className="text-foreground font-bold">{allApprovedGroups.length}</span> approved communities
-        </p>
+        {loading ? (
+          <div className="h-5 w-44 rounded-md skeleton-shimmer" aria-label="Loading result count" />
+        ) : (
+          <p className="text-sm font-semibold text-muted-foreground tabular-nums">
+            {visibleGroups.length < allApprovedGroups.length ? (
+              <>
+                Showing{" "}
+                <span className="text-foreground font-bold">
+                  {formatIndianNumber(visibleGroups.length)}
+                </span>{" "}
+                of{" "}
+                <span className="text-foreground font-bold">
+                  {formatIndianNumber(allApprovedGroups.length)}
+                </span>{" "}
+                communities
+              </>
+            ) : (
+              <>
+                Showing{" "}
+                <span className="text-foreground font-bold">
+                  {formatIndianNumber(allApprovedGroups.length)}
+                </span>{" "}
+                {allApprovedGroups.length === 1 ? "community" : "communities"}
+              </>
+            )}
+          </p>
+        )}
       </div>
 
       {/* Group Grid */}

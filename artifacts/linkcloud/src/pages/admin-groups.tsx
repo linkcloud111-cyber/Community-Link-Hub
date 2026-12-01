@@ -537,7 +537,7 @@ export default function AdminGroups() {
 
   return (
     <AdminShell
-      title="Groups"
+      title="Group Management Console"
       subtitle="Approve, reject, edit, feature, pin, hide, or bulk-manage community listings."
       icon={ShieldCheck}
       activeTab="groups"

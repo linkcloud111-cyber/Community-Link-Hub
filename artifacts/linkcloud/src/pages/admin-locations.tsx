@@ -379,7 +379,7 @@ export default function AdminLocations() {
 
   return (
     <AdminShell
-      title="Locations"
+      title="Firestore Location Management"
       subtitle="Manage Indian states, districts, and custom cities stored in Firestore."
       icon={MapPin}
       activeTab="locations"
@@ -392,32 +392,39 @@ export default function AdminLocations() {
             onClick={handleSyncDefaults}
             title="Auto-seed missing official Indian states & districts to Firestore (Idempotent)"
           >
-            Sync India Defaults
+            Sync Default India Database
           </AdminActionButton>
           <AdminActionButton
             variant="primary"
             icon={Plus}
             onClick={() => setAddStateOpen(true)}
           >
-            Add State
+            Add New State
           </AdminActionButton>
         </>
       }
     >
       {/* Overview Stats */}
       <div className="grid grid-cols-3 gap-3">
-        <AdminStatCard icon={MapPin} label="Total States" value={states.length} />
+        <AdminStatCard
+          icon={MapPin}
+          label="Total States"
+          value={states.length}
+          loading={loading && states.length === 0}
+        />
         <AdminStatCard
           icon={MapPin}
           label="Active States"
           value={states.filter((s) => s.enabled).length}
           tone="success"
+          loading={loading && states.length === 0}
         />
         <AdminStatCard
           icon={AlertTriangle}
           label="Disabled"
           value={disabledCount}
           tone="danger"
+          loading={loading && states.length === 0}
         />
       </div>
 
