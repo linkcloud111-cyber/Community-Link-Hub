@@ -98,7 +98,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [loading, setLoading] = useState(true);
   const [isSessionHandoff, setIsSessionHandoff] = useState<boolean>(() => {
     if (typeof window !== "undefined" && window.sessionStorage) {
-      return window.sessionStorage.getItem("linkcloud_session_handoff") === "true";
+      const flag = window.sessionStorage.getItem("linkcloud_session_handoff") === "true";
+      if (!flag) return false;
+      const startedAt = Number(window.sessionStorage.getItem("linkcloud_session_handoff_ts") || 0);
+      // Expire stale handoff markers (>15s) so interrupted reloads never trap users in an infinite spinner
+      if (!startedAt || Date.now() - startedAt > 15000) {
+        try {
+          window.sessionStorage.removeItem("linkcloud_session_handoff");
+          window.sessionStorage.removeItem("linkcloud_session_handoff_ts");
+        } catch {}
+        return false;
+      }
+      return true;
     }
     return false;
   });
@@ -113,6 +124,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isSessionHandoffRef.current = true;
     if (typeof window !== "undefined" && window.sessionStorage) {
       window.sessionStorage.setItem("linkcloud_session_handoff", "true");
+      window.sessionStorage.setItem("linkcloud_session_handoff_ts", String(Date.now()));
     }
   }, []);
 
@@ -122,6 +134,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     isSessionHandoffRef.current = false;
     if (typeof window !== "undefined" && window.sessionStorage) {
       window.sessionStorage.removeItem("linkcloud_session_handoff");
+      window.sessionStorage.removeItem("linkcloud_session_handoff_ts");
     }
   }, []);
 
@@ -249,17 +262,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, [user?.uid, user?.email, user?.emailVerified, fetchAndCheckProfile]);
 
-  // If user opens an oobCode action link on another route, redirect to /verify-handler
+  // If user opens an oobCode action link on another route, forward to canonical /acctmgmt handler
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const currentPath = window.location.pathname;
-    if (currentPath === "/verify-handler" || currentPath === "/email-action") return;
+    const currentPath = window.location.pathname.replace(/\/+$/, "") || "/";
+    if (
+      currentPath === "/acctmgmt" ||
+      currentPath === "/verify-handler" ||
+      currentPath === "/email-action"
+    ) {
+      return;
+    }
     const urlParams = new URLSearchParams(window.location.search);
     const oobCode = urlParams.get("oobCode");
     const mode = urlParams.get("mode");
 
     if (oobCode && (mode === "verifyAndChangeEmail" || mode === "verifyEmail" || mode === "resetPassword" || mode === "recoverEmail")) {
-      window.location.href = `/verify-handler${window.location.search}`;
+      window.location.href = `/acctmgmt${window.location.search}`;
     }
   }, []);
 
@@ -276,7 +295,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               email: firebaseUser?.email ?? null,
               emailVerified: firebaseUser?.emailVerified ?? false,
             });
-            setLoading(true);
+            if (!initialAuthResolvedRef.current) {
+              setLoading(true);
+            }
             if (firebaseUser) {
               try {
                 await firebaseUser.getIdToken(false);
@@ -295,7 +316,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
               }
 
               // Fetch Firestore profile and check webmaster collection
-              await checkWebmasterCollection(firebaseUser.uid);
               await fetchAndCheckProfile(firebaseUser.uid, firebaseUser.email, firebaseUser.emailVerified);
 
               setUser((prev) => {

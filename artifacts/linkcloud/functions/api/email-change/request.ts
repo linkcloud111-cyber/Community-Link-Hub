@@ -140,7 +140,7 @@ export async function onRequestPost(context: {
       env.VITE_APP_URL ||
       new URL(request.url).origin;
 
-    const verificationLink = `${origin}/verify-handler?mode=verifyAndChangeEmail&reqId=${requestId}&uid=${uid}&token=${rawToken}`;
+    const verificationLink = `${origin}/acctmgmt?mode=verifyAndChangeEmail&reqId=${requestId}&uid=${uid}&token=${rawToken}`;
 
     const html = buildEmailChangeTemplate({
       verificationLink,

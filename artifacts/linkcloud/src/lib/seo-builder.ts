@@ -61,6 +61,7 @@ export const PRIVATE_DISALLOW_PATHS = [
   "/favorites",
   "/notifications",
   "/verify-email",
+  "/acctmgmt",
   "/verify-handler",
   "/email-action",
   "/reset-password",

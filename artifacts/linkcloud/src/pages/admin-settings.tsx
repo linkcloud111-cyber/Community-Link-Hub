@@ -3136,7 +3136,7 @@ export default function AdminSettings() {
                               LinkCloud uses Firebase Authentication secure email
                               action handlers (
                               <code className="font-mono text-foreground">
-                                /verify-handler?mode=resetPassword
+                                /acctmgmt?mode=resetPassword
                               </code>
                               ).
                             </p>

@@ -259,7 +259,7 @@ export async function handleDevEmailChangeRequest(
     rawHost.startsWith("[::1]");
   const protocol = forwardedProto?.split(",")[0]?.trim() || (isLocalHost ? "http" : "https");
   const origin = `${protocol}://${rawHost}`;
-  const verificationLink = `${origin}/verify-handler?mode=verifyAndChangeEmail&reqId=${requestId}&uid=${uid}&token=${rawToken}`;
+  const verificationLink = `${origin}/acctmgmt?mode=verifyAndChangeEmail&reqId=${requestId}&uid=${uid}&token=${rawToken}`;
 
   console.log(`[Dev Server] Email Change Requested for UID ${uid} -> ${newEmail}`);
   if (!resendApiKey) {

@@ -286,7 +286,7 @@ async function runAudit() {
     return shouldInvokeCfFunction(parsedRoutes, concrete);
   });
   check(
-    spaRoutes.length === 73 && spaCollisions.length === 0,
+    spaRoutes.length === 74 && spaCollisions.length === 0,
     `7. All ${spaRoutes.length} SPA routes in App.tsx bypass Functions under _routes.json (zero SPA/Function collisions)`,
     spaCollisions.length ? `Colliding SPA routes: ${spaCollisions.join(", ")}` : undefined
   );

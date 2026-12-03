@@ -18,6 +18,7 @@ Disallow: /account-security
 Disallow: /favorites
 Disallow: /notifications
 Disallow: /verify-email
+Disallow: /acctmgmt
 Disallow: /verify-handler
 Disallow: /email-action
 Disallow: /reset-password

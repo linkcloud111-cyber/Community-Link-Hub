@@ -70,6 +70,7 @@ const PRIVATE_ROUTE_PREFIXES = [
   "/login",
   "/register",
   "/verify-email",
+  "/acctmgmt",
   "/verify-handler",
   "/email-action",
   "/reset-password",

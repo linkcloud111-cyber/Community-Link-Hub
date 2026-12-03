@@ -1291,7 +1291,7 @@ export async function registerWithEmail(data: {
     const u = cred.user;
 
     try {
-      await safeSendEmailVerification(u, `/verify-handler?mode=verifyEmail&uid=${u.uid}`);
+      await safeSendEmailVerification(u, `/acctmgmt?mode=verifyEmail&uid=${u.uid}`);
     } catch (err) {
       console.warn("Could not send verification email:", err);
     }
@@ -1359,7 +1359,7 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
     }
 
     try {
-      await safeSendPasswordResetEmail(auth, cleanEmail, `/verify-handler?mode=resetPassword`);
+      await safeSendPasswordResetEmail(auth, cleanEmail, `/acctmgmt?mode=resetPassword`);
       pastHourTimestamps.push(now);
       window.localStorage.setItem(storageKey, JSON.stringify(pastHourTimestamps));
 
@@ -1393,7 +1393,7 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
     }
   } else {
     try {
-      await safeSendPasswordResetEmail(auth, cleanEmail, `/verify-handler?mode=resetPassword`);
+      await safeSendPasswordResetEmail(auth, cleanEmail, `/acctmgmt?mode=resetPassword`);
       await logAuthEvent({
         event: "PASSWORD_RESET_REQUEST",
         method: "password_reset",
@@ -1451,7 +1451,7 @@ export async function resendVerificationEmail(user: User): Promise<void> {
     }
 
     try {
-      await safeSendEmailVerification(targetUser, `/verify-handler?mode=verifyEmail&uid=${targetUser.uid}`);
+      await safeSendEmailVerification(targetUser, `/acctmgmt?mode=verifyEmail&uid=${targetUser.uid}`);
       console.log("Verification email sent");
       pastHourTimestamps.push(now);
       window.localStorage.setItem(storageKey, JSON.stringify(pastHourTimestamps));
@@ -1466,7 +1466,7 @@ export async function resendVerificationEmail(user: User): Promise<void> {
     }
   } else {
     try {
-      await safeSendEmailVerification(targetUser, `/verify-handler?mode=verifyEmail&uid=${targetUser.uid}`);
+      await safeSendEmailVerification(targetUser, `/acctmgmt?mode=verifyEmail&uid=${targetUser.uid}`);
     } catch (err: any) {
       throw new Error(formatAuthError(err, "Unable to verify email address. Please request a new verification link.", "email_verification"));
     }

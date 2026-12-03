@@ -22,6 +22,7 @@ import NotFound from '@/pages/not-found';
 import Login from '@/pages/login';
 import Register from '@/pages/register';
 import VerifyEmail from '@/pages/verify-email';
+import AcctMgmtPage from '@/pages/acctmgmt';
 import EmailActionPage from '@/pages/email-action';
 import VerifyHandlerPage from '@/pages/verify-handler';
 import Dashboard from '@/pages/dashboard';
@@ -277,6 +278,7 @@ function Router() {
     location === '/webmaster/login' ||
     location.startsWith('/webmaster') ||
     location.startsWith('/admin') ||
+    location === '/acctmgmt' ||
     location === '/verify-handler' ||
     location === '/email-action';
 
@@ -316,6 +318,7 @@ function Router() {
           <Route path="/login" component={Login} />
           <Route path="/register" component={Register} />
           <Route path="/verify-email" component={VerifyEmail} />
+          <Route path="/acctmgmt" component={AcctMgmtPage} />
           <Route path="/email-action" component={EmailActionPage} />
           <Route path="/verify-handler" component={VerifyHandlerPage} />
           

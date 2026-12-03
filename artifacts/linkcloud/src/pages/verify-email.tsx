@@ -43,7 +43,7 @@ export default function VerifyEmailPage() {
     const reqId = urlParams.get("reqId");
 
     if (token || reqId || mode === "verifyAndChangeEmail") {
-      setLocation(`/verify-handler${window.location.search}`);
+      setLocation(`/acctmgmt${window.location.search}`);
       return;
     }
 
@@ -51,7 +51,7 @@ export default function VerifyEmailPage() {
     actionProcessedRef.current = true;
 
     if (mode === "verifyEmail") {
-      setLocation(`/verify-handler${window.location.search}`);
+      setLocation(`/acctmgmt${window.location.search}`);
       return;
     }
 
@@ -63,7 +63,7 @@ export default function VerifyEmailPage() {
         try {
           const info = await checkActionCode(auth, oobCode);
           if (info.operation === "VERIFY_AND_CHANGE_EMAIL" || info.operation === "VERIFY_EMAIL") {
-            setLocation(`/verify-handler${window.location.search}`);
+            setLocation(`/acctmgmt${window.location.search}`);
             return;
           }
           if (info.data?.email) {
