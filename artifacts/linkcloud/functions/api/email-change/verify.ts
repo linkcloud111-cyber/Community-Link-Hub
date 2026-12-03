@@ -107,6 +107,9 @@ async function processVerification({
       return jsonResponse({
         success: true,
         alreadyCompleted: true,
+        verified: true,
+        completed: true,
+        uid: effectiveUid,
         oldEmail: reqDoc.oldEmail,
         newEmail: reqDoc.newEmail,
         customToken,

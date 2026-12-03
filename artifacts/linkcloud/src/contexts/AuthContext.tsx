@@ -114,12 +114,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return false;
   });
   const isSessionHandoffRef = React.useRef(isSessionHandoff);
+  const pendingHandoffNullRef = React.useRef(false);
+  const handoffStartedInTabRef = React.useRef(false);
   useEffect(() => {
     isSessionHandoffRef.current = isSessionHandoff;
   }, [isSessionHandoff]);
 
   const startSessionHandoff = useCallback(() => {
     console.log("[AUTH CONTEXT] Starting session handoff (protecting routes)...");
+    handoffStartedInTabRef.current = true;
+    pendingHandoffNullRef.current = false;
     setIsSessionHandoff(true);
     isSessionHandoffRef.current = true;
     if (typeof window !== "undefined" && window.sessionStorage) {
@@ -130,13 +134,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const endSessionHandoff = useCallback(() => {
     console.log("[AUTH CONTEXT] Ending session handoff...");
+    handoffStartedInTabRef.current = false;
     setIsSessionHandoff(false);
     isSessionHandoffRef.current = false;
     if (typeof window !== "undefined" && window.sessionStorage) {
       window.sessionStorage.removeItem("linkcloud_session_handoff");
       window.sessionStorage.removeItem("linkcloud_session_handoff_ts");
     }
+    const currentAuthUser =
+      auth && typeof auth === "object" && "app" in auth ? auth.currentUser : null;
+    if (pendingHandoffNullRef.current && !currentAuthUser) {
+      pendingHandoffNullRef.current = false;
+      setUser(null);
+      setProfile(null);
+      setPendingEmail(null);
+    } else {
+      pendingHandoffNullRef.current = false;
+    }
   }, []);
+
+  // If a page reload inherited an in-flight handoff marker (<15s old), auto-expire it on schedule
+  useEffect(() => {
+    if (!isSessionHandoff || handoffStartedInTabRef.current) return;
+    let remainingMs = 15000;
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      const startedAt = Number(window.sessionStorage.getItem("linkcloud_session_handoff_ts") || 0);
+      if (startedAt > 0) {
+        remainingMs = Math.max(0, 15000 - (Date.now() - startedAt));
+      }
+    }
+    const timer = window.setTimeout(() => {
+      pendingHandoffNullRef.current = true;
+      endSessionHandoff();
+    }, remainingMs);
+    return () => window.clearTimeout(timer);
+  }, [isSessionHandoff, endSessionHandoff]);
 
   const initialAuthResolvedRef = React.useRef(false);
 
@@ -330,16 +362,20 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 return firebaseUser;
               });
               if (isSessionHandoffRef.current) {
+                pendingHandoffNullRef.current = false;
                 endSessionHandoff();
               }
             } else if (isSessionHandoffRef.current) {
               console.log("[AUTH STATE] Transient null user during active session handoff. Retaining current session state.");
+              pendingHandoffNullRef.current = true;
               // Retain in-memory session while handoff completes signInWithCustomToken
             } else if (auth.currentUser) {
               console.log("[AUTH STATE] Retaining existing in-memory auth user session:", auth.currentUser.uid);
+              pendingHandoffNullRef.current = false;
               setUser(auth.currentUser);
             } else {
               console.log("[AUTH STATE] No authenticated user detected");
+              pendingHandoffNullRef.current = false;
               setUser(null);
               setProfile(null);
               setPendingEmail(null);

@@ -858,8 +858,12 @@ async function runTests() {
           }
 
           function Gate() {
-            const { loading, user } = useAuth();
-            if (loading) return React.createElement("div", { id: "gate-loading" }, "LOADING");
+            const { loading, user, isSessionHandoff, startSessionHandoff, endSessionHandoff } = useAuth();
+            React.useEffect(() => {
+              window.__startSessionHandoff = startSessionHandoff;
+              window.__endSessionHandoff = endSessionHandoff;
+            }, [startSessionHandoff, endSessionHandoff]);
+            if (loading || isSessionHandoff) return React.createElement("div", { id: "gate-loading" }, "LOADING");
             return user ? React.createElement(StatefulProtectedProbe) : React.createElement("div", { id: "gate-anon" }, "ANON");
           }
 
@@ -966,6 +970,23 @@ async function runTests() {
           unmounts: window.__PROBE_UNMOUNTS,
           text: document.getElementById("probe-state")?.textContent || "",
         }));
+
+        // Also test failed session handoff: transient null is held while active, then cleared cleanly on endSessionHandoff
+        await harnessPage.evaluate(async () => {
+          window.__startSessionHandoff();
+          await window.__triggerAuthTick(null);
+        });
+        await new Promise((r) => setTimeout(r, 40));
+        const midHandoffText = await harnessPage.evaluate(
+          () => document.getElementById("gate-loading")?.textContent || ""
+        );
+        await harnessPage.evaluate(() => {
+          window.__endSessionHandoff();
+        });
+        await new Promise((r) => setTimeout(r, 40));
+        const postFailedHandoffText = await harnessPage.evaluate(
+          () => document.getElementById("gate-anon")?.textContent || ""
+        );
         await harnessPage.close();
 
         check(
@@ -975,9 +996,11 @@ async function runTests() {
             probeStats.mounts === 1 &&
             probeStats.unmounts === 0 &&
             probeStats.text === "uid_stable_1" &&
+            midHandoffText === "LOADING" &&
+            postFailedHandoffText === "ANON" &&
             pageErrors.length === 0,
-          "14. Behavioral AuthContext runtime expires stale 15s handoff cleanly and preserves Protected child without unmounts across mid-session auth ticks",
-          JSON.stringify({ staleHandoffCleared, probeStats, pageErrors })
+          "14. Behavioral AuthContext runtime expires stale 15s handoff, preserves Protected child across ticks, and clears ghost user if handoff fails",
+          JSON.stringify({ staleHandoffCleared, probeStats, midHandoffText, postFailedHandoffText, pageErrors })
         );
       } finally {
         await browser.close();

@@ -448,9 +448,15 @@ async function runTests() {
         }),
         env,
       });
+      const replayValidJson = await replayValid.json();
       check(
-        replayForged.status === 403 && replayValid.status === 200 && (await replayValid.json()).alreadyCompleted === true,
-        "Verify Replay Protection: Rejects wrong token on completed request (403); valid token returns alreadyCompleted"
+        replayForged.status === 403 &&
+          replayValid.status === 200 &&
+          replayValidJson.alreadyCompleted === true &&
+          replayValidJson.verified === true &&
+          replayValidJson.completed === true &&
+          replayValidJson.uid === "user_1",
+        "Verify Replay Protection: Rejects wrong token on completed request (403); valid token returns alreadyCompleted with uid/verified/completed"
       );
 
       // Cancel completed request must be rejected with 400; cancelling another user's request -> 403
