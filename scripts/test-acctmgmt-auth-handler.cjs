@@ -572,6 +572,8 @@ async function runTests() {
         const page = await context.newPage();
         page.on("pageerror", (err) => pageErrors.push(err.message || String(err)));
 
+        let accountsUpdateCalls = 0;
+
         // Intercept Firebase Identity Toolkit calls cleanly so no external network calls occur
         await page.route("**/identitytoolkit.googleapis.com/**", async (route) => {
           const url = route.request().url();
@@ -582,17 +584,39 @@ async function runTests() {
 
           if (url.includes("accounts:resetPassword")) {
             if (body.oobCode === "GOOD_RESET_OOB") {
-              if (body.newPassword) {
-                return route.fulfill({
-                  status: 200,
-                  contentType: "application/json",
-                  body: JSON.stringify({ email: "member.user@gmail.com", requestType: "PASSWORD_RESET" }),
-                });
-              }
               return route.fulfill({
                 status: 200,
                 contentType: "application/json",
                 body: JSON.stringify({ email: "member.user@gmail.com", requestType: "PASSWORD_RESET" }),
+              });
+            }
+            if (body.oobCode === "GOOD_VERIFY_OOB") {
+              return route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({ email: "verify.user@gmail.com", requestType: "VERIFY_EMAIL" }),
+              });
+            }
+            if (body.oobCode === "GOOD_RECOVER_OOB") {
+              return route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({
+                  email: "hijacker.new@gmail.com",
+                  newEmail: "owner.restored@gmail.com",
+                  requestType: "RECOVER_EMAIL",
+                }),
+              });
+            }
+            if (body.oobCode === "GOOD_NAT_CHANGE_OOB") {
+              return route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({
+                  email: "oldnative@gmail.com",
+                  newEmail: "newnative@gmail.com",
+                  requestType: "VERIFY_AND_CHANGE_EMAIL",
+                }),
               });
             }
             return route.fulfill({
@@ -603,6 +627,7 @@ async function runTests() {
           }
 
           if (url.includes("accounts:update")) {
+            accountsUpdateCalls++;
             if (body.oobCode === "GOOD_VERIFY_OOB") {
               return route.fulfill({
                 status: 200,
@@ -615,6 +640,13 @@ async function runTests() {
                 status: 200,
                 contentType: "application/json",
                 body: JSON.stringify({ email: "owner.restored@gmail.com" }),
+              });
+            }
+            if (body.oobCode === "GOOD_NAT_CHANGE_OOB") {
+              return route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({ email: "newnative@gmail.com", emailVerified: true }),
               });
             }
           }
@@ -730,6 +762,222 @@ async function runTests() {
             expiredH1,
             pageErrors,
           })
+        );
+
+        // Check #13: Chromium verifyEmail, recoverEmail & native verifyAndChangeEmail confirmation gates + zero premature scanner consumption
+        accountsUpdateCalls = 0;
+        await page.goto(`${baseUrl}/acctmgmt?mode=verifyEmail&oobCode=GOOD_VERIFY_OOB`, {
+          waitUntil: "domcontentloaded",
+        });
+        await page.waitForSelector("#lc_acctmgmt_confirm_verify");
+        const verifyApplyBeforeClick = accountsUpdateCalls;
+        await page.click("#lc_acctmgmt_confirm_verify button");
+        await page.waitForSelector("#lc_acctmgmt_success");
+        const verifySuccessH1 = await page.textContent("h1");
+        const verifyApplyAfterClick = accountsUpdateCalls;
+
+        await page.goto(`${baseUrl}/acctmgmt?mode=recoverEmail&oobCode=GOOD_RECOVER_OOB`, {
+          waitUntil: "domcontentloaded",
+        });
+        await page.waitForSelector("#lc_acctmgmt_confirm_recover");
+        const recoverApplyBeforeClick = accountsUpdateCalls;
+        await page.click("#lc_acctmgmt_confirm_recover button");
+        await page.waitForSelector("#lc_acctmgmt_success");
+        const recoverSuccessH1 = await page.textContent("h1");
+        const recoverApplyAfterClick = accountsUpdateCalls;
+
+        await page.goto(`${baseUrl}/acctmgmt?mode=verifyAndChangeEmail&oobCode=GOOD_NAT_CHANGE_OOB`, {
+          waitUntil: "domcontentloaded",
+        });
+        await page.waitForSelector("#lc_acctmgmt_confirm_email_change");
+        const ecApplyBeforeClick = accountsUpdateCalls;
+        await page.click("#lc_acctmgmt_confirm_email_change button");
+        await page.waitForSelector("#lc_acctmgmt_success");
+        const ecSuccessH1 = await page.textContent("h1");
+        const ecApplyAfterClick = accountsUpdateCalls;
+
+        check(
+          verifyApplyBeforeClick === 0 &&
+            verifyApplyAfterClick === 1 &&
+            (verifySuccessH1 || "").includes("Verified") &&
+            recoverApplyBeforeClick === 1 &&
+            recoverApplyAfterClick === 2 &&
+            (recoverSuccessH1 || "").includes("Restored") &&
+            ecApplyBeforeClick === 2 &&
+            ecApplyAfterClick === 3 &&
+            (ecSuccessH1 || "").includes("Updated") &&
+            pageErrors.length === 0,
+          "13. Headless Chromium enforces explicit confirmation before applyActionCode on verifyEmail, recoverEmail & native verifyAndChangeEmail",
+          JSON.stringify({
+            verifyApplyBeforeClick,
+            verifyApplyAfterClick,
+            verifySuccessH1,
+            recoverApplyBeforeClick,
+            recoverApplyAfterClick,
+            recoverSuccessH1,
+            ecApplyBeforeClick,
+            ecApplyAfterClick,
+            ecSuccessH1,
+            pageErrors,
+          })
+        );
+
+        // Check #14: Behavioral AuthContext verification:
+        // (A) Stale session handoff marker (>15s) expires automatically on /dashboard rather than trapping in spinner
+        // (B) Real React AuthProvider runtime never unmounts Protected child during mid-session onAuthStateChanged events
+        await page.addInitScript(() => {
+          if (!window.sessionStorage.getItem("__lc_seeded_stale_once")) {
+            window.sessionStorage.setItem("__lc_seeded_stale_once", "1");
+            window.sessionStorage.setItem("linkcloud_session_handoff", "true");
+            window.sessionStorage.setItem("linkcloud_session_handoff_ts", String(Date.now() - 20000));
+          }
+        });
+        await page.goto(`${baseUrl}/dashboard`, { waitUntil: "domcontentloaded" });
+        await page.waitForFunction(() => window.location.pathname === "/login", { timeout: 10000 });
+        const staleHandoffCleared = await page.evaluate(() => ({
+          pathname: window.location.pathname,
+          handoffFlag: window.sessionStorage.getItem("linkcloud_session_handoff"),
+          handoffTs: window.sessionStorage.getItem("linkcloud_session_handoff_ts"),
+        }));
+
+        // Bundle AuthProvider + mocked firebase/auth + stateful Protected child and run in real React 19 browser DOM
+        const authHarnessCode = `
+          import React from "react";
+          import { createRoot } from "react-dom/client";
+          import { AuthProvider, useAuth } from ${JSON.stringify(path.join(appRoot, "src/contexts/AuthContext.tsx"))};
+
+          function StatefulProtectedProbe() {
+            const { user, loading } = useAuth();
+            React.useEffect(() => {
+              window.__PROBE_MOUNTS = (window.__PROBE_MOUNTS || 0) + 1;
+              return () => {
+                window.__PROBE_UNMOUNTS = (window.__PROBE_UNMOUNTS || 0) + 1;
+              };
+            }, []);
+            return React.createElement("div", { id: "probe-state" }, loading ? "LOADING" : (user ? user.uid : "ANON"));
+          }
+
+          function Gate() {
+            const { loading, user } = useAuth();
+            if (loading) return React.createElement("div", { id: "gate-loading" }, "LOADING");
+            return user ? React.createElement(StatefulProtectedProbe) : React.createElement("div", { id: "gate-anon" }, "ANON");
+          }
+
+          window.__PROBE_MOUNTS = 0;
+          window.__PROBE_UNMOUNTS = 0;
+          createRoot(document.getElementById("root")).render(
+            React.createElement(AuthProvider, null, React.createElement(Gate))
+          );
+        `;
+        const authHarnessEntry = path.join(repoRoot, `.tmp-auth-harness-${Date.now()}.tsx`);
+        fs.writeFileSync(authHarnessEntry, authHarnessCode, "utf8");
+        tmpFiles.push(authHarnessEntry);
+
+        const harnessBuild = await esbuild.build({
+          entryPoints: [authHarnessEntry],
+          bundle: true,
+          write: false,
+          format: "iife",
+          platform: "browser",
+          nodePaths: [path.join(appRoot, "node_modules")],
+          plugins: [
+            {
+              name: "mock-firebase-runtime",
+              setup(build) {
+                build.onResolve({ filter: /^@\/lib\/firebase$/ }, () => ({ path: "mock-fb-init", namespace: "mock" }));
+                build.onResolve({ filter: /^\.\.\/lib\/firebase$/ }, () => ({ path: "mock-fb-init", namespace: "mock" }));
+                build.onResolve({ filter: /^firebase\/auth$/ }, () => ({ path: "mock-fb-auth", namespace: "mock" }));
+                build.onResolve({ filter: /^firebase\/firestore$/ }, () => ({ path: "mock-fb-fs", namespace: "mock" }));
+                build.onResolve({ filter: /^sonner$/ }, () => ({ path: "mock-sonner", namespace: "mock" }));
+                build.onResolve({ filter: /^\.\.\/lib\/firestore$/ }, () => ({ path: "mock-lc-fs", namespace: "mock" }));
+                build.onResolve({ filter: /^\.\.\/lib\/auth$/ }, () => ({ path: "mock-lc-auth", namespace: "mock" }));
+                build.onLoad({ filter: /^mock-fb-init$/, namespace: "mock" }, () => ({
+                  contents: `export const auth = { app: {}, currentUser: null }; export const db = { app: {} }; export default {};`,
+                  loader: "js",
+                }));
+                build.onLoad({ filter: /^mock-fb-fs$/, namespace: "mock" }, () => ({
+                  contents: `export function doc() { return {}; } export async function setDoc() {} export async function deleteDoc() {} export function serverTimestamp() { return null; }`,
+                  loader: "js",
+                }));
+                build.onLoad({ filter: /^mock-sonner$/, namespace: "mock" }, () => ({
+                  contents: `export const toast = { success() {}, error() {}, info() {}, warning() {} };`,
+                  loader: "js",
+                }));
+                build.onLoad({ filter: /^mock-fb-auth$/, namespace: "mock" }, () => ({
+                  contents: `
+                    export function onAuthStateChanged(_auth, cb) {
+                      window.__triggerAuthTick = cb;
+                      setTimeout(() => cb({ uid: "uid_stable_1", email: "user@gmail.com", emailVerified: false, getIdToken: async () => "t1" }), 20);
+                      return () => {};
+                    }
+                    export function signOut() { return Promise.resolve(); }
+                    export function applyActionCode() { return Promise.resolve(); }
+                  `,
+                  loader: "js",
+                }));
+                build.onLoad({ filter: /^mock-lc-fs$/, namespace: "mock" }, () => ({
+                  contents: `
+                    export async function getUserProfile(uid) { return { uid, email: "user@gmail.com", role: "user", status: "active", emailVerified: false }; }
+                    export async function upsertUserProfile() {}
+                    export async function updateEmailHistoryStatus() {}
+                    export async function logAuditEvent() {}
+                    export async function createUserNotification() {}
+                    export async function checkIsAccountDeleted() { return false; }
+                  `,
+                  loader: "js",
+                }));
+                build.onLoad({ filter: /^mock-lc-auth$/, namespace: "mock" }, () => ({
+                  contents: `
+                    export async function checkWebmasterCollection() { return false; }
+                    export async function checkAndSyncEmailChangeStatus() { return { status: "pending", message: "pending" }; }
+                    export async function loginUser() { return {}; }
+                    export async function registerWithEmail() { return {}; }
+                    export async function signInWithGoogle() { return {}; }
+                    export async function signInWithMobileOTP() { return {}; }
+                    export async function verifyOTP() { return {}; }
+                    export async function loginWebmaster() { return {}; }
+                    export async function logout() {}
+                    export async function logAuthEvent() {}
+                    export function extractAuthErrorCode(e) { return e?.code || ""; }
+                  `,
+                  loader: "js",
+                }));
+              },
+            },
+          ],
+        });
+
+        const harnessPage = await context.newPage();
+        harnessPage.on("pageerror", (err) => pageErrors.push(err.message || String(err)));
+        await harnessPage.goto(`${baseUrl}/robots.txt`, { waitUntil: "domcontentloaded" });
+        await harnessPage.setContent('<!doctype html><html><body><div id="root"></div></body></html>');
+        await harnessPage.addScriptTag({ content: harnessBuild.outputFiles[0].text });
+        await harnessPage.waitForSelector("#probe-state", { timeout: 10000 });
+
+        // Trigger two subsequent mid-session onAuthStateChanged events (e.g. token refresh + reload)
+        await harnessPage.evaluate(async () => {
+          await window.__triggerAuthTick({ uid: "uid_stable_1", email: "user@gmail.com", emailVerified: false, getIdToken: async () => "t2" });
+          await window.__triggerAuthTick({ uid: "uid_stable_1", email: "user@gmail.com", emailVerified: true, getIdToken: async () => "t3" });
+        });
+        await new Promise((r) => setTimeout(r, 80));
+
+        const probeStats = await harnessPage.evaluate(() => ({
+          mounts: window.__PROBE_MOUNTS,
+          unmounts: window.__PROBE_UNMOUNTS,
+          text: document.getElementById("probe-state")?.textContent || "",
+        }));
+        await harnessPage.close();
+
+        check(
+          staleHandoffCleared.pathname === "/login" &&
+            staleHandoffCleared.handoffFlag === null &&
+            staleHandoffCleared.handoffTs === null &&
+            probeStats.mounts === 1 &&
+            probeStats.unmounts === 0 &&
+            probeStats.text === "uid_stable_1" &&
+            pageErrors.length === 0,
+          "14. Behavioral AuthContext runtime expires stale 15s handoff cleanly and preserves Protected child without unmounts across mid-session auth ticks",
+          JSON.stringify({ staleHandoffCleared, probeStats, pageErrors })
         );
       } finally {
         await browser.close();
