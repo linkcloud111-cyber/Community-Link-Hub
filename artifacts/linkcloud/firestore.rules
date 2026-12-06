@@ -21,6 +21,18 @@ service cloud.firestore {
       );
     }
 
+    function isActiveUser() {
+      return isSignedIn() && (
+        isWebmaster() ||
+        (
+          exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'active') in ['active', 'pending_verification'] &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) != true &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banned', false) != true
+        )
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() > 0 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -43,10 +55,13 @@ service cloud.firestore {
 
     function submissionsGloballyEnabled() {
       return !exists(/databases/$(database)/documents/settings/site) || (
-        ('submissionsEnabled' in getSiteSettings() && getSiteSettings().submissionsEnabled == true) ||
-        (!('submissionsEnabled' in getSiteSettings()) && (
-          !('groupSubmissionEnabled' in getSiteSettings()) ||
-          getSiteSettings().groupSubmissionEnabled == true
+        ('allowPublicSubmissions' in getSiteSettings() && getSiteSettings().allowPublicSubmissions == true) ||
+        (!('allowPublicSubmissions' in getSiteSettings()) && (
+          ('submissionsEnabled' in getSiteSettings() && getSiteSettings().submissionsEnabled == true) ||
+          (!('submissionsEnabled' in getSiteSettings()) && (
+            !('groupSubmissionEnabled' in getSiteSettings()) ||
+            getSiteSettings().groupSubmissionEnabled == true
+          ))
         ))
       );
     }
@@ -83,6 +98,7 @@ service cloud.firestore {
         && (!('city' in incoming()) || (incoming().city is string && incoming().city.size() <= 100))
         && (!('rules' in incoming()) || (incoming().rules is string && incoming().rules.size() <= 2000))
         && (!('logoUrl' in incoming()) || (incoming().logoUrl is string && incoming().logoUrl.size() <= 1000))
+        && (!('publicContactPhone' in incoming()) || (incoming().publicContactPhone is string && incoming().publicContactPhone.size() <= 30))
         && (!('tags' in incoming()) || (incoming().tags is list && incoming().tags.size() <= 25));
     }
 
@@ -137,6 +153,7 @@ service cloud.firestore {
           )
         ) || (
           isUser(userId) &&
+          isActiveUser() &&
           (!('uid' in incoming()) || incoming().uid == existing().uid) &&
           (!('accountUid' in incoming()) || !('accountUid' in existing()) || incoming().accountUid == existing().accountUid) &&
           (!('role' in incoming()) || incoming().role == existing().role) &&
@@ -157,6 +174,18 @@ service cloud.firestore {
             request.auth.token.email_verified == true &&
             incoming().emailVerified == true
           )) &&
+          (!('phone' in incoming()) || !('phone' in existing()) || incoming().phone == existing().phone || (
+            request.auth.token.phone_number != null &&
+            incoming().phone == request.auth.token.phone_number
+          )) &&
+          (!('suspended' in incoming()) || incoming().suspended == existing().get('suspended', false)) &&
+          (!('banned' in incoming()) || incoming().banned == existing().get('banned', false)) &&
+          (!('deleted' in incoming()) || incoming().deleted == existing().get('deleted', false)) &&
+          (!('moderationReason' in incoming()) || incoming().moderationReason == existing().get('moderationReason', null)) &&
+          (!('suspensionReason' in incoming()) || incoming().suspensionReason == existing().get('suspensionReason', null)) &&
+          (!('banReason' in incoming()) || incoming().banReason == existing().get('banReason', null)) &&
+          (!('suspendedUntil' in incoming()) || incoming().suspendedUntil == existing().get('suspendedUntil', null)) &&
+          (!('moderatedBy' in incoming()) || incoming().moderatedBy == existing().get('moderatedBy', null)) &&
           (!('phoneVerified' in incoming()) || incoming().phoneVerified == existing().get('phoneVerified', false) || (
             request.auth.token.phone_number != null &&
             incoming().phoneVerified == true
@@ -198,7 +227,7 @@ service cloud.firestore {
 
       allow create: if isValidId(groupId) && isValidGroupStrings() && (
         isWebmaster() || (
-          isSignedIn() &&
+          isActiveUser() &&
           submissionsGloballyEnabled() &&
           incoming().submittedBy is string && incoming().submittedBy == request.auth.uid &&
           incoming().status == 'pending' &&
@@ -215,6 +244,7 @@ service cloud.firestore {
       allow update: if isValidId(groupId) && (
         isWebmaster() ||
         (
+          isActiveUser() &&
           isGroupOwner(groupId) &&
           isValidGroupStrings() &&
           (existing().status == 'pending' || existing().get('allowResubmit', false) == true) &&
@@ -240,11 +270,21 @@ service cloud.firestore {
               incoming().diff(existing()).affectedKeys().hasOnly(['joinCount']) &&
               incoming().joinCount is int &&
               incoming().joinCount == existing().get('joinCount', 0) + 1
-            ) ||
+            )
+          )
+        ) ||
+        (
+          isActiveUser() &&
+          isGroupOwner(groupId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['publicContactPhone', 'updatedAt']) &&
+          (!('publicContactPhone' in incoming()) || (incoming().publicContactPhone is string && incoming().publicContactPhone.size() <= 30)) &&
+          (
+            incoming().get('publicContactPhone', '') == '' ||
             (
-              incoming().diff(existing()).affectedKeys().hasOnly(['reportCount']) &&
-              incoming().reportCount is int &&
-              incoming().reportCount == existing().get('reportCount', 0) + 1
+              exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('showPhonePublicly', false) == true &&
+              get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('phoneVerified', false) == true &&
+              incoming().publicContactPhone == get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('phone', '')
             )
           )
         )
@@ -252,7 +292,7 @@ service cloud.firestore {
 
       allow delete: if isValidId(groupId) && (
         isWebmaster() ||
-        (isGroupOwner(groupId) && existing().status == 'pending')
+        (isActiveUser() && isGroupOwner(groupId) && existing().status == 'pending')
       );
     }
 
@@ -262,26 +302,34 @@ service cloud.firestore {
       allow read: if isWebmaster() || (isSignedIn() && resource.data.submittedBy == request.auth.uid);
       allow create: if isValidId(groupId) && (
         isWebmaster() ||
-        (submissionsGloballyEnabled() && isSignedIn() && incoming().submittedBy == request.auth.uid)
+        (submissionsGloballyEnabled() && isActiveUser() && incoming().submittedBy == request.auth.uid)
       );
       allow update, delete: if isValidId(groupId) && (
         isWebmaster() ||
-        (isSignedIn() && resource.data.submittedBy == request.auth.uid)
+        (isActiveUser() && resource.data.submittedBy == request.auth.uid)
       );
     }
 
     // ─── Favorites Collection ───
     match /favorites/{favoriteId} {
       allow read: if isSignedIn() && (existing().userId == request.auth.uid || isWebmaster());
-      allow create: if isValidId(favoriteId) && isSignedIn() && incoming().userId == request.auth.uid && (isWebmaster() || siteFeatureEnabled('favoritesEnabled'));
-      allow delete: if isValidId(favoriteId) && isSignedIn() && (existing().userId == request.auth.uid || isWebmaster());
+      allow create: if isValidId(favoriteId) && isActiveUser() && incoming().userId == request.auth.uid && (isWebmaster() || siteFeatureEnabled('favoritesEnabled'));
+      allow delete: if isValidId(favoriteId) && (isWebmaster() || (isActiveUser() && existing().userId == request.auth.uid));
     }
 
     // ─── Notifications Collection ───
     match /notifications/{notificationId} {
       allow read: if isSignedIn() && (existing().userId == request.auth.uid || isWebmaster());
-      allow update, delete: if isValidId(notificationId) && isSignedIn() && (existing().userId == request.auth.uid || isWebmaster());
-      allow create: if isValidId(notificationId) && (isWebmaster() || (isSignedIn() && incoming().userId == request.auth.uid));
+      allow create: if isValidId(notificationId) && isWebmaster();
+      allow update: if isValidId(notificationId) && (
+        isWebmaster() || (
+          isActiveUser() &&
+          existing().userId == request.auth.uid &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['read']) &&
+          incoming().read == true
+        )
+      );
+      allow delete: if isValidId(notificationId) && (isWebmaster() || (isActiveUser() && existing().userId == request.auth.uid));
     }
 
     // ─── Reports Collection ───
@@ -299,37 +347,47 @@ service cloud.firestore {
         incoming().status == 'pending' &&
         (
           (!isSignedIn() && incoming().reportedBy == '') ||
-          (isSignedIn() && incoming().reportedBy == request.auth.uid)
+          (isActiveUser() && incoming().reportedBy == request.auth.uid)
         );
       allow update, delete: if isValidId(reportId) && isWebmaster();
     }
 
     // ─── Complaints Collection ───
     match /complaints/{complaintId} {
-      allow read: if isWebmaster() || (isSignedIn() && existing().email == request.auth.token.email);
+      allow read: if isWebmaster() || (
+        isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        existing().email == request.auth.token.email
+      );
       allow create: if isValidId(complaintId) &&
         (isWebmaster() || siteFeatureEnabled('complaintSystemEnabled')) &&
         incoming().keys().hasAll(['name', 'email', 'subject', 'message', 'status']) &&
-        incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 100 &&
-        incoming().email is string && incoming().email.size() > 2 && incoming().email.size() <= 150 &&
+        incoming().keys().hasOnly(['name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
+        incoming().name is string && incoming().name.trim().size() >= 2 && incoming().name.size() <= 100 &&
+        incoming().email is string && incoming().email.trim().size() >= 5 && incoming().email.size() <= 150 && incoming().email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
         (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 20)) &&
-        incoming().subject is string && incoming().subject.size() > 0 && incoming().subject.size() <= 150 &&
-        incoming().message is string && incoming().message.size() >= 20 && incoming().message.size() <= 1500 &&
+        incoming().subject is string && incoming().subject.trim().size() >= 3 && incoming().subject.size() <= 150 &&
+        incoming().message is string && incoming().message.trim().size() >= 20 && incoming().message.size() <= 1500 &&
         incoming().status == 'pending';
       allow update, delete: if isValidId(complaintId) && isWebmaster();
     }
 
     // ─── Contact Messages Collection ───
     match /contacts/{contactId} {
-      allow read: if isWebmaster() || (isSignedIn() && existing().email == request.auth.token.email);
+      allow read: if isWebmaster() || (
+        isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        existing().email == request.auth.token.email
+      );
       allow create: if isValidId(contactId) &&
         (isWebmaster() || siteFeatureEnabled('contactFormEnabled')) &&
         incoming().keys().hasAll(['name', 'email', 'subject', 'message', 'status']) &&
-        incoming().name is string && incoming().name.size() > 0 && incoming().name.size() <= 100 &&
-        incoming().email is string && incoming().email.size() > 2 && incoming().email.size() <= 150 &&
+        incoming().keys().hasOnly(['name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
+        incoming().name is string && incoming().name.trim().size() >= 2 && incoming().name.size() <= 100 &&
+        incoming().email is string && incoming().email.trim().size() >= 5 && incoming().email.size() <= 150 && incoming().email.matches('^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$') &&
         (!('phone' in incoming()) || (incoming().phone is string && incoming().phone.size() <= 20)) &&
-        incoming().subject is string && incoming().subject.size() > 0 && incoming().subject.size() <= 150 &&
-        incoming().message is string && incoming().message.size() >= 20 && incoming().message.size() <= 1000 &&
+        incoming().subject is string && incoming().subject.trim().size() >= 3 && incoming().subject.size() <= 150 &&
+        incoming().message is string && incoming().message.trim().size() >= 20 && incoming().message.size() <= 1000 &&
         incoming().status == 'unread';
       allow update, delete: if isValidId(contactId) && isWebmaster();
     }
@@ -343,10 +401,10 @@ service cloud.firestore {
     // ─── Account Deletion Requests ───
     match /deletionRequests/{requestId} {
       allow read: if isWebmaster() || (isSignedIn() && existing().uid == request.auth.uid);
-      allow create: if isValidId(requestId) && isSignedIn() && incoming().uid == request.auth.uid;
+      allow create: if isValidId(requestId) && isActiveUser() && incoming().uid == request.auth.uid;
       allow update: if isValidId(requestId) && (
         isWebmaster() ||
-        (isSignedIn() && existing().uid == request.auth.uid && incoming().status == 'cancelled')
+        (isActiveUser() && existing().uid == request.auth.uid && incoming().status == 'cancelled')
       );
       allow delete: if isValidId(requestId) && isWebmaster();
     }
@@ -358,10 +416,10 @@ service cloud.firestore {
       // Restrict collection listing to Webmaster or owner querying their own requests
       allow list: if isWebmaster() || (isSignedIn() && resource.data.userId == request.auth.uid);
 
-      // Authenticated user creating their own request
+      // Authenticated active user creating their own request
       allow create: if isValidId(requestId) && (
         isWebmaster() || (
-          isSignedIn() &&
+          isActiveUser() &&
           incoming().userId == request.auth.uid &&
           incoming().requestId == requestId &&
           incoming().status == 'pending'
@@ -373,7 +431,7 @@ service cloud.firestore {
         isWebmaster() || (
           // Authenticated owner managing own request (cancelling/superseding) with sensitive fields preserved
           (
-            isSignedIn() &&
+            isActiveUser() &&
             existing().userId == request.auth.uid &&
             incoming().userId == existing().userId &&
             incoming().requestId == existing().requestId &&
@@ -396,8 +454,8 @@ service cloud.firestore {
         )
       );
 
-      // Delete: only Webmaster or authenticated owner
-      allow delete: if isValidId(requestId) && (isWebmaster() || (isSignedIn() && existing().userId == request.auth.uid));
+      // Delete: only Webmaster or authenticated active owner
+      allow delete: if isValidId(requestId) && (isWebmaster() || (isActiveUser() && existing().userId == request.auth.uid));
     }
 
     // ─── Account UID Registry ───
@@ -494,6 +552,12 @@ service cloud.firestore {
         !('customToken' in incoming()) &&
         !('oobCode' in incoming());
       allow update, delete: if false;
+    }
+
+    // ─── Transactional Mail Logs (Server-Managed) ───
+    match /mail_logs/{logId} {
+      allow read: if isWebmaster();
+      allow write: if false;
     }
 
     // ─── Site Settings ───

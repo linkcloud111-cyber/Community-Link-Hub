@@ -704,6 +704,7 @@ export default function GroupsPage() {
           {/* Category */}
           {filterSettings.categoryFilterEnabled !== false && (
             <select
+              aria-label="Filter by Category"
               value={matchedCategory?.id || categoryId}
               onChange={(e) => setCategoryId(e.target.value)}
               className="px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-medium focus:ring-2 focus:ring-primary outline-none cursor-pointer"
@@ -720,6 +721,7 @@ export default function GroupsPage() {
           {/* Content Type */}
           {filterSettings.contentTypeFilterEnabled !== false && (
             <select
+              aria-label="Filter by Content Type"
               value={contentType}
               onChange={(e) => setContentType(e.target.value)}
               className="px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-medium focus:ring-2 focus:ring-primary outline-none cursor-pointer"
@@ -736,6 +738,7 @@ export default function GroupsPage() {
           {/* Language */}
           {filterSettings.languageFilterEnabled !== false && (
             <select
+              aria-label="Filter by Language"
               value={language}
               onChange={(e) => setLanguage(e.target.value)}
               className="px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-medium focus:ring-2 focus:ring-primary outline-none cursor-pointer"
@@ -752,6 +755,7 @@ export default function GroupsPage() {
           {/* State */}
           {filterSettings.stateFilterEnabled !== false && (
             <select
+              aria-label="Filter by State"
               value={state}
               onChange={(e) => {
                 setState(e.target.value);
@@ -772,6 +776,7 @@ export default function GroupsPage() {
           {/* District */}
           {filterSettings.districtFilterEnabled !== false && (
             <select
+              aria-label="Filter by District"
               value={district}
               onChange={(e) => {
                 setDistrict(e.target.value);
@@ -792,6 +797,7 @@ export default function GroupsPage() {
           {/* City */}
           {filterSettings.cityFilterEnabled !== false && (
             <select
+              aria-label="Filter by City"
               value={city}
               onChange={(e) => setCity(e.target.value)}
               disabled={!state}
@@ -809,6 +815,7 @@ export default function GroupsPage() {
           {/* Link Status */}
           {filterSettings.linkStatusFilterEnabled !== false && (
             <select
+              aria-label="Filter by Link Status"
               value={linkStatus}
               onChange={(e) => setLinkStatus(e.target.value as any)}
               className="px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-medium focus:ring-2 focus:ring-primary outline-none cursor-pointer"
@@ -826,77 +833,135 @@ export default function GroupsPage() {
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-muted-foreground font-medium">Active Filters:</span>
               {effectiveViewTab !== "all" && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1 capitalize">
-                  Tab: {effectiveViewTab}
-                  <X className="w-3 h-3 cursor-pointer" onClick={() => setViewTab("all")} />
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1 capitalize">
+                  <span>Tab: {effectiveViewTab}</span>
+                  <button
+                    type="button"
+                    onClick={() => setViewTab("all")}
+                    aria-label="Remove tab filter"
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
               {effectivePlatform && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1">
-                  Platform: {effectivePlatform}
-                  <X className="w-3 h-3 cursor-pointer" onClick={() => setPlatform("All")} />
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1">
+                  <span>Platform: {effectivePlatform}</span>
+                  <button
+                    type="button"
+                    onClick={() => setPlatform("All")}
+                    aria-label={`Remove ${effectivePlatform} platform filter`}
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
               {effectiveCategory && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1">
-                  Category: {selectedCategoryName}
-                  <X className="w-3 h-3 cursor-pointer" onClick={() => setCategoryId("")} />
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1">
+                  <span>Category: {selectedCategoryName}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCategoryId("")}
+                    aria-label={`Remove ${selectedCategoryName} category filter`}
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
               {effectiveContentType && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1">
-                  {effectiveContentType}
-                  <X className="w-3 h-3 cursor-pointer" onClick={() => setContentType("All")} />
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1">
+                  <span>{effectiveContentType}</span>
+                  <button
+                    type="button"
+                    onClick={() => setContentType("All")}
+                    aria-label={`Remove ${effectiveContentType} content type filter`}
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
               {effectiveLanguage && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1">
-                  {effectiveLanguage}
-                  <X className="w-3 h-3 cursor-pointer" onClick={() => setLanguage("All")} />
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1">
+                  <span>{effectiveLanguage}</span>
+                  <button
+                    type="button"
+                    onClick={() => setLanguage("All")}
+                    aria-label={`Remove ${effectiveLanguage} language filter`}
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
               {effectiveState && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1">
-                  {effectiveState}
-                  <X
-                    className="w-3 h-3 cursor-pointer"
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1">
+                  <span>{effectiveState}</span>
+                  <button
+                    type="button"
                     onClick={() => {
                       setState("");
                       setDistrict("");
                       setCity("");
                     }}
-                  />
+                    aria-label={`Remove ${effectiveState} state filter`}
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
               {effectiveDistrict && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1">
-                  {effectiveDistrict}
-                  <X
-                    className="w-3 h-3 cursor-pointer"
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1">
+                  <span>{effectiveDistrict}</span>
+                  <button
+                    type="button"
                     onClick={() => {
                       setDistrict("");
                       setCity("");
                     }}
-                  />
+                    aria-label={`Remove ${effectiveDistrict} district filter`}
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
               {effectiveCity && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1">
-                  {effectiveCity}
-                  <X className="w-3 h-3 cursor-pointer" onClick={() => setCity("")} />
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1">
+                  <span>{effectiveCity}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCity("")}
+                    aria-label={`Remove ${effectiveCity} city filter`}
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
               {effectiveLinkStatus && (
-                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold flex items-center gap-1 capitalize">
-                  Link: {effectiveLinkStatus}
-                  <X className="w-3 h-3 cursor-pointer" onClick={() => setLinkStatus("all")} />
+                <span className="px-2 py-0.5 rounded-md bg-primary/10 text-primary border border-primary/20 font-semibold inline-flex items-center gap-1 capitalize">
+                  <span>Link: {effectiveLinkStatus}</span>
+                  <button
+                    type="button"
+                    onClick={() => setLinkStatus("all")}
+                    aria-label="Remove link status filter"
+                    className="rounded p-0.5 hover:bg-primary/15 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                 </span>
               )}
             </div>
 
             <button
+              type="button"
               onClick={clearFilters}
-              className="text-xs text-muted-foreground hover:text-destructive flex items-center gap-1 font-medium transition-colors ml-auto"
+              className="text-xs text-muted-foreground hover:text-destructive flex items-center gap-1 font-medium transition-colors ml-auto rounded px-1.5 py-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer"
             >
               <RotateCcw className="w-3 h-3" /> Reset Filters
             </button>

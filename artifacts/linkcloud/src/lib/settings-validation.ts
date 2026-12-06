@@ -492,24 +492,44 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
   }
   delete sanitized.theme;
 
-  // Canonicalize submission switch -> submissionsEnabled only
+  // Canonicalize submission switch -> allowPublicSubmissions only (with legacy fallback read)
   if (
-    typeof sanitized.submissionsEnabled !== "boolean" &&
+    typeof sanitized.allowPublicSubmissions !== "boolean" &&
+    typeof sanitized.submissionsEnabled === "boolean"
+  ) {
+    sanitized.allowPublicSubmissions = sanitized.submissionsEnabled;
+  }
+  if (
+    typeof sanitized.allowPublicSubmissions !== "boolean" &&
     typeof sanitized.groupSubmissionEnabled === "boolean"
   ) {
-    sanitized.submissionsEnabled = sanitized.groupSubmissionEnabled;
+    sanitized.allowPublicSubmissions = sanitized.groupSubmissionEnabled;
   }
-  if (sanitized.submissionsEnabled !== undefined) {
-    sanitized.submissionsEnabled = sanitized.submissionsEnabled !== false;
+  if (sanitized.allowPublicSubmissions !== undefined) {
+    sanitized.allowPublicSubmissions = sanitized.allowPublicSubmissions !== false;
   }
+  delete sanitized.submissionsEnabled;
   delete sanitized.groupSubmissionEnabled;
+
+  // Canonicalize directory/contact/complaint master toggles -> canonical keys only
+  if (typeof sanitized.publicDirectoryEnabled !== "boolean" && typeof sanitized.enableGroupDirectory === "boolean") {
+    sanitized.publicDirectoryEnabled = sanitized.enableGroupDirectory;
+  }
+  if (typeof sanitized.contactFormEnabled !== "boolean" && typeof sanitized.enableContactPage === "boolean") {
+    sanitized.contactFormEnabled = sanitized.enableContactPage;
+  }
+  if (typeof sanitized.complaintSystemEnabled !== "boolean" && typeof sanitized.enableComplaintPage === "boolean") {
+    sanitized.complaintSystemEnabled = sanitized.enableComplaintPage;
+  }
+  delete sanitized.enableGroupDirectory;
+  delete sanitized.enableContactPage;
+  delete sanitized.enableComplaintPage;
 
   // Canonicalize approval flag -> autoApproveGroups only
   if (typeof sanitized.autoApproveGroups !== "boolean" && typeof sanitized.requireApproval === "boolean") {
     sanitized.autoApproveGroups = !sanitized.requireApproval;
   }
   delete sanitized.requireApproval;
-  delete sanitized.allowPublicSubmissions;
   delete sanitized.homepageBanner;
   delete sanitized.footerLogo;
 

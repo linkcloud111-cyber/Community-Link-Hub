@@ -10,7 +10,6 @@ import {
   Sun,
   Moon,
 } from "lucide-react";
-import { useTheme } from "next-themes";
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
@@ -32,13 +31,10 @@ export function MobileTopNav({
   onNavigateNotifications,
   onNavigateProfile,
 }: MobileTopNavProps) {
-  const { resolvedTheme } = useTheme();
-  const { settings } = useSiteSettings();
+  const { settings, effectiveTheme, isThemeLockedByAdmin, toggleUserTheme } = useSiteSettings();
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
-  const configuredTheme = settings?.websiteTheme || "dark";
-  const effectiveTheme = configuredTheme === "system" ? (resolvedTheme || "dark") : configuredTheme;
   const brandTitle = settings?.headerTitle?.trim() || settings?.siteName?.trim() || "LinkCloud";
 
   const getInitials = (name: string) => {
@@ -78,16 +74,32 @@ export function MobileTopNav({
       {/* Right: Theme Indicator, Notifications, Avatar */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
         <button
+          type="button"
           onClick={() => {
-            if (configuredTheme === "system") {
-              toast.info(`Theme is set by Webmaster to follow your device System Preference (${effectiveTheme.toUpperCase()} mode is active).`);
+            if (!isThemeLockedByAdmin) {
+              toggleUserTheme();
             } else {
-              toast.info(`Theme is centrally enforced by Webmaster: ${effectiveTheme.toUpperCase()} mode is active.`);
+              toast.info(`Theme is locked to ${effectiveTheme.toUpperCase()} mode by the Webmaster.`);
             }
           }}
-          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
-          aria-label={configuredTheme === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
-          title={configuredTheme === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
+          aria-pressed={!isThemeLockedByAdmin ? effectiveTheme === "dark" : undefined}
+          className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition ${
+            isThemeLockedByAdmin ? "opacity-75 cursor-not-allowed" : "cursor-pointer"
+          }`}
+          aria-label={
+            !isThemeLockedByAdmin
+              ? effectiveTheme === "dark"
+                ? "Switch to light mode"
+                : "Switch to dark mode"
+              : `Theme: ${effectiveTheme} (Locked by Webmaster)`
+          }
+          title={
+            !isThemeLockedByAdmin
+              ? effectiveTheme === "dark"
+                ? "Switch to Light Mode"
+                : "Switch to Dark Mode"
+              : `Theme locked to ${effectiveTheme.toUpperCase()} by Webmaster`
+          }
         >
           {mounted && effectiveTheme === "dark" ? (
             <Moon className="w-4 h-4 text-purple-400" />

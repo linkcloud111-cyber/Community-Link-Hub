@@ -165,6 +165,7 @@ export async function verifyFirebaseIdToken(
       uid: user.localId,
       email: user.email,
       emailVerified: user.emailVerified,
+      phone_number: typeof user.phoneNumber === "string" ? user.phoneNumber : undefined,
     };
   }
 
@@ -243,6 +244,7 @@ export async function verifyFirebaseIdToken(
     uid: sub,
     email: payload.email,
     emailVerified: Boolean(payload.email_verified),
+    phone_number: typeof payload.phone_number === "string" ? payload.phone_number : undefined,
   };
 }
 

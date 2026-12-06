@@ -44,7 +44,9 @@ import type {
   AccountStatus,
   Platform,
   UserRole,
+  MailLog,
 } from "./types";
+import type { TransactionalEmailEvent } from "./email-templates";
 import { INDIA_STATES } from "./india-data";
 import {
   DEFAULT_CATEGORIES,
@@ -63,9 +65,12 @@ import {
 } from "./group-validation";
 import {
   DEFAULT_SITE_SETTINGS,
-  isSubmissionsEnabled,
+  isPublicSubmissionsAllowed,
   normalizeSiteSettings,
 } from "./default-site-settings";
+import { SYSTEM_WEBMASTER_ACTOR } from "./webmaster-config";
+import { invalidateLocationSessionCache } from "../contexts/LocationContext";
+import { formatIndianMobileE164 } from "./utils";
 
 export {
   DEFAULT_CATEGORIES,
@@ -547,7 +552,7 @@ export async function createGroup(
 
   const isWebmaster = await isCurrentUserWebmaster();
   const siteSettings = await getSiteSettings();
-  if (!isSubmissionsEnabled(siteSettings) && !isWebmaster) {
+  if (!isPublicSubmissionsAllowed(siteSettings) && !isWebmaster) {
     throw new Error(
       siteSettings?.submissionsClosedMessage?.trim() ||
         "Link submissions are temporarily paused by Webmaster."
@@ -683,26 +688,91 @@ export async function updateGroup(id: string, data: Partial<Group>): Promise<voi
   invalidateApprovedGroupsCache();
 }
 
-export async function deleteGroup(id: string): Promise<void> {
-  await deleteDoc(doc(db, "groups", id));
+export async function deleteGroup(id: string, reason?: string): Promise<void> {
+  const cleanReason = typeof reason === "string" ? reason.trim() : "";
+  if (reason !== undefined && cleanReason.length < 10) {
+    throw new Error("A moderation reason of at least 10 characters is required.");
+  }
+  const groupRef = doc(db, "groups", id);
+  const snap = await getDoc(groupRef).catch(() => null);
+  const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+  await deleteDoc(groupRef);
+  if (groupData?.submittedBy && groupData.submittedBy !== "deleted" && cleanReason) {
+    await createUserNotification(
+      groupData.submittedBy,
+      "Group Listing Removed",
+      `Your community listing "${groupData.name || "Group"}" was removed by Webmaster. Reason: ${cleanReason}`,
+      "rejection"
+    );
+    void sendAdminTransactionalEmail({
+      event: "group_deleted",
+      uid: groupData.submittedBy,
+      groupName: groupData.name || "Community Group",
+      reason: cleanReason,
+    });
+  }
+  if (cleanReason) {
+    await logAuditEvent("Group Deleted", `Deleted group "${groupData?.name || id}" (${id}). Reason: ${cleanReason}`);
+  }
   invalidateAdminStatsCache();
   invalidateApprovedGroupsCache();
 }
 
 export async function approveGroup(id: string): Promise<void> {
-  await updateDoc(doc(db, "groups", id), {
+  const groupRef = doc(db, "groups", id);
+  const snap = await getDoc(groupRef).catch(() => null);
+  const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+  await updateDoc(groupRef, {
     status: "approved",
+    changesRequested: false,
     updatedAt: serverTimestamp(),
   });
+  if (groupData?.submittedBy && groupData.submittedBy !== "deleted") {
+    await createUserNotification(
+      groupData.submittedBy,
+      "Group Listing Approved",
+      `Your community listing "${groupData.name || "Group"}" has been approved and is now live in the directory.`,
+      "approval"
+    ).catch(() => {});
+    void sendAdminTransactionalEmail({
+      event: "group_approved",
+      uid: groupData.submittedBy,
+      groupName: groupData.name || "Community Group",
+    });
+  }
   invalidateAdminStatsCache();
   invalidateApprovedGroupsCache();
 }
 
-export async function rejectGroup(id: string): Promise<void> {
-  await updateDoc(doc(db, "groups", id), {
+export async function rejectGroup(id: string, reason = "Rejected by Webmaster review"): Promise<void> {
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 10) {
+    throw new Error("Rejection reason must be at least 10 characters.");
+  }
+  const groupRef = doc(db, "groups", id);
+  const snap = await getDoc(groupRef).catch(() => null);
+  const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+
+  await updateDoc(groupRef, {
     status: "rejected",
+    rejectionReason: cleanReason,
     updatedAt: serverTimestamp(),
   });
+  if (groupData?.submittedBy && groupData.submittedBy !== "deleted") {
+    await createUserNotification(
+      groupData.submittedBy,
+      "Group Listing Rejected",
+      `Your community listing "${groupData.name || "Group"}" was rejected. Reason: ${cleanReason}`,
+      "rejection"
+    );
+    void sendAdminTransactionalEmail({
+      event: "group_rejected",
+      uid: groupData.submittedBy,
+      groupName: groupData.name || "Community Group",
+      reason: cleanReason,
+    });
+  }
+  await logAuditEvent("Group Rejected", `Rejected group "${groupData?.name || id}" (${id}). Reason: ${cleanReason}`);
   invalidateAdminStatsCache();
   invalidateApprovedGroupsCache();
 }
@@ -922,7 +992,7 @@ export async function upsertUserProfile(uid: string, data: Partial<UserProfile>)
   await setDoc(userRef, { ...finalData, updatedAt: serverTimestamp() }, { merge: true });
 }
 
-export async function updateUserProfile(uid: string, data: Partial<UserProfile>, adminEmail = "webmaster@localhost.invalid", adminUid = "webmaster"): Promise<void> {
+export async function updateUserProfile(uid: string, data: Partial<UserProfile>, adminEmail = SYSTEM_WEBMASTER_ACTOR, adminUid = "webmaster"): Promise<void> {
   const userRef = await resolveUserDocRef(uid);
   const snap = await getDoc(userRef);
   if (!snap.exists()) {
@@ -1006,7 +1076,7 @@ export async function getAllUsers(): Promise<UserProfile[]> {
   }
 }
 
-export async function updateUserRole(uid: string, role: UserRole, adminEmail = "webmaster@localhost.invalid", adminUid = "webmaster"): Promise<void> {
+export async function updateUserRole(uid: string, role: UserRole, adminEmail = SYSTEM_WEBMASTER_ACTOR, adminUid = "webmaster"): Promise<void> {
   if (uid === adminUid && role !== "webmaster") {
     throw new Error("Self-Protection: You cannot revoke Webmaster authorization on your active account.");
   }
@@ -1040,9 +1110,71 @@ export async function updateUserRole(uid: string, role: UserRole, adminEmail = "
   await logAuditEvent("User Role Changed", `Changed user ${uid} role to ${role}`, adminEmail, adminUid);
 }
 
-// ─── Backend Admin Auth API Sync Helpers ────────────────────────────────────────
+// ─── Backend Admin Auth & Profile API Sync Helpers ────────────────────────────────
 
-async function syncAuthStatusBackend(uid: string, status: AccountStatus, webmasterEmail: string, webmasterUid: string) {
+export async function syncUserPhoneBackend(phone: string): Promise<{
+  success: boolean;
+  phone: string;
+  phoneVerified: boolean;
+}> {
+  const token = await auth?.currentUser?.getIdToken();
+  if (!token) {
+    throw new Error("Please sign in again to update your mobile number.");
+  }
+  const res = await fetch("/api/profile/sync-phone", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({ phone }),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || "Unable to save mobile number. Please try again.");
+  }
+  return data;
+}
+
+export async function adminUpdateUser(payload: {
+  uid: string;
+  displayName?: string;
+  phone?: string;
+  dob?: string;
+  address?: string;
+  state?: string;
+  district?: string;
+  city?: string;
+  bio?: string;
+  role?: "user" | "webmaster";
+  roleOnly?: boolean;
+}): Promise<{ success: boolean; uid: string; role?: string; user?: Partial<UserProfile> }> {
+  const token = await auth?.currentUser?.getIdToken();
+  if (!token) {
+    throw new Error("Webmaster session expired. Please sign in again.");
+  }
+  const res = await fetch("/api/admin/users/update", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || "Failed to update user record on server.");
+  }
+  return data;
+}
+
+async function syncAuthStatusBackend(
+  uid: string,
+  status: AccountStatus,
+  webmasterEmail: string,
+  webmasterUid: string,
+  options?: { reason?: string; suspendedUntil?: string | null }
+) {
   try {
     const token = await auth?.currentUser?.getIdToken();
     const headers: Record<string, string> = { "Content-Type": "application/json" };
@@ -1052,14 +1184,27 @@ async function syncAuthStatusBackend(uid: string, status: AccountStatus, webmast
     const res = await fetch("/api/admin/users/status", {
       method: "POST",
       headers,
-      body: JSON.stringify({ uid, status, webmasterEmail, webmasterUid }),
+      body: JSON.stringify({
+        uid,
+        status,
+        webmasterEmail,
+        webmasterUid,
+        reason: options?.reason || "",
+        suspendedUntil: options?.suspendedUntil || null,
+      }),
     });
+    const data: any = await res.json().catch(() => ({}));
     if (res.ok) {
-      const data = await res.json();
       return data;
     }
-  } catch (err) {
-    console.warn("[Admin API] Note reaching /api/admin/users/status:", err);
+    if (res.status === 400 || res.status === 403 || res.status === 404) {
+      throw new Error(data?.error || "Moderation action rejected by server.");
+    }
+  } catch (err: any) {
+    if (err?.message && (err.message.includes("Protection") || err.message.includes("reason") || err.message.includes("Safeguard"))) {
+      throw err;
+    }
+    console.warn("[Admin API] Notice reaching /api/admin/users/status:", err);
   }
   return null;
 }
@@ -1119,9 +1264,17 @@ export async function runAdminMigrationDryRun(): Promise<any> {
 export async function updateUserStatus(
   uid: string,
   status: AccountStatus,
-  adminEmail = "webmaster@localhost.invalid",
-  adminUid = "webmaster"
+  adminEmail = SYSTEM_WEBMASTER_ACTOR,
+  adminUid = "webmaster",
+  options?: { reason?: string; suspendedUntil?: string | null }
 ): Promise<void> {
+  const cleanReason = typeof options?.reason === "string" ? options.reason.trim() : "";
+  const suspendedUntil = options?.suspendedUntil || null;
+
+  if ((status === "suspended" || status === "banned") && cleanReason.length < 10) {
+    throw new Error("A moderation reason of at least 10 characters is required.");
+  }
+
   // Webmaster self-protection
   if (
     (uid === adminUid || uid === "webmaster") &&
@@ -1166,18 +1319,29 @@ export async function updateUserStatus(
     statusUpdatedAt: serverTimestamp(),
     statusUpdatedBy: adminUid,
     statusUpdatedByEmail: adminEmail,
+    moderatedBy: adminUid,
     updatedAt: serverTimestamp(),
   };
 
   if (status === "suspended") {
+    payload.moderationReason = cleanReason;
+    payload.suspensionReason = cleanReason;
+    payload.suspendedUntil = suspendedUntil;
     payload.suspendedAt = serverTimestamp();
     payload.suspendedBy = adminUid;
     payload.suspendedByEmail = adminEmail;
   } else if (status === "banned") {
+    payload.moderationReason = cleanReason;
+    payload.banReason = cleanReason;
+    payload.suspendedUntil = null;
     payload.bannedAt = serverTimestamp();
     payload.bannedBy = adminUid;
     payload.bannedByEmail = adminEmail;
   } else if (status === "active") {
+    payload.moderationReason = null;
+    payload.suspensionReason = null;
+    payload.banReason = null;
+    payload.suspendedUntil = null;
     payload.activatedAt = serverTimestamp();
     payload.activatedBy = adminUid;
     payload.activatedByEmail = adminEmail;
@@ -1186,8 +1350,47 @@ export async function updateUserStatus(
   try {
     await setDoc(userRef, payload, { merge: true });
 
-    // Call backend API to sync Firebase Authentication disabled state
-    const authResult = await syncAuthStatusBackend(uid, status, adminEmail, adminUid);
+    // Call backend API to sync Firebase Authentication disabled state & tokens
+    const authResult = await syncAuthStatusBackend(uid, status, adminEmail, adminUid, {
+      reason: cleanReason,
+      suspendedUntil,
+    });
+
+    if (!authResult?.success) {
+      const notifTitle =
+        status === "suspended"
+          ? "Account Suspended"
+          : status === "banned"
+          ? "Account Banned"
+          : "Account Re-activated";
+      const notifMessage =
+        status === "suspended"
+          ? `Your account has been suspended. Reason: ${cleanReason}${suspendedUntil ? ` (Until: ${new Date(suspendedUntil).toLocaleString()})` : " (Indefinite)"}.`
+          : status === "banned"
+          ? `Your account has been permanently banned. Reason: ${cleanReason}.`
+          : "Your LinkCloud account has been restored to active status by Webmaster.";
+      await createUserNotification(uid, notifTitle, notifMessage, status === "active" ? "approval" : "rejection");
+      await logAuditEvent(
+        "User Status Changed",
+        `Changed user ${uid} status to ${status}${cleanReason ? ` (${cleanReason})` : ""}`,
+        adminEmail,
+        adminUid
+      );
+    }
+
+    if (status === "suspended" || status === "banned" || status === "active") {
+      void sendAdminTransactionalEmail({
+        event:
+          status === "suspended"
+            ? "suspension"
+            : status === "banned"
+            ? "ban"
+            : "reactivation",
+        uid,
+        reason: cleanReason,
+        suspendedUntil,
+      });
+    }
 
     console.log("[WEBMASTER USERS]", {
       Action: actionName,
@@ -1200,8 +1403,6 @@ export async function updateUserStatus(
       FirebaseAuthResult: authResult?.authUpdated ? "SUCCESS" : "SYNCED",
       Result: "SUCCESS",
     });
-
-    await logAuditEvent("User Status Changed", `Changed user ${uid} status to ${status} (active: ${payload.active})`, adminEmail, adminUid);
   } catch (err: any) {
     console.error("[WEBMASTER USERS]", {
       Action: actionName,
@@ -1219,7 +1420,7 @@ export async function updateUserStatus(
 
 export const updateUserStatusAdmin = updateUserStatus;
 
-export async function toggleUserEmailVerified(uid: string, verified: boolean, adminEmail = "webmaster@localhost.invalid", adminUid = "webmaster"): Promise<void> {
+export async function toggleUserEmailVerified(uid: string, verified: boolean, adminEmail = SYSTEM_WEBMASTER_ACTOR, adminUid = "webmaster"): Promise<void> {
   const userRef = await resolveUserDocRef(uid);
   const snap = await getDoc(userRef);
   if (!snap.exists()) {
@@ -1254,7 +1455,7 @@ export async function toggleUserEmailVerified(uid: string, verified: boolean, ad
   await logAuditEvent("User Email Verified Toggled", `${verified ? "Marked verified" : "Marked unverified"} for user ${uid}`, adminEmail, adminUid);
 }
 
-export async function toggleUserPhoneVerified(uid: string, verified: boolean, adminEmail = "webmaster@localhost.invalid", adminUid = "webmaster"): Promise<void> {
+export async function toggleUserPhoneVerified(uid: string, verified: boolean, adminEmail = SYSTEM_WEBMASTER_ACTOR, adminUid = "webmaster"): Promise<void> {
   const userRef = await resolveUserDocRef(uid);
   const snap = await getDoc(userRef);
   if (!snap.exists()) {
@@ -1391,13 +1592,15 @@ export async function performPermanentUserDeletion(params: {
   adminUid?: string;
   reason?: string;
   isSelfDelete?: boolean;
+  emailEvent?: "deletion_approved" | "account_deleted";
 }): Promise<void> {
   const {
     targetUid,
-    adminEmail = "webmaster@localhost.invalid",
+    adminEmail = SYSTEM_WEBMASTER_ACTOR,
     adminUid = "webmaster",
     reason = "Account Permanently Deleted",
     isSelfDelete = false,
+    emailEvent = "account_deleted",
   } = params;
 
   if (!isSelfDelete) {
@@ -1442,6 +1645,7 @@ export async function performPermanentUserDeletion(params: {
           submittedByName: "Deleted User",
           submittedByEmail: "",
           submittedByPhone: "",
+          publicContactPhone: "",
           authorName: "Deleted User",
           authorAccountUid: null,
           authorFirebaseUid: null,
@@ -1462,6 +1666,7 @@ export async function performPermanentUserDeletion(params: {
               submittedByName: "Deleted User",
               submittedByEmail: "",
               submittedByPhone: "",
+              publicContactPhone: "",
               authorName: "Deleted User",
               authorAccountUid: null,
               authorFirebaseUid: null,
@@ -1592,6 +1797,16 @@ export async function performPermanentUserDeletion(params: {
     });
 
     await logAuditEvent("User Account Permanently Deleted", `Permanently deleted user ${targetUid} (${accountUid || "no-acc-uid"})`, adminEmail, adminUid);
+
+    if (!isSelfDelete && email) {
+      void sendAdminTransactionalEmail({
+        event: emailEvent,
+        uid: targetUid,
+        to: email,
+        recipientName: displayName,
+        reason,
+      });
+    }
   } catch (err: any) {
     console.error("[WEBMASTER USERS]", {
       Action: "PERMANENT_USER_DELETION",
@@ -1605,7 +1820,7 @@ export async function performPermanentUserDeletion(params: {
   }
 }
 
-export async function deleteUserAccountAdmin(uid: string, adminEmail = "webmaster@localhost.invalid", adminUid = "webmaster"): Promise<void> {
+export async function deleteUserAccountAdmin(uid: string, adminEmail = SYSTEM_WEBMASTER_ACTOR, adminUid = "webmaster"): Promise<void> {
   return performPermanentUserDeletion({
     targetUid: uid,
     adminEmail,
@@ -1814,15 +2029,6 @@ export async function requestAccountDeletion(
   } catch (e) {
     console.warn("Could not set deletionRequested on user document:", e);
   }
-
-  try {
-    await createUserNotification(
-      uid,
-      "Account Deletion Request Submitted",
-      "Your account deletion request has been submitted to the Webmaster for review. Your request is currently pending.",
-      "system"
-    );
-  } catch {}
 }
 
 export async function cancelDeletionRequest(uid: string): Promise<void> {
@@ -1851,15 +2057,6 @@ export async function cancelDeletionRequest(uid: string): Promise<void> {
   } catch (e) {
     console.warn("Could not update user doc on cancel deletion:", e);
   }
-
-  try {
-    await createUserNotification(
-      uid,
-      "Account Deletion Request Cancelled",
-      "Your account deletion request has been cancelled. Your account remains active.",
-      "system"
-    );
-  } catch {}
 }
 
 export async function getDeletionRequests(): Promise<DeletionRequest[]> {
@@ -1874,7 +2071,7 @@ export async function getDeletionRequests(): Promise<DeletionRequest[]> {
   }
 }
 
-export async function approveDeletionRequest(requestId: string, uid: string, adminEmail = "webmaster@localhost.invalid", adminUid = "webmaster"): Promise<void> {
+export async function approveDeletionRequest(requestId: string, uid: string, adminEmail = SYSTEM_WEBMASTER_ACTOR, adminUid = "webmaster"): Promise<void> {
   const reqDocRef = doc(db, "deletionRequests", requestId);
   const reqSnap = await getDoc(reqDocRef);
   if (!reqSnap.exists()) {
@@ -1905,6 +2102,7 @@ export async function approveDeletionRequest(requestId: string, uid: string, adm
     adminUid,
     reason,
     isSelfDelete: false,
+    emailEvent: "deletion_approved",
   });
 
   // 3. Mark request completed
@@ -1920,12 +2118,12 @@ export async function approveDeletionRequest(requestId: string, uid: string, adm
 export async function rejectDeletionRequest(
   requestId: string,
   uid: string,
-  adminEmail = "webmaster@localhost.invalid",
+  adminEmail = SYSTEM_WEBMASTER_ACTOR,
   adminUid = "webmaster",
   rejectionReason = "Rejected by Webmaster"
 ): Promise<void> {
-  if (!rejectionReason || !rejectionReason.trim()) {
-    throw new Error("Please provide a rejection reason.");
+  if (!rejectionReason || rejectionReason.trim().length < 10) {
+    throw new Error("Please provide a rejection reason of at least 10 characters.");
   }
 
   const cleanReason = rejectionReason.trim();
@@ -1994,6 +2192,11 @@ export async function rejectDeletionRequest(
     });
 
     await logAuditEvent("Account Deletion Request Rejected", `Rejected deletion request ${requestId} for user ${uid}. Reason: ${cleanReason}`, adminEmail, adminUid);
+    void sendAdminTransactionalEmail({
+      event: "deletion_rejected",
+      uid,
+      reason: cleanReason,
+    });
   } catch (err: any) {
     console.error("[WEBMASTER USERS]", {
       Action: "REJECT_DELETION",
@@ -2389,7 +2592,18 @@ export async function getUserNotifications(userId: string): Promise<Notification
     } catch {}
 
     const docs = Array.from(map.values());
-    return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
+    const toMillis = (val: any): number => {
+      if (!val) return 0;
+      if (typeof val?.toMillis === "function") return val.toMillis();
+      if (typeof val?.seconds === "number") return val.seconds * 1000;
+      if (typeof val === "number") return val;
+      if (typeof val === "string") {
+        const parsed = Date.parse(val);
+        return Number.isNaN(parsed) ? 0 : parsed;
+      }
+      return 0;
+    };
+    return docs.sort((a, b) => toMillis(b.createdAt) - toMillis(a.createdAt));
   } catch (err) {
     console.warn("Error getting user notifications:", err);
     return [];
@@ -2427,48 +2641,34 @@ export async function deleteNotification(id: string): Promise<void> {
 // ─── Bulk Group Actions ─────────────────────────────────────────────────────────
 
 export async function bulkApproveGroups(ids: string[]): Promise<void> {
-  await Promise.all(
-    ids.map((id) =>
-      updateDoc(doc(db, "groups", id), {
-        status: "approved",
-        updatedAt: serverTimestamp(),
-      })
-    )
-  );
-  invalidateAdminStatsCache();
-  invalidateApprovedGroupsCache();
+  await Promise.all(ids.map((id) => approveGroup(id)));
 }
 
-export async function bulkRejectGroups(ids: string[]): Promise<void> {
-  await Promise.all(
-    ids.map((id) =>
-      updateDoc(doc(db, "groups", id), {
-        status: "rejected",
-        updatedAt: serverTimestamp(),
-      })
-    )
-  );
-  invalidateAdminStatsCache();
-  invalidateApprovedGroupsCache();
+export async function bulkRejectGroups(
+  ids: string[],
+  reason = "Rejected by Webmaster moderation"
+): Promise<void> {
+  const cleanReason = reason.trim();
+  if (cleanReason.length < 10) {
+    throw new Error("Rejection reason must be at least 10 characters.");
+  }
+  await Promise.all(ids.map((id) => rejectGroup(id, cleanReason)));
 }
 
-export async function bulkDeleteGroups(ids: string[]): Promise<void> {
-  await Promise.all(ids.map((id) => deleteDoc(doc(db, "groups", id))));
-  invalidateAdminStatsCache();
-  invalidateApprovedGroupsCache();
+export async function bulkDeleteGroups(ids: string[], reason?: string): Promise<void> {
+  const cleanReason = typeof reason === "string" ? reason.trim() : "";
+  if (reason !== undefined && cleanReason.length < 10) {
+    throw new Error("Deletion reason must be at least 10 characters.");
+  }
+  await Promise.all(ids.map((id) => deleteGroup(id, reason)));
 }
 
-export async function bulkHideGroups(ids: string[], hidden: boolean): Promise<void> {
-  await Promise.all(
-    ids.map((id) =>
-      updateDoc(doc(db, "groups", id), {
-        hidden,
-        updatedAt: serverTimestamp(),
-      })
-    )
-  );
-  invalidateAdminStatsCache();
-  invalidateApprovedGroupsCache();
+export async function bulkHideGroups(ids: string[], hidden: boolean, reason?: string): Promise<void> {
+  const cleanReason = typeof reason === "string" ? reason.trim() : "";
+  if (hidden && reason !== undefined && cleanReason.length < 10) {
+    throw new Error("A moderation reason of at least 10 characters is required when hiding groups.");
+  }
+  await Promise.all(ids.map((id) => toggleGroupHide(id, hidden, reason)));
 }
 
 export async function bulkFeatureGroups(ids: string[], featured: boolean): Promise<void> {
@@ -2485,19 +2685,73 @@ export async function bulkFeatureGroups(ids: string[], featured: boolean): Promi
 }
 
 export async function requestGroupChanges(id: string, message: string): Promise<void> {
-  await updateDoc(doc(db, "groups", id), {
+  const cleanMessage = message.trim();
+  const groupRef = doc(db, "groups", id);
+  const snap = await getDoc(groupRef).catch(() => null);
+  const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+  await updateDoc(groupRef, {
     status: "pending",
     changesRequested: true,
-    changesRequestedMessage: message,
+    changesRequestedMessage: cleanMessage,
     allowResubmit: true,
     updatedAt: serverTimestamp(),
   });
+  if (groupData?.submittedBy && groupData.submittedBy !== "deleted") {
+    await createUserNotification(
+      groupData.submittedBy,
+      "Group Changes Requested",
+      `Webmaster requested updates for "${groupData.name || "Group"}": ${cleanMessage}`,
+      "system"
+    ).catch(() => {});
+    void sendAdminTransactionalEmail({
+      event: "group_changes_requested",
+      uid: groupData.submittedBy,
+      groupName: groupData.name || "Community Group",
+      reason: cleanMessage,
+    });
+  }
   invalidateAdminStatsCache();
   invalidateApprovedGroupsCache();
 }
 
-export async function toggleGroupHide(id: string, hidden: boolean): Promise<void> {
-  await updateDoc(doc(db, "groups", id), { hidden, updatedAt: serverTimestamp() });
+export async function toggleGroupHide(id: string, hidden: boolean, reason?: string): Promise<void> {
+  const cleanReason = typeof reason === "string" ? reason.trim() : "";
+  if (hidden && reason !== undefined && cleanReason.length < 10) {
+    throw new Error("A moderation reason of at least 10 characters is required.");
+  }
+  const groupRef = doc(db, "groups", id);
+  const snap = await getDoc(groupRef).catch(() => null);
+  const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+  const payload: Record<string, any> = {
+    hidden,
+    updatedAt: serverTimestamp(),
+  };
+  if (hidden && cleanReason) {
+    payload.moderationReason = cleanReason;
+  } else if (!hidden) {
+    payload.moderationReason = null;
+  }
+  await updateDoc(groupRef, payload);
+  if (hidden && groupData?.submittedBy && groupData.submittedBy !== "deleted" && cleanReason) {
+    await createUserNotification(
+      groupData.submittedBy,
+      "Group Hidden from Directory",
+      `Your community listing "${groupData.name || "Group"}" was hidden from the public directory. Reason: ${cleanReason}`,
+      "rejection"
+    );
+    void sendAdminTransactionalEmail({
+      event: "group_hidden",
+      uid: groupData.submittedBy,
+      groupName: groupData.name || "Community Group",
+      reason: cleanReason,
+    });
+  }
+  if (cleanReason || !hidden) {
+    await logAuditEvent(
+      hidden ? "Group Hidden" : "Group Unhidden",
+      `${hidden ? "Hidden" : "Unhidden"} group "${groupData?.name || id}" (${id})${cleanReason ? `. Reason: ${cleanReason}` : ""}`
+    );
+  }
   invalidateAdminStatsCache();
   invalidateApprovedGroupsCache();
 }
@@ -3067,12 +3321,9 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
               updatedAt: serverTimestamp(),
             });
             catsAdded++;
-            console.log(`[SEED SUCCESS] Category created: "${item.name}" (${docId})`);
           } catch (err) {
             console.error(`[SEED ERROR] Failed to write Category "${item.name}":`, err);
           }
-        } else {
-          console.log(`[SEED SKIP] Category already exists: "${item.name}"`);
         }
         catIndex++;
       }
@@ -3128,12 +3379,9 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
               updatedAt: serverTimestamp(),
             });
             platsAdded++;
-            console.log(`[SEED SUCCESS] Platform created: "${item.name}" (${docId})`);
           } catch (err) {
             console.error(`[SEED ERROR] Failed to write Platform "${item.name}":`, err);
           }
-        } else {
-          console.log(`[SEED SKIP] Platform already exists: "${item.name}"`);
         }
         platIndex++;
       }
@@ -3185,12 +3433,9 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
               updatedAt: serverTimestamp(),
             });
             ctsAdded++;
-            console.log(`[SEED SUCCESS] ContentType created: "${item.name}" (${docId})`);
           } catch (err) {
             console.error(`[SEED ERROR] Failed to write ContentType "${item.name}":`, err);
           }
-        } else {
-          console.log(`[SEED SKIP] ContentType already exists: "${item.name}"`);
         }
         ctIndex++;
       }
@@ -3246,12 +3491,9 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
               updatedAt: serverTimestamp(),
             });
             langsAdded++;
-            console.log(`[SEED SUCCESS] Language created: "${item.name}" (${docId})`);
           } catch (err) {
             console.error(`[SEED ERROR] Failed to write Language "${item.name}":`, err);
           }
-        } else {
-          console.log(`[SEED SKIP] Language already exists: "${item.name}"`);
         }
         langIndex++;
       }
@@ -4079,6 +4321,19 @@ export interface SeedLocationsResult {
 
 let locationSeedingPromise: Promise<SeedLocationsResult> | null = null;
 
+function touchLocationsSyncMarker(): void {
+  invalidateLocationSessionCache();
+  try {
+    if (db && typeof db === "object" && "app" in db) {
+      setDoc(
+        doc(db, "settings", "locations_meta"),
+        { updatedAt: serverTimestamp() },
+        { merge: true }
+      ).catch(() => {});
+    }
+  } catch {}
+}
+
 /**
  * Idempotently seeds default India locations (28 States + 8 UTs + all official districts) into Firestore.
  * Only inserts missing records; never overwrites existing Webmaster edits.
@@ -4152,7 +4407,6 @@ export async function seedDefaultLocations(): Promise<SeedLocationsResult> {
 
         // 1. Seed State if missing
         if (!existingStateIds.has(stateId)) {
-          console.log(`[LOCATION SEED ADD] State: ${st.name}`);
           const stateRef = doc(db, "states", stateId);
           batch.set(stateRef, {
             id: stateId,
@@ -4182,7 +4436,6 @@ export async function seedDefaultLocations(): Promise<SeedLocationsResult> {
           districtOrder++;
           const distId = `${st.name}-${distName}`.toLowerCase().trim().replace(/[^a-z0-9]+/g, "-");
           if (!existingDistrictIds.has(distId)) {
-            console.log(`[LOCATION SEED ADD] District: ${distName} (${st.name})`);
             const distRef = doc(db, "districts", distId);
             batch.set(distRef, {
               id: distId,
@@ -4213,7 +4466,9 @@ export async function seedDefaultLocations(): Promise<SeedLocationsResult> {
         await commitBatchIfNeeded(true);
       }
 
-      if (statesAdded === 0 && districtsAdded === 0) {
+      if (statesAdded > 0 || districtsAdded > 0) {
+        touchLocationsSyncMarker();
+      } else {
         console.log("[LOCATION SEED] Database already synchronized. Nothing to add.");
       }
 
@@ -4463,6 +4718,7 @@ export async function addStateFirestore(
   });
   await logAuditEvent("Location Updated", `Added State "${cleanName}"`, resolvedEmail, resolvedUid);
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
   return id;
 }
 
@@ -4489,6 +4745,7 @@ export async function toggleStateFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
 
 export async function updateStateFirestore(
@@ -4539,6 +4796,7 @@ export async function updateStateFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
 
 export async function deleteStateFirestore(
@@ -4552,6 +4810,7 @@ export async function deleteStateFirestore(
   await deleteDoc(doc(db, "states", id));
   await logAuditEvent("Location Updated", `Deleted State "${name}"`, resolvedEmail, resolvedUid);
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
 
 // ─── DISTRICT CRUD ───
@@ -4596,6 +4855,7 @@ export async function addDistrictFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
   return id;
 }
 
@@ -4623,6 +4883,7 @@ export async function toggleDistrictFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
 
 export async function updateDistrictFirestore(
@@ -4672,6 +4933,7 @@ export async function updateDistrictFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
 
 export async function deleteDistrictFirestore(
@@ -4691,6 +4953,7 @@ export async function deleteDistrictFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
 
 // ─── CITY CRUD ───
@@ -4745,6 +5008,7 @@ export async function addCityFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
   return id;
 }
 
@@ -4771,6 +5035,7 @@ export async function toggleCityFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
 
 export async function updateCityFirestore(
@@ -4806,6 +5071,7 @@ export async function updateCityFirestore(
     resolvedUid
   );
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
 
 export async function deleteCityFirestore(
@@ -4819,7 +5085,166 @@ export async function deleteCityFirestore(
   await deleteDoc(doc(db, "cities", id));
   await logAuditEvent("Location Updated", `Deleted City "${name}"`, resolvedEmail, resolvedUid);
   invalidateApprovedGroupsCache();
+  touchLocationsSyncMarker();
 }
+
+export async function syncUserPublicPhoneOnGroups(
+  uid: string,
+  showPhonePublicly: boolean,
+  verifiedPhone?: string | null
+): Promise<number> {
+  if (!uid) return 0;
+  const canonical = showPhonePublicly && verifiedPhone ? formatIndianMobileE164(verifiedPhone) || verifiedPhone.trim() : "";
+  const snap = await getDocs(query(collection(db, "groups"), where("submittedBy", "==", uid)));
+  if (snap.empty) return 0;
+  let updated = 0;
+  for (let i = 0; i < snap.docs.length; i += 400) {
+    const batch = writeBatch(db);
+    for (const gDoc of snap.docs.slice(i, i + 400)) {
+      batch.update(gDoc.ref, {
+        publicContactPhone: canonical,
+        updatedAt: serverTimestamp(),
+      });
+      updated++;
+    }
+    await batch.commit();
+  }
+  invalidateApprovedGroupsCache();
+  return updated;
+}
+
+// ─── Transactional Mail Dispatch & /mail_logs Helpers ────────────────────────
+
+export interface AdminTransactionalEmailParams {
+  event: TransactionalEmailEvent;
+  uid?: string;
+  to?: string;
+  recipientName?: string;
+  groupName?: string;
+  reason?: string;
+  suspendedUntil?: string | null;
+  subject?: string;
+  replyMessage?: string;
+  announcementTitle?: string;
+  announcementMessage?: string;
+  idempotencyKey?: string;
+}
+
+export async function sendAdminTransactionalEmail(
+  params: AdminTransactionalEmailParams
+): Promise<{ success: boolean; sent: boolean; skipped?: boolean; reason?: string; error?: string }> {
+  try {
+    if (typeof fetch === "undefined" || !auth?.currentUser) {
+      return { success: false, sent: false, skipped: true, reason: "offline_or_unauthenticated" };
+    }
+    const idToken = await auth.currentUser.getIdToken();
+    const res = await fetch("/api/admin/notify-user", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(params),
+    });
+    const data = await res.json().catch(() => ({}));
+    return {
+      success: Boolean(data?.success),
+      sent: Boolean(data?.sent),
+      skipped: Boolean(data?.skipped),
+      reason: data?.reason,
+      error: data?.error,
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      sent: false,
+      skipped: false,
+      error: err?.message || "Failed to dispatch transactional email",
+    };
+  }
+}
+
+export async function getMailLogsAdmin(maxResults = 150): Promise<MailLog[]> {
+  try {
+    if (!db || typeof db !== "object" || !("app" in db)) return [];
+    const snap = await getDocs(query(collection(db, "mail_logs"), limit(maxResults)));
+    const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as MailLog));
+    return docs.sort((a, b) => {
+      const ta = typeof a.createdAt === "string" ? Date.parse(a.createdAt) || 0 : a.createdAt?.toMillis?.() ?? 0;
+      const tb = typeof b.createdAt === "string" ? Date.parse(b.createdAt) || 0 : b.createdAt?.toMillis?.() ?? 0;
+      return tb - ta;
+    });
+  } catch {
+    return [];
+  }
+}
+
+export async function sendContactOrComplaintReply(params: {
+  recordType: "contact" | "complaint";
+  id: string;
+  email: string;
+  recipientName: string;
+  subject: string;
+  replyMessage: string;
+  nextStatus?: string;
+}): Promise<{ emailResult: { sent: boolean; skipped?: boolean; reason?: string; error?: string }; inAppSent: boolean }> {
+  const cleanReply = params.replyMessage.trim();
+  if (cleanReply.length < 5) {
+    throw new Error("Please write a reply of at least 5 characters.");
+  }
+
+  let matchedUid: string | undefined;
+  let inAppSent = false;
+
+  if (params.email) {
+    const userMatch = await getUserProfileByEmail(params.email).catch(() => null);
+    if (userMatch?.uid) {
+      matchedUid = userMatch.uid;
+      try {
+        await createUserNotification(
+          userMatch.uid,
+          `Reply: ${params.subject || "Your Inquiry"}`,
+          cleanReply,
+          "system"
+        );
+        inAppSent = true;
+      } catch {}
+    }
+  }
+
+  if (params.recordType === "contact") {
+    await updateDoc(doc(db, "contacts", params.id), {
+      status: params.nextStatus || "replied",
+      replyMessage: cleanReply,
+      repliedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  } else {
+    await updateDoc(doc(db, "complaints", params.id), {
+      status: (params.nextStatus as Complaint["status"]) || "resolved",
+      responseMessage: cleanReply,
+      respondedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const emailResult = await sendAdminTransactionalEmail({
+    event: "contact_reply",
+    uid: matchedUid,
+    to: params.email,
+    recipientName: params.recipientName,
+    subject: params.subject,
+    replyMessage: cleanReply,
+  });
+
+  await logAuditEvent(
+    params.recordType === "contact" ? "Contact Reply Sent" : "Complaint Response Sent",
+    `Responded to ${params.recordType} record ${params.id} (${params.email})`
+  );
+
+  return { emailResult, inAppSent };
+}
+
 
 
 

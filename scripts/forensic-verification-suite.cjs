@@ -63,15 +63,15 @@ check(3, 'Normal user cannot Webmaster login', normalBlockedInWm ? 'PASS' : 'FAI
 
 // 4. Email auth UID preserved
 const preservesEmailUid = authSrc.includes('cleanEmail') && !authSrc.includes('allocateNextSequentialUid') &&
-  authApiSrc.includes('OXGYTyWBcdYNcHkWyXPbOvVlV2h1');
+  authApiSrc.includes('isConfiguredServerWebmasterUid');
 check(4, 'Email auth UID preserved', preservesEmailUid ? 'PASS' : 'FAIL',
-  'Canonical UID OXGYTyWBcdYNcHkWyXPbOvVlV2h1 is preserved without generating new UID on email login');
+  'Canonical webmaster UID is preserved without generating new UID via webmaster-config on email/Google login');
 
 // 5. Mobile auth UID preserved
-const preservesMobileUid = authApiSrc.includes('const canonicalWebmasterUid = "OXGYTyWBcdYNcHkWyXPbOvVlV2h1"') &&
-  authApiSrc.includes('accountUid: "linkcloud334520"');
+const preservesMobileUid = authApiSrc.includes('resolveServerWebmasterUid') &&
+  authApiSrc.includes('resolveBootstrapAccountUid');
 check(5, 'Mobile auth UID preserved', preservesMobileUid ? 'PASS' : 'FAIL',
-  'provision-phone-user detects Webmaster phone and returns customToken for OXGYTyWBcdYNcHkWyXPbOvVlV2h1');
+  'provision-phone-user resolves canonical Webmaster UID & bootstrap accountUid via webmaster-config');
 
 // 6. Webmaster role verified server-side
 const serverRoleVerified = adminApiSrc.includes('verifyWebmasterToken') &&
@@ -104,7 +104,9 @@ check(10, 'Back-button protection', backButtonGuarded ? 'PASS' : 'FAIL',
   'ProtectedRoute strictly validates isWebmaster before rendering any DOM for webmasterOnly routes');
 
 // 11. Disabled account blocked
-const disabledAccountBlocked = adminApiSrc.includes('shouldDisable ? "USER_SUSPENDED" : "USER_STATUS_UPDATED"') &&
+const disabledAccountBlocked = adminApiSrc.includes('"USER_BANNED"') &&
+  adminApiSrc.includes('"USER_SUSPENDED"') &&
+  adminApiSrc.includes('"USER_STATUS_UPDATED"') &&
   authSrc.includes('existingProfile.status === "suspended"') &&
   authSrc.includes('Your Webmaster account is currently inactive.');
 check(11, 'Disabled account blocked', disabledAccountBlocked ? 'PASS' : 'FAIL',
@@ -130,10 +132,10 @@ check(14, 'Mobile validation', mobileValidated ? 'PASS' : 'FAIL',
   'webmaster-login enforces India +91 exactly 10-digit mobile number validation');
 
 // 15. Canonical Webmaster UID
-const canonicalUidMatches = authSrc.includes('OXGYTyWBcdYNcHkWyXPbOvVlV2h1') &&
-  authApiSrc.includes('OXGYTyWBcdYNcHkWyXPbOvVlV2h1');
+const canonicalUidMatches = authSrc.includes('isClientConfiguredWebmasterUid') &&
+  authApiSrc.includes('resolveServerWebmasterUid');
 check(15, 'Canonical Webmaster UID', canonicalUidMatches ? 'PASS' : 'FAIL',
-  'Canonical UID OXGYTyWBcdYNcHkWyXPbOvVlV2h1 configured consistently across server and client');
+  'Webmaster UID resolution centralized in webmaster-config across server and client without personal literals in client bundles');
 
 // 16. Canonical email
 const canonicalEmailMatches = adminApiSrc.includes('authResult.email') &&
@@ -149,9 +151,9 @@ check(17, 'Canonical mobile', canonicalMobileHandled ? 'PASS' : 'FAIL',
 
 // 18. accountUid
 const accountUidMatches = adminApiSrc.includes('targetAccountUid') &&
-  authApiSrc.includes('linkcloud334520');
+  authApiSrc.includes('resolveBootstrapAccountUid');
 check(18, 'accountUid', accountUidMatches ? 'PASS' : 'FAIL',
-  'Webmaster accountUid linkcloud334520 maintained and segregated from sequential UID allocations');
+  'Webmaster bootstrap accountUid resolved via webmaster-config and segregated from sequential UID allocations');
 
 // 19. emailIndex
 const emailIndexHandled = adminApiSrc.includes('collection("emailIndex").doc(') &&
@@ -178,7 +180,7 @@ check(22, 'next UID=linkcloud103', nextUidFormula ? 'PASS' : 'FAIL',
   'Next sequential user UID computed as linkcloud + (102 + 1) = linkcloud103');
 
 // 23. Webmaster isolated from counter
-const wmIsolatedFromCounter = authApiSrc.includes('linkcloud334520') &&
+const wmIsolatedFromCounter = authApiSrc.includes('resolveBootstrapAccountUid') &&
   !authSrc.includes('allocateNextSequentialUid');
 check(23, 'Webmaster isolated from counter', wmIsolatedFromCounter ? 'PASS' : 'FAIL',
   'Webmaster does not invoke allocateNextSequentialUid; userSequence is strictly preserved');

@@ -116,7 +116,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   googleSiteVerification: "",
 
   // System Master Toggles
-  submissionsEnabled: true,
+  allowPublicSubmissions: true,
   submissionsClosedMessage: "",
   autoApproveGroups: false,
   requireGroupLogo: false,
@@ -161,7 +161,7 @@ const RETIRED_SETTINGS_KEYS = [
   "theme",
   "contactEmail",
   "groupSubmissionEnabled",
-  "allowPublicSubmissions",
+  "submissionsEnabled",
   "requireApproval",
   "cloudinaryCloudName",
   "cloudinaryUploadPreset",
@@ -170,16 +170,19 @@ const RETIRED_SETTINGS_KEYS = [
   "enableComplaintPage",
 ] as const;
 
-export function isSubmissionsEnabled(
+export function isPublicSubmissionsAllowed(
   settings?: Partial<SiteSettings> | Record<string, any> | null
 ): boolean {
   if (!settings || typeof settings !== "object") return true;
-  if (typeof settings.submissionsEnabled === "boolean") {
-    return settings.submissionsEnabled;
+  if (typeof settings.allowPublicSubmissions === "boolean") {
+    return settings.allowPublicSubmissions;
   }
-  const legacy = (settings as Record<string, any>).groupSubmissionEnabled;
-  if (typeof legacy === "boolean") {
-    return legacy;
+  const legacy = settings as Record<string, any>;
+  if (typeof legacy.submissionsEnabled === "boolean") {
+    return legacy.submissionsEnabled;
+  }
+  if (typeof legacy.groupSubmissionEnabled === "boolean") {
+    return legacy.groupSubmissionEnabled;
   }
   return true;
 }
@@ -275,7 +278,7 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
       ? input.enableComplaintPage
       : DEFAULT_SITE_SETTINGS.complaintSystemEnabled;
 
-  const submissionsEnabled = isSubmissionsEnabled(input);
+  const allowPublicSubmissions = isPublicSubmissionsAllowed(input);
 
   for (const retiredKey of RETIRED_SETTINGS_KEYS) {
     delete input[retiredKey];
@@ -342,7 +345,7 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
     faviconUrl: normalizedFavicon,
     websiteTheme: normalizedTheme,
     allowIndexing: input.allowIndexing !== false,
-    submissionsEnabled,
+    allowPublicSubmissions,
     submissionsClosedMessage: cleanText(input.submissionsClosedMessage),
     autoApproveGroups: autoApprove,
     requireGroupLogo: input.requireGroupLogo === true,

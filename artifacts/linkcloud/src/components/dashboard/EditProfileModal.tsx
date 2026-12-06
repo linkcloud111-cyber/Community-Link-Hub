@@ -25,6 +25,7 @@ import {
   validateProfileDetails,
 } from "@/lib/utils";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { FullNameInput } from "@/components/ui/full-name-input";
 import { uploadToCloudinary } from "@/lib/cloudinary";
 import type { UserProfile } from "@/lib/types";
 
@@ -129,7 +130,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
     nameState === "invalid"
       ? !fullName.trim()
         ? "Full name is required."
-        : nameValidation.error || "Full Name must contain at least 3 letters."
+        : nameValidation.error || "Full Name must contain at least 2 letters."
       : null;
 
   // ─── 2. Date of Birth Validation (Age >= 18) ──────────────────────────────
@@ -516,34 +517,26 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {/* Full Name */}
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              <label
+                htmlFor="edit-profile-full-name"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+              >
                 Full Name <span className="text-rose-500">*</span>
               </label>
-              <div className="relative">
-                <User className="w-4 h-4 text-slate-400 absolute left-3 top-3 pointer-events-none" />
-                <input
-                  type="text"
-                  required
-                  value={fullName}
-                  onChange={(e) => {
-                    const formatted = formatFullName(e.target.value);
-                    setFullName(formatted);
-                    setNameTouched(true);
-                  }}
-                  onBlur={() => setNameTouched(true)}
-                  placeholder="e.g. Rahul Sharma"
-                  aria-invalid={nameState === "invalid"}
-                  className={`w-full pl-9 pr-9 py-2 rounded-xl text-sm border focus:ring-2 focus:ring-purple-600 focus:outline-none transition min-h-[44px] ${getFieldBorderClass(
-                    nameState
-                  )}`}
-                />
-                {nameState === "valid" && (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500 absolute right-3 top-3 pointer-events-none" />
-                )}
-                {nameState === "invalid" && (
-                  <AlertCircle className="w-4 h-4 text-rose-500 absolute right-3 top-3 pointer-events-none" />
-                )}
-              </div>
+              <FullNameInput
+                id="edit-profile-full-name"
+                required
+                value={fullName}
+                onChange={(val) => {
+                  setFullName(val);
+                  setNameTouched(true);
+                }}
+                onBlur={() => setNameTouched(true)}
+                placeholder="RAHUL SHARMA"
+                error={nameState === "invalid" ? nameErrorMessage : null}
+                showSuccessCheck={nameState === "valid"}
+                showInlineError={false}
+              />
               {nameState === "invalid" && nameErrorMessage && (
                 <p className="text-[11px] font-medium text-rose-500 mt-1 flex items-center gap-1">
                   <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />

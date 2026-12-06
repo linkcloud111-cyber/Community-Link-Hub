@@ -20,8 +20,14 @@ import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
 import { usePageSEO } from "@/lib/page-meta";
-import { normalizeIndianPhoneOnRead, validateIndianMobile } from "@/lib/utils";
+import {
+  normalizeIndianPhoneOnRead,
+  validateIndianMobile,
+  validateFullName,
+  formatFullName,
+} from "@/lib/utils";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { FullNameInput } from "@/components/ui/full-name-input";
 
 export default function ComplaintPage() {
   const { user, profile } = useAuth();
@@ -38,6 +44,7 @@ export default function ComplaintPage() {
   const [phone, setPhone] = useState("");
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
+  const [honeypot, setHoneypot] = useState("");
   const [submitting, setSubmitting] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [complaintRefNumber, setComplaintRefNumber] = useState("");
@@ -47,7 +54,7 @@ export default function ComplaintPage() {
   useEffect(() => {
     if (user || profile) {
       if (profile?.displayName || user?.displayName) {
-        setName((prev) => prev || profile?.displayName || user?.displayName || "");
+        setName((prev) => prev || formatFullName(profile?.displayName || user?.displayName || ""));
       }
       if (profile?.email || user?.email) {
         setEmail((prev) => prev || profile?.email || user?.email || "");
@@ -69,12 +76,22 @@ export default function ComplaintPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim().length > 0) {
+      setSubmitted(true);
+      return;
+    }
     if (settings?.complaintSystemEnabled === false) {
       toast.error("The grievance desk is currently paused by the webmaster.");
       return;
     }
     if (!name.trim() || !email.trim() || !phone.trim() || !subject.trim() || !message.trim()) {
       toast.error("Please fill in all required complaint fields.");
+      return;
+    }
+
+    const nameCheck = validateFullName(name);
+    if (!nameCheck.valid) {
+      toast.error(nameCheck.error || "Please enter a valid full name.");
       return;
     }
 
@@ -92,7 +109,7 @@ export default function ComplaintPage() {
     setSubmitting(true);
     try {
       const refId = await createComplaint({
-        name: name.trim(),
+        name: nameCheck.formatted,
         email: email.trim(),
         phone: phoneCheck.formatted,
         subject: subject.trim(),
@@ -206,20 +223,35 @@ export default function ComplaintPage() {
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="space-y-5">
+            <div className="sr-only" aria-hidden="true">
+              <label htmlFor="complaint-website-hp">Leave this field empty</label>
+              <input
+                id="complaint-website-hp"
+                type="text"
+                name="_hp"
+                tabIndex={-1}
+                autoComplete="off"
+                value={honeypot}
+                onChange={(e) => setHoneypot(e.target.value)}
+              />
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               {/* Full Name */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                <label
+                  htmlFor="complaint-full-name"
+                  className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                >
                   <User className="w-3.5 h-3.5 text-destructive" /> Complainant Full Name *
                 </label>
-                <input
-                  type="text"
+                <FullNameInput
+                  id="complaint-full-name"
+                  tone="danger"
                   required
-                  maxLength={100}
                   value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="Your Full Legal Name"
-                  className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
+                  onChange={setName}
+                  showIcon={false}
+                  placeholder="YOUR FULL LEGAL NAME"
                 />
               </div>
 

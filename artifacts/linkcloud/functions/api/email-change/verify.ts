@@ -233,6 +233,19 @@ async function processVerification({
       console.warn("[VERIFY CUSTOM TOKEN NOTICE]", tokErr);
     }
 
+    await firestoreSetDoc(
+      `notifications/notif_${effectiveUid}_${now}`,
+      {
+        userId: effectiveUid,
+        title: "Email Address Verified & Updated",
+        message: `Your account email has been verified and permanently changed to ${newEmail}.`,
+        type: "system",
+        read: false,
+        createdAt: new Date(now).toISOString(),
+      },
+      env
+    ).catch(() => {});
+
     return jsonResponse({
       success: true,
       verified: true,

@@ -5,6 +5,11 @@ import {
   adminCreateCustomToken,
   verifyFirebaseIdToken,
 } from "../email-change/_firebase-admin";
+import {
+  isConfiguredServerWebmasterUid,
+  resolveBootstrapAccountUid,
+  resolveServerWebmasterUid,
+} from "../../../src/lib/webmaster-config";
 import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
 
 export async function onRequestOptions(): Promise<Response> {
@@ -79,7 +84,7 @@ export async function onRequestPost(context: {
       }
 
       const isWebmaster = Boolean(
-        existingUid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+        isConfiguredServerWebmasterUid(existingUid, env) ||
           userDoc?.role === "webmaster" ||
           (wmDoc && wmDoc.active !== false)
       );
@@ -106,19 +111,20 @@ export async function onRequestPost(context: {
     }
 
     // Check if phone matches canonical Webmaster (never locked out by auth toggles)
-    const canonicalWebmasterUid = "OXGYTyWBcdYNcHkWyXPbOvVlV2h1";
+    const canonicalWebmasterUid = resolveServerWebmasterUid(env);
+    const bootstrapAccountUid = resolveBootstrapAccountUid(env);
     const webmasterDoc = await firestoreGetDoc(`users/${canonicalWebmasterUid}`, env);
     if (webmasterDoc) {
       const wmPhone = webmasterDoc.phone || "";
       if (wmPhone && (wmPhone === phoneNumber || wmPhone.replace(/\D/g, "") === phoneNumber.replace(/\D/g, ""))) {
         const customToken = await adminCreateCustomToken(env, canonicalWebmasterUid, {
-          accountUid: "linkcloud334520",
+          accountUid: bootstrapAccountUid,
           role: "webmaster",
         });
         return jsonResponse({
           success: true,
           uid: canonicalWebmasterUid,
-          accountUid: "linkcloud334520",
+          accountUid: bootstrapAccountUid,
           customToken,
           isNew: false,
         });

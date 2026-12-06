@@ -3,7 +3,7 @@ import { Layers, Plus, ExternalLink, Edit, Clock, CheckCircle2, XCircle, ArrowRi
 import { PlatformIcon } from "@/components/platform-icon";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { isSubmissionsEnabled } from "@/lib/default-site-settings";
+import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import type { Group } from "@/lib/types";
 
 interface RecentGroupsProps {
@@ -14,7 +14,7 @@ interface RecentGroupsProps {
 export function RecentGroups({ groups, onViewAll }: RecentGroupsProps) {
   const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
-  const canSubmit = Boolean(isWebmaster || isSubmissionsEnabled(settings));
+  const canSubmit = Boolean(isWebmaster || isPublicSubmissionsAllowed(settings));
   const recentList = groups.slice(0, 5);
 
   const getStatusBadge = (status: string) => {

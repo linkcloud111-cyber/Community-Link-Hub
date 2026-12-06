@@ -6,7 +6,9 @@ import {
   getComplaints,
   updateComplaintStatus,
   deleteComplaint,
+  sendContactOrComplaintReply,
 } from "@/lib/firestore";
+import { formatIndianMobileDisplay } from "@/lib/utils";
 import type { ContactMessage, Complaint } from "@/lib/types";
 import { AdminShell } from "@/components/admin/AdminShell";
 import {
@@ -17,8 +19,11 @@ import {
   AdminRow,
   AdminEmptyState,
   AdminBadge,
+  AdminField,
+  AdminModal,
   AdminLoadingBox,
   ADMIN_SELECT_CLASS,
+  ADMIN_TEXTAREA_CLASS,
   adminButtonClasses,
 } from "@/components/admin/AdminConsoleUI";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -31,6 +36,8 @@ import {
   Trash2,
   AlertCircle,
   RefreshCw,
+  Send,
+  ExternalLink,
 } from "lucide-react";
 
 type ContactFilter = "unread" | "read" | "replied" | "all";
@@ -62,6 +69,18 @@ export default function AdminContacts() {
     id: string;
     type: "message" | "complaint";
   } | null>(null);
+  const [replyTarget, setReplyTarget] = useState<{
+    recordType: "contact" | "complaint";
+    id: string;
+    email: string;
+    name: string;
+    subject: string;
+    originalMessage: string;
+    currentStatus: string;
+  } | null>(null);
+  const [replyBody, setReplyBody] = useState("");
+  const [replyNextStatus, setReplyNextStatus] = useState("replied");
+  const [sendingReply, setSendingReply] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -124,6 +143,75 @@ export default function AdminContacts() {
       setDeleteConfirm(null);
     } catch {
       toast.error(`Failed to delete ${type}`);
+    }
+  };
+
+  const openReplyModal = (target: {
+    recordType: "contact" | "complaint";
+    id: string;
+    email: string;
+    name: string;
+    subject: string;
+    originalMessage: string;
+    currentStatus: string;
+  }) => {
+    setReplyTarget(target);
+    setReplyBody("");
+    setReplyNextStatus(target.recordType === "contact" ? "replied" : "resolved");
+  };
+
+  const handleSendReply = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!replyTarget) return;
+    if (replyBody.trim().length < 5) {
+      toast.error("Please enter a response of at least 5 characters.");
+      return;
+    }
+    setSendingReply(true);
+    try {
+      const result = await sendContactOrComplaintReply({
+        recordType: replyTarget.recordType,
+        id: replyTarget.id,
+        email: replyTarget.email,
+        recipientName: replyTarget.name,
+        subject: replyTarget.subject,
+        replyMessage: replyBody.trim(),
+        nextStatus: replyNextStatus,
+      });
+
+      if (replyTarget.recordType === "contact") {
+        setMessages((prev) =>
+          prev.map((m) =>
+            m.id === replyTarget.id ? { ...m, status: replyNextStatus as ContactMessage["status"] } : m
+          )
+        );
+      } else {
+        setComplaints((prev) =>
+          prev.map((c) =>
+            c.id === replyTarget.id ? { ...c, status: replyNextStatus as Complaint["status"] } : c
+          )
+        );
+      }
+
+      if (result.emailResult.sent) {
+        toast.success(
+          `Reply emailed to ${replyTarget.email}${result.inAppSent ? " and delivered in-app" : ""}.`
+        );
+      } else if (result.emailResult.skipped) {
+        toast.success(
+          `Reply saved (${result.emailResult.reason === "not_configured" ? "email provider not configured" : "email skipped by user preferences"}${result.inAppSent ? "; in-app alert sent" : ""}).`
+        );
+      } else {
+        toast.warning(
+          `Status updated, though email dispatch failed: ${result.emailResult.error || "Unknown error"}`
+        );
+      }
+      setReplyTarget(null);
+      setReplyBody("");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to send response.");
+    } finally {
+      setSendingReply(false);
     }
   };
 
@@ -234,7 +322,7 @@ export default function AdminContacts() {
                       {msg.phone ? (
                         <span className="inline-flex items-center gap-1.5 font-medium">
                           <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          <span>{msg.phone}</span>
+                          <span>{formatIndianMobileDisplay(msg.phone)}</span>
                         </span>
                       ) : null}
                     </div>
@@ -266,12 +354,24 @@ export default function AdminContacts() {
                       />
                     ) : null}
 
-                    <a
-                      href={`mailto:${msg.email}?subject=Re: ${msg.subject}`}
-                      className={adminButtonClasses("primary", "sm")}
+                    <AdminActionButton
+                      variant="primary"
+                      size="sm"
+                      icon={Send}
+                      onClick={() =>
+                        openReplyModal({
+                          recordType: "contact",
+                          id: msg.id,
+                          email: msg.email,
+                          name: msg.name,
+                          subject: msg.subject,
+                          originalMessage: msg.message,
+                          currentStatus: msg.status,
+                        })
+                      }
                     >
                       Reply
-                    </a>
+                    </AdminActionButton>
 
                     <AdminActionButton
                       variant="danger-ghost"
@@ -356,7 +456,7 @@ export default function AdminContacts() {
                       {comp.phone ? (
                         <span className="inline-flex items-center gap-1.5 font-medium">
                           <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          <span>{comp.phone}</span>
+                          <span>{formatIndianMobileDisplay(comp.phone)}</span>
                         </span>
                       ) : null}
                     </div>
@@ -381,12 +481,24 @@ export default function AdminContacts() {
                       <option value="dismissed">Dismissed</option>
                     </select>
 
-                    <a
-                      href={`mailto:${comp.email}?subject=Re: Complaint - ${comp.subject}`}
-                      className={adminButtonClasses("primary", "sm")}
+                    <AdminActionButton
+                      variant="primary"
+                      size="sm"
+                      icon={Send}
+                      onClick={() =>
+                        openReplyModal({
+                          recordType: "complaint",
+                          id: comp.id,
+                          email: comp.email,
+                          name: comp.name,
+                          subject: comp.subject,
+                          originalMessage: comp.message,
+                          currentStatus: comp.status,
+                        })
+                      }
                     >
                       Respond
-                    </a>
+                    </AdminActionButton>
 
                     <AdminActionButton
                       variant="danger-ghost"
@@ -403,6 +515,86 @@ export default function AdminContacts() {
           )}
         </AdminCard>
       )}
+
+      <AdminModal
+        open={!!replyTarget}
+        onClose={() => !sendingReply && setReplyTarget(null)}
+        title={replyTarget?.recordType === "complaint" ? "Respond to Official Complaint" : "Reply to Contact Inquiry"}
+        icon={Mail}
+      >
+        {replyTarget ? (
+          <form onSubmit={handleSendReply} className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-1 text-xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-semibold text-foreground">{replyTarget.name}</span>
+                <span className="font-mono text-muted-foreground">{replyTarget.email}</span>
+              </div>
+              <p className="font-medium text-foreground">{replyTarget.subject}</p>
+              <p className="text-muted-foreground line-clamp-3 whitespace-pre-wrap">
+                {replyTarget.originalMessage}
+              </p>
+            </div>
+
+            {replyTarget.recordType === "complaint" ? (
+              <AdminField label="Update Complaint Status After Response">
+                <select
+                  value={replyNextStatus}
+                  onChange={(e) => setReplyNextStatus(e.target.value)}
+                  className={ADMIN_SELECT_CLASS}
+                >
+                  <option value="investigating">Investigating</option>
+                  <option value="resolved">Resolved</option>
+                  <option value="dismissed">Dismissed</option>
+                </select>
+              </AdminField>
+            ) : null}
+
+            <AdminField
+              label="Response Message"
+              helper="Dispatched via transactional email (if enabled) and recorded in the sender's in-app inbox if registered."
+            >
+              <textarea
+                value={replyBody}
+                onChange={(e) => setReplyBody(e.target.value)}
+                placeholder="Write a clear, helpful response..."
+                className={ADMIN_TEXTAREA_CLASS}
+                rows={4}
+                required
+              />
+            </AdminField>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+              <a
+                href={`mailto:${replyTarget.email}?subject=Re: ${encodeURIComponent(replyTarget.subject)}`}
+                className={adminButtonClasses("secondary", "sm")}
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Open Mail App</span>
+              </a>
+
+              <div className="flex items-center gap-2">
+                <AdminActionButton
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setReplyTarget(null)}
+                  disabled={sendingReply}
+                >
+                  Cancel
+                </AdminActionButton>
+                <AdminActionButton
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  icon={Send}
+                  loading={sendingReply}
+                >
+                  Send Reply
+                </AdminActionButton>
+              </div>
+            </div>
+          </form>
+        ) : null}
+      </AdminModal>
 
       <ConfirmDialog
         open={!!deleteConfirm}

@@ -21,7 +21,7 @@ import {
 } from "@/lib/format";
 import {
   DEFAULT_SITE_SETTINGS,
-  isSubmissionsEnabled,
+  isPublicSubmissionsAllowed,
 } from "@/lib/default-site-settings";
 import GroupCard from "@/components/group-card";
 import SkeletonCard from "@/components/skeleton-card";
@@ -232,7 +232,7 @@ export default function Home() {
               <span>{settings?.siteTagline || "India's Public Community Directory"}</span>
             </span>
 
-            <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-[1.15] text-foreground">
+            <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-[1.15] text-foreground [text-wrap:balance]">
               {settings?.heroTitle || "Discover & Join Verified Communities"}
             </h1>
 
@@ -343,7 +343,7 @@ export default function Home() {
                 <Link
                   href={
                     !isWebmaster &&
-                    !isSubmissionsEnabled(settings) &&
+                    !isPublicSubmissionsAllowed(settings) &&
                     settings?.heroButtonLink?.trim() === "/submit"
                       ? "/groups"
                       : settings?.heroButtonLink?.trim() || "/groups"
@@ -625,13 +625,18 @@ export default function Home() {
           <div className="space-y-3">
             {faqs.filter((f) => f.enabled !== false).map((faq, idx) => {
               const isOpen = faqOpen === idx;
+              const panelId = `faq-panel-${faq.id || idx}`;
+              const triggerId = `faq-trigger-${faq.id || idx}`;
               return (
                 <div
                   key={faq.id}
                   className="bg-card border border-border rounded-xl overflow-hidden shadow-sm"
                 >
                   <button
+                    id={triggerId}
                     type="button"
+                    aria-expanded={isOpen}
+                    aria-controls={panelId}
                     onClick={() => setFaqOpen(isOpen ? null : idx)}
                     className="w-full min-h-[48px] p-4 text-left font-semibold text-sm flex items-center justify-between gap-4 text-foreground hover:text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
@@ -639,7 +644,12 @@ export default function Home() {
                     <ChevronDown className={`w-4 h-4 shrink-0 transition-transform duration-200 text-muted-foreground ${isOpen ? "rotate-180 text-primary" : ""}`} />
                   </button>
                   {isOpen && (
-                    <div className="px-4 pb-4 pt-2 text-xs text-muted-foreground leading-relaxed border-t border-border">
+                    <div
+                      id={panelId}
+                      role="region"
+                      aria-labelledby={triggerId}
+                      className="px-4 pb-4 pt-2 text-xs text-muted-foreground leading-relaxed border-t border-border"
+                    >
                       {faq.answer}
                     </div>
                   )}

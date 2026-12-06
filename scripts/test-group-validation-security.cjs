@@ -596,26 +596,20 @@ async function runTests() {
         groupValMod.MAX_GROUP_RULES_UPPER === 2000 &&
         groupValMod.MAX_GROUP_TAGS_UPPER === 25;
 
-      const appletRulesMatchOptionA =
+      const bothRulesMatchOptionA =
         appRules.includes("incoming().name.size() <= 150") &&
         appRules.includes("incoming().tagline.size() <= 200") &&
         appRules.includes("incoming().description.size() <= 2000") &&
         appRules.includes("incoming().rules.size() <= 2000") &&
-        appRules.includes("incoming().tags.size() <= 25");
-
-      const rootRulesLegacyLimits =
-        rootRules.includes("incoming().name.size() <= 100") &&
-        !rootRules.includes("incoming().tagline.size()") &&
-        rootRules.includes("incoming().description.size() <= 500") &&
-        rootRules.includes("incoming().rules.size() <= 1000") &&
-        rootRules.includes("incoming().tags.size() <= 10");
+        appRules.includes("incoming().tags.size() <= 25") &&
+        rootRules === appRules;
 
       const bothDefaultDenyCms =
         !rootRules.includes("match /cms_pages") && !appRules.includes("match /cms_pages");
 
       check(
-        defaultsMatch && upperCapsMatch && appletRulesMatchOptionA && rootRulesLegacyLimits && bothDefaultDenyCms,
-        "7. Client/Server/Rules audit: Applet rules & Client/Server upper bounds match Option A (150/200/2000/2000/25); Root keeps legacy limits (100/-/500/1000/10); both default-deny cms_*"
+        defaultsMatch && upperCapsMatch && bothRulesMatchOptionA && bothDefaultDenyCms,
+        "7. Client/Server/Rules audit: Root & Applet rules byte-identical and match Option A (150/200/2000/2000/25); both default-deny cms_*"
       );
     }
   } finally {

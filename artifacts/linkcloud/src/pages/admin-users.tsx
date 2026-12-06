@@ -2,7 +2,7 @@ import { useState, useEffect } from "react";
 import {
   getAllUsers,
   updateUserStatus,
-  updateUserProfile,
+  adminUpdateUser,
   deleteUserAccountAdmin,
   toggleUserEmailVerified,
   toggleUserPhoneVerified,
@@ -27,9 +27,13 @@ import { toast } from "sonner";
 import {
   formatIndianMobileDisplay,
   normalizeIndianPhoneOnRead,
+  normalizePhone,
+  validateFullName,
   validateIndianMobile,
 } from "@/lib/utils";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { FullNameInput } from "@/components/ui/full-name-input";
+import { SYSTEM_WEBMASTER_ACTOR } from "@/lib/webmaster-config";
 import {
   Users,
   Shield,
@@ -101,9 +105,19 @@ export default function AdminUsers() {
 
   // Suspend confirmation modal
   const [suspendTargetUser, setSuspendTargetUser] = useState<UserProfile | null>(null);
+  const [suspendReasonInput, setSuspendReasonInput] = useState("");
+  const [suspendDuration, setSuspendDuration] = useState<"24h" | "3d" | "7d" | "30d" | "indefinite" | "custom">("7d");
+  const [suspendCustomDate, setSuspendCustomDate] = useState("");
 
   // Ban confirmation modal
   const [banTargetUser, setBanTargetUser] = useState<UserProfile | null>(null);
+  const [banReasonInput, setBanReasonInput] = useState("");
+
+  // Role promotion / demotion modal
+  const [roleTarget, setRoleTarget] = useState<{
+    user: UserProfile;
+    nextRole: "user" | "webmaster";
+  } | null>(null);
 
   // Approve deletion confirmation modal
   const [approveTargetRequest, setApproveTargetRequest] =
@@ -156,9 +170,11 @@ export default function AdminUsers() {
     }
   };
 
-  // Self protection check
+  // Self & protected webmaster checks
+  const isActualSelf = (uid: string) => Boolean(currentUser?.uid && currentUser.uid === uid);
+
   const isSelf = (uid: string) => {
-    if (currentUser?.uid === uid) return true;
+    if (isActualSelf(uid)) return true;
     const targetUser = users.find((u) => u.uid === uid);
     if (targetUser?.role === "webmaster") {
       return true;
@@ -166,7 +182,37 @@ export default function AdminUsers() {
     return false;
   };
 
-  const handleSetUserStatus = async (uid: string, targetStatus: AccountStatus) => {
+  const activeWebmasterCount = users.filter(
+    (u) => u.role === "webmaster" && (!u.status || u.status === "active")
+  ).length;
+
+  const MODERATION_PRESETS = [
+    "Spam or repetitive promotional abuse",
+    "Misleading or fake invite links",
+    "Harassment or inappropriate behavior",
+    "Violation of LinkCloud community guidelines",
+  ];
+
+  const computeSuspendedUntil = (): string | null => {
+    const now = Date.now();
+    if (suspendDuration === "24h") return new Date(now + 24 * 60 * 60 * 1000).toISOString();
+    if (suspendDuration === "3d") return new Date(now + 3 * 24 * 60 * 60 * 1000).toISOString();
+    if (suspendDuration === "7d") return new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString();
+    if (suspendDuration === "30d") return new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString();
+    if (suspendDuration === "custom") {
+      if (!suspendCustomDate) return null;
+      const parsed = new Date(suspendCustomDate);
+      return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+    }
+    return null;
+  };
+
+  const handleSetUserStatus = async (
+    uid: string,
+    targetStatus: AccountStatus,
+    reason?: string,
+    suspendedUntil?: string | null
+  ) => {
     if (isSelf(uid)) {
       toast.error(
         "Self-Protection: You cannot change status, suspend, or ban your active Webmaster account."
@@ -176,12 +222,27 @@ export default function AdminUsers() {
       return;
     }
 
-    const webmasterEmail = currentUser?.email || "webmaster@localhost.invalid";
+    const cleanReason = typeof reason === "string" ? reason.trim() : "";
+    if ((targetStatus === "suspended" || targetStatus === "banned") && cleanReason.length < 10) {
+      toast.error("Please provide a moderation reason of at least 10 characters.");
+      return;
+    }
+    if (targetStatus === "suspended" && suspendDuration === "custom") {
+      if (!suspendCustomDate || !suspendedUntil || new Date(suspendedUntil).getTime() <= Date.now()) {
+        toast.error("Please select a valid future date and time for custom suspension.");
+        return;
+      }
+    }
+
+    const webmasterEmail = currentUser?.email || SYSTEM_WEBMASTER_ACTOR;
     const webmasterUid = currentUser?.uid || "webmaster";
 
     setUpdating(uid);
     try {
-      await updateUserStatus(uid, targetStatus, webmasterEmail, webmasterUid);
+      await updateUserStatus(uid, targetStatus, webmasterEmail, webmasterUid, {
+        reason: cleanReason,
+        suspendedUntil: suspendedUntil ?? null,
+      });
       setUsers((prev) =>
         prev.map((u) =>
           u.uid === uid
@@ -191,6 +252,8 @@ export default function AdminUsers() {
                 active: targetStatus === "active",
                 suspended: targetStatus === "suspended",
                 banned: targetStatus === "banned",
+                moderationReason: targetStatus === "active" ? null : cleanReason,
+                suspendedUntil: targetStatus === "suspended" ? suspendedUntil ?? null : null,
               }
             : u
         )
@@ -204,12 +267,16 @@ export default function AdminUsers() {
                 active: targetStatus === "active",
                 suspended: targetStatus === "suspended",
                 banned: targetStatus === "banned",
+                moderationReason: targetStatus === "active" ? null : cleanReason,
+                suspendedUntil: targetStatus === "suspended" ? suspendedUntil ?? null : null,
               }
             : null
         );
       }
       setSuspendTargetUser(null);
+      setSuspendReasonInput("");
       setBanTargetUser(null);
+      setBanReasonInput("");
       const actionLabel =
         targetStatus === "active"
           ? "activated & unsuspended"
@@ -228,8 +295,49 @@ export default function AdminUsers() {
     }
   };
 
+  const executeRoleChange = async () => {
+    if (!roleTarget) return;
+    const { user: target, nextRole } = roleTarget;
+    if (isActualSelf(target.uid) && nextRole !== "webmaster") {
+      toast.error("Self-Protection: You cannot demote your own active Webmaster account.");
+      setRoleTarget(null);
+      return;
+    }
+    if (nextRole === "user" && activeWebmasterCount <= 1) {
+      toast.error("Last-Webmaster Safeguard: At least one active Webmaster must remain in the system.");
+      setRoleTarget(null);
+      return;
+    }
+
+    setUpdating(target.uid);
+    try {
+      await adminUpdateUser({
+        uid: target.uid,
+        role: nextRole,
+        roleOnly: true,
+      });
+      setUsers((prev) =>
+        prev.map((u) => (u.uid === target.uid ? { ...u, role: nextRole } : u))
+      );
+      if (viewUser?.uid === target.uid) {
+        setViewUser((prev) => (prev ? { ...prev, role: nextRole } : null));
+      }
+      toast.success(
+        nextRole === "webmaster"
+          ? `${target.displayName || target.email || "User"} promoted to Webmaster.`
+          : `${target.displayName || target.email || "User"} demoted to User.`
+      );
+      setRoleTarget(null);
+      loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update user role.");
+    } finally {
+      setUpdating(null);
+    }
+  };
+
   const handleVerifyUserFully = async (uid: string) => {
-    const webmasterEmail = currentUser?.email || "webmaster@localhost.invalid";
+    const webmasterEmail = currentUser?.email || SYSTEM_WEBMASTER_ACTOR;
     const webmasterUid = currentUser?.uid || "webmaster";
 
     setUpdating(uid);
@@ -260,7 +368,7 @@ export default function AdminUsers() {
   };
 
   const handleToggleEmailVerify = async (uid: string, current: boolean) => {
-    const webmasterEmail = currentUser?.email || "webmaster@localhost.invalid";
+    const webmasterEmail = currentUser?.email || SYSTEM_WEBMASTER_ACTOR;
     const webmasterUid = currentUser?.uid || "webmaster";
 
     setUpdating(uid);
@@ -288,7 +396,7 @@ export default function AdminUsers() {
   };
 
   const handleTogglePhoneVerify = async (uid: string, current: boolean) => {
-    const webmasterEmail = currentUser?.email || "webmaster@localhost.invalid";
+    const webmasterEmail = currentUser?.email || SYSTEM_WEBMASTER_ACTOR;
     const webmasterUid = currentUser?.uid || "webmaster";
 
     setUpdating(uid);
@@ -327,7 +435,7 @@ export default function AdminUsers() {
       return;
     }
 
-    const webmasterEmail = currentUser?.email || "webmaster@localhost.invalid";
+    const webmasterEmail = currentUser?.email || SYSTEM_WEBMASTER_ACTOR;
     const webmasterUid = currentUser?.uid || "webmaster";
 
     setUpdating(uid);
@@ -361,7 +469,7 @@ export default function AdminUsers() {
       return;
     }
 
-    const webmasterEmail = currentUser?.email || "webmaster@localhost.invalid";
+    const webmasterEmail = currentUser?.email || SYSTEM_WEBMASTER_ACTOR;
     const webmasterUid = currentUser?.uid || "webmaster";
 
     setUpdating(requestId);
@@ -385,14 +493,14 @@ export default function AdminUsers() {
 
   const executeRejectDeletion = async () => {
     if (!rejectTargetRequest) return;
-    if (!rejectReasonInput.trim()) {
-      toast.error("Please provide a reason for rejecting this deletion request.");
+    if (rejectReasonInput.trim().length < 10) {
+      toast.error("Please provide a rejection reason of at least 10 characters.");
       return;
     }
     const requestId = rejectTargetRequest.id;
     const uid = rejectTargetRequest.uid;
 
-    const webmasterEmail = currentUser?.email || "webmaster@localhost.invalid";
+    const webmasterEmail = currentUser?.email || "system-webmaster";
     const webmasterUid = currentUser?.uid || "webmaster";
 
     setUpdating(requestId);
@@ -433,35 +541,35 @@ export default function AdminUsers() {
     e.preventDefault();
     if (!editUser) return;
 
+    const nameCheck = validateFullName(editUser.displayName || "");
+    if (!nameCheck.valid) {
+      toast.error(nameCheck.error || "Please enter a valid Full Name.");
+      return;
+    }
+
+    const rawPhone = (editUser.phone || "").trim();
+    let canonicalPhone = "";
+    if (rawPhone) {
+      const phoneCheck = validateIndianMobile(rawPhone);
+      if (!phoneCheck.valid) {
+        toast.error(phoneCheck.error || "Please enter a valid 10-digit Indian mobile number.");
+        return;
+      }
+      canonicalPhone = phoneCheck.formatted;
+    }
+
     setUpdating(editUser.uid);
     try {
-      await updateUserProfile(editUser.uid, {
-        displayName: editUser.displayName,
-        phone: editUser.phone,
+      await adminUpdateUser({
+        uid: editUser.uid,
+        displayName: nameCheck.formatted,
+        phone: canonicalPhone,
         dob: editUser.dob || "",
         address: editUser.address || "",
-        state: editUser.state,
-        district: editUser.district,
-        city: editUser.city,
-        bio: editUser.bio,
-      });
-
-      console.log("[WEBMASTER USERS]", {
-        Action: "EDIT_USER_PROFILE",
-        UID: editUser.uid,
-        CurrentWebmaster: currentUser?.email || "webmaster@localhost.invalid",
-        Authorized: true,
-        UpdatedFields: {
-          displayName: editUser.displayName,
-          phone: editUser.phone,
-          dob: editUser.dob || "",
-          address: editUser.address || "",
-          state: editUser.state,
-          district: editUser.district,
-          city: editUser.city,
-          bio: editUser.bio,
-        },
-        FirestoreResult: "SUCCESS",
+        state: editUser.state || "",
+        district: editUser.district || "",
+        city: editUser.city || "",
+        bio: editUser.bio || "",
       });
 
       setUsers((prev) =>
@@ -469,8 +577,8 @@ export default function AdminUsers() {
           u.uid === editUser.uid
             ? {
                 ...u,
-                displayName: editUser.displayName,
-                phone: editUser.phone,
+                displayName: nameCheck.formatted,
+                phone: canonicalPhone,
                 dob: editUser.dob || "",
                 address: editUser.address || "",
                 state: editUser.state,
@@ -487,8 +595,8 @@ export default function AdminUsers() {
           prev
             ? {
                 ...prev,
-                displayName: editUser.displayName,
-                phone: editUser.phone,
+                displayName: nameCheck.formatted,
+                phone: canonicalPhone,
                 dob: editUser.dob || "",
                 address: editUser.address || "",
                 state: editUser.state,
@@ -500,7 +608,7 @@ export default function AdminUsers() {
         );
       }
 
-      toast.success("User profile updated successfully in Firestore");
+      toast.success("User profile & directory index updated successfully");
       setEditUser(null);
     } catch (err: any) {
       console.error("Failed to update user profile:", err);
@@ -538,7 +646,7 @@ export default function AdminUsers() {
       `"${(u.displayName || "").replace(/"/g, '""')}"`,
       `"${u.email || ""}"`,
       u.emailVerified ? "TRUE" : "FALSE",
-      `"${u.phone || ""}"`,
+      `"${u.phone ? formatIndianMobileDisplay(u.phone) : ""}"`,
       u.phoneVerified ? "TRUE" : "FALSE",
       u.role || "user",
       u.status || "active",
@@ -576,11 +684,17 @@ export default function AdminUsers() {
   const filteredUsers = users.filter((u) => {
     if (search) {
       const s = search.toLowerCase().trim();
+      const sDigits = s.replace(/\D/g, "");
+      const uPhoneDigits = normalizePhone(u.phone || "");
+      const matchPhoneDigits =
+        sDigits.length >= 3 &&
+        (uPhoneDigits.includes(sDigits) || (u.phone || "").replace(/\D/g, "").includes(sDigits));
       const matchSearch =
         u.displayName?.toLowerCase().includes(s) ||
         u.accountUid?.toLowerCase().includes(s) ||
         u.email?.toLowerCase().includes(s) ||
         u.phone?.toLowerCase().includes(s) ||
+        matchPhoneDigits ||
         u.state?.toLowerCase().includes(s) ||
         u.district?.toLowerCase().includes(s) ||
         u.city?.toLowerCase().includes(s) ||
@@ -923,7 +1037,12 @@ export default function AdminUsers() {
                               size="sm"
                               icon={Ban}
                               disabled={updating === u.uid}
-                              onClick={() => setSuspendTargetUser(u)}
+                              onClick={() => {
+                                setSuspendTargetUser(u);
+                                setSuspendReasonInput("");
+                                setSuspendDuration("7d");
+                                setSuspendCustomDate("");
+                              }}
                               title="Suspend account access temporarily"
                             >
                               Suspend
@@ -949,7 +1068,10 @@ export default function AdminUsers() {
                               size="sm"
                               icon={ShieldAlert}
                               disabled={updating === u.uid}
-                              onClick={() => setBanTargetUser(u)}
+                              onClick={() => {
+                                setBanTargetUser(u);
+                                setBanReasonInput("");
+                              }}
                               title="Ban user account from platform"
                             >
                               Ban
@@ -957,6 +1079,36 @@ export default function AdminUsers() {
                           )}
                         </>
                       ) : null}
+
+                      {!isActualSelf(u.uid) && (
+                        u.role === "webmaster" ? (
+                          <AdminActionButton
+                            variant="subtle"
+                            size="sm"
+                            icon={Shield}
+                            disabled={updating === u.uid || activeWebmasterCount <= 1}
+                            onClick={() => setRoleTarget({ user: u, nextRole: "user" })}
+                            title={
+                              activeWebmasterCount <= 1
+                                ? "Last-Webmaster safeguard: cannot demote only active webmaster"
+                                : "Demote Webmaster back to regular User"
+                            }
+                          >
+                            Demote
+                          </AdminActionButton>
+                        ) : (
+                          <AdminActionButton
+                            variant="subtle"
+                            size="sm"
+                            icon={Shield}
+                            disabled={updating === u.uid}
+                            onClick={() => setRoleTarget({ user: u, nextRole: "webmaster" })}
+                            title="Promote user to Webmaster role"
+                          >
+                            Make Webmaster
+                          </AdminActionButton>
+                        )
+                      )}
 
                       <AdminActionButton
                         variant="secondary"
@@ -1021,7 +1173,7 @@ export default function AdminUsers() {
                       <p className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-0.5">
                         <span>{d.email}</span>
                         <span>•</span>
-                        <span>{d.phone || "No Phone"}</span>
+                        <span>{d.phone ? formatIndianMobileDisplay(d.phone) : "No Phone"}</span>
                         <span>•</span>
                         <span className="font-mono text-foreground">
                           UID: {d.uid}
@@ -1359,12 +1511,13 @@ export default function AdminUsers() {
             return (
               <form onSubmit={handleSaveUserEdit} className="space-y-4">
                 <AdminField label="Full Name">
-                  <input
+                  <FullNameInput
+                    tone="admin"
+                    showSuccessCheck
                     value={editUser.displayName || ""}
-                    onChange={(e) =>
-                      setEditUser({ ...editUser, displayName: e.target.value })
+                    onChange={(val) =>
+                      setEditUser({ ...editUser, displayName: val })
                     }
-                    className={ADMIN_INPUT_CLASS}
                     required
                   />
                 </AdminField>
@@ -1629,7 +1782,10 @@ export default function AdminUsers() {
               </p>
             </div>
 
-            <AdminField label="Rejection Reason / Notes">
+            <AdminField
+              label="Rejection Reason / Notes (min 10 chars)"
+              helper={`${rejectReasonInput.trim().length}/10 minimum characters`}
+            >
               <textarea
                 value={rejectReasonInput}
                 onChange={(e) => setRejectReasonInput(e.target.value)}
@@ -1652,6 +1808,7 @@ export default function AdminUsers() {
               <AdminActionButton
                 variant="primary"
                 loading={updating === rejectTargetRequest.id}
+                disabled={rejectReasonInput.trim().length < 10}
                 onClick={executeRejectDeletion}
               >
                 Confirm Rejection
@@ -1664,7 +1821,10 @@ export default function AdminUsers() {
       {/* Suspend Confirmation Modal */}
       <AdminModal
         open={Boolean(suspendTargetUser)}
-        onClose={() => setSuspendTargetUser(null)}
+        onClose={() => {
+          setSuspendTargetUser(null);
+          setSuspendReasonInput("");
+        }}
         title="Suspend User Account"
         icon={Ban}
         maxWidthClass="max-w-md"
@@ -1692,17 +1852,69 @@ export default function AdminUsers() {
                 Firebase Admin SDK Action
               </div>
               <p>
-                The user account status will be set to suspended in Firestore and
-                their Firebase Authentication account will be disabled with
-                session tokens revoked. The user will be blocked from creating
-                or modifying groups, reviews, and bookmarks.
+                The user account will be suspended in Firestore, disabled in
+                Firebase Authentication, and notified with the reason below.
               </p>
             </div>
+
+            <AdminField label="Suspension Duration">
+              <select
+                value={suspendDuration}
+                onChange={(e) => setSuspendDuration(e.target.value as any)}
+                className={ADMIN_SELECT_CLASS}
+              >
+                <option value="24h">24 Hours</option>
+                <option value="3d">3 Days</option>
+                <option value="7d">7 Days</option>
+                <option value="30d">30 Days</option>
+                <option value="indefinite">Indefinite (Manual Unsuspend)</option>
+                <option value="custom">Custom End Date &amp; Time</option>
+              </select>
+            </AdminField>
+
+            {suspendDuration === "custom" && (
+              <AdminField label="Custom Suspension End Time">
+                <input
+                  type="datetime-local"
+                  value={suspendCustomDate}
+                  onChange={(e) => setSuspendCustomDate(e.target.value)}
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
+            )}
+
+            <AdminField
+              label="Moderation Reason (Required, min 10 chars)"
+              helper={`${suspendReasonInput.trim().length}/10 minimum characters`}
+            >
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {MODERATION_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setSuspendReasonInput(preset)}
+                    className="px-2 py-1 text-[11px] rounded-md border border-border bg-muted/60 hover:bg-muted text-foreground transition cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                value={suspendReasonInput}
+                onChange={(e) => setSuspendReasonInput(e.target.value)}
+                rows={3}
+                placeholder="Explain clearly why this user account is being suspended..."
+                className={ADMIN_TEXTAREA_CLASS}
+              />
+            </AdminField>
 
             <div className="flex justify-end gap-2 pt-2">
               <AdminActionButton
                 variant="secondary"
-                onClick={() => setSuspendTargetUser(null)}
+                onClick={() => {
+                  setSuspendTargetUser(null);
+                  setSuspendReasonInput("");
+                }}
               >
                 Cancel
               </AdminActionButton>
@@ -1710,8 +1922,14 @@ export default function AdminUsers() {
                 variant="warning-ghost"
                 icon={Ban}
                 loading={updating === suspendTargetUser.uid}
+                disabled={suspendReasonInput.trim().length < 10}
                 onClick={() =>
-                  handleSetUserStatus(suspendTargetUser.uid, "suspended")
+                  handleSetUserStatus(
+                    suspendTargetUser.uid,
+                    "suspended",
+                    suspendReasonInput.trim(),
+                    computeSuspendedUntil()
+                  )
                 }
               >
                 Confirm Suspension
@@ -1724,7 +1942,10 @@ export default function AdminUsers() {
       {/* Ban Confirmation Modal */}
       <AdminModal
         open={Boolean(banTargetUser)}
-        onClose={() => setBanTargetUser(null)}
+        onClose={() => {
+          setBanTargetUser(null);
+          setBanReasonInput("");
+        }}
         title="Ban User Account"
         icon={ShieldAlert}
         maxWidthClass="max-w-md"
@@ -1754,15 +1975,42 @@ export default function AdminUsers() {
               <p>
                 The account status will be permanently set to banned in
                 Firestore and disabled via Firebase Authentication with all
-                session tokens revoked. The user will be immediately barred from
-                accessing protected LinkCloud features.
+                session tokens revoked.
               </p>
             </div>
+
+            <AdminField
+              label="Permanent Ban Reason (Required, min 10 chars)"
+              helper={`${banReasonInput.trim().length}/10 minimum characters`}
+            >
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {MODERATION_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setBanReasonInput(preset)}
+                    className="px-2 py-1 text-[11px] rounded-md border border-border bg-muted/60 hover:bg-muted text-foreground transition cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                value={banReasonInput}
+                onChange={(e) => setBanReasonInput(e.target.value)}
+                rows={3}
+                placeholder="Document the severe violation leading to this permanent ban..."
+                className={ADMIN_TEXTAREA_CLASS}
+              />
+            </AdminField>
 
             <div className="flex justify-end gap-2 pt-2">
               <AdminActionButton
                 variant="secondary"
-                onClick={() => setBanTargetUser(null)}
+                onClick={() => {
+                  setBanTargetUser(null);
+                  setBanReasonInput("");
+                }}
               >
                 Cancel
               </AdminActionButton>
@@ -1770,9 +2018,63 @@ export default function AdminUsers() {
                 variant="danger"
                 icon={ShieldAlert}
                 loading={updating === banTargetUser.uid}
-                onClick={() => handleSetUserStatus(banTargetUser.uid, "banned")}
+                disabled={banReasonInput.trim().length < 10}
+                onClick={() =>
+                  handleSetUserStatus(banTargetUser.uid, "banned", banReasonInput.trim(), null)
+                }
               >
                 Confirm Ban
+              </AdminActionButton>
+            </div>
+          </div>
+        )}
+      </AdminModal>
+
+      {/* Role Promotion / Demotion Confirmation Modal */}
+      <AdminModal
+        open={Boolean(roleTarget)}
+        onClose={() => setRoleTarget(null)}
+        title={
+          roleTarget?.nextRole === "webmaster"
+            ? "Promote User to Webmaster"
+            : "Demote Webmaster to User"
+        }
+        icon={Shield}
+        maxWidthClass="max-w-md"
+      >
+        {roleTarget && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1.5">
+              <p>
+                <span className="font-semibold">Account: </span>
+                <span>{roleTarget.user.displayName || roleTarget.user.email || roleTarget.user.uid}</span>
+              </p>
+              <p>
+                <span className="font-semibold">UID: </span>
+                <span className="font-mono">{roleTarget.user.uid}</span>
+              </p>
+              <p>
+                <span className="font-semibold">Role Change: </span>
+                <span className="capitalize">
+                  {roleTarget.user.role || "user"} → {roleTarget.nextRole}
+                </span>
+              </p>
+            </div>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              {roleTarget.nextRole === "webmaster"
+                ? "Granting Webmaster access enables full administrative control over settings, users, groups, and security rules."
+                : "Removing Webmaster access revokes portal administration privileges while keeping the user account active."}
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <AdminActionButton variant="secondary" onClick={() => setRoleTarget(null)}>
+                Cancel
+              </AdminActionButton>
+              <AdminActionButton
+                variant={roleTarget.nextRole === "webmaster" ? "primary" : "danger"}
+                loading={updating === roleTarget.user.uid}
+                onClick={executeRoleChange}
+              >
+                Confirm Role Change
               </AdminActionButton>
             </div>
           </div>

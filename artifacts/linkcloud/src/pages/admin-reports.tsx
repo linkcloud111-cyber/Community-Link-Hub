@@ -16,10 +16,13 @@ import {
   AdminSubTabs,
   AdminFilterPills,
   AdminRow,
+  AdminField,
+  AdminModal,
   AdminEmptyState,
   AdminBadge,
   AdminLoadingBox,
   ADMIN_INPUT_CLASS,
+  ADMIN_TEXTAREA_CLASS,
   adminButtonClasses,
 } from "@/components/admin/AdminConsoleUI";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
@@ -29,6 +32,7 @@ import {
   CheckCircle2,
   Trash2,
   Eye,
+  EyeOff,
   Link as LinkIcon,
   ExternalLink,
   Search,
@@ -53,6 +57,8 @@ export default function AdminReports() {
   const [linkSearch, setLinkSearch] = useState("");
   const [updatingId, setUpdatingId] = useState<string | null>(null);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const [hideGroupTarget, setHideGroupTarget] = useState<Group | null>(null);
+  const [hideReasonInput, setHideReasonInput] = useState("");
 
   const loadData = async () => {
     setLoading(true);
@@ -113,13 +119,40 @@ export default function AdminReports() {
   };
 
   const handleToggleHideGroup = async (group: Group) => {
+    if (!group.hidden) {
+      setHideReasonInput("Broken or expired invite link reported");
+      setHideGroupTarget(group);
+      return;
+    }
     setUpdatingId(group.id);
     try {
-      await toggleGroupHide(group.id, !group.hidden);
-      setGroups((prev) => prev.map((g) => (g.id === group.id ? { ...g, hidden: !group.hidden } : g)));
-      toast.success(group.hidden ? "Group unhidden" : "Group hidden");
+      await toggleGroupHide(group.id, false);
+      setGroups((prev) => prev.map((g) => (g.id === group.id ? { ...g, hidden: false } : g)));
+      toast.success("Group unhidden");
     } catch {
       toast.error("Failed to update group visibility");
+    } finally {
+      setUpdatingId(null);
+    }
+  };
+
+  const confirmHideGroup = async () => {
+    if (!hideGroupTarget) return;
+    const cleanReason = hideReasonInput.trim();
+    if (cleanReason.length < 10) {
+      toast.error("Please provide a moderation reason of at least 10 characters.");
+      return;
+    }
+    const target = hideGroupTarget;
+    setUpdatingId(target.id);
+    try {
+      await toggleGroupHide(target.id, true, cleanReason);
+      setGroups((prev) => prev.map((g) => (g.id === target.id ? { ...g, hidden: true } : g)));
+      toast.success("Group hidden and submitter notified");
+      setHideGroupTarget(null);
+      setHideReasonInput("");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to hide group");
     } finally {
       setUpdatingId(null);
     }
@@ -405,6 +438,57 @@ export default function AdminReports() {
         variant="destructive"
         onConfirm={confirmDeleteReport}
       />
+
+      <AdminModal
+        open={Boolean(hideGroupTarget)}
+        onClose={() => {
+          setHideGroupTarget(null);
+          setHideReasonInput("");
+        }}
+        title="Hide Group from Public Directory"
+        icon={EyeOff}
+        maxWidthClass="max-w-md"
+      >
+        {hideGroupTarget && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1">
+              <p className="font-semibold text-foreground">{hideGroupTarget.name}</p>
+              <p className="text-muted-foreground">{hideGroupTarget.platform}</p>
+            </div>
+            <AdminField
+              label="Moderation Reason (Required, min 10 chars)"
+              helper={`${hideReasonInput.trim().length}/10 minimum characters`}
+            >
+              <textarea
+                value={hideReasonInput}
+                onChange={(e) => setHideReasonInput(e.target.value)}
+                rows={3}
+                placeholder="Explain why this listing is being hidden (sent to owner)..."
+                className={ADMIN_TEXTAREA_CLASS}
+              />
+            </AdminField>
+            <div className="flex justify-end gap-2 pt-2">
+              <AdminActionButton
+                variant="secondary"
+                onClick={() => {
+                  setHideGroupTarget(null);
+                  setHideReasonInput("");
+                }}
+              >
+                Cancel
+              </AdminActionButton>
+              <AdminActionButton
+                variant="primary"
+                loading={updatingId === hideGroupTarget.id}
+                disabled={hideReasonInput.trim().length < 10}
+                onClick={confirmHideGroup}
+              >
+                Confirm Hide
+              </AdminActionButton>
+            </div>
+          </div>
+        )}
+      </AdminModal>
     </AdminShell>
   );
 }

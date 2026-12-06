@@ -2,7 +2,7 @@ import type { IncomingMessage, ServerResponse } from "http";
 import crypto from "crypto";
 import { getFirebaseAdminApp } from "./admin-api.ts";
 import { getAuth } from "firebase-admin/auth";
-import { getFirestore } from "firebase-admin/firestore";
+import { FieldValue, getFirestore } from "firebase-admin/firestore";
 
 export const EMAIL_CHANGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const EMAIL_RESEND_COOLDOWN_MS = 30 * 1000; // 30 seconds
@@ -228,6 +228,16 @@ export async function handleDevEmailChangeRequest(
         updatedAt: now,
       });
 
+      const notifRef = firestore.collection("notifications").doc();
+      batch.set(notifRef, {
+        userId: uid,
+        title: "Email Change Requested",
+        message: `A verification link has been sent to ${newEmail}. Please verify within 5 minutes to finalize your email change.`,
+        type: "system",
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+
       await batch.commit();
     } catch (saveErr: any) {
       console.error("[Dev Server] Failed to save emailChangeRequest to Firestore:", saveErr);
@@ -261,8 +271,12 @@ export async function handleDevEmailChangeRequest(
   const origin = `${protocol}://${rawHost}`;
   const verificationLink = `${origin}/acctmgmt?mode=verifyAndChangeEmail&reqId=${requestId}&uid=${uid}&token=${rawToken}`;
 
+  const allowDevLink =
+    process.env.NODE_ENV !== "production" &&
+    process.env.ALLOW_DEV_VERIFICATION_LINK === "true";
+
   console.log(`[Dev Server] Email Change Requested for UID ${uid} -> ${newEmail}`);
-  if (!resendApiKey) {
+  if (allowDevLink) {
     console.log(`[Dev Server] Dev Verification link: ${verificationLink}`);
   }
 
@@ -275,7 +289,10 @@ export async function handleDevEmailChangeRequest(
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          from: process.env.RESEND_FROM_EMAIL || "LinkCloud Security <noreply@resend.dev>",
+          from:
+            process.env.RESEND_FROM_EMAIL ||
+            process.env.MAIL_FROM ||
+            "LinkCloud Security <noreply@resend.dev>",
           to: [newEmail],
           subject: "Confirm your LinkCloud email change",
           html: `<p>Please click this link to confirm your email change: <a href="${verificationLink}">${verificationLink}</a>. Link is valid for 5 minutes.</p>`,
@@ -293,7 +310,7 @@ export async function handleDevEmailChangeRequest(
     expiresAt,
     newEmail,
     nextAllowedAt: now + EMAIL_RESEND_COOLDOWN_MS,
-    ...(resendApiKey ? {} : { devVerificationLink: verificationLink }),
+    ...(allowDevLink ? { devVerificationLink: verificationLink } : {}),
     message: "Verification email sent. Link is valid for 5 minutes.",
   });
 }
@@ -483,6 +500,16 @@ export async function handleDevEmailChangeVerify(
       timestamp: new Date().toISOString(),
       requestId: reqId,
       verifiedVia: "server_dev_verify",
+    });
+
+    const notifRef = firestore.collection("notifications").doc();
+    batch.set(notifRef, {
+      userId: targetUid,
+      title: "Email Address Verified & Updated",
+      message: `Your account email has been verified and permanently changed to ${newEmail}.`,
+      type: "system",
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
     });
 
     await batch.commit();
@@ -708,6 +735,15 @@ export async function handleDevEmailChangeCancel(
       },
       { merge: true }
     );
+
+    await firestore.collection("notifications").add({
+      userId: uid,
+      title: "Email Change Cancelled",
+      message: "Your pending email address change request has been cancelled.",
+      type: "system",
+      read: false,
+      createdAt: FieldValue.serverTimestamp(),
+    }).catch(() => {});
 
     sendJson(res, {
       success: true,

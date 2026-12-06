@@ -166,13 +166,12 @@ const fsCode = fs.readFileSync(firestoreFile, 'utf8');
 const cfSubmitCode = fs.readFileSync(path.resolve(__dirname, '../artifacts/linkcloud/functions/api/groups/submit.ts'), 'utf8');
 const nodeSubmitCode = fs.readFileSync(path.resolve(__dirname, '../artifacts/linkcloud/src/server/groups-reports-api.ts'), 'utf8');
 const enforcesServiceLayer = fsCode.includes('if (!currentUser)') &&
-  fsCode.includes('if (siteSettings?.groupSubmissionEnabled !== true && !isWebmaster)') &&
-  !fsCode.includes('siteSettings?.allowPublicSubmissions !== true') &&
+  fsCode.includes('!isPublicSubmissionsAllowed(siteSettings) && !isWebmaster') &&
   cfSubmitCode.includes('if (!idToken)') &&
-  cfSubmitCode.includes('siteSettings.groupSubmissionEnabled !== true') &&
+  cfSubmitCode.includes('!isPublicSubmissionsAllowed(siteSettings)') &&
   nodeSubmitCode.includes('if (!idToken)') &&
-  nodeSubmitCode.includes('siteSettings.groupSubmissionEnabled !== true');
-assert(enforcesServiceLayer, "Flags #10: createGroup() & server endpoints strictly enforce authenticated user + groupSubmissionEnabled");
+  nodeSubmitCode.includes('!isPublicSubmissionsAllowed(siteSettings)');
+assert(enforcesServiceLayer, "Flags #10: createGroup() & server endpoints strictly enforce authenticated user + allowPublicSubmissions");
 
 // 3. Fallback Integrity
 const appRoot = path.resolve(__dirname, '../artifacts/linkcloud');
@@ -182,8 +181,8 @@ const defaultSettingsSrc = fs.readFileSync(path.join(appRoot, 'src/lib/default-s
 assert(!firestoreSrc.includes('admin@linkcloud.in'), "Hardcoding: firestore.ts contains 0 occurrences of admin@linkcloud.in");
 assert(!firestoreSrc.includes('support@linkcloud.in'), "Hardcoding: firestore.ts contains 0 hardcoded support@linkcloud.in fallbacks");
 assert(
-  defaultSettingsSrc.includes('contactEmail: ""') && defaultSettingsSrc.includes('supportEmail: ""'),
-  "Hardcoding: default-site-settings.ts keeps contactEmail/supportEmail neutral blank until configured"
+  defaultSettingsSrc.includes('officialContactEmail: ""') && defaultSettingsSrc.includes('supportEmail: ""'),
+  "Hardcoding: default-site-settings.ts keeps officialContactEmail/supportEmail neutral blank until configured"
 );
 
 console.log(`\nSettings Test Summary: ${passed} passed, ${failed} failed.`);

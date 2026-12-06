@@ -17,6 +17,7 @@ import {
 import {
   validateGmailAddress,
   validateIndianMobile,
+  formatIndianMobileDisplay,
   getFailedLoginAttempts,
   recordFailedLoginAttempt,
   clearFailedLoginAttempts,
@@ -762,7 +763,7 @@ export default function Login() {
               <form onSubmit={handleVerifyOTP} className="space-y-4 animate-in fade-in slide-in-from-top-2">
                 <div className="p-3 bg-blue-500/10 border border-blue-500/20 rounded-xl text-xs text-blue-600 dark:text-blue-400 flex items-center gap-2">
                   <ShieldCheck className="w-5 h-5 flex-shrink-0" />
-                  <span>OTP code sent to <strong>{identifier}</strong></span>
+                  <span>OTP code sent to <strong className="tabular-nums">{formatIndianMobileDisplay(identifier)}</strong></span>
                 </div>
 
                 <div className="space-y-1.5">

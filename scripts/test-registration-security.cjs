@@ -258,14 +258,14 @@ async function main() {
     assert(!cfCheck.includes("emailIndex"), "CF check-registration must not query emailIndex");
     assert(!cfCheck.includes("registered:"), "CF check-registration must not return registered flag");
     const existingPhoneIdx = cfPhone.indexOf("mobileIndex/${encodeURIComponent(phoneNumber)}");
-    const webmasterIdx = cfPhone.indexOf("OXGYTyWBcdYNcHkWyXPbOvVlV2h1");
+    const webmasterIdx = cfPhone.indexOf("resolveServerWebmasterUid(env)");
     const regGuardIdx = cfPhone.indexOf("siteSettings.userRegistrationEnabled !== true");
     assert(existingPhoneIdx > 0 && webmasterIdx > existingPhoneIdx && regGuardIdx > webmasterIdx,
       "Existing member & Webmaster phone login must execute before registration guard in CF provision-phone-user.ts");
 
     const nodePhoneSection = nodeAuth.slice(nodeAuth.indexOf("export async function handleAuthProvisionPhoneUser"));
     const nodeExistingIdx = nodePhoneSection.indexOf('collection("mobileIndex")');
-    const nodeWmIdx = nodePhoneSection.indexOf("OXGYTyWBcdYNcHkWyXPbOvVlV2h1");
+    const nodeWmIdx = nodePhoneSection.indexOf("resolveServerWebmasterUid(process.env)");
     const nodeGuardIdx = nodePhoneSection.indexOf("evaluateRegistrationGuard");
     assert(nodeExistingIdx > 0 && nodeWmIdx > nodeExistingIdx && nodeGuardIdx > nodeWmIdx,
       "Existing member & Webmaster phone login must execute before registration guard in Node auth-api.ts");

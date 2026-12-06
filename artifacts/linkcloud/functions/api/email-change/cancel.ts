@@ -88,6 +88,19 @@ export async function onRequestPost(context: {
       env
     ).catch(() => {});
 
+    await firestoreSetDoc(
+      `notifications/notif_${uid}_${now}`,
+      {
+        userId: uid,
+        title: "Email Change Cancelled",
+        message: "Your pending email address change request has been cancelled.",
+        type: "system",
+        read: false,
+        createdAt: new Date(now).toISOString(),
+      },
+      env
+    ).catch(() => {});
+
     return jsonResponse({
       success: true,
       message: "Email change request successfully cancelled.",

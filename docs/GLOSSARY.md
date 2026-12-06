@@ -52,7 +52,7 @@ Every React page and component MUST read global site configuration exclusively t
 ### 1.5 System & Feature Toggles & Limits
 | Concept | Canonical Key | Retired / Migrated Legacy Aliases |
 | :--- | :--- | :--- |
-| Public Group Submissions Master Switch | `submissionsEnabled` *(Phase 3 migration from `groupSubmissionEnabled`)* | `groupSubmissionEnabled`, `allowPublicSubmissions` |
+| Public Group Submissions Master Switch | `allowPublicSubmissions` *(canonical)* | `groupSubmissionEnabled`, `submissionsEnabled` |
 | Submissions Closed Notice | `submissionsClosedMessage` | — |
 | Auto-Approve New Groups | `autoApproveGroups` | `requireApproval` (inverted), `requireGroupApproval` |
 | Require Group Logo | `requireGroupLogo` | — |
@@ -73,6 +73,7 @@ Every React page and component MUST read global site configuration exclusively t
 | User Profiles | `users/{uid}` | — |
 | Webmaster Roles | `webmaster/{uid}` | — |
 | Site Settings | `settings/site` | — |
+| Locations Cache Sync Marker | `settings/locations_meta` | — |
 | Email Lookup Index | `emailIndex/{emailLower}` | — |
 | Mobile Lookup Index | `mobileIndex/{digitsOrCanonical}` | — |
 | Taxonomy Collections | `categories`, `platforms`, `contentTypes`, `languages` | — |
@@ -94,6 +95,7 @@ Every React page and component MUST read global site configuration exclusively t
 - **Indian Mobile Number (`PhoneInput`):**
   - Stored / API format: canonical E.164 `"+91XXXXXXXXXX"` (`^[6-9]\d{9}$` digits).
   - UI display format: `"+91 XXXXX XXXXX"`.
+  - Public Group Phone Opt-In: `users.showPhonePublicly` (`boolean`, requires `phoneVerified === true`) -> synced to `groups.publicContactPhone` (never exposing `submittedByPhone`).
 - **Full Name (`FullNameInput`):**
   - Stored & displayed in `UPPERCASE` (`FIRST LAST`, collapsed whitespace, trimmed).
 

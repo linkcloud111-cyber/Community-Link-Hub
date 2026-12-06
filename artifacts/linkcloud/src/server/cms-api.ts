@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp, verifyWebmasterToken } from "./admin-api";
+import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
 import { invalidateNodeSeoCaches } from "./seo-endpoints";
 import {
   handleAdminCmsAutoSeed,
@@ -153,7 +154,7 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
     return {
       actor: {
         uid: authResult.uid || "webmaster",
-        email: authResult.email || "webmaster@localhost.invalid",
+        email: resolveWebmasterActorEmail(authResult.email),
       },
       storage,
     };

@@ -17,7 +17,7 @@ import {
 import { PlatformIcon } from "@/components/platform-icon";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { isSubmissionsEnabled } from "@/lib/default-site-settings";
+import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import type { Group } from "@/lib/types";
 
 interface MyGroupsTabProps {
@@ -37,7 +37,7 @@ export function MyGroupsTab({
   const { isWebmaster } = useAuth();
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<"newest" | "oldest" | "name">("newest");
-  const canSubmit = Boolean(isWebmaster || isSubmissionsEnabled(settings));
+  const canSubmit = Boolean(isWebmaster || isPublicSubmissionsAllowed(settings));
 
   // Filtering
   let filtered = groups;

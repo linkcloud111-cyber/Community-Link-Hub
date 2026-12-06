@@ -37,6 +37,7 @@ import {
   XCircle,
   AlertTriangle,
   Lock,
+  Phone,
 } from "lucide-react";
 import GroupCard from "@/components/group-card";
 import ReportModal from "@/components/report-modal";
@@ -46,6 +47,7 @@ import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { usePageSEO } from "@/lib/page-meta";
 import { getGroupOwnerUid } from "@/lib/group-validation";
+import { formatIndianMobileDisplay } from "@/lib/utils";
 
 export default function GroupDetail() {
   const { id } = useParams();
@@ -556,6 +558,21 @@ export default function GroupDetail() {
                 </p>
               </div>
             </div>
+
+            {group.publicContactPhone && (
+              <div className="p-3.5 bg-muted/30 border border-border/60 rounded-2xl flex items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-[11px] font-medium text-muted-foreground">Verified Organizer Contact</p>
+                  <a
+                    href={`tel:${group.publicContactPhone}`}
+                    className="text-sm font-bold text-foreground hover:text-primary transition-colors tabular-nums"
+                  >
+                    {formatIndianMobileDisplay(group.publicContactPhone)}
+                  </a>
+                </div>
+                <Phone className="w-4 h-4 text-primary flex-shrink-0" />
+              </div>
+            )}
 
             {/* Report Button (Open to anyone) */}
             {settings?.reportSystemEnabled !== false && (

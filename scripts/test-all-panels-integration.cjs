@@ -448,10 +448,10 @@ test("MyGroupsTab and dashboard-edit.tsx align owner edit/delete controls with f
   assert(editContent.includes('group.status === "pending" || group.allowResubmit === true'), "dashboard-edit.tsx missing owner edit eligibility alignment");
 });
 
-test("SiteSettingsContext syncs faviconUrl/favicon and home.tsx wires searchPlaceholder & heroButtonLink", () => {
+test("SiteSettingsContext syncs canonical faviconUrl via normalizeSiteSettings and home.tsx wires searchPlaceholder & heroButtonLink", () => {
   const ctxContent = fs.readFileSync(path.resolve(__dirname, "../artifacts/linkcloud/src/contexts/SiteSettingsContext.tsx"), "utf8");
   const homeContent = fs.readFileSync(path.resolve(__dirname, "../artifacts/linkcloud/src/pages/home.tsx"), "utf8");
-  assert(ctxContent.includes("settings.faviconUrl || settings.favicon"), "SiteSettingsContext missing favicon fallback");
+  assert(ctxContent.includes("normalizeSiteSettings") && ctxContent.includes("settings.faviconUrl"), "SiteSettingsContext missing canonical faviconUrl sync");
   assert(homeContent.includes("settings?.searchPlaceholder"), "home.tsx missing searchPlaceholder wiring");
   assert(homeContent.includes("settings?.heroButtonLink"), "home.tsx missing heroButtonLink wiring");
 });

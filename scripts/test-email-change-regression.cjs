@@ -631,15 +631,15 @@ async function runTests() {
       );
     }
 
-    // 6. Client emailChangeService & Dev server source parity
+    // 6. Client auth.ts & Dev server source parity
     {
       const devSrc = fs.readFileSync(path.join(appRoot, "src/server/dev-email-change.ts"), "utf8");
-      const svcSrc = fs.readFileSync(path.join(appRoot, "src/services/emailChangeService.ts"), "utf8");
+      const authSrc = fs.readFileSync(path.join(appRoot, "src/lib/auth.ts"), "utf8");
       check(
         devSrc.includes("isTransientFirestoreError") &&
           devSrc.includes("503") &&
-          svcSrc.includes("EMAIL_RESEND_COOLDOWN_MS = 30 * 1000"),
-        "Dev & Service Parity: dev-email-change.ts handles transient quota 503 across all handlers & emailChangeService enforces 30s cooldown"
+          authSrc.includes("EMAIL_RESEND_COOLDOWN_MS = 30 * 1000"),
+        "Dev & Service Parity: dev-email-change.ts handles transient quota 503 across all handlers & auth.ts enforces 30s cooldown"
       );
     }
   } finally {

@@ -13,6 +13,7 @@ export function MessagesTab({ messages, onSendMessage }: MessagesTabProps) {
   const { settings } = useSiteSettings();
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
+  const [honeypot, setHoneypot] = useState("");
   const [loading, setLoading] = useState(false);
 
   const contactEnabled = settings?.contactFormEnabled !== false;
@@ -25,6 +26,9 @@ export function MessagesTab({ messages, onSendMessage }: MessagesTabProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim().length > 0) {
+      return;
+    }
     if (!contactEnabled) {
       toast.error("Contact support form is currently paused by the webmaster.");
       return;
@@ -110,6 +114,18 @@ export function MessagesTab({ messages, onSendMessage }: MessagesTabProps) {
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor="dash-msg-hp">Leave this field empty</label>
+                <input
+                  id="dash-msg-hp"
+                  type="text"
+                  name="_hp"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                />
+              </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                   Subject <span className="text-rose-500">*</span>

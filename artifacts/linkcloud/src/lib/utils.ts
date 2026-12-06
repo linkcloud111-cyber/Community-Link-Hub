@@ -14,11 +14,22 @@ export function sanitizeString(val: string | undefined | null): string {
   return val.replace(/[\x00-\x1F\x7F]/g, "").trim();
 }
 
-export function formatFullName(name: string): string {
+export function normalizeFullNameInput(name: string | undefined | null): string {
   if (!name) return "";
-  return name.replace(/[a-zA-Z]+/g, (word) => {
-    return word.charAt(0).toUpperCase() + word.slice(1).toLowerCase();
-  });
+  return String(name)
+    .replace(/[\x00-\x1F\x7F]/g, "")
+    .replace(/[^a-zA-Z\s.']/g, "")
+    .replace(/\s+/g, " ")
+    .replace(/^\s+/, "")
+    .toUpperCase();
+}
+
+export function finalizeFullNameInput(name: string | undefined | null): string {
+  return normalizeFullNameInput(name).trim();
+}
+
+export function formatFullName(name: string): string {
+  return finalizeFullNameInput(name);
 }
 
 // ─── Age Calculation & DOB Validation ──────────────────────────────────────
@@ -89,19 +100,35 @@ export function validateDob(dob: string): { valid: boolean; age?: number; error?
 
 // ─── Full Name Validation ───────────────────────────────────────────────────
 
-export function validateFullName(name: string): { valid: boolean; error?: string } {
-  const trimmed = name.trim();
-  if (!trimmed) {
-    return { valid: false, error: "Full Name is required." };
+export function validateFullName(name: string): { valid: boolean; formatted: string; error?: string } {
+  const raw = String(name || "").trim();
+  if (!raw) {
+    return { valid: false, formatted: "", error: "Full Name is required." };
   }
-  const lettersOnly = trimmed.replace(/[^a-zA-Z]/g, "");
-  if (lettersOnly.length < 3 || !/^[a-zA-Z\s]+$/.test(trimmed)) {
+  if (!/^[a-zA-Z\s.']+$/.test(raw)) {
     return {
       valid: false,
-      error: "Full Name must contain at least 3 letters (only alphabets and spaces allowed)."
+      formatted: finalizeFullNameInput(raw),
+      error: "Full Name may only contain letters, spaces, dots (.), and apostrophes (').",
     };
   }
-  return { valid: true };
+  const formatted = finalizeFullNameInput(raw);
+  const lettersOnly = formatted.replace(/[^A-Z]/g, "");
+  if (lettersOnly.length < 2 || formatted.length < 2) {
+    return {
+      valid: false,
+      formatted,
+      error: "Full Name must contain at least 2 letters.",
+    };
+  }
+  if (formatted.length > 100) {
+    return {
+      valid: false,
+      formatted,
+      error: "Full Name must not exceed 100 characters.",
+    };
+  }
+  return { valid: true, formatted };
 }
 
 // ─── Indian Mobile Number Validation & Formatting ──────────────────────────

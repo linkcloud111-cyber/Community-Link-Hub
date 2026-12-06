@@ -2,6 +2,7 @@ import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
 import { validateAdminSettingsPayload } from "../../../src/lib/settings-validation";
+import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
 
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, {
@@ -94,9 +95,9 @@ async function handleUpdateSettings(context: {
         action: "Settings Changed",
         details: "Updated platform settings & global SEO configuration via Webmaster API",
         adminUid: auth.uid || "webmaster",
-        adminEmail: auth.email || "webmaster@localhost.invalid",
+        adminEmail: resolveWebmasterActorEmail(auth.email),
         actorUid: auth.uid || "webmaster",
-        actorEmail: auth.email || "webmaster@localhost.invalid",
+        actorEmail: resolveWebmasterActorEmail(auth.email),
         createdAt: nowIso,
         timestamp: nowIso,
       },

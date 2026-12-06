@@ -421,3 +421,84 @@ When an administrator saves an office/business address in **Settings & SEO → C
   - **309 `console.(log|warn|error|info|debug)` calls** across `src/` (highest: `firestore.ts`: 110, `auth.ts`: 66, `admin-api.ts`: 25, `AuthContext.tsx`: 13, `dev-email-change.ts`: 13, `auth-api.ts`: 12, `admin-users.tsx`: 11).
   - **58 `as any` casts** and **2 `window.open(...)` calls** (`group-card.tsx:59`, `group-detail.tsx:176`, both using `"_blank", "noopener,noreferrer"`). **0 `@ts-ignore` / `@ts-expect-error`.**
 - **Test Debt:** `test-all-panels-integration.cjs` Check #29 fails intentionally due to frozen `firestore.rules`; the 5 `dist/`-dependent SEO/routing/CMS/auth-handler suites all pass cleanly (`9/9`, `10/10`, `6/6`, `14/14`, `42/42`) once `dist/` is built.
+
+---
+
+## Final Acceptance Status (2026-12-06)
+
+**Mode:** Offline Source & Local Rules Remediation Complete Under Strict Production Freeze  
+**Production Freeze Compliance:** Zero Cloudflare deploys executed, zero Firebase Rules deploys executed, zero live Firestore/Firebase Auth mutations or reads executed, zero live emails sent.
+
+### Phase Completion Table (A–J)
+
+| Phase | Scope | Status | Commit / Evidence |
+| :--- | :--- | :--- | :--- |
+| **A** | Canonical `SiteSettings` / `FilterSettings` Single Source of Truth, Legacy Key Migration & `docs/GLOSSARY.md` | **DONE** | `0f06348`, `scripts/test-settings-registry.cjs` (`10/10`) |
+| **B** | Group Submission Toggles, Moderation Bounds (`150/200/2000/2000/25`), CTA Guards & Validation Parity | **DONE** | `0f06348`, `scripts/test-group-validation-security.cjs` (`16/16`) |
+| **C** | Real-Time Session Enforcement, Auto-SignOut on Restricted Status (`suspended`/`banned`/`deleted`), Hardened `firestore.rules` | **DONE** (Local source & rules; deploy **BLOCKED — production freeze**) | `0f06348`, `scripts/sync-rules.cjs --check` (`29299` bytes identical) |
+| **D** | Server Admin User Edit (`/api/admin/users/update`) + `mobileIndex` Sync + `Webmaster` Role Management + `/webmaster/my-groups` Shell Fix | **DONE** | `0f06348`, `scripts/test-all-panels-integration.cjs` (`32/32`) |
+| **E** | Transactional Email Pipeline (`RESEND_API_KEY`, Forced vs Optional Alerts, `/mail_logs`) & `devVerificationLink` Prod Gating | **DONE** (Mocked/offline tested; live Resend send **BLOCKED — production freeze**) | `0f06348`, `scripts/test-settings-registry.cjs`, `scripts/test-email-change-regression.cjs` (`14/14`) |
+| **F** | Live Location Sync (`settings/locations_meta`), `showPhonePublicly` Opt-In & Public Phone Contact Rules (`publicContactPhone`) | **DONE** | `bb92295`, `scripts/sync-rules.cjs --check` |
+| **G** | Unlocked Local User Theme Toggle (`websiteTheme === "system"`), Unified `MobileNav` Theme, Drawer Focus Management & Masked Phone Display | **DONE** | `94f9859` |
+| **H** | Dead Fallback Removal (`seo-builder.ts`), Noisy Log Cleanup & Removal of 43 Verified Orphan Files | **DONE** | `ef5a3d4` |
+| **I** | Responsive `360px` (`overflow-x: clip`), Balanced Hero Typography, Keyboard Filter Chip Buttons & ARIA Accordion Polish | **DONE** | `c27c428` |
+| **J** | Settings Registry Tests, Full Offline Test Sweep, Dual Production `dist/` Build + Sync, `compile_applet` + `lint_applet` & Final Report | **DONE** | `test-cloudflare-routing-audit.cjs` (`10/10`), `forensic-verification-suite.cjs` (`70/70`), `compile_applet` + `lint_applet` PASS |
+
+### Remediation Ledger (`AUD-01` .. `AUD-15`)
+
+| ID | Local Code & Rules Status | Production Verification Status | Evidence |
+| :--- | :--- | :--- | :--- |
+| **AUD-01** | **PASS (Local)** | **BLOCKED — production freeze** (rules & app deploy pending) | `AuthContext.tsx` live `onSnapshot` auto-`signOut()`, `ProtectedRoute` status guard, `firestore.rules` `isActiveUser()` check |
+| **AUD-02** | **PASS (Local)** | **BLOCKED — production freeze** (`firebase deploy --only firestore:rules` pending) | `sync-rules.cjs --check` confirms root `firestore.rules` & `artifacts/linkcloud/firestore.rules` byte-identical (`29,299` bytes) |
+| **AUD-03** | **PASS (Local)** | **BLOCKED — production freeze** | Client `/notifications` writes locked to `isWebmaster()` in local `firestore.rules` |
+| **AUD-04** | **PASS (Local)** | **BLOCKED — production freeze** | `/api/admin/users/update` (Node & CF) validates Full Name/Indian Mobile & atomically syncs `mobileIndex` |
+| **AUD-05** | **PASS (Local)** | **BLOCKED — production freeze** | Centralized `webmaster-config.ts` with `WEBMASTER_UID` env support across `src/` & `functions/` |
+| **AUD-06** | **PASS (Local)** | **BLOCKED — production freeze** | `settings/locations_meta` invalidates `LocationContext` district/city session caches on Admin CRUD |
+| **AUD-07** | **PASS (Local)** | **BLOCKED — production freeze** | `emailAlerts`, `groupApprovalAlerts` enforced in `notify-user.ts`; `showPhonePublicly` wired to `SettingsTab` & `group-detail.tsx` |
+| **AUD-08** | **PASS (Local)** | **BLOCKED — production freeze** | Local `firestore.rules` + `/api/reports/submit` & public endpoints hardened |
+| **AUD-09** | **PASS (Local)** | **BLOCKED — production freeze** | `/webmaster/my-groups` added to `ADMIN_SHELL_PATHS`; `Unhide`/`Unfeature` bulk actions & Webmaster role UI implemented |
+| **AUD-10** | **PASS (Local)** | **BLOCKED — production freeze** (live Resend send not executed) | `email-templates.ts` + `notify-user.ts` mocked offline (`10/10`); `devVerificationLink` strictly dev-only |
+| **AUD-11** | **PASS (Local)** | **BLOCKED — production freeze** | `utils.ts` E.164 `+91XXXXXXXXXX` + display `+91 XXXXX XXXXX` normalization verified (`test-settings-registry.cjs`) |
+| **AUD-12** | **PASS (Local)** | **BLOCKED — production freeze** | `contact-utils.ts` + `admin-settings.tsx` inline preview/warning + per-field toggles (`showOfficialWebsite`, `showOfficeHours`) |
+| **AUD-13** | **PASS (Local)** | **BLOCKED — production freeze** | `about`, `help`, `faq` CTA links gated via `isPublicSubmissionsAllowed()`; `admin-groups.tsx` passes `invitePattern` |
+| **AUD-14** | **PASS (Local)** | **BLOCKED — production freeze** | `SiteSettingsContext` `toggleUserTheme()` when unlocked, `MobileNav` unified, phone OTP formatted in drawer & login |
+| **AUD-15** | **PASS (Local)** | **BLOCKED — production freeze** | `seo-builder.ts` uses `normalizeSiteSettings`, retired keys stripped, 43 orphan files removed, `console.log` noise cleaned |
+
+### Offline Verification Run Ledger (2026-12-06)
+
+- `npm --prefix artifacts/linkcloud run typecheck` → **PASS** (`0` errors)
+- `npm --prefix artifacts/linkcloud run build` + `dist/` sync → **PASS**
+- `compile_applet` + `lint_applet` (`tsc --build`) → **PASS**
+- `node scripts/sync-rules.cjs --check` → **PASS** (`29299` bytes identical)
+- `node scripts/test-settings-registry.cjs` → **10 passed, 0 failed**
+- `node scripts/test-settings-seo-dedup.cjs` → **24 passed, 0 failed**
+- `node scripts/test-settings-behavior.cjs` → **25 passed, 0 failed**
+- `node scripts/test-integrations-behavior.cjs` → **15 passed, 0 failed**
+- `node scripts/test-email-change-regression.cjs` → **14 passed, 0 failed**
+- `node scripts/test-all-panels-integration.cjs` → **32 passed, 0 failed**
+- `node scripts/test-group-validation-security.cjs` → **16 passed, 0 failed**
+- `node scripts/test-robots-blocker-fix.cjs` → **9 passed, 0 failed**
+- `node scripts/test-gate1-cms.cjs` → **46 passed, 0 failed**
+- `node scripts/test-gap-closure-sitemap-cms.cjs` → **42 passed, 0 failed** (including headless Chromium)
+- `node scripts/test-acctmgmt-auth-handler.cjs` → **14 passed, 0 failed** (including headless Chromium)
+- `node scripts/test-core-features-regression.cjs` → **14 passed, 0 failed**
+- `node scripts/test-cloudflare-routing-audit.cjs` → **10 passed, 0 failed**
+- `node scripts/test-browser-seo.cjs` → **6 passed, 0 failed** (headless Chromium)
+- `node scripts/test-telemetry-behavior.cjs` → **7 passed, 0 failed**
+- `node scripts/forensic-verification-suite.cjs` → **70 passed, 0 failed**
+- **Skipped Under Strict Production Freeze:** `test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs`, `test-phase1-remediation.cjs` (live HTTP checks), `test-registration-security.cjs` (live HTTP checks), `verify-visitor-hit.cjs`
+
+### Deleted Orphan Files (43 Files — Commit `ef5a3d4`)
+
+- `artifacts/linkcloud/src/components/admin-nav.tsx`
+- `artifacts/linkcloud/src/components/profile/ChangeEmailModal.tsx`
+- `artifacts/linkcloud/src/services/emailChangeService.ts`
+- **40 unused UI primitives (`artifacts/linkcloud/src/components/ui/`):** `accordion.tsx`, `aspect-ratio.tsx`, `avatar.tsx`, `badge.tsx`, `breadcrumb.tsx`, `button-group.tsx`, `calendar.tsx`, `card.tsx`, `carousel.tsx`, `chart.tsx`, `checkbox.tsx`, `collapsible.tsx`, `command.tsx`, `context-menu.tsx`, `drawer.tsx`, `dropdown-menu.tsx`, `empty.tsx`, `field.tsx`, `form.tsx`, `hover-card.tsx`, `input-group.tsx`, `input-otp.tsx`, `item.tsx`, `kbd.tsx`, `menubar.tsx`, `navigation-menu.tsx`, `pagination.tsx`, `progress.tsx`, `radio-group.tsx`, `resizable.tsx`, `scroll-area.tsx`, `select.tsx`, `sidebar.tsx`, `slider.tsx`, `spinner.tsx`, `switch.tsx`, `table.tsx`, `tabs.tsx`, `toaster.tsx`, `toggle-group.tsx`
+
+### Needs Manual Action By Owner
+
+1. **Deploy Updated Security Rules:** Review local `firestore.rules` (now synced across root & `artifacts/linkcloud/firestore.rules`) and deploy manually via Firebase CLI (`firebase deploy --only firestore:rules`).
+2. **Verify Environment Variables (Cloudflare Pages & Server):** Ensure `WEBMASTER_UID` (optional override matching `webmaster-config`), `RESEND_API_KEY`, and `RESEND_FROM_EMAIL` / `MAIL_FROM` are configured in Cloudflare Pages production environment secrets (note: `RESEND_API_KEY` enables moderation/contact/announcement transactional email delivery in `/api/admin/notify-user`).
+3. **Deploy Built Application:** Deploy from `artifacts/linkcloud` (`npm --prefix artifacts/linkcloud run build` / `npx wrangler pages deploy artifacts/linkcloud/dist`) to Cloudflare Pages when ready to unfreeze production.
+4. **Post-Deploy Live Smoke Verification:** After unfreezing and deploying, run live E2E checks against staging/production (`test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `/robots.txt`, `/sitemap.xml`, test `notify-user` delivery, and `/webmaster/*` Webmaster role verification).
+

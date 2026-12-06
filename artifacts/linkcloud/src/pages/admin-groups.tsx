@@ -26,7 +26,7 @@ import {
   MAX_TAG_LENGTH,
   MIN_GROUP_DESCRIPTION_LENGTH,
 } from "@/lib/group-validation";
-import { validateInviteLink } from "@/lib/utils";
+import { validateInviteLink, formatIndianMobileDisplay } from "@/lib/utils";
 import type { Group, GroupStatus, UserProfile } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
@@ -49,7 +49,6 @@ import {
 } from "@/components/admin/AdminConsoleUI";
 import { PlatformIcon } from "@/components/platform-icon";
 import { CategoryIcon } from "@/components/category-icon";
-import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import {
   CheckCircle2,
@@ -99,7 +98,15 @@ export default function AdminGroups() {
   // Bulk confirmation modal state
   type BulkActionType = "approve" | "reject" | "delete" | "hide" | "unhide" | "feature" | "unfeature" | null;
   const [bulkModalAction, setBulkModalAction] = useState<BulkActionType>(null);
+  const [bulkReasonInput, setBulkReasonInput] = useState("");
   const [isProcessingBulk, setIsProcessingBulk] = useState(false);
+
+  // Single moderation reason modal state (Reject, Hide, Delete)
+  const [moderationPrompt, setModerationPrompt] = useState<{
+    action: "reject" | "hide" | "delete";
+    group: Group;
+  } | null>(null);
+  const [moderationReasonInput, setModerationReasonInput] = useState("");
 
   // Modals state
   const [editGroup, setEditGroup] = useState<Group | null>(null);
@@ -108,8 +115,13 @@ export default function AdminGroups() {
   const [changesGroup, setChangesGroup] = useState<Group | null>(null);
   const [changesMsg, setChangesMsg] = useState("");
 
-  // Delete confirmation state
-  const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
+  const GROUP_MODERATION_PRESETS = [
+    "Broken or expired invite link",
+    "Spam or promotional solicitation",
+    "Violation of LinkCloud guidelines",
+    "Duplicate community listing",
+    "Misleading or inaccurate description",
+  ];
 
   // Submitter inspector modal state
   const [inspectSubmitterUid, setInspectSubmitterUid] = useState<string | null>(null);
@@ -234,17 +246,11 @@ export default function AdminGroups() {
     }
   };
 
-  const handleReject = async (id: string) => {
-    setActionLoading(id);
-    try {
-      await rejectGroup(id);
-      setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, status: "rejected" } : g)));
-      toast.success("Group rejected");
-    } catch {
-      toast.error("Failed to reject group");
-    } finally {
-      setActionLoading(null);
-    }
+  const handleReject = (id: string) => {
+    const grp = groups.find((g) => g.id === id);
+    if (!grp) return;
+    setModerationReasonInput("");
+    setModerationPrompt({ action: "reject", group: grp });
   };
 
   const handleRequestChanges = async () => {
@@ -267,34 +273,64 @@ export default function AdminGroups() {
   };
 
   const handleDelete = (id: string) => {
-    setDeleteConfirmId(id);
+    const grp = groups.find((g) => g.id === id);
+    if (!grp) return;
+    setModerationReasonInput("");
+    setModerationPrompt({ action: "delete", group: grp });
   };
 
-  const confirmDeleteAction = async () => {
-    if (!deleteConfirmId) return;
-    const id = deleteConfirmId;
+  const handleToggleHide = async (id: string, currentHidden?: boolean) => {
+    if (!currentHidden) {
+      const grp = groups.find((g) => g.id === id);
+      if (!grp) return;
+      setModerationReasonInput("");
+      setModerationPrompt({ action: "hide", group: grp });
+      return;
+    }
     setActionLoading(id);
     try {
-      await deleteGroup(id);
-      setGroups((prev) => prev.filter((g) => g.id !== id));
-      setSelectedIds((prev) => prev.filter((i) => i !== id));
-      toast.success("Group deleted permanently");
-      setDeleteConfirmId(null);
+      await toggleGroupHide(id, false);
+      setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, hidden: false, moderationReason: undefined } : g)));
+      toast.success("Group unhidden");
     } catch {
-      toast.error("Failed to delete group");
+      toast.error("Failed to update visibility");
     } finally {
       setActionLoading(null);
     }
   };
 
-  const handleToggleHide = async (id: string, currentHidden?: boolean) => {
-    setActionLoading(id);
+  const executeSingleModeration = async () => {
+    if (!moderationPrompt) return;
+    const cleanReason = moderationReasonInput.trim();
+    if (cleanReason.length < 10) {
+      toast.error("Please enter a moderation reason of at least 10 characters.");
+      return;
+    }
+    const { action, group } = moderationPrompt;
+    setActionLoading(group.id);
     try {
-      await toggleGroupHide(id, !currentHidden);
-      setGroups((prev) => prev.map((g) => (g.id === id ? { ...g, hidden: !currentHidden } : g)));
-      toast.success(currentHidden ? "Group unhidden" : "Group hidden from directory");
-    } catch {
-      toast.error("Failed to update visibility");
+      if (action === "reject") {
+        await rejectGroup(group.id, cleanReason);
+        setGroups((prev) =>
+          prev.map((g) => (g.id === group.id ? { ...g, status: "rejected", rejectionReason: cleanReason } : g))
+        );
+        toast.success("Group rejected and owner notified");
+      } else if (action === "hide") {
+        await toggleGroupHide(group.id, true, cleanReason);
+        setGroups((prev) =>
+          prev.map((g) => (g.id === group.id ? { ...g, hidden: true } : g))
+        );
+        toast.success("Group hidden from directory and owner notified");
+      } else if (action === "delete") {
+        await deleteGroup(group.id, cleanReason);
+        setGroups((prev) => prev.filter((g) => g.id !== group.id));
+        setSelectedIds((prev) => prev.filter((i) => i !== group.id));
+        toast.success("Group deleted permanently and owner notified");
+      }
+      setModerationPrompt(null);
+      setModerationReasonInput("");
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to ${action} group`);
     } finally {
       setActionLoading(null);
     }
@@ -349,11 +385,21 @@ export default function AdminGroups() {
       toast.error("No groups selected");
       return;
     }
+    setBulkReasonInput("");
     setBulkModalAction(action);
   };
 
+  const requiresBulkReason =
+    bulkModalAction === "reject" || bulkModalAction === "hide" || bulkModalAction === "delete";
+
   const executeBulkAction = async () => {
     if (!bulkModalAction || !selectedIds.length) return;
+    const cleanReason = bulkReasonInput.trim();
+    if (requiresBulkReason && cleanReason.length < 10) {
+      toast.error("Please provide a moderation reason of at least 10 characters.");
+      return;
+    }
+
     setIsProcessingBulk(true);
     const count = selectedIds.length;
     try {
@@ -361,13 +407,13 @@ export default function AdminGroups() {
         await bulkApproveGroups(selectedIds);
         toast.success(`Successfully approved ${count} group${count > 1 ? "s" : ""}`);
       } else if (bulkModalAction === "reject") {
-        await bulkRejectGroups(selectedIds);
+        await bulkRejectGroups(selectedIds, cleanReason);
         toast.success(`Successfully rejected ${count} group${count > 1 ? "s" : ""}`);
       } else if (bulkModalAction === "delete") {
-        await bulkDeleteGroups(selectedIds);
+        await bulkDeleteGroups(selectedIds, cleanReason);
         toast.success(`Permanently deleted ${count} group${count > 1 ? "s" : ""}`);
       } else if (bulkModalAction === "hide") {
-        await bulkHideGroups(selectedIds, true);
+        await bulkHideGroups(selectedIds, true, cleanReason);
         toast.success(`Hidden ${count} group${count > 1 ? "s" : ""} from directory`);
       } else if (bulkModalAction === "unhide") {
         await bulkHideGroups(selectedIds, false);
@@ -381,9 +427,10 @@ export default function AdminGroups() {
       }
       setSelectedIds([]);
       setBulkModalAction(null);
+      setBulkReasonInput("");
       await loadGroups();
-    } catch {
-      toast.error(`Failed to perform bulk ${bulkModalAction}`);
+    } catch (err: any) {
+      toast.error(err?.message || `Failed to perform bulk ${bulkModalAction}`);
     } finally {
       setIsProcessingBulk(false);
     }
@@ -1467,6 +1514,33 @@ export default function AdminGroups() {
                 )}
               </p>
 
+              {requiresBulkReason && (
+                <AdminField
+                  label="Moderation Reason (Required, min 10 chars)"
+                  helper={`${bulkReasonInput.trim().length}/10 minimum characters`}
+                >
+                  <div className="flex flex-wrap gap-1.5 mb-2">
+                    {GROUP_MODERATION_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setBulkReasonInput(preset)}
+                        className="px-2 py-1 text-[11px] rounded-md border border-border bg-muted/60 hover:bg-muted text-foreground transition cursor-pointer"
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                  <textarea
+                    value={bulkReasonInput}
+                    onChange={(e) => setBulkReasonInput(e.target.value)}
+                    rows={3}
+                    placeholder="Provide a clear reason sent to the affected group owners..."
+                    className={ADMIN_TEXTAREA_CLASS}
+                  />
+                </AdminField>
+              )}
+
               <div className="border border-border rounded-xl bg-muted/30 p-3 max-h-48 overflow-y-auto space-y-2">
                 <div className="flex justify-between items-center text-xs font-semibold text-muted-foreground border-b border-border pb-1.5">
                   <span>Selected Items ({selectedIds.length})</span>
@@ -1499,13 +1573,17 @@ export default function AdminGroups() {
               <AdminActionButton
                 variant="secondary"
                 disabled={isProcessingBulk}
-                onClick={() => setBulkModalAction(null)}
+                onClick={() => {
+                  setBulkModalAction(null);
+                  setBulkReasonInput("");
+                }}
               >
                 Cancel
               </AdminActionButton>
               <AdminActionButton
                 variant={bulkModalAction === "delete" ? "danger" : "primary"}
                 loading={isProcessingBulk}
+                disabled={requiresBulkReason && bulkReasonInput.trim().length < 10}
                 onClick={executeBulkAction}
               >
                 Confirm {bulkModalAction.charAt(0).toUpperCase() + bulkModalAction.slice(1)} (
@@ -1564,9 +1642,11 @@ export default function AdminGroups() {
                   <p className="flex items-center gap-1.5 truncate">
                     <Phone className="w-4 h-4 text-primary shrink-0" />
                     <span className="truncate">
-                      {(submitterProfile as any)?.phoneNumber ||
-                        submitterProfile?.phone ||
-                        "No phone"}
+                      {(submitterProfile as any)?.phoneNumber || submitterProfile?.phone
+                        ? formatIndianMobileDisplay(
+                            (submitterProfile as any)?.phoneNumber || submitterProfile?.phone
+                          )
+                        : "No phone"}
                     </span>
                   </p>
                   <p className="flex items-center gap-1.5 truncate">
@@ -1645,18 +1725,89 @@ export default function AdminGroups() {
         )}
       </AdminModal>
 
-      {/* Delete Group Permanent Confirmation Dialog */}
-      <ConfirmDialog
-        open={!!deleteConfirmId}
-        onOpenChange={(open) => !open && setDeleteConfirmId(null)}
-        title="Delete Group Permanently"
-        description="Are you sure you want to permanently delete this group? All associated listings and details will be removed immediately. This action cannot be undone."
-        confirmText="Delete Group"
-        cancelText="Cancel"
-        variant="destructive"
-        onConfirm={confirmDeleteAction}
-        loading={actionLoading === deleteConfirmId}
-      />
+      {/* Single Group Moderation Reason Modal (Reject, Hide, Delete) */}
+      <AdminModal
+        open={!!moderationPrompt}
+        onClose={() => {
+          setModerationPrompt(null);
+          setModerationReasonInput("");
+        }}
+        title={
+          moderationPrompt?.action === "delete"
+            ? "Delete Group Permanently"
+            : moderationPrompt?.action === "hide"
+            ? "Hide Group from Directory"
+            : "Reject Group Listing"
+        }
+        icon={
+          moderationPrompt?.action === "delete"
+            ? Trash2
+            : moderationPrompt?.action === "hide"
+            ? EyeOff
+            : XCircle
+        }
+        maxWidthClass="max-w-md"
+      >
+        {moderationPrompt && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1">
+              <p className="font-semibold text-foreground">{moderationPrompt.group.name}</p>
+              <p className="text-muted-foreground">
+                {moderationPrompt.group.platform} • {moderationPrompt.group.categoryName}
+              </p>
+            </div>
+
+            <AdminField
+              label="Moderation Reason (Required, min 10 chars)"
+              helper={`${moderationReasonInput.trim().length}/10 minimum characters`}
+            >
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {GROUP_MODERATION_PRESETS.map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    onClick={() => setModerationReasonInput(preset)}
+                    className="px-2 py-1 text-[11px] rounded-md border border-border bg-muted/60 hover:bg-muted text-foreground transition cursor-pointer"
+                  >
+                    {preset}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                value={moderationReasonInput}
+                onChange={(e) => setModerationReasonInput(e.target.value)}
+                rows={3}
+                placeholder="Explain why this listing is being moderated (sent to owner)..."
+                className={ADMIN_TEXTAREA_CLASS}
+              />
+            </AdminField>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <AdminActionButton
+                variant="secondary"
+                onClick={() => {
+                  setModerationPrompt(null);
+                  setModerationReasonInput("");
+                }}
+              >
+                Cancel
+              </AdminActionButton>
+              <AdminActionButton
+                variant={moderationPrompt.action === "delete" ? "danger" : "primary"}
+                loading={actionLoading === moderationPrompt.group.id}
+                disabled={moderationReasonInput.trim().length < 10}
+                onClick={executeSingleModeration}
+              >
+                {moderationPrompt.action === "delete"
+                  ? "Delete Permanently"
+                  : moderationPrompt.action === "hide"
+                  ? "Confirm Hide"
+                  : "Confirm Reject"}
+              </AdminActionButton>
+            </div>
+          </div>
+        )}
+      </AdminModal>
     </AdminShell>
   );
 }

@@ -5,7 +5,7 @@ import type { User, ConfirmationResult } from "firebase/auth";
 import type { UserProfile } from "@/lib/types";
 import { validateNewMobile, cleanMobileInput, formatIndianMobileDisplay } from "@/lib/utils";
 import { sendPhoneLinkOTP, linkMobileWithOTP } from "@/lib/auth";
-import { updateUserProfile } from "@/lib/firestore";
+import { syncUserPhoneBackend } from "@/lib/firestore";
 import { PhoneInput } from "@/components/ui/phone-input";
 
 interface VerifyPhoneModalProps {
@@ -200,15 +200,7 @@ export function VerifyPhoneModal({
       if (targetUid) {
         const check = validateNewMobile(phone, currentPhone);
         const formattedSaved = check.formatted;
-        await updateUserProfile(
-          targetUid,
-          {
-            phone: formattedSaved,
-            phoneVerified: true,
-          },
-          linkedUser?.email || user?.email || targetUid,
-          targetUid
-        );
+        await syncUserPhoneBackend(formattedSaved);
       }
 
       if (onSuccess) {

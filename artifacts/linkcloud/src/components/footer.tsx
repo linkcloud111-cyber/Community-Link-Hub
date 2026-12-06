@@ -23,7 +23,7 @@ import {
   cleanPublicUrl,
   getBalancedSocialGridClass,
 } from "@/lib/contact-utils";
-import { isSubmissionsEnabled } from "@/lib/default-site-settings";
+import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import { formatIndianMobileDisplay, normalizeIndianPhoneOnRead } from "@/lib/utils";
 
 export default function Footer() {
@@ -211,7 +211,7 @@ export default function Footer() {
                         href={s.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className={`w-9 h-9 rounded-lg bg-background border border-border flex items-center justify-center text-muted-foreground ${s.hover} hover:border-primary/40 transition-colors`}
+                        className={`w-9 h-9 rounded-lg bg-background border border-border flex items-center justify-center text-muted-foreground ${s.hover} hover:border-primary/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
                         title={s.name}
                         aria-label={s.name}
                       >
@@ -235,7 +235,7 @@ export default function Footer() {
                   Browse Communities
                 </Link>
               </li>
-              {(isSubmissionsEnabled(settings) || isWebmaster) && (
+              {(isPublicSubmissionsAllowed(settings) || isWebmaster) && (
                 <li>
                   <Link href="/submit" rel="nofollow" className="hover:text-primary transition-colors">
                     Submit a Community
@@ -389,8 +389,8 @@ export default function Footer() {
 
         {/* Bottom bar */}
         <div className="border-t border-border mt-12 pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
-          <p>{copyright}</p>
-          <div className="flex items-center gap-3 text-xs font-sans">
+          <p className="text-center sm:text-left break-words min-w-0">{copyright}</p>
+          <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-sans">
             {!isWebmaster && (
               <>
                 <Link

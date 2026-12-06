@@ -2,6 +2,7 @@ import type { Env } from "../../email-change/_common";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "../_cms-cf";
 import { handleAdminDeleteCmsPage } from "../../../../src/server/cms-core";
+import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 import { purgeCfSitemapEdgeCache } from "../../../sitemap.xml";
 
 export async function onRequestOptions(): Promise<Response> {
@@ -20,7 +21,7 @@ async function handleDelete(context: { request: Request; env: Env }): Promise<Re
     const storage = createCloudflareCmsStorage(context.env);
     const res = await handleAdminDeleteCmsPage(
       storage,
-      { uid: auth.uid || "webmaster", email: auth.email || "webmaster@localhost.invalid" },
+      { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
       {
         slug: body.slug || url.searchParams.get("slug"),
         confirmDeletePublished:

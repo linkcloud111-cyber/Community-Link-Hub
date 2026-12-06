@@ -11,6 +11,10 @@ interface SiteSettingsContextType {
   loading: boolean;
   error: string | null;
   effectiveTheme: "dark" | "light";
+  isThemeLockedByAdmin: boolean;
+  userThemePreference: "light" | "dark" | null;
+  setUserThemePreference: (theme: "light" | "dark" | null) => void;
+  toggleUserTheme: () => void;
   refreshSettings: () => Promise<void>;
 }
 
@@ -64,11 +68,27 @@ function upsertFaviconLink(href: string) {
   link.setAttribute("href", href.trim());
 }
 
+const USER_THEME_STORAGE_KEY = "lc_user_theme_preference";
+
+function readUserThemePreference(): "light" | "dark" | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const val = window.localStorage.getItem(USER_THEME_STORAGE_KEY);
+    return val === "light" || val === "dark" ? val : null;
+  } catch {
+    return null;
+  }
+}
+
 const SiteSettingsContext = createContext<SiteSettingsContextType>({
   settings: DEFAULT_SITE_SETTINGS,
   loading: true,
   error: null,
   effectiveTheme: "dark",
+  isThemeLockedByAdmin: true,
+  userThemePreference: null,
+  setUserThemePreference: () => {},
+  toggleUserTheme: () => {},
   refreshSettings: async () => {},
 });
 
@@ -89,6 +109,9 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
   });
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [userThemePreference, setUserThemePreferenceState] = useState<"light" | "dark" | null>(() =>
+    readUserThemePreference()
+  );
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
     if (typeof window !== "undefined" && window.matchMedia) {
       return window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -163,6 +186,10 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
           const parsed = JSON.parse(e.newValue);
           setSettings((prev) => normalizeSiteSettings({ ...prev, ...parsed }));
         } catch {}
+      } else if (e.key === USER_THEME_STORAGE_KEY) {
+        setUserThemePreferenceState(
+          e.newValue === "light" || e.newValue === "dark" ? e.newValue : null
+        );
       }
     };
 
@@ -195,13 +222,39 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
     };
   }, []);
 
+  const setUserThemePreference = (theme: "light" | "dark" | null) => {
+    setUserThemePreferenceState(theme);
+    if (typeof window !== "undefined") {
+      try {
+        if (theme) {
+          window.localStorage.setItem(USER_THEME_STORAGE_KEY, theme);
+        } else {
+          window.localStorage.removeItem(USER_THEME_STORAGE_KEY);
+        }
+      } catch {}
+    }
+  };
+
   // Compute effective theme ('dark' | 'light')
+  const rawWebsiteTheme = (settings.websiteTheme || "dark").toLowerCase();
+  const isThemeLockedByAdmin = rawWebsiteTheme !== "system";
+
   const effectiveTheme: "dark" | "light" = useMemo(() => {
-    const raw = (settings.websiteTheme || "dark").toLowerCase();
-    if (raw === "light") return "light";
-    if (raw === "system") return systemPrefersDark ? "dark" : "light";
+    if (rawWebsiteTheme === "light") return "light";
+    if (rawWebsiteTheme === "system") {
+      if (userThemePreference === "light" || userThemePreference === "dark") {
+        return userThemePreference;
+      }
+      return systemPrefersDark ? "dark" : "light";
+    }
     return "dark";
-  }, [settings.websiteTheme, systemPrefersDark]);
+  }, [rawWebsiteTheme, userThemePreference, systemPrefersDark]);
+
+  const toggleUserTheme = () => {
+    if (isThemeLockedByAdmin) return;
+    const next = effectiveTheme === "dark" ? "light" : "dark";
+    setUserThemePreference(next);
+  };
 
   // Synchronize Theme, Primary Color, Favicon, and SEO Metadata to DOM in real time
   useEffect(() => {
@@ -242,6 +295,10 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
         loading,
         error,
         effectiveTheme,
+        isThemeLockedByAdmin,
+        userThemePreference,
+        setUserThemePreference,
+        toggleUserTheme,
         refreshSettings,
       }}
     >

@@ -1,6 +1,7 @@
 import { errorResponse, type Env } from "../email-change/_common";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
 import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "./_cms-cf";
+import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
 import {
   handleAdminCreateHelpArticle,
   handleAdminDeleteHelpArticle,
@@ -35,7 +36,7 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     return cfResultResponse(
       await handleAdminCreateHelpArticle(
         createCloudflareCmsStorage(context.env),
-        { uid: auth.uid || "webmaster", email: auth.email || "webmaster@localhost.invalid" },
+        { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
         body
       )
     );
@@ -57,7 +58,7 @@ async function handlePutPatch(context: { request: Request; env: Env }): Promise<
     return cfResultResponse(
       await handleAdminUpdateHelpArticle(
         createCloudflareCmsStorage(context.env),
-        { uid: auth.uid || "webmaster", email: auth.email || "webmaster@localhost.invalid" },
+        { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
         body
       )
     );
@@ -81,7 +82,7 @@ export async function onRequestDelete(context: { request: Request; env: Env }): 
     return cfResultResponse(
       await handleAdminDeleteHelpArticle(
         createCloudflareCmsStorage(context.env),
-        { uid: auth.uid || "webmaster", email: auth.email || "webmaster@localhost.invalid" },
+        { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
         url.searchParams.get("id") || body.id
       )
     );

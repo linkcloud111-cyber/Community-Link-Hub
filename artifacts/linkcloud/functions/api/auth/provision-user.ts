@@ -43,10 +43,18 @@ export async function onRequestPost(context: {
 
   const { fullName, dob, email, phone, password } = body;
 
-  const cleanName = typeof fullName === "string" ? fullName.trim() : "";
-  if (cleanName.length < 3) {
-    return errorResponse("Full Name must contain at least 3 letters.", 400);
+  const rawName = typeof fullName === "string" ? fullName.trim().replace(/\s+/g, " ") : "";
+  if (!rawName || !/^[a-zA-Z\s.']+$/.test(rawName)) {
+    return errorResponse("Full Name can only contain letters, spaces, dots, and apostrophes.", 400);
   }
+  const letterCount = rawName.replace(/[^a-zA-Z]/g, "").length;
+  if (letterCount < 2) {
+    return errorResponse("Full Name must contain at least 2 letters.", 400);
+  }
+  if (rawName.length > 100) {
+    return errorResponse("Full Name must not exceed 100 characters.", 400);
+  }
+  const cleanName = rawName.toUpperCase();
 
   if (!dob || typeof dob !== "string") {
     return errorResponse("Date of Birth is required.", 400);

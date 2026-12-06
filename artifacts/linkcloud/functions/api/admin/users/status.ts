@@ -2,6 +2,7 @@ import { jsonResponse, errorResponse, type Env } from "../../email-change/_commo
 import { getServiceAccount, getGoogleAccessToken } from "../../email-change/_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc, firestoreListCollection } from "../../email-change/_firestore";
 import { requireWebmasterAuth } from "../_admin-common";
+import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, {
@@ -26,7 +27,7 @@ export async function onRequestPost(context: {
   }
 
   const callerUid = auth.uid!;
-  const callerEmail = auth.email || "webmaster@localhost.invalid";
+  const callerEmail = resolveWebmasterActorEmail(auth.email);
 
   let body: any = {};
   try {
@@ -37,9 +38,19 @@ export async function onRequestPost(context: {
 
   const targetUid = (body.uid || "").trim();
   const status = (body.status || "").trim();
+  const rawReason = typeof body.reason === "string" ? body.reason.trim() : "";
+  const rawSuspendedUntil =
+    typeof body.suspendedUntil === "string" && body.suspendedUntil.trim()
+      ? body.suspendedUntil.trim()
+      : null;
 
   if (!targetUid) {
     return errorResponse("Missing or invalid 'uid' parameter", 400);
+  }
+
+  const shouldDisable = status === "suspended" || status === "banned";
+  if (shouldDisable && rawReason.length < 10) {
+    return errorResponse("A moderation reason of at least 10 characters is required.", 400);
   }
 
   // Strict Webmaster Protection: Webmaster status cannot be altered via normal user management
@@ -73,7 +84,6 @@ export async function onRequestPost(context: {
     return errorResponse("Security Protection: You cannot alter the status of a protected Webmaster account.", 403);
   }
 
-  const shouldDisable = status === "suspended" || status === "banned";
   const nowIso = new Date().toISOString();
 
   // 1. Update Firebase Auth user state if service account is configured
@@ -100,27 +110,82 @@ export async function onRequestPost(context: {
   }
 
   // 2. Update Firestore user document
+  const updateFields: Record<string, any> = {
+    status,
+    active: status === "active",
+    suspended: status === "suspended",
+    banned: status === "banned",
+    updatedAt: nowIso,
+    statusUpdatedBy: callerEmail,
+    statusUpdatedAt: nowIso,
+    moderatedBy: callerUid,
+  };
+
+  if (status === "suspended") {
+    updateFields.moderationReason = rawReason;
+    updateFields.suspensionReason = rawReason;
+    updateFields.suspendedUntil = rawSuspendedUntil;
+    updateFields.suspendedAt = nowIso;
+  } else if (status === "banned") {
+    updateFields.moderationReason = rawReason;
+    updateFields.banReason = rawReason;
+    updateFields.suspendedUntil = null;
+    updateFields.bannedAt = nowIso;
+  } else if (status === "active") {
+    updateFields.moderationReason = null;
+    updateFields.suspensionReason = null;
+    updateFields.banReason = null;
+    updateFields.suspendedUntil = null;
+    updateFields.activatedAt = nowIso;
+  }
+
+  await firestoreSetDoc(`users/${targetUid}`, updateFields, env, true);
+
+  // 3. Create notification record for user
+  const notifId = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+  const notifTitle =
+    status === "suspended"
+      ? "Account Suspended"
+      : status === "banned"
+      ? "Account Banned"
+      : "Account Re-activated";
+  const notifMessage =
+    status === "suspended"
+      ? `Your account has been suspended. Reason: ${rawReason}${rawSuspendedUntil ? ` (Until: ${new Date(rawSuspendedUntil).toLocaleString()})` : " (Indefinite)"}.`
+      : status === "banned"
+      ? `Your account has been permanently banned. Reason: ${rawReason}.`
+      : "Your LinkCloud account has been restored to active status by Webmaster.";
+
   await firestoreSetDoc(
-    `users/${targetUid}`,
+    `notifications/${notifId}`,
     {
-      status,
-      updatedAt: nowIso,
-      statusUpdatedBy: callerEmail,
-      statusUpdatedAt: nowIso,
+      userId: targetUid,
+      title: notifTitle,
+      message: notifMessage,
+      type: status === "active" ? "approval" : "rejection",
+      read: false,
+      createdAt: nowIso,
     },
     env,
-    true
+    false
   );
 
-  // 3. Write audit log
+  // 4. Write audit log
   const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
   await firestoreSetDoc(
     `audit_logs/${auditId}`,
     {
-      action: shouldDisable ? "USER_SUSPENDED" : "USER_STATUS_UPDATED",
+      action: shouldDisable ? (status === "banned" ? "USER_BANNED" : "USER_SUSPENDED") : "USER_STATUS_UPDATED",
       targetUid,
       actorUid: callerUid,
-      details: { newStatus: status, disabled: shouldDisable, actorEmail: callerEmail },
+      actorEmail: callerEmail,
+      details: {
+        newStatus: status,
+        disabled: shouldDisable,
+        reason: rawReason || undefined,
+        suspendedUntil: rawSuspendedUntil || undefined,
+        actorEmail: callerEmail,
+      },
       createdAt: nowIso,
       timestamp: nowIso,
     },

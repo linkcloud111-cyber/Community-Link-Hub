@@ -165,6 +165,85 @@ const ProtectedWebmasterMyGroups = () => <ProtectedRoute component={Dashboard} w
 
 const queryClient = new QueryClient();
 
+function BlockedAccountScreen({
+  restriction,
+  onLogout,
+}: {
+  restriction: { status: "suspended" | "banned" | "deleted"; reason: string; suspendedUntil?: string | number | null };
+  onLogout: () => void;
+}) {
+  const { settings } = useSiteSettings();
+  const appealEmail =
+    (settings?.showSupportEmail !== false && settings?.supportEmail?.trim()) ||
+    (settings?.showContactEmail !== false && settings?.officialContactEmail?.trim()) ||
+    "";
+
+  const statusLabel =
+    restriction.status === "banned"
+      ? "Permanently Banned"
+      : restriction.status === "suspended"
+      ? "Account Suspended"
+      : "Account Deleted";
+
+  const untilLabel = restriction.suspendedUntil
+    ? (() => {
+        try {
+          const d = new Date(restriction.suspendedUntil);
+          return Number.isNaN(d.getTime()) ? String(restriction.suspendedUntil) : d.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+        } catch {
+          return String(restriction.suspendedUntil);
+        }
+      })()
+    : "Indefinite";
+
+  return (
+    <div className="min-h-[70vh] flex items-center justify-center p-4">
+      <div className="w-full max-w-lg rounded-2xl border border-rose-500/30 bg-card p-6 sm:p-8 shadow-xl space-y-5 text-center">
+        <div className="w-14 h-14 mx-auto rounded-2xl bg-rose-500/10 text-rose-500 flex items-center justify-center border border-rose-500/20">
+          <ShieldAlert className="w-7 h-7" />
+        </div>
+        <div className="space-y-1.5">
+          <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-rose-500/10 text-rose-600 dark:text-rose-400">
+            {statusLabel}
+          </span>
+          <h1 className="text-xl sm:text-2xl font-extrabold text-foreground">
+            Access Restricted
+          </h1>
+        </div>
+        <div className="rounded-xl bg-muted/40 border border-border p-4 text-left space-y-2.5 text-sm">
+          <div>
+            <span className="text-xs font-semibold uppercase tracking-wider text-muted-foreground block">
+              Reason
+            </span>
+            <p className="text-foreground font-medium mt-0.5">{restriction.reason}</p>
+          </div>
+          {restriction.status !== "deleted" && (
+            <div className="pt-2 border-t border-border/60 flex items-center justify-between text-xs">
+              <span className="text-muted-foreground font-semibold uppercase tracking-wider">Effective Until</span>
+              <span className="font-mono font-semibold text-foreground">{untilLabel}</span>
+            </div>
+          )}
+          {appealEmail && (
+            <div className="pt-2 border-t border-border/60 flex items-center justify-between gap-2 text-xs">
+              <span className="text-muted-foreground font-semibold uppercase tracking-wider">Appeal Contact</span>
+              <a href={`mailto:${appealEmail}`} className="font-semibold text-primary hover:underline truncate">
+                {appealEmail}
+              </a>
+            </div>
+          )}
+        </div>
+        <button
+          type="button"
+          onClick={onLogout}
+          className="w-full min-h-[44px] rounded-xl bg-foreground text-background font-semibold text-sm hover:opacity-90 transition cursor-pointer"
+        >
+          Sign Out
+        </button>
+      </div>
+    </div>
+  );
+}
+
 const ProtectedRoute = ({
   component: Component,
   webmasterOnly = false,
@@ -174,7 +253,7 @@ const ProtectedRoute = ({
   webmasterOnly?: boolean;
   allowBoth?: boolean;
 }) => {
-  const { user, profile, isWebmaster, loading, pendingEmail, isSessionHandoff } = useAuth();
+  const { user, profile, isWebmaster, loading, restrictedAccount, clearRestrictedAccount, logout: contextLogout, isSessionHandoff } = useAuth();
   const [, setLocation] = useLocation();
 
   const activeAuthUser = user || auth.currentUser;
@@ -197,8 +276,19 @@ const ProtectedRoute = ({
     isSessionHandoff
   );
 
+  const profileRestricted =
+    profile && (profile.status === "suspended" || profile.status === "banned" || profile.status === "deleted" || profile.suspended || profile.banned)
+      ? {
+          status: (profile.status === "banned" || profile.banned ? "banned" : profile.status === "deleted" ? "deleted" : "suspended") as "suspended" | "banned" | "deleted",
+          reason: profile.moderationReason || profile.suspensionReason || profile.banReason || "Your account has been restricted by the Webmaster.",
+          suspendedUntil: profile.suspendedUntil ? String(profile.suspendedUntil) : null,
+        }
+      : null;
+
+  const activeRestriction = restrictedAccount || profileRestricted;
+
   React.useEffect(() => {
-    if (!loading && !isSessionHandoff) {
+    if (!loading && !isSessionHandoff && !activeRestriction) {
       if (!user && !auth.currentUser) {
         if (webmasterOnly) {
           setLocation('/webmaster/login');
@@ -206,7 +296,6 @@ const ProtectedRoute = ({
           setLocation('/login');
         }
       } else if (webmasterOnly && !isWebmaster) {
-        // If user is logged in, wait until profile is resolved before redirecting away
         if (profile) {
           setLocation('/login');
         }
@@ -216,13 +305,27 @@ const ProtectedRoute = ({
         setLocation('/verify-email');
       }
     }
-  }, [user, profile, isWebmaster, loading, isSessionHandoff, webmasterOnly, allowBoth, isEmailVerified, setLocation]);
+  }, [user, profile, isWebmaster, loading, activeRestriction, isSessionHandoff, webmasterOnly, allowBoth, isEmailVerified, setLocation]);
 
   if (loading || isSessionHandoff) {
     return (
       <div className="min-h-screen flex items-center justify-center">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
+    );
+  }
+
+  if (activeRestriction) {
+    return (
+      <BlockedAccountScreen
+        restriction={activeRestriction}
+        onLogout={() => {
+          clearRestrictedAccount();
+          void contextLogout().finally(() => {
+            setLocation(webmasterOnly ? '/webmaster/login' : '/login');
+          });
+        }}
+      />
     );
   }
 

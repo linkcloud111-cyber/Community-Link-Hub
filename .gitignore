@@ -1,7 +1,9 @@
 # See https://docs.github.com/en/get-started/getting-started-with-git/ignoring-files for more about ignoring files.
 
 # compiled output
-# dist included for production deployment parity
+dist/
+artifacts/linkcloud/dist/
+.tmp-*
 tmp
 out-tsc
 *.tsbuildinfo

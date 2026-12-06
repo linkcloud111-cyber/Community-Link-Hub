@@ -1,5 +1,6 @@
 import appletConfig from "../../../firebase-applet-config.json";
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
+import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
   getServiceAccount,
@@ -193,7 +194,7 @@ export async function onRequestPost(context: {
     // 5. Enforce Webmaster vs Regular User portal isolation using server-verified role
     const webmasterDoc = await firestoreGetDoc(`webmaster/${resolvedUid}`, env);
     const isWebmaster = Boolean(
-      resolvedUid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+      isConfiguredServerWebmasterUid(resolvedUid, env) ||
         userDoc?.role === "webmaster" ||
         (webmasterDoc && webmasterDoc.active !== false)
     );

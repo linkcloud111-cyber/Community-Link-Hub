@@ -22,6 +22,9 @@ import {
   createComplaint,
   getUserComplaints,
   checkDuplicateUser,
+  syncUserPhoneBackend,
+  syncUserPublicPhoneOnGroups,
+  getUserProfile,
 } from "@/lib/firestore";
 import {
   resendVerificationEmail,
@@ -252,7 +255,14 @@ export default function Dashboard() {
     if (!canEditProfile) {
       throw new Error("Profile editing is currently paused by the webmaster.");
     }
-    await updateUserProfile(user.uid, data);
+    const { phone: incomingPhone, ...restData } = data;
+    const prevPhone = (profile?.phone || "").trim();
+    if (typeof incomingPhone === "string" && incomingPhone.trim() && incomingPhone.trim() !== prevPhone) {
+      await syncUserPhoneBackend(incomingPhone.trim());
+    }
+    if (Object.keys(restData).length > 0) {
+      await updateUserProfile(user.uid, restData);
+    }
     await refreshProfile();
   };
 
@@ -529,7 +539,12 @@ export default function Dashboard() {
               onCheckEmailStatus={handleCheckEmailStatus}
               onSavePreferences={async (prefs) => {
                 if (!user) return;
-                await updateUserProfile(user.uid, prefs);
+                const canShowPhone = Boolean(prefs.showPhonePublicly && profile?.phoneVerified && profile?.phone);
+                await updateUserProfile(user.uid, {
+                  ...prefs,
+                  showPhonePublicly: canShowPhone,
+                });
+                await syncUserPublicPhoneOnGroups(user.uid, canShowPhone, profile?.phone).catch(() => {});
                 await refreshProfile();
               }}
             />
@@ -599,7 +614,15 @@ export default function Dashboard() {
         onClose={() => setPhoneModalOpen(false)}
         user={user}
         profile={profile}
-        onSuccess={refreshProfile}
+        onSuccess={async () => {
+          await refreshProfile();
+          if (user) {
+            const fresh = await getUserProfile(user.uid).catch(() => null);
+            if (fresh?.showPhonePublicly && fresh?.phoneVerified && fresh?.phone) {
+              await syncUserPublicPhoneOnGroups(user.uid, true, fresh.phone).catch(() => {});
+            }
+          }
+        }}
       />
       {/* DELETE GROUP CONFIRM DIALOG */}
       <ConfirmDialog

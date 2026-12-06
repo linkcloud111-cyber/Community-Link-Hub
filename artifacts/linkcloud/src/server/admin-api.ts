@@ -3,6 +3,8 @@ import { initializeApp, getApps, cert, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { validateAdminSettingsPayload } from "../lib/settings-validation";
+import { normalizeIndianMobileNumber } from "../lib/group-validation";
+import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
 import { invalidateNodeSeoCaches } from "./seo-endpoints";
 
 let adminApp: App | null = null;
@@ -301,13 +303,24 @@ export async function handleAdminUserStatusRequest(
   }
 
   const callerUid = authResult.uid!;
-  const callerEmail = authResult.email || "webmaster@localhost.invalid";
+  const callerEmail = resolveWebmasterActorEmail(authResult.email);
 
   const data = await parseBody(req);
   const { uid: targetUid, status } = data;
+  const rawReason = typeof data.reason === "string" ? data.reason.trim() : "";
+  const rawSuspendedUntil =
+    typeof data.suspendedUntil === "string" && data.suspendedUntil.trim()
+      ? data.suspendedUntil.trim()
+      : null;
 
   if (!targetUid || typeof targetUid !== "string") {
     sendJson(res, { error: "Missing or invalid 'uid' parameter." }, 400);
+    return;
+  }
+
+  const shouldDisable = status === "suspended" || status === "banned";
+  if (shouldDisable && rawReason.length < 10) {
+    sendJson(res, { error: "A moderation reason of at least 10 characters is required." }, 400);
     return;
   }
 
@@ -341,8 +354,8 @@ export async function handleAdminUserStatusRequest(
       // Last-Webmaster safeguard check
       const webmastersSnap = await firestore.collection("webmaster").get();
       const activeCount = webmastersSnap.docs.filter((d) => {
-        const data = d.data();
-        return data.active !== false && (data.role === "webmaster" || !data.role);
+        const docData = d.data();
+        return docData.active !== false && (docData.role === "webmaster" || !docData.role);
       }).length;
 
       if (activeCount <= 1) {
@@ -362,7 +375,6 @@ export async function handleAdminUserStatusRequest(
       return;
     }
 
-    const shouldDisable = status === "suspended" || status === "banned";
     let authUpdated = false;
 
     try {
@@ -378,23 +390,74 @@ export async function handleAdminUserStatusRequest(
     // Update Firestore user document
     const nowIso = new Date().toISOString();
     const userRef = firestore.collection("users").doc(targetUid);
-    await userRef.set(
-      {
-        status,
-        updatedAt: nowIso,
-        statusUpdatedBy: callerEmail,
-        statusUpdatedAt: nowIso,
-      },
-      { merge: true }
-    );
+    const updateFields: Record<string, any> = {
+      status,
+      active: status === "active",
+      suspended: status === "suspended",
+      banned: status === "banned",
+      updatedAt: nowIso,
+      statusUpdatedBy: callerEmail,
+      statusUpdatedAt: nowIso,
+      moderatedBy: callerUid,
+    };
+
+    if (status === "suspended") {
+      updateFields.moderationReason = rawReason;
+      updateFields.suspensionReason = rawReason;
+      updateFields.suspendedUntil = rawSuspendedUntil;
+      updateFields.suspendedAt = nowIso;
+    } else if (status === "banned") {
+      updateFields.moderationReason = rawReason;
+      updateFields.banReason = rawReason;
+      updateFields.suspendedUntil = null;
+      updateFields.bannedAt = nowIso;
+    } else if (status === "active") {
+      updateFields.moderationReason = null;
+      updateFields.suspensionReason = null;
+      updateFields.banReason = null;
+      updateFields.suspendedUntil = null;
+      updateFields.activatedAt = nowIso;
+    }
+
+    await userRef.set(updateFields, { merge: true });
     webmasterRoleCache.delete(targetUid);
+
+    // Notify user
+    const notifTitle =
+      status === "suspended"
+        ? "Account Suspended"
+        : status === "banned"
+        ? "Account Banned"
+        : "Account Re-activated";
+    const notifMessage =
+      status === "suspended"
+        ? `Your account has been suspended. Reason: ${rawReason}${rawSuspendedUntil ? ` (Until: ${new Date(rawSuspendedUntil).toLocaleString()})` : " (Indefinite)"}.`
+        : status === "banned"
+        ? `Your account has been permanently banned. Reason: ${rawReason}.`
+        : "Your LinkCloud account has been restored to active status by Webmaster.";
+
+    await firestore.collection("notifications").add({
+      userId: targetUid,
+      title: notifTitle,
+      message: notifMessage,
+      type: status === "active" ? "approval" : "rejection",
+      read: false,
+      createdAt: nowIso,
+    });
 
     // Write audit log
     await firestore.collection("audit_logs").add({
-      action: shouldDisable ? "USER_SUSPENDED" : "USER_STATUS_UPDATED",
+      action: shouldDisable ? (status === "banned" ? "USER_BANNED" : "USER_SUSPENDED") : "USER_STATUS_UPDATED",
       targetUid,
       actorUid: callerUid,
-      details: { newStatus: status, disabled: shouldDisable, actorEmail: callerEmail },
+      actorEmail: callerEmail,
+      details: {
+        newStatus: status,
+        disabled: shouldDisable,
+        reason: rawReason || undefined,
+        suspendedUntil: rawSuspendedUntil || undefined,
+        actorEmail: callerEmail,
+      },
       createdAt: nowIso,
       timestamp: nowIso,
     });
@@ -419,6 +482,269 @@ export async function handleAdminUserStatusRequest(
   }
 }
 
+function validateAndFormatAdminFullName(raw: unknown): { valid: boolean; formatted: string; error?: string } {
+  const collapsed = typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
+  if (!collapsed) {
+    return { valid: false, formatted: "", error: "Full Name is required." };
+  }
+  if (!/^[a-zA-Z\s.']+$/.test(collapsed)) {
+    return {
+      valid: false,
+      formatted: "",
+      error: "Full Name can only contain letters, spaces, dots, and apostrophes.",
+    };
+  }
+  const letters = collapsed.replace(/[^a-zA-Z]/g, "").length;
+  if (letters < 2) {
+    return { valid: false, formatted: "", error: "Full Name must contain at least 2 letters." };
+  }
+  if (collapsed.length > 100) {
+    return { valid: false, formatted: "", error: "Full Name must not exceed 100 characters." };
+  }
+  return { valid: true, formatted: collapsed.toUpperCase() };
+}
+
+export async function handleAdminUserUpdateRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405);
+    return;
+  }
+
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401);
+    return;
+  }
+
+  const callerUid = authResult.uid!;
+  const callerEmail = resolveWebmasterActorEmail(authResult.email);
+  const body = await parseBody(req);
+  const targetUid = typeof body.uid === "string" ? body.uid.trim() : "";
+
+  if (!targetUid) {
+    sendJson(res, { error: "Missing or invalid 'uid' parameter." }, 400);
+    return;
+  }
+
+  const app = getFirebaseAdminApp()!;
+  const adminAuth = getAuth(app);
+  const firestore = getFirestore(app);
+
+  try {
+    const userRef = firestore.collection("users").doc(targetUid);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) {
+      sendJson(res, { error: `User document for UID '${targetUid}' was not found.` }, 404);
+      return;
+    }
+
+    const existingUser = userSnap.data() || {};
+    const nowIso = new Date().toISOString();
+
+    if (body.role === "webmaster" || body.role === "user") {
+      const nextRole: "webmaster" | "user" = body.role;
+      const currentRole = existingUser.role === "webmaster" ? "webmaster" : "user";
+
+      if (nextRole !== currentRole) {
+        if (targetUid === callerUid && nextRole !== "webmaster") {
+          sendJson(
+            res,
+            { error: "Self-Protection: You cannot demote your own active Webmaster account." },
+            403
+          );
+          return;
+        }
+
+        if (nextRole === "user") {
+          const webmastersSnap = await firestore.collection("webmaster").get();
+          const activeCount = webmastersSnap.docs.filter((d) => {
+            const docData = d.data();
+            return docData.active !== false && (docData.role === "webmaster" || !docData.role);
+          }).length;
+          if (activeCount <= 1) {
+            sendJson(
+              res,
+              { error: "Last-Webmaster Safeguard: At least one active Webmaster must remain in the system." },
+              403
+            );
+            return;
+          }
+        }
+
+        if (nextRole === "webmaster") {
+          await firestore.collection("webmaster").doc(targetUid).set(
+            {
+              uid: targetUid,
+              email: existingUser.email || "",
+              role: "webmaster",
+              active: true,
+              promotedBy: callerUid,
+              promotedByEmail: callerEmail,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+        } else {
+          await firestore.collection("webmaster").doc(targetUid).delete();
+        }
+
+        await userRef.set({ role: nextRole, updatedAt: nowIso }, { merge: true });
+        webmasterRoleCache.delete(targetUid);
+
+        try {
+          await adminAuth.setCustomUserClaims(targetUid, {
+            role: nextRole,
+            accountUid: existingUser.accountUid || targetUid,
+          });
+        } catch (err: any) {
+          console.warn("[Admin API] Custom claims sync notice:", err?.message || err);
+        }
+
+        await firestore.collection("audit_logs").add({
+          action: "USER_ROLE_CHANGED",
+          targetUid,
+          actorUid: callerUid,
+          actorEmail: callerEmail,
+          details: `Changed user ${targetUid} role from ${currentRole} to ${nextRole}`,
+          createdAt: nowIso,
+          timestamp: nowIso,
+        });
+
+        if (body.roleOnly === true) {
+          sendJson(res, { success: true, uid: targetUid, role: nextRole, timestamp: nowIso });
+          return;
+        }
+      } else if (body.roleOnly === true) {
+        sendJson(res, { success: true, uid: targetUid, role: currentRole, timestamp: nowIso });
+        return;
+      }
+    }
+
+    const nameCheck = validateAndFormatAdminFullName(body.displayName);
+    if (!nameCheck.valid) {
+      sendJson(res, { error: nameCheck.error || "Invalid Full Name." }, 400);
+      return;
+    }
+
+    const rawPhone = typeof body.phone === "string" ? body.phone.trim() : "";
+    let canonicalPhone = "";
+    const batch = firestore.batch();
+
+    const prevPhone = typeof existingUser.phone === "string" ? existingUser.phone.trim() : "";
+    const prevNorm = prevPhone ? normalizeIndianMobileNumber(prevPhone) : null;
+    const oldKeys = new Set<string>();
+    if (prevPhone) oldKeys.add(prevPhone);
+    if (prevNorm?.valid) {
+      for (const v of prevNorm.variations) oldKeys.add(v);
+    }
+
+    if (rawPhone) {
+      const phoneNorm = normalizeIndianMobileNumber(rawPhone);
+      if (!phoneNorm.valid) {
+        sendJson(res, { error: "Please enter a valid 10-digit Indian mobile number." }, 400);
+        return;
+      }
+      canonicalPhone = phoneNorm.canonical;
+
+      for (const variation of phoneNorm.variations) {
+        const idxSnap = await firestore.collection("mobileIndex").doc(variation).get();
+        if (idxSnap.exists) {
+          const idxUid = String(idxSnap.data()?.uid || "");
+          if (idxUid && idxUid !== targetUid) {
+            sendJson(res, { error: "This mobile number is already registered with another LinkCloud user." }, 409);
+            return;
+          }
+        }
+      }
+
+      for (const oldKey of oldKeys) {
+        if (oldKey && oldKey !== canonicalPhone) {
+          const oldIdxSnap = await firestore.collection("mobileIndex").doc(oldKey).get();
+          if (oldIdxSnap.exists) {
+            const oldOwner = String(oldIdxSnap.data()?.uid || "");
+            if (!oldOwner || oldOwner === targetUid) {
+              batch.delete(oldIdxSnap.ref);
+            }
+          }
+        }
+      }
+
+      batch.set(
+        firestore.collection("mobileIndex").doc(canonicalPhone),
+        {
+          uid: targetUid,
+          phone: canonicalPhone,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+    } else {
+      for (const oldKey of oldKeys) {
+        if (oldKey) {
+          const oldIdxSnap = await firestore.collection("mobileIndex").doc(oldKey).get();
+          if (oldIdxSnap.exists) {
+            const oldOwner = String(oldIdxSnap.data()?.uid || "");
+            if (!oldOwner || oldOwner === targetUid) {
+              batch.delete(oldIdxSnap.ref);
+            }
+          }
+        }
+      }
+    }
+
+    const phoneChanged = canonicalPhone !== (prevNorm?.valid ? prevNorm.canonical : existingUser.phone || "");
+    const updates: Record<string, any> = {
+      displayName: nameCheck.formatted,
+      phone: canonicalPhone,
+      dob: typeof body.dob === "string" ? body.dob.trim() : existingUser.dob || "",
+      address: typeof body.address === "string" ? body.address.trim() : existingUser.address || "",
+      state: typeof body.state === "string" ? body.state.trim() : existingUser.state || "",
+      district: typeof body.district === "string" ? body.district.trim() : existingUser.district || "",
+      city: typeof body.city === "string" ? body.city.trim() : existingUser.city || "",
+      bio: typeof body.bio === "string" ? body.bio.trim() : existingUser.bio || "",
+      updatedAt: nowIso,
+    };
+    if (phoneChanged && !canonicalPhone) {
+      updates.phoneVerified = false;
+    }
+
+    batch.set(userRef, updates, { merge: true });
+    batch.set(firestore.collection("audit_logs").doc(), {
+      action: "USER_PROFILE_UPDATED",
+      targetUid,
+      actorUid: callerUid,
+      actorEmail: callerEmail,
+      details: `Webmaster updated profile details for user ${targetUid}`,
+      createdAt: nowIso,
+      timestamp: nowIso,
+    });
+    await batch.commit();
+
+    try {
+      await adminAuth.updateUser(targetUid, { displayName: nameCheck.formatted });
+    } catch {
+      // Non-fatal
+    }
+
+    sendJson(res, {
+      success: true,
+      uid: targetUid,
+      user: updates,
+      timestamp: nowIso,
+    });
+  } catch (err: any) {
+    console.error("[Admin API] Failed to update user profile:", err);
+    sendAdminError(res, err, "Failed to update user profile.");
+  }
+}
+
 export async function handleAdminUserDeleteRequest(
   req: IncomingMessage,
   res: ServerResponse
@@ -440,7 +766,7 @@ export async function handleAdminUserDeleteRequest(
   }
 
   const callerUid = authResult.uid!;
-  const callerEmail = authResult.email || "webmaster@localhost.invalid";
+  const callerEmail = resolveWebmasterActorEmail(authResult.email);
 
   const data = await parseBody(req);
   const { uid: targetUid, reason } = data;
@@ -1099,9 +1425,9 @@ export async function handleAdminSettingsUpdateRequest(
       action: "Settings Changed",
       details: "Updated platform settings & global SEO configuration via Webmaster API",
       adminUid: authResult.uid || "webmaster",
-      adminEmail: authResult.email || "webmaster@localhost.invalid",
+      adminEmail: resolveWebmasterActorEmail(authResult.email),
       actorUid: authResult.uid || "webmaster",
-      actorEmail: authResult.email || "webmaster@localhost.invalid",
+      actorEmail: resolveWebmasterActorEmail(authResult.email),
       createdAt: nowIso,
       timestamp: nowIso,
     });
@@ -1413,7 +1739,7 @@ export async function handleAdminAnnouncementCreateRequest(
       action: "Announcement Created",
       details: `Created site-wide announcement: "${cleaned.title}" [${cleaned.type}, ${cleaned.displayMode}, priority ${cleaned.priority}]`,
       actorUid: auth.uid || "webmaster",
-      actorEmail: auth.email || "webmaster@localhost.invalid",
+      actorEmail: resolveWebmasterActorEmail(auth.email),
       createdAt: nowIso,
       timestamp: nowIso,
     });
@@ -1493,7 +1819,7 @@ export async function handleAdminAnnouncementUpdateRequest(
       action: "Announcement Updated",
       details: `Updated site-wide announcement "${cleaned.title}" (ID: ${id})`,
       actorUid: auth.uid || "webmaster",
-      actorEmail: auth.email || "webmaster@localhost.invalid",
+      actorEmail: resolveWebmasterActorEmail(auth.email),
       createdAt: nowIso,
       timestamp: nowIso,
     });
@@ -1559,7 +1885,7 @@ export async function handleAdminAnnouncementDeleteRequest(
       action: "Announcement Deleted",
       details: `Deleted site-wide announcement "${title}" (ID: ${id})`,
       actorUid: auth.uid || "webmaster",
-      actorEmail: auth.email || "webmaster@localhost.invalid",
+      actorEmail: resolveWebmasterActorEmail(auth.email),
       createdAt: deletedAtIso,
       timestamp: deletedAtIso,
     });

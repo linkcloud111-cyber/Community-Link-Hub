@@ -49,11 +49,11 @@ import {
   logEmailChangeHistory,
   updateEmailHistoryStatus,
   logAuditEvent,
-  createUserNotification,
   generateUniqueAccountUid,
   ensureUserAccountUid,
   getSiteSettings,
 } from "./firestore";
+import { isClientConfiguredWebmasterUid } from "./webmaster-config";
 import type { EmailChangeRequest } from "./types";
 import {
   validateGmailAddress,
@@ -271,7 +271,6 @@ export async function logout(reason = "User initiated logout"): Promise<void> {
       } catch {}
     }
     await firebaseSignOut(auth);
-    console.log("[AUTH STATE] Logout success");
   } catch (err) {
     console.warn("Logout error:", err);
   }
@@ -282,7 +281,6 @@ export async function refreshToken(userInstance?: User | null): Promise<string |
   if (!targetUser) return null;
   try {
     const token = await targetUser.getIdToken(false);
-    console.log("[AUTH TOKEN] Token refreshed successfully");
     return token;
   } catch (err: any) {
     console.warn("[AUTH TOKEN] Token refresh non-fatal warning:", err?.message || err);
@@ -295,11 +293,6 @@ export async function refreshUser(userInstance?: User | null): Promise<User | nu
   if (!targetUser) return null;
   try {
     await targetUser.reload();
-    console.log("[AUTH RELOAD] User reloaded successfully:", {
-      uid: targetUser.uid,
-      email: targetUser.email,
-      emailVerified: targetUser.emailVerified,
-    });
     return auth.currentUser || targetUser;
   } catch (err: any) {
     console.warn("[AUTH RELOAD] User reload non-fatal warning:", err?.message || err);
@@ -313,7 +306,6 @@ export async function reauthenticate(user: User, pass: string): Promise<User> {
     if (!user.email) throw new Error("Email address required for reauthentication.");
     const cred = EmailAuthProvider.credential(user.email, pass);
     const result = await reauthenticateWithCredential(user, cred);
-    console.log("[AUTH STATE] Reauthenticated successfully");
     return result.user;
   } catch (err: any) {
     const code = err?.code || "";
@@ -498,8 +490,8 @@ export async function loginWebmaster(email: string, password: string): Promise<U
     const isWebmasterDoc = await checkWebmasterCollection(uid);
     const existingProfile = await getUserProfile(uid);
     const isAuthorized = Boolean(
-      uid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
-      (isWebmasterDoc && (!existingProfile || existingProfile.role === "webmaster"))
+      (isWebmasterDoc || isClientConfiguredWebmasterUid(uid)) &&
+      (!existingProfile || existingProfile.role === "webmaster")
     );
 
     if (!isAuthorized) {
@@ -508,7 +500,15 @@ export async function loginWebmaster(email: string, password: string): Promise<U
       throw new Error("This account is not authorized to access the Webmaster Portal.");
     }
 
-    if (existingProfile && (existingProfile.status === "suspended" || String(existingProfile.status) === "inactive" || existingProfile.status === "banned")) {
+    if (
+      existingProfile &&
+      (existingProfile.status === "suspended" ||
+        String(existingProfile.status) === "inactive" ||
+        existingProfile.status === "banned" ||
+        existingProfile.status === "deleted" ||
+        existingProfile.suspended === true ||
+        existingProfile.banned === true)
+    ) {
       await firebaseSignOut(auth);
       throw new Error("Your Webmaster account is currently inactive.");
     }
@@ -622,8 +622,10 @@ export async function verifyWebmasterOTP(
     const result = await confirmationResult.confirm(cleanCode);
     let u = result.user;
 
-    const canonicalWebmasterUid = "OXGYTyWBcdYNcHkWyXPbOvVlV2h1";
-    if (u.uid !== canonicalWebmasterUid) {
+    const isDirectWebmaster = Boolean(
+      isClientConfiguredWebmasterUid(u.uid) || (await checkWebmasterCollection(u.uid))
+    );
+    if (!isDirectWebmaster) {
       try {
         const idToken = await u.getIdToken();
         const res = await fetch("/api/auth/provision-phone-user", {
@@ -643,17 +645,26 @@ export async function verifyWebmasterOTP(
 
     // Comprehensive Webmaster Authorization Verification
     const isAuthorized = Boolean(
-      u.uid === canonicalWebmasterUid ||
+      isDirectWebmaster ||
+      isClientConfiguredWebmasterUid(u.uid) ||
       (await checkWebmasterCollection(u.uid))
     );
     const userProfile = await getUserProfile(u.uid);
 
-    if (!isAuthorized || (userProfile && userProfile.role !== "webmaster" && u.uid !== canonicalWebmasterUid)) {
+    if (!isAuthorized || (userProfile && userProfile.role !== "webmaster")) {
       await firebaseSignOut(auth);
       throw new Error("This account is not authorized to access the Webmaster Portal.");
     }
 
-    if (userProfile && (userProfile.status === "suspended" || String(userProfile.status) === "inactive" || userProfile.status === "banned")) {
+    if (
+      userProfile &&
+      (userProfile.status === "suspended" ||
+        String(userProfile.status) === "inactive" ||
+        userProfile.status === "banned" ||
+        userProfile.status === "deleted" ||
+        userProfile.suspended === true ||
+        userProfile.banned === true)
+    ) {
       await firebaseSignOut(auth);
       throw new Error("Your Webmaster account is currently inactive.");
     }
@@ -718,7 +729,15 @@ export async function signInWebmasterGoogle(): Promise<User> {
       throw new Error("This account is not authorized to access the Webmaster Portal.");
     }
 
-    if (existingProfile && (existingProfile.status === "suspended" || String(existingProfile.status) === "inactive")) {
+    if (
+      existingProfile &&
+      (existingProfile.status === "suspended" ||
+        String(existingProfile.status) === "inactive" ||
+        existingProfile.status === "banned" ||
+        existingProfile.status === "deleted" ||
+        existingProfile.suspended === true ||
+        existingProfile.banned === true)
+    ) {
       await firebaseSignOut(auth);
       throw new Error("Your Webmaster account is currently inactive.");
     }
@@ -1452,7 +1471,6 @@ export async function resendVerificationEmail(user: User): Promise<void> {
 
     try {
       await safeSendEmailVerification(targetUser, `/acctmgmt?mode=verifyEmail&uid=${targetUser.uid}`);
-      console.log("Verification email sent");
       pastHourTimestamps.push(now);
       window.localStorage.setItem(storageKey, JSON.stringify(pastHourTimestamps));
       await logAuditEvent("Resent Verification Email", `Resent verification email to ${targetUser.email}`, targetUser.email || "", targetUser.uid);
@@ -1497,12 +1515,10 @@ export async function updateUserPassword(
   try {
     await user.reload().catch(() => {});
     await user.getIdToken(true);
-    console.log("Token refreshed");
     if (!user.email) throw new Error("Email address required to update password.");
     const cred = EmailAuthProvider.credential(user.email, currentPass);
     await reauthenticateWithCredential(user, cred);
     await updatePassword(user, newPass);
-    console.log("Password changed");
     await logAuthEvent({
       event: "PASSWORD_CHANGED",
       method: "password_change",
@@ -1851,12 +1867,6 @@ export async function updateUserEmailAddress(
       identifier: gmailCheck.cleanEmail,
       portal: "user",
     });
-    await createUserNotification(
-      user.uid,
-      "Email Change Requested",
-      `A verification email has been sent to ${gmailCheck.cleanEmail}. Link is valid for 5 minutes.`,
-      "system"
-    );
   } catch (e) {
     console.warn("[EMAIL CHANGE] Failed to update pending user logs:", e);
   }
@@ -2086,12 +2096,6 @@ export async function cancelPendingEmailChange(user: User, pendingEmail?: string
       await updateEmailHistoryStatus(user.uid, pendingEmail, "cancelled");
     }
     await logAuditEvent("Cancelled", `Email change request cancelled for ${user.email}`, user.email || "", user.uid);
-    await createUserNotification(
-      user.uid,
-      "Email Change Cancelled",
-      "Your email change request has been cancelled.",
-      "system"
-    );
     console.log(`[EMAIL CANCEL] invocation=${invocationId} result=success`);
   } catch (e: any) {
     console.warn(`[EMAIL CANCEL] invocation=${invocationId} result=error:`, e);
@@ -2200,14 +2204,8 @@ export async function commitEmailChangeInFirestore(
       cleanNewEmail,
       uid
     );
-    await createUserNotification(
-      uid,
-      "Email Changed Successfully",
-      `Your LinkCloud email address has been changed to ${cleanNewEmail}. If this wasn't you, contact support immediately.`,
-      "system"
-    );
   } catch (e) {
-    console.warn("Notice: notification / audit log on email change:", e);
+    console.warn("Notice: audit log on email change:", e);
   }
 
   return { success: true, newEmail: cleanNewEmail };

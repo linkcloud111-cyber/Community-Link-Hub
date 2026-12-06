@@ -14,10 +14,12 @@ import {
   Info,
   ShieldCheck,
   Inbox,
+  Phone,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { UserProfile } from "@/lib/types";
 import { auth } from "@/lib/firebase";
+import { formatIndianMobileDisplay } from "@/lib/utils";
 import {
   resendVerificationEmail,
   resendPendingEmailVerification,
@@ -50,6 +52,7 @@ export function SettingsTab({
 }: SettingsTabProps) {
   const [emailAlerts, setEmailAlerts] = useState(true);
   const [groupApprovalAlerts, setGroupApprovalAlerts] = useState(true);
+  const [showPhonePublicly, setShowPhonePublicly] = useState(false);
   const [saving, setSaving] = useState(false);
 
   // Resend State & Feedback Loop
@@ -63,11 +66,13 @@ export function SettingsTab({
   const effectivePendingEmail = pendingEmail || profile?.pendingEmail;
   const targetEmailForVerification = effectivePendingEmail || currentEmail;
   const verified = Boolean(isEmailVerified || profile?.emailVerified || currentUser?.emailVerified);
+  const phoneVerified = Boolean(profile?.phoneVerified && profile?.phone);
 
   useEffect(() => {
     if (!profile) return;
     setEmailAlerts(profile.emailAlerts !== false);
     setGroupApprovalAlerts(profile.groupApprovalAlerts !== false);
+    setShowPhonePublicly(Boolean(profile.showPhonePublicly && profile.phoneVerified && profile.phone));
   }, [profile]);
 
   // Initialize Cooldown from LocalStorage
@@ -104,6 +109,7 @@ export function SettingsTab({
       await onSavePreferences({
         emailAlerts,
         groupApprovalAlerts,
+        showPhonePublicly: phoneVerified ? showPhonePublicly : false,
       });
       toast.success("Preferences updated successfully!");
     } catch (err: any) {
@@ -404,6 +410,43 @@ export function SettingsTab({
             </div>
           </label>
         </div>
+      </div>
+
+      {/* Public Directory Privacy */}
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 shadow-sm space-y-4">
+        <div className="flex items-center gap-2 pb-3 border-b border-slate-100 dark:border-slate-800">
+          <Phone className="w-4 h-4 text-purple-600" />
+          <h3 className="text-sm font-bold text-slate-900 dark:text-white">
+            Public Directory Privacy
+          </h3>
+        </div>
+
+        <label
+          className={`flex items-start sm:items-center justify-between p-4 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/60 min-h-[56px] gap-4 ${
+            phoneVerified ? "cursor-pointer" : "opacity-75 cursor-not-allowed"
+          }`}
+        >
+          <div className="space-y-0.5 min-w-0 flex-1">
+            <p className="text-xs font-bold text-slate-900 dark:text-white">
+              Show verified mobile number on my submitted group pages
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              {phoneVerified
+                ? `When enabled, your verified mobile number (${formatIndianMobileDisplay(profile?.phone)}) is displayed as a contact option on communities you submit.`
+                : "Verify your mobile number in Security or Profile first before enabling public directory phone contact."}
+            </p>
+          </div>
+          <div className="min-w-[44px] min-h-[44px] flex items-center justify-center flex-shrink-0">
+            <input
+              type="checkbox"
+              id="lc_show_phone_publicly_toggle"
+              disabled={!phoneVerified}
+              checked={phoneVerified ? showPhonePublicly : false}
+              onChange={(e) => setShowPhonePublicly(e.target.checked)}
+              className="w-5 h-5 rounded text-purple-600 focus:ring-purple-600 cursor-pointer accent-purple-600 disabled:cursor-not-allowed"
+            />
+          </div>
+        </label>
       </div>
 
     </div>

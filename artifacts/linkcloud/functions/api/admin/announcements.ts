@@ -6,6 +6,7 @@ import {
   firestoreListCollection,
 } from "../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
+import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
 
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, {
@@ -159,7 +160,7 @@ export async function onRequestPost(context: {
         action: "Announcement Created",
         details: `Created site-wide announcement: "${docData.title}" [${docData.type}, ${docData.displayMode}, priority ${docData.priority}]`,
         actorUid: auth.uid || "webmaster",
-        actorEmail: auth.email || "webmaster@localhost.invalid",
+        actorEmail: resolveWebmasterActorEmail(auth.email),
         createdAt: nowIso,
         timestamp: nowIso,
       },
@@ -221,7 +222,7 @@ export async function onRequestPut(context: {
         action: "Announcement Updated",
         details: `Updated site-wide announcement "${updateData.title}" (ID: ${id})`,
         actorUid: auth.uid || "webmaster",
-        actorEmail: auth.email || "webmaster@localhost.invalid",
+        actorEmail: resolveWebmasterActorEmail(auth.email),
         createdAt: nowIso,
         timestamp: nowIso,
       },
@@ -265,7 +266,7 @@ export async function onRequestDelete(context: {
         action: "Announcement Deleted",
         details: `Deleted site-wide announcement "${existing.title || id}" (ID: ${id})`,
         actorUid: auth.uid || "webmaster",
-        actorEmail: auth.email || "webmaster@localhost.invalid",
+        actorEmail: resolveWebmasterActorEmail(auth.email),
         createdAt: new Date().toISOString(),
         timestamp: new Date().toISOString(),
       },

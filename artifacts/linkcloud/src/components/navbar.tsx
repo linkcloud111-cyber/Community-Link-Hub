@@ -29,10 +29,11 @@ import { useState, useEffect } from "react";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
-import { isSubmissionsEnabled } from "@/lib/default-site-settings";
+import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
+import { formatIndianMobileDisplay } from "@/lib/utils";
 
 export default function Navbar() {
-  const { settings, effectiveTheme } = useSiteSettings();
+  const { settings, effectiveTheme, isThemeLockedByAdmin, toggleUserTheme } = useSiteSettings();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
   const { user, isWebmaster, profile } = useAuth();
@@ -42,6 +43,23 @@ export default function Navbar() {
   const [userMenuOpen, setUserMenuOpen] = useState(false);
 
   useEffect(() => setMounted(true), []);
+
+  useEffect(() => {
+    setMobileMenuOpen(false);
+    setUserMenuOpen(false);
+  }, [location]);
+
+  useEffect(() => {
+    if (!mobileMenuOpen && !userMenuOpen) return;
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setMobileMenuOpen(false);
+        setUserMenuOpen(false);
+      }
+    };
+    window.addEventListener("keydown", handleEsc);
+    return () => window.removeEventListener("keydown", handleEsc);
+  }, [mobileMenuOpen, userMenuOpen]);
 
   // Hide global navbar on Webmaster Login page
   if (location === "/webmaster/login") {
@@ -63,7 +81,7 @@ export default function Navbar() {
   };
 
   const canSubmitGroup = Boolean(
-    isWebmaster || isSubmissionsEnabled(settings)
+    isWebmaster || isPublicSubmissionsAllowed(settings)
   );
 
   const cmsNavLinks =
@@ -155,16 +173,32 @@ export default function Navbar() {
           {/* Right side */}
           <div className="hidden md:flex items-center gap-3">
             <button
+              type="button"
               onClick={() => {
-                if (settings?.websiteTheme === "system") {
-                  toast.info(`Theme is set by Webmaster to follow your device System Preference (${effectiveTheme.toUpperCase()} mode is currently active).`);
+                if (!isThemeLockedByAdmin) {
+                  toggleUserTheme();
                 } else {
-                  toast.info(`Theme is centrally enforced by Webmaster: ${effectiveTheme.toUpperCase()} mode is active.`);
+                  toast.info(`Theme is locked to ${effectiveTheme.toUpperCase()} mode by the Webmaster.`);
                 }
               }}
-              className="min-h-10 min-w-10 flex items-center justify-center rounded-full hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              aria-label={settings?.websiteTheme === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
-              title={settings?.websiteTheme === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
+              aria-pressed={!isThemeLockedByAdmin ? effectiveTheme === "dark" : undefined}
+              className={`min-h-10 min-w-10 flex items-center justify-center rounded-full hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors ${
+                isThemeLockedByAdmin ? "opacity-75 cursor-not-allowed" : "cursor-pointer"
+              }`}
+              aria-label={
+                !isThemeLockedByAdmin
+                  ? effectiveTheme === "dark"
+                    ? "Switch to light mode"
+                    : "Switch to dark mode"
+                  : `Theme: ${effectiveTheme} (Locked by Webmaster)`
+              }
+              title={
+                !isThemeLockedByAdmin
+                  ? effectiveTheme === "dark"
+                    ? "Switch to Light Mode"
+                    : "Switch to Dark Mode"
+                  : `Theme locked to ${effectiveTheme.toUpperCase()} by Webmaster`
+              }
             >
               {mounted && effectiveTheme === "dark" ? (
                 <Moon className="w-4 h-4 text-primary" />
@@ -186,6 +220,9 @@ export default function Navbar() {
 
                 <div className="relative">
                   <button
+                    type="button"
+                    aria-expanded={userMenuOpen}
+                    aria-haspopup="menu"
                     onClick={() => setUserMenuOpen(!userMenuOpen)}
                     className="flex items-center gap-2 p-1 pr-3 rounded-full hover:bg-muted/50 border border-transparent hover:border-border transition-all"
                   >
@@ -201,7 +238,11 @@ export default function Navbar() {
                       </div>
                     )}
                     <span className="text-sm font-medium max-w-[110px] truncate">
-                      {profile?.displayName || user.displayName || user.email?.split("@")[0] || profile?.phone || "Member"}
+                      {profile?.displayName ||
+                        user.displayName ||
+                        user.email?.split("@")[0] ||
+                        (profile?.phone ? formatIndianMobileDisplay(profile.phone) : "") ||
+                        "Member"}
                     </span>
                   </button>
 
@@ -225,7 +266,10 @@ export default function Navbar() {
                             )}
                           </div>
                           <p className="text-[11px] text-muted-foreground truncate">
-                            {profile?.email || user.email || profile?.phone || "Verified Member"}
+                            {profile?.email ||
+                              user.email ||
+                              (profile?.phone ? formatIndianMobileDisplay(profile.phone) : "") ||
+                              "Verified Member"}
                           </p>
                           {profile?.accountUid && (
                             <p className="text-[10px] text-muted-foreground/80 font-mono mt-0.5 truncate">
@@ -429,16 +473,32 @@ export default function Navbar() {
           {/* Mobile buttons */}
           <div className="md:hidden flex items-center gap-1">
             <button
+              type="button"
               onClick={() => {
-                if (settings?.websiteTheme === "system") {
-                  toast.info(`Theme is set by Webmaster to follow your device System Preference (${effectiveTheme.toUpperCase()} mode is currently active).`);
+                if (!isThemeLockedByAdmin) {
+                  toggleUserTheme();
                 } else {
-                  toast.info(`Theme is centrally enforced by Webmaster: ${effectiveTheme.toUpperCase()} mode is active.`);
+                  toast.info(`Theme is locked to ${effectiveTheme.toUpperCase()} mode by the Webmaster.`);
                 }
               }}
-              className="min-h-10 min-w-10 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              aria-label={settings?.websiteTheme === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
-              title={settings?.websiteTheme === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
+              aria-pressed={!isThemeLockedByAdmin ? effectiveTheme === "dark" : undefined}
+              className={`min-h-10 min-w-10 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors ${
+                isThemeLockedByAdmin ? "opacity-75 cursor-not-allowed" : "cursor-pointer"
+              }`}
+              aria-label={
+                !isThemeLockedByAdmin
+                  ? effectiveTheme === "dark"
+                    ? "Switch to light mode"
+                    : "Switch to dark mode"
+                  : `Theme: ${effectiveTheme} (Locked by Webmaster)`
+              }
+              title={
+                !isThemeLockedByAdmin
+                  ? effectiveTheme === "dark"
+                    ? "Switch to Light Mode"
+                    : "Switch to Dark Mode"
+                  : `Theme locked to ${effectiveTheme.toUpperCase()} by Webmaster`
+              }
             >
               {mounted && effectiveTheme === "dark" ? (
                 <Moon className="w-4 h-4 text-primary" />
@@ -483,7 +543,10 @@ export default function Navbar() {
                   <div className="px-4 py-2 text-xs text-muted-foreground">
                     Signed in as{" "}
                     <span className="font-medium text-foreground">
-                      {profile?.displayName || profile?.phone || user.email || "Member"}
+                      {profile?.displayName ||
+                        (profile?.phone ? formatIndianMobileDisplay(profile.phone) : "") ||
+                        user.email ||
+                        "Member"}
                     </span>
                   </div>
                   {isWebmaster ? (

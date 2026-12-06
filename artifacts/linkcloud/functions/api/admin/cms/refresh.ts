@@ -2,6 +2,7 @@ import type { Env } from "../../email-change/_common";
 import { requireWebmasterAuth } from "../_admin-common";
 import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "../_cms-cf";
 import { handleAdminCmsRefresh } from "../../../../src/server/cms-core";
+import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
 export async function onRequestOptions(): Promise<Response> {
   return cfCmsOptions("POST, GET, OPTIONS");
@@ -13,7 +14,7 @@ async function handleRefresh(context: { request: Request; env: Env }): Promise<R
   const storage = createCloudflareCmsStorage(context.env);
   const res = await handleAdminCmsRefresh(storage, {
     uid: auth.uid || "webmaster",
-    email: auth.email || "webmaster@localhost.invalid",
+    email: resolveWebmasterActorEmail(auth.email),
   });
   return cfResultResponse(res);
 }

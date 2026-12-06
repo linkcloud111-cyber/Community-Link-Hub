@@ -14,6 +14,7 @@ export function ComplaintTab({ complaints, onSubmitComplaint }: ComplaintTabProp
   const [complaintType, setComplaintType] = useState("Group Listing Issue");
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
+  const [honeypot, setHoneypot] = useState("");
   const [loading, setLoading] = useState(false);
 
   const complaintEnabled = settings?.complaintSystemEnabled !== false;
@@ -26,6 +27,9 @@ export function ComplaintTab({ complaints, onSubmitComplaint }: ComplaintTabProp
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (honeypot.trim().length > 0) {
+      return;
+    }
     if (!complaintEnabled) {
       toast.error("The grievance & complaint portal is currently paused by the webmaster.");
       return;
@@ -111,6 +115,18 @@ export function ComplaintTab({ complaints, onSubmitComplaint }: ComplaintTabProp
             </div>
           ) : (
             <form onSubmit={handleSubmit} className="space-y-4">
+              <div className="sr-only" aria-hidden="true">
+                <label htmlFor="dash-comp-hp">Leave this field empty</label>
+                <input
+                  id="dash-comp-hp"
+                  type="text"
+                  name="_hp"
+                  tabIndex={-1}
+                  autoComplete="off"
+                  value={honeypot}
+                  onChange={(e) => setHoneypot(e.target.value)}
+                />
+              </div>
               <div className="space-y-1.5">
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                   Grievance Category <span className="text-rose-500">*</span>

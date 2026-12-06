@@ -8,7 +8,7 @@ import {
 import {
   DEFAULT_FILTER_SETTINGS,
   DEFAULT_SITE_SETTINGS,
-  isSubmissionsEnabled,
+  isPublicSubmissionsAllowed,
   normalizeSiteSettings,
 } from "@/lib/default-site-settings";
 import {
@@ -2215,16 +2215,16 @@ export default function AdminSettings() {
                     />
                     <ToggleCard
                       title="Public Group Submissions"
-                      description="Master platform switch to enable or pause community submissions"
-                      enabled={isSubmissionsEnabled(settings)}
+                      description="When OFF, users see the Submissions Paused message everywhere."
+                      enabled={isPublicSubmissionsAllowed(settings)}
                       onToggle={() => {
-                        if (isSubmissionsEnabled(settings)) {
+                        if (isPublicSubmissionsAllowed(settings)) {
                           setConfirmDisableSubmissionsOpen(true);
                         } else {
                           setHasUnsavedDraft(true);
                           setSettings((s) => ({
                             ...s,
-                            submissionsEnabled: true,
+                            allowPublicSubmissions: true,
                           }));
                         }
                       }}
@@ -2243,13 +2243,13 @@ export default function AdminSettings() {
                     </div>
                     <div
                       className={`col-span-full rounded-xl p-4 space-y-2 border ${
-                        !isSubmissionsEnabled(settings)
+                        !isPublicSubmissionsAllowed(settings)
                           ? "bg-amber-500/10 border-amber-500/30"
                           : "bg-card border-border"
                       }`}
                     >
                       <label className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5 text-foreground">
-                        {!isSubmissionsEnabled(settings) && (
+                        {!isPublicSubmissionsAllowed(settings) && (
                           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
                         )}
                         Custom Submissions Closed Message
@@ -4672,7 +4672,7 @@ export default function AdminSettings() {
           setHasUnsavedDraft(true);
           setSettings((s) => ({
             ...s,
-            submissionsEnabled: false,
+            allowPublicSubmissions: false,
           }));
         }}
       />

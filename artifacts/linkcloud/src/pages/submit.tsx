@@ -15,7 +15,7 @@ import {
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
 import { uploadToCloudinary } from "@/lib/cloudinary";
-import { isSubmissionsEnabled } from "@/lib/default-site-settings";
+import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
 import { toast } from "sonner";
 import {
@@ -368,7 +368,7 @@ export default function Submit() {
   }
 
   // Feature Flag: Group Submissions Disabled (Fail-Closed)
-  if (!isSubmissionsEnabled(settings) && !isWebmaster && profile?.role !== "webmaster") {
+  if (!isPublicSubmissionsAllowed(settings) && !isWebmaster && profile?.role !== "webmaster") {
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
         <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20 shadow-lg">

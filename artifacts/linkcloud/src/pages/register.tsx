@@ -9,13 +9,12 @@ import {
   validateFullName,
   validateDob,
   validateIndianMobile,
-  formatFullName,
 } from "@/lib/utils";
+import { FullNameInput } from "@/components/ui/full-name-input";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { toast } from "sonner";
 import {
   Cloud,
-  User,
   Calendar,
   Mail,
   Lock,
@@ -179,7 +178,7 @@ export default function Register() {
 
     // STRICT GUARD: Do NOT create Firebase Auth user if ANY validation fails!
     if (!nameVal.valid) {
-      toast.error(nameVal.error || "Full Name must contain at least 3 letters.");
+      toast.error(nameVal.error || "Full Name must contain at least 2 letters.");
       return;
     }
     if (!dobVal.valid) {
@@ -212,7 +211,7 @@ export default function Register() {
     setLoading(true);
     try {
       await registerWithEmail({
-        fullName: fullName.trim(),
+        fullName: nameVal.formatted,
         dob,
         email: email.trim(),
         phone: phoneVal.formatted,
@@ -261,29 +260,22 @@ export default function Register() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Full Name */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
+                <label
+                  htmlFor="register-full-name"
+                  className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1"
+                >
                   Full Name *
                 </label>
-                <div className="relative">
-                  <User className="absolute left-3.5 top-3.5 w-5 h-5 text-muted-foreground" />
-                  <input
-                    type="text"
-                    value={fullName}
-                    onChange={(e) => setFullName(formatFullName(e.target.value))}
-                    onBlur={() => handleBlur("fullName")}
-                    className={`w-full pl-11 pr-4 py-3 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
-                      fullNameError
-                        ? "border-destructive focus:ring-destructive"
-                        : touched.fullName && nameVal.valid
-                        ? "border-emerald-500 focus:ring-emerald-500"
-                        : "border-border focus:ring-primary"
-                    }`}
-                    placeholder="John Doe"
-                  />
-                  {touched.fullName && nameVal.valid && (
-                    <CheckCircle2 className="absolute right-3.5 top-3.5 w-5 h-5 text-emerald-500" />
-                  )}
-                </div>
+                <FullNameInput
+                  id="register-full-name"
+                  value={fullName}
+                  onChange={setFullName}
+                  onBlur={() => handleBlur("fullName")}
+                  placeholder="JOHN DOE"
+                  error={fullNameError}
+                  showSuccessCheck={Boolean(touched.fullName && nameVal.valid)}
+                  showInlineError={false}
+                />
                 {fullNameError && (
                   <p className="text-xs text-destructive font-medium px-1 flex items-center gap-1.5 mt-1">
                     <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {fullNameError}

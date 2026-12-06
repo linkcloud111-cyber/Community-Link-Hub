@@ -2,6 +2,7 @@ import { errorResponse, type Env } from "../../email-change/_common";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "../_cms-cf";
 import { handleAdminSaveCmsDraft } from "../../../../src/server/cms-core";
+import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 import { purgeCfSitemapEdgeCache } from "../../../sitemap.xml";
 
 export async function onRequestOptions(): Promise<Response> {
@@ -21,7 +22,7 @@ async function handleSave(context: { request: Request; env: Env }): Promise<Resp
     const storage = createCloudflareCmsStorage(context.env);
     const res = await handleAdminSaveCmsDraft(
       storage,
-      { uid: auth.uid || "webmaster", email: auth.email || "webmaster@localhost.invalid" },
+      { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
       body
     );
     if (res.status >= 200 && res.status < 300) {

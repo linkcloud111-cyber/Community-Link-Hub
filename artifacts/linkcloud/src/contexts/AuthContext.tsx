@@ -1,14 +1,11 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { User, onAuthStateChanged, signOut as firebaseSignOut, applyActionCode, type ConfirmationResult } from "firebase/auth";
+import { User, onAuthStateChanged, signOut as firebaseSignOut, type ConfirmationResult } from "firebase/auth";
 import { auth, db } from "../lib/firebase";
-import { doc, setDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
+import { doc, onSnapshot } from "firebase/firestore";
 import {
   getUserProfile,
   upsertUserProfile,
-  updateEmailHistoryStatus,
   logAuditEvent,
-  createUserNotification,
-  checkIsAccountDeleted,
 } from "../lib/firestore";
 import {
   checkWebmasterCollection,
@@ -24,8 +21,57 @@ import {
   extractAuthErrorCode,
   type EmailVerificationSyncResult,
 } from "../lib/auth";
-import type { UserProfile } from "../lib/types";
+import { isClientConfiguredWebmasterUid } from "../lib/webmaster-config";
+import type { RestrictedAccountInfo, UserProfile } from "../lib/types";
 import { toast } from "sonner";
+
+function formatSuspendedUntilValue(raw: any): string | number | null {
+  if (!raw) return null;
+  if (typeof raw?.toDate === "function") {
+    return raw.toDate().toISOString();
+  }
+  if (typeof raw?.seconds === "number") {
+    return new Date(raw.seconds * 1000).toISOString();
+  }
+  if (typeof raw === "number" || typeof raw === "string") {
+    return raw;
+  }
+  return null;
+}
+
+export function extractRestrictedAccount(profileData: Partial<UserProfile> | Record<string, any> | null | undefined): RestrictedAccountInfo | null {
+  if (!profileData) return null;
+  const rawStatus = String(profileData.status || "").toLowerCase();
+  let status: RestrictedAccountInfo["status"] | null = null;
+  if (rawStatus === "banned" || profileData.banned === true) {
+    status = "banned";
+  } else if (rawStatus === "suspended" || profileData.suspended === true) {
+    status = "suspended";
+  } else if (rawStatus === "deleted") {
+    status = "deleted";
+  }
+  if (!status) return null;
+
+  const fallbackReason =
+    status === "banned"
+      ? "Your LinkCloud account has been permanently banned due to policy violations."
+      : status === "suspended"
+      ? "Your LinkCloud account has been suspended by the Webmaster."
+      : "Your LinkCloud account has been permanently deleted.";
+
+  const reason =
+    (typeof profileData.moderationReason === "string" && profileData.moderationReason.trim()) ||
+    (typeof profileData.suspensionReason === "string" && profileData.suspensionReason.trim()) ||
+    (typeof profileData.banReason === "string" && profileData.banReason.trim()) ||
+    (typeof profileData.deletionReason === "string" && profileData.deletionReason.trim()) ||
+    fallbackReason;
+
+  return {
+    status,
+    reason,
+    suspendedUntil: status === "suspended" ? formatSuspendedUntilValue(profileData.suspendedUntil) : null,
+  };
+}
 
 interface AuthContextValue {
   user: User | null;
@@ -33,6 +79,8 @@ interface AuthContextValue {
   loading: boolean;
   isWebmaster: boolean;
   pendingEmail: string | null;
+  restrictedAccount: RestrictedAccountInfo | null;
+  clearRestrictedAccount: () => void;
   isSessionHandoff: boolean;
   startSessionHandoff: () => void;
   endSessionHandoff: () => void;
@@ -62,6 +110,8 @@ const AuthContext = createContext<AuthContextValue>({
   loading: true,
   isWebmaster: false,
   pendingEmail: null,
+  restrictedAccount: null,
+  clearRestrictedAccount: () => {},
   isSessionHandoff: false,
   startSessionHandoff: () => {},
   endSessionHandoff: () => {},
@@ -95,6 +145,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [profile, setProfile] = useState<UserProfile | null>(null);
   const [pendingEmail, setPendingEmail] = useState<string | null>(null);
+  const [restrictedAccount, setRestrictedAccount] = useState<RestrictedAccountInfo | null>(null);
+  const [isWebmasterAuthorized, setIsWebmasterAuthorized] = useState(false);
   const [loading, setLoading] = useState(true);
   const [isSessionHandoff, setIsSessionHandoff] = useState<boolean>(() => {
     if (typeof window !== "undefined" && window.sessionStorage) {
@@ -116,12 +168,34 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const isSessionHandoffRef = React.useRef(isSessionHandoff);
   const pendingHandoffNullRef = React.useRef(false);
   const handoffStartedInTabRef = React.useRef(false);
+  const forcingRestrictedSignOutRef = React.useRef(false);
+
   useEffect(() => {
     isSessionHandoffRef.current = isSessionHandoff;
   }, [isSessionHandoff]);
 
+  const clearRestrictedAccount = useCallback(() => {
+    forcingRestrictedSignOutRef.current = false;
+    setRestrictedAccount(null);
+  }, []);
+
+  const enforceRestrictedSignOut = useCallback(async (info: RestrictedAccountInfo) => {
+    forcingRestrictedSignOutRef.current = true;
+    setRestrictedAccount(info);
+    setUser(null);
+    setProfile(null);
+    setPendingEmail(null);
+    setIsWebmasterAuthorized(false);
+    try {
+      if (auth && typeof auth === "object" && "app" in auth && auth.currentUser) {
+        await firebaseSignOut(auth);
+      }
+    } catch (err) {
+      console.warn("[AUTH ENFORCEMENT] Sign-out error on restricted account:", err);
+    }
+  }, []);
+
   const startSessionHandoff = useCallback(() => {
-    console.log("[AUTH CONTEXT] Starting session handoff (protecting routes)...");
     handoffStartedInTabRef.current = true;
     pendingHandoffNullRef.current = false;
     setIsSessionHandoff(true);
@@ -133,7 +207,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const endSessionHandoff = useCallback(() => {
-    console.log("[AUTH CONTEXT] Ending session handoff...");
     handoffStartedInTabRef.current = false;
     setIsSessionHandoff(false);
     isSessionHandoffRef.current = false;
@@ -148,6 +221,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(null);
       setProfile(null);
       setPendingEmail(null);
+      setIsWebmasterAuthorized(false);
     } else {
       pendingHandoffNullRef.current = false;
     }
@@ -176,10 +250,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const fetchAndCheckProfile = useCallback(async (uid: string, authUserEmail?: string | null, isEmailVerified?: boolean) => {
     try {
       let p = await getUserProfile(uid);
-      if (p?.status === "suspended" || p?.status === "banned" || p?.status === "deleted") {
-        console.warn(`[AUTH PROFILE] User ${uid} account status is ${p?.status}`);
-        setProfile(p);
-        return p;
+      const restriction = extractRestrictedAccount(p);
+      if (restriction) {
+        console.warn(`[AUTH PROFILE] User ${uid} account status is ${restriction.status}; enforcing signOut.`);
+        await enforceRestrictedSignOut(restriction);
+        return null;
       }
 
       const pendingKey = `pending_email_${uid}`;
@@ -196,7 +271,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         });
         p = {
           uid,
-          displayName: "User",
+          displayName: "USER",
           email: cleanEmail,
           phone: "",
           photoURL: "",
@@ -239,16 +314,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // Explicitly check webmaster Firestore collection for current user's UID
+      // Check Webmaster authorization via collection, claims, or build-time env
       const isWebmasterDoc = await checkWebmasterCollection(uid);
+      let hasWebmasterClaim = false;
+      try {
+        if (auth.currentUser && auth.currentUser.uid === uid) {
+          const tokenRes = await auth.currentUser.getIdTokenResult();
+          hasWebmasterClaim = tokenRes?.claims?.role === "webmaster";
+        }
+      } catch {}
 
-      if (isWebmasterDoc) {
+      const resolvedWebmaster = Boolean(
+        isWebmasterDoc || hasWebmasterClaim || p?.role === "webmaster" || isClientConfiguredWebmasterUid(uid)
+      );
+      setIsWebmasterAuthorized(resolvedWebmaster);
+
+      if (resolvedWebmaster) {
         if (p) {
           p = { ...p, role: "webmaster", status: "active" };
         } else {
           p = {
             uid,
-            displayName: "Webmaster",
+            displayName: "WEBMASTER",
             email: authUserEmail || "",
             phone: "",
             photoURL: "",
@@ -259,6 +346,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           };
         }
       }
+
+      setRestrictedAccount(null);
+      forcingRestrictedSignOutRef.current = false;
 
       setProfile((prev) => {
         if (prev && JSON.stringify(prev) === JSON.stringify(p)) {
@@ -271,7 +361,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       console.warn("[FIRESTORE SYNC] Notice: fetchAndCheckProfile non-fatal error:", err);
       return null;
     }
-  }, []);
+  }, [enforceRestrictedSignOut]);
 
   const refreshProfile = useCallback(async () => {
     if (auth.currentUser) {
@@ -284,10 +374,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       const updatedUser = auth.currentUser;
       if (updatedUser) {
-        // Clone user to ensure React reference update triggers routing guards immediately
+        const checked = await fetchAndCheckProfile(updatedUser.uid, updatedUser.email, updatedUser.emailVerified);
+        if (!checked) return;
         const clonedUser = Object.assign(Object.create(Object.getPrototypeOf(updatedUser)), updatedUser);
         setUser(clonedUser);
-        await fetchAndCheckProfile(updatedUser.uid, updatedUser.email, updatedUser.emailVerified);
       }
     } else if (user?.uid) {
       await fetchAndCheckProfile(user.uid, user.email, user.emailVerified);
@@ -314,23 +404,49 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Live onSnapshot enforcement: immediately sign out active sessions if account gets suspended/banned/deleted
+  useEffect(() => {
+    const targetDocId = profile?.firestoreDocumentId || user?.uid;
+    if (!targetDocId || !db || typeof db !== "object" || !("app" in db)) return;
+
+    let unsubscribe = () => {};
+    try {
+      unsubscribe = onSnapshot(
+        doc(db, "users", targetDocId),
+        (snap) => {
+          if (!snap.exists()) return;
+          const liveData = snap.data();
+          const restriction = extractRestrictedAccount(liveData);
+          if (restriction) {
+            toast.error(restriction.reason);
+            void enforceRestrictedSignOut(restriction);
+          }
+        },
+        (err) => {
+          console.warn("[AUTH LIVE LISTENER] Non-fatal notice:", err?.code || err?.message);
+        }
+      );
+    } catch {}
+
+    return () => {
+      try {
+        unsubscribe();
+      } catch {}
+    };
+  }, [user?.uid, profile?.firestoreDocumentId, enforceRestrictedSignOut]);
+
   useEffect(() => {
     let unsubscribe = () => {};
-    console.log("[AUTH STATE] Auth initialized");
     try {
       if (auth && typeof auth === "object" && "app" in auth) {
         unsubscribe = onAuthStateChanged(
           auth,
           async (firebaseUser) => {
-            console.log("[AUTH STATE] onAuthStateChanged fired:", {
-              uid: firebaseUser?.uid ?? null,
-              email: firebaseUser?.email ?? null,
-              emailVerified: firebaseUser?.emailVerified ?? false,
-            });
             if (!initialAuthResolvedRef.current) {
               setLoading(true);
             }
             if (firebaseUser) {
+              forcingRestrictedSignOutRef.current = false;
               try {
                 await firebaseUser.getIdToken(false);
               } catch (tokenErr: any) {
@@ -347,8 +463,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 });
               }
 
-              // Fetch Firestore profile and check webmaster collection
-              await fetchAndCheckProfile(firebaseUser.uid, firebaseUser.email, firebaseUser.emailVerified);
+              // Fetch Firestore profile and enforce account status before exposing session
+              const validProfile = await fetchAndCheckProfile(firebaseUser.uid, firebaseUser.email, firebaseUser.emailVerified);
+              if (forcingRestrictedSignOutRef.current || (!validProfile && !auth.currentUser)) {
+                initialAuthResolvedRef.current = true;
+                setLoading(false);
+                return;
+              }
 
               setUser((prev) => {
                 if (
@@ -366,19 +487,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
                 endSessionHandoff();
               }
             } else if (isSessionHandoffRef.current) {
-              console.log("[AUTH STATE] Transient null user during active session handoff. Retaining current session state.");
               pendingHandoffNullRef.current = true;
-              // Retain in-memory session while handoff completes signInWithCustomToken
-            } else if (auth.currentUser) {
-              console.log("[AUTH STATE] Retaining existing in-memory auth user session:", auth.currentUser.uid);
+            } else if (auth.currentUser && !forcingRestrictedSignOutRef.current) {
               pendingHandoffNullRef.current = false;
               setUser(auth.currentUser);
             } else {
-              console.log("[AUTH STATE] No authenticated user detected");
               pendingHandoffNullRef.current = false;
               setUser(null);
               setProfile(null);
               setPendingEmail(null);
+              setIsWebmasterAuthorized(false);
             }
             initialAuthResolvedRef.current = true;
             setLoading(false);
@@ -411,8 +529,6 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     };
   }, [fetchAndCheckProfile, endSessionHandoff]);
 
-  // Centralized checkAndSyncEmailChangeStatus method provided by AuthContext.
-  // ONLY invoked manually when the user explicitly clicks the "Refresh Verification Status" button.
   const checkAndSyncEmailChangeStatus = useCallback(
     async (options?: { manual?: boolean; targetPendingEmail?: string | null; caller?: string }): Promise<EmailVerificationSyncResult> => {
       const result = await checkAndSyncEmailAuth({ ...options, caller: options?.caller || "AuthContext" });
@@ -438,6 +554,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const login = useCallback(async (email: string, password: string, _remember: boolean = true): Promise<User> => {
+    clearRestrictedAccount();
     try {
       const loggedInUser = await loginUser(email, password);
       await logAuthEvent({
@@ -464,7 +581,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       throw err;
     }
-  }, [fetchAndCheckProfile]);
+  }, [fetchAndCheckProfile, clearRestrictedAccount]);
 
   const register = useCallback(async (data: {
     fullName: string;
@@ -473,6 +590,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     phone: string;
     password: string;
   }): Promise<User> => {
+    clearRestrictedAccount();
     try {
       const registeredUser = await registerWithEmail(data);
       await logAuthEvent({
@@ -499,9 +617,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       throw err;
     }
-  }, [fetchAndCheckProfile]);
+  }, [fetchAndCheckProfile, clearRestrictedAccount]);
 
   const loginWithGoogle = useCallback(async (mode: "login" | "register" = "login"): Promise<User> => {
+    clearRestrictedAccount();
     try {
       const googleUser = await signInWithGoogleAuth();
       await logAuthEvent({
@@ -527,7 +646,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       throw err;
     }
-  }, [fetchAndCheckProfile]);
+  }, [fetchAndCheckProfile, clearRestrictedAccount]);
 
   const sendMobileOTP = useCallback(async (phone: string, containerId: string = "recaptcha-container"): Promise<ConfirmationResult> => {
     try {
@@ -557,6 +676,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const verifyMobileOTP = useCallback(async (confirmationResult: ConfirmationResult, code: string): Promise<User> => {
+    clearRestrictedAccount();
     try {
       const verifiedUser = await verifyOTPAuth(confirmationResult, code);
       await logAuthEvent({
@@ -582,9 +702,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       throw err;
     }
-  }, [fetchAndCheckProfile]);
+  }, [fetchAndCheckProfile, clearRestrictedAccount]);
 
   const loginAsWebmaster = useCallback(async (email: string, password: string): Promise<User> => {
+    clearRestrictedAccount();
     try {
       const wmUser = await loginWebmasterAuth(email, password);
       await logAuthEvent({
@@ -611,16 +732,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       throw err;
     }
-  }, [fetchAndCheckProfile]);
+  }, [fetchAndCheckProfile, clearRestrictedAccount]);
 
   const logout = useCallback(async (): Promise<void> => {
     const activeUid = auth.currentUser?.uid || user?.uid || null;
     const activeIdentifier = auth.currentUser?.email || auth.currentUser?.phoneNumber || user?.email || null;
+    clearRestrictedAccount();
     try {
       await logoutAuth();
       setUser(null);
       setProfile(null);
       setPendingEmail(null);
+      setIsWebmasterAuthorized(false);
       await logAuthEvent({
         event: "AUTH_CONTEXT_LOGOUT",
         method: "session",
@@ -642,10 +765,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       throw err;
     }
-  }, [user?.uid, user?.email]);
+  }, [user?.uid, user?.email, clearRestrictedAccount]);
 
-  const isCanonicalWebmaster = user?.uid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" || auth.currentUser?.uid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1";
-  const checkIsWebmaster = isCanonicalWebmaster || profile?.role === "webmaster";
+  const activeUid = user?.uid || auth.currentUser?.uid;
+  const checkIsWebmaster =
+    isWebmasterAuthorized ||
+    profile?.role === "webmaster" ||
+    isClientConfiguredWebmasterUid(activeUid);
 
   return (
     <AuthContext.Provider
@@ -655,6 +781,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         loading,
         isWebmaster: Boolean(checkIsWebmaster),
         pendingEmail,
+        restrictedAccount,
+        clearRestrictedAccount,
         isSessionHandoff,
         startSessionHandoff,
         endSessionHandoff,
@@ -677,3 +805,4 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 export function useAuth() {
   return useContext(AuthContext);
 }
+

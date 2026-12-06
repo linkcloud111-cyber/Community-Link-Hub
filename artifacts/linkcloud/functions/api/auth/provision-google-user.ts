@@ -5,6 +5,7 @@ import {
   adminCreateCustomToken,
   verifyFirebaseIdToken,
 } from "../email-change/_firebase-admin";
+import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
 
 export async function onRequestOptions(): Promise<Response> {
@@ -73,7 +74,7 @@ export async function onRequestPost(context: {
       }
 
       const isWebmaster = Boolean(
-        existingUid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+        isConfiguredServerWebmasterUid(existingUid, env) ||
           userDoc?.role === "webmaster" ||
           (wmDoc && wmDoc.active !== false)
       );

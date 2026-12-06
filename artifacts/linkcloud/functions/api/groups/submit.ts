@@ -2,7 +2,8 @@ import {
   getGroupLimits,
   validateServerGroupSubmissionPayload,
 } from "../../../src/lib/group-validation";
-import { isSubmissionsEnabled } from "../../../src/lib/default-site-settings";
+import { isPublicSubmissionsAllowed } from "../../../src/lib/default-site-settings";
+import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import { getServiceAccount, verifyFirebaseIdToken } from "../email-change/_firebase-admin";
 import {
@@ -76,7 +77,7 @@ export async function onRequestPost(context: {
     ]);
 
     const isWebmaster = Boolean(
-      uid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+      isConfiguredServerWebmasterUid(uid, env) ||
         userDoc?.role === "webmaster" ||
         (webmasterDoc && webmasterDoc.active !== false)
     );
@@ -92,9 +93,9 @@ export async function onRequestPost(context: {
       return errorResponse("Your account is restricted from submitting groups.", 403);
     }
 
-    // 3. Enforce Webmaster submissionsEnabled toggle (with 1-release legacy fallback read)
+    // 3. Enforce Webmaster allowPublicSubmissions toggle (with legacy fallback read)
     if (!isWebmaster) {
-      if (!isSubmissionsEnabled(siteSettings)) {
+      if (!isPublicSubmissionsAllowed(siteSettings)) {
         const pausedMsg =
           typeof siteSettings?.submissionsClosedMessage === "string" &&
           siteSettings.submissionsClosedMessage.trim()
@@ -146,8 +147,15 @@ export async function onRequestPost(context: {
       userDoc?.displayName || body.submittedByName || decoded.email || "User"
     ).slice(0, 100);
     const submitterEmail = String(userDoc?.email || decoded.email || "").slice(0, 150);
+    const publicContactPhone =
+      userDoc?.showPhonePublicly === true &&
+      userDoc?.phoneVerified === true &&
+      typeof userDoc?.phone === "string" &&
+      userDoc.phone.trim()
+        ? userDoc.phone.trim().slice(0, 30)
+        : "";
 
-    // 6. Create public group document (no submitter PII) + protected /groupOwnership
+    // 6. Create public group document (no unconsented PII) + protected /groupOwnership
     await firestoreSetDoc(
       `groups/${groupId}`,
       {
@@ -167,6 +175,7 @@ export async function onRequestPost(context: {
         minimumAge,
         tags,
         joinUrl,
+        publicContactPhone,
         submittedBy: uid,
         status: safeStatus,
         featured: false,

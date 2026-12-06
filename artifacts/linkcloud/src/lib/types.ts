@@ -116,6 +116,7 @@ export interface Group {
   submittedBy: string;
   submittedByName: string;
   submittedByEmail: string;
+  publicContactPhone?: string;
   status: GroupStatus;
   featured: boolean;
   pinned?: boolean;
@@ -131,6 +132,12 @@ export interface Group {
   allowResubmit?: boolean;
   createdAt: Timestamp;
   updatedAt: Timestamp;
+}
+
+export interface RestrictedAccountInfo {
+  status: "suspended" | "banned" | "deleted";
+  reason: string;
+  suspendedUntil?: string | number | null;
 }
 
 export interface UserProfile {
@@ -164,6 +171,13 @@ export interface UserProfile {
   active?: boolean;
   suspended?: boolean;
   banned?: boolean;
+  moderationReason?: string | null;
+  suspensionReason?: string | null;
+  banReason?: string | null;
+  suspendedUntil?: Timestamp | string | number | null;
+  moderatedBy?: string;
+  statusUpdatedBy?: string;
+  statusUpdatedByEmail?: string;
   suspendedAt?: Timestamp;
   suspendedBy?: string;
   suspendedByEmail?: string;
@@ -183,6 +197,7 @@ export interface UserProfile {
   activeEmailChangeRequestId?: string | null;
   emailAlerts?: boolean;
   groupApprovalAlerts?: boolean;
+  showPhonePublicly?: boolean;
 
   // Account Deletion
   deletionRequested?: boolean;
@@ -425,7 +440,7 @@ export interface SiteSettings {
   googleSiteVerification?: string;
 
   // System Settings / Toggles
-  submissionsEnabled?: boolean;
+  allowPublicSubmissions?: boolean;
   submissionsClosedMessage?: string;
   autoApproveGroups?: boolean;
   requireGroupLogo?: boolean;
@@ -528,6 +543,22 @@ export interface AuditLog {
   outcome?: "success" | "failure" | "dry_run";
   createdAt: any;
   timestamp?: any;
+}
+
+export interface MailLog {
+  id: string;
+  event: string;
+  uid?: string | null;
+  recipientMasked: string;
+  status: "sent" | "failed" | "skipped";
+  reason?: string;
+  errorSummary?: string;
+  statusCode?: number;
+  resendId?: string | null;
+  isForced?: boolean;
+  actorUid?: string;
+  actorEmail?: string;
+  createdAt?: any;
 }
 
 // ─── Production CMS Types (Gate 1) ────────────────────────────────────────────

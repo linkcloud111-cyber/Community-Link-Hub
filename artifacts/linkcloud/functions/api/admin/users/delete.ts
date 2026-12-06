@@ -2,6 +2,7 @@ import { jsonResponse, errorResponse, type Env } from "../../email-change/_commo
 import { getServiceAccount, getGoogleAccessToken } from "../../email-change/_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc, firestoreDeleteDoc, firestoreListCollection } from "../../email-change/_firestore";
 import { requireWebmasterAuth } from "../_admin-common";
+import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, {
@@ -26,7 +27,7 @@ export async function onRequestPost(context: {
   }
 
   const callerUid = auth.uid!;
-  const callerEmail = auth.email || "webmaster@localhost.invalid";
+  const callerEmail = resolveWebmasterActorEmail(auth.email);
 
   let body: any = {};
   try {

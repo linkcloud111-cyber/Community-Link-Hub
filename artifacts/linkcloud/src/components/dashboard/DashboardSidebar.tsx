@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { Link } from "wouter";
 import {
   LayoutDashboard,
@@ -24,7 +24,7 @@ import {
 import type { DashboardTab } from "@/hooks/useDashboardTabs";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { isSubmissionsEnabled } from "@/lib/default-site-settings";
+import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 
 interface DashboardSidebarProps {
   activeTab: DashboardTab;
@@ -47,10 +47,15 @@ export function DashboardSidebar({
   isMobileOpen = false,
   onCloseMobile,
 }: DashboardSidebarProps) {
-  // Lock body scroll and handle ESC key when mobile drawer is open
+  const closeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasMobileOpenRef = useRef(false);
+
+  // Lock body scroll, manage drawer focus, and handle ESC key when mobile drawer is open
   useEffect(() => {
     if (isMobileOpen) {
+      wasMobileOpenRef.current = true;
       document.body.style.overflow = "hidden";
+      requestAnimationFrame(() => closeBtnRef.current?.focus());
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Escape" && onCloseMobile) {
           onCloseMobile();
@@ -63,6 +68,10 @@ export function DashboardSidebar({
       };
     } else {
       document.body.style.overflow = "";
+      if (wasMobileOpenRef.current) {
+        wasMobileOpenRef.current = false;
+        document.getElementById("mobile-header-drawer-toggle")?.focus();
+      }
       return undefined;
     }
   }, [isMobileOpen, onCloseMobile]);
@@ -197,9 +206,10 @@ export function DashboardSidebar({
         {/* Mobile Drawer Close Button */}
         {isDrawer && onCloseMobile && (
           <button
+            ref={closeBtnRef}
             id="close-mobile-drawer-btn"
             onClick={onCloseMobile}
-            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+            className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition focus:outline-none focus:ring-2 focus:ring-purple-500"
             aria-label="Close navigation drawer"
           >
             <X className="w-5 h-5" />
@@ -232,7 +242,7 @@ export function DashboardSidebar({
           </Link>
         )}
 
-        {(isSubmissionsEnabled(settings) || isWebmaster) && (
+        {(isPublicSubmissionsAllowed(settings) || isWebmaster) && (
           <Link
             href="/submit"
             onClick={() => {

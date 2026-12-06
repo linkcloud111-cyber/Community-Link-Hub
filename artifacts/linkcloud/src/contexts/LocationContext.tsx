@@ -1,5 +1,5 @@
-import React, { createContext, useContext, useEffect, useState } from "react";
-import { collection, getDocs, onSnapshot } from "firebase/firestore";
+import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import { collection, doc, getDocs, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { LocationState, LocationDistrict, LocationCity } from "@/lib/types";
 import {
@@ -35,46 +35,87 @@ const LocationContext = createContext<LocationContextType | undefined>(undefined
 
 const DISTRICTS_CACHE_KEY = "lc_session_districts_v1";
 const CITIES_CACHE_KEY = "lc_session_cities_v1";
+const LOCATIONS_SYNC_EVENT = "lc_locations_updated";
+const DISTRICTS_CACHE_TTL_MS = 120_000;
 
-let sessionDistrictsCache: LocationDistrict[] | null = null;
-let sessionCitiesCache: LocationCity[] | null = null;
+let sessionDistrictsCache: { items: LocationDistrict[]; fetchedAt: number } | null = null;
+let sessionCitiesCache: { items: LocationCity[]; fetchedAt: number } | null = null;
 let inFlightDistricts: Promise<LocationDistrict[]> | null = null;
 let inFlightCities: Promise<LocationCity[]> | null = null;
 
-function readSessionArray<T>(key: string): T[] | null {
+function readSessionTimedArray<T>(key: string, maxAgeMs: number): T[] | null {
   if (typeof window === "undefined" || !window.sessionStorage) return null;
   try {
     const raw = sessionStorage.getItem(key);
     if (!raw) return null;
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? (parsed as T[]) : null;
+    if (Array.isArray(parsed)) {
+      return null;
+    }
+    if (
+      parsed &&
+      Array.isArray(parsed.items) &&
+      typeof parsed.fetchedAt === "number" &&
+      Date.now() - parsed.fetchedAt < maxAgeMs
+    ) {
+      return parsed.items as T[];
+    }
+    return null;
   } catch {
     return null;
   }
 }
 
-function writeSessionArray<T>(key: string, items: T[]): void {
+function writeSessionTimedArray<T>(key: string, items: T[]): void {
   if (typeof window === "undefined" || !window.sessionStorage) return;
   try {
-    sessionStorage.setItem(key, JSON.stringify(items));
+    sessionStorage.setItem(key, JSON.stringify({ items, fetchedAt: Date.now() }));
   } catch {
     // Ignore storage quota errors
   }
 }
 
-async function loadDistrictsOncePerSession(): Promise<LocationDistrict[]> {
-  if (sessionDistrictsCache) return sessionDistrictsCache;
-  const stored = readSessionArray<LocationDistrict>(DISTRICTS_CACHE_KEY);
-  if (stored && stored.length > 0) {
-    sessionDistrictsCache = stored;
-    return stored;
+export function invalidateLocationSessionCache(): void {
+  sessionDistrictsCache = null;
+  sessionCitiesCache = null;
+  if (typeof window !== "undefined") {
+    try {
+      window.sessionStorage?.removeItem(DISTRICTS_CACHE_KEY);
+      window.sessionStorage?.removeItem(CITIES_CACHE_KEY);
+    } catch {}
+    try {
+      window.dispatchEvent(new Event(LOCATIONS_SYNC_EVENT));
+    } catch {}
   }
-  if (inFlightDistricts) return inFlightDistricts;
+}
+
+async function loadDistricts(forceRefresh = false): Promise<LocationDistrict[]> {
+  if (
+    !forceRefresh &&
+    sessionDistrictsCache &&
+    Date.now() - sessionDistrictsCache.fetchedAt < DISTRICTS_CACHE_TTL_MS
+  ) {
+    return sessionDistrictsCache.items;
+  }
+  if (!forceRefresh) {
+    const stored = readSessionTimedArray<LocationDistrict>(
+      DISTRICTS_CACHE_KEY,
+      DISTRICTS_CACHE_TTL_MS
+    );
+    if (stored && stored.length > 0) {
+      sessionDistrictsCache = { items: stored, fetchedAt: Date.now() };
+      return stored;
+    }
+  }
+  if (!forceRefresh && inFlightDistricts) return inFlightDistricts;
 
   inFlightDistricts = getDocs(collection(db, "districts"))
     .then((snap) => {
       if (snap.empty) {
-        sessionDistrictsCache = DEFAULT_LOCATION_DISTRICTS;
+        sessionDistrictsCache = {
+          items: DEFAULT_LOCATION_DISTRICTS,
+          fetchedAt: Date.now(),
+        };
         return DEFAULT_LOCATION_DISTRICTS;
       }
       const firestoreDistricts: LocationDistrict[] = snap.docs.map((d) => {
@@ -117,13 +158,13 @@ async function loadDistrictsOncePerSession(): Promise<LocationDistrict[]> {
         return a.name.localeCompare(b.name);
       });
 
-      sessionDistrictsCache = list;
-      writeSessionArray(DISTRICTS_CACHE_KEY, list);
+      sessionDistrictsCache = { items: list, fetchedAt: Date.now() };
+      writeSessionTimedArray(DISTRICTS_CACHE_KEY, list);
       return list;
     })
     .catch((err) => {
       console.warn("Firestore districts fetch error:", err);
-      return DEFAULT_LOCATION_DISTRICTS;
+      return sessionDistrictsCache?.items || DEFAULT_LOCATION_DISTRICTS;
     })
     .finally(() => {
       inFlightDistricts = null;
@@ -132,14 +173,25 @@ async function loadDistrictsOncePerSession(): Promise<LocationDistrict[]> {
   return inFlightDistricts;
 }
 
-async function loadCitiesOncePerSession(): Promise<LocationCity[]> {
-  if (sessionCitiesCache) return sessionCitiesCache;
-  const stored = readSessionArray<LocationCity>(CITIES_CACHE_KEY);
-  if (stored) {
-    sessionCitiesCache = stored;
-    return stored;
+async function loadCities(forceRefresh = false): Promise<LocationCity[]> {
+  if (
+    !forceRefresh &&
+    sessionCitiesCache &&
+    Date.now() - sessionCitiesCache.fetchedAt < DISTRICTS_CACHE_TTL_MS
+  ) {
+    return sessionCitiesCache.items;
   }
-  if (inFlightCities) return inFlightCities;
+  if (!forceRefresh) {
+    const stored = readSessionTimedArray<LocationCity>(
+      CITIES_CACHE_KEY,
+      DISTRICTS_CACHE_TTL_MS
+    );
+    if (stored) {
+      sessionCitiesCache = { items: stored, fetchedAt: Date.now() };
+      return stored;
+    }
+  }
+  if (!forceRefresh && inFlightCities) return inFlightCities;
 
   inFlightCities = getDocs(collection(db, "cities"))
     .then((snap) => {
@@ -168,13 +220,13 @@ async function loadCitiesOncePerSession(): Promise<LocationCity[]> {
         return a.name.localeCompare(b.name);
       });
 
-      sessionCitiesCache = list;
-      writeSessionArray(CITIES_CACHE_KEY, list);
+      sessionCitiesCache = { items: list, fetchedAt: Date.now() };
+      writeSessionTimedArray(CITIES_CACHE_KEY, list);
       return list;
     })
     .catch((err) => {
       console.warn("Firestore cities fetch error:", err);
-      return [];
+      return sessionCitiesCache?.items || [];
     })
     .finally(() => {
       inFlightCities = null;
@@ -186,10 +238,23 @@ async function loadCitiesOncePerSession(): Promise<LocationCity[]> {
 export function LocationProvider({ children }: { children: React.ReactNode }) {
   const [states, setStates] = useState<LocationState[]>(DEFAULT_LOCATION_STATES);
   const [districts, setDistricts] = useState<LocationDistrict[]>(
-    sessionDistrictsCache || DEFAULT_LOCATION_DISTRICTS
+    sessionDistrictsCache?.items || DEFAULT_LOCATION_DISTRICTS
   );
-  const [cities, setCities] = useState<LocationCity[]>(sessionCitiesCache || []);
+  const [cities, setCities] = useState<LocationCity[]>(sessionCitiesCache?.items || []);
   const [loading, setLoading] = useState(false);
+
+  const reloadDistrictsAndCities = useCallback(async (force = false) => {
+    try {
+      const [dList, cList] = await Promise.all([
+        loadDistricts(force),
+        loadCities(force),
+      ]);
+      setDistricts(dList);
+      setCities(cList);
+    } catch {
+      // swallow fallback error
+    }
+  }, []);
 
   useEffect(() => {
     if (!db || typeof db !== "object" || !("app" in db)) {
@@ -198,8 +263,9 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     }
 
     let cancelled = false;
+    let firstMetaSnapshot = true;
 
-    // 1. Small Real-time Listener for States (~36 docs)
+    // 1. Live States listener (~36 docs)
     const unsubStates = onSnapshot(
       collection(db, "states"),
       (snap) => {
@@ -251,12 +317,71 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       (err) => console.warn("Firestore states snapshot error:", err)
     );
 
-    // 2 & 3. Session-cached fetch for Districts and Cities (no large onSnapshot)
-    Promise.all([loadDistrictsOncePerSession(), loadCitiesOncePerSession()])
+    // 2. Live Cities listener (lightweight custom cities list)
+    const unsubCities = onSnapshot(
+      collection(db, "cities"),
+      (snap) => {
+        const list: LocationCity[] = snap.docs.map((d) => {
+          const data = d.data();
+          const isEnabled = data.enabled !== false && data.status !== "disabled";
+          return {
+            id: d.id,
+            stateId: data.stateId || "",
+            stateName: data.stateName || "",
+            districtId: data.districtId || "",
+            districtName: data.districtName || "",
+            name: data.name || "",
+            slug: data.slug || d.id,
+            country: data.country || "India",
+            enabled: isEnabled,
+            status: data.status || (isEnabled ? "active" : "disabled"),
+            displayOrder: data.displayOrder ?? 0,
+          } as LocationCity;
+        });
+        list.sort((a, b) => {
+          if ((a.displayOrder ?? 0) !== (b.displayOrder ?? 0)) {
+            return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
+          }
+          return a.name.localeCompare(b.name);
+        });
+        sessionCitiesCache = { items: list, fetchedAt: Date.now() };
+        writeSessionTimedArray(CITIES_CACHE_KEY, list);
+        if (!cancelled) setCities(list);
+      },
+      () => {
+        // fallback to timed getDocs if snapshot unavailable
+      }
+    );
+
+    // 3. Lightweight live invalidation marker listener for Districts across tabs/users
+    const unsubMeta = onSnapshot(
+      doc(db, "settings", "locations_meta"),
+      () => {
+        if (firstMetaSnapshot) {
+          firstMetaSnapshot = false;
+          return;
+        }
+        if (cancelled) return;
+        invalidateLocationSessionCache();
+        void reloadDistrictsAndCities(true);
+      },
+      () => {}
+    );
+
+    const handleSyncEvent = () => {
+      if (!cancelled) {
+        void reloadDistrictsAndCities(true);
+      }
+    };
+    if (typeof window !== "undefined") {
+      window.addEventListener(LOCATIONS_SYNC_EVENT, handleSyncEvent);
+    }
+
+    Promise.all([loadDistricts(false), loadCities(false)])
       .then(([dList, cList]) => {
         if (cancelled) return;
         setDistricts(dList);
-        setCities(cList);
+        if (cList.length > 0) setCities(cList);
       })
       .finally(() => {
         if (!cancelled) setLoading(false);
@@ -265,8 +390,13 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
       unsubStates();
+      unsubCities();
+      unsubMeta();
+      if (typeof window !== "undefined") {
+        window.removeEventListener(LOCATIONS_SYNC_EVENT, handleSyncEvent);
+      }
     };
-  }, []);
+  }, [reloadDistrictsAndCities]);
 
   const activeStates = states.filter((s) => s.enabled !== false && s.status !== "disabled");
   const activeDistricts = districts.filter((d) => d.enabled !== false && d.status !== "disabled");
@@ -314,7 +444,6 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
 
     const results: LocationSearchResult[] = [];
 
-    // Search active states
     for (const st of activeStates) {
       if (st.name.toLowerCase().includes(q)) {
         results.push({
@@ -326,9 +455,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // Search active districts
     for (const dist of activeDistricts) {
-      // Check if state is also enabled
       if (isStateEnabled(dist.stateName) && dist.name.toLowerCase().includes(q)) {
         results.push({
           type: "district",
@@ -340,7 +467,6 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       }
     }
 
-    // Search active cities
     for (const c of activeCities) {
       if (isStateEnabled(c.stateName) && c.name.toLowerCase().includes(q)) {
         results.push({

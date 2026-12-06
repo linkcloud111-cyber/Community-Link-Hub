@@ -1,12 +1,12 @@
 import PublishedCmsPageView from "@/components/cms/PublishedCmsPageView";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { isSubmissionsEnabled } from "@/lib/default-site-settings";
+import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 
 export default function AboutPage() {
   const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
-  const canSubmit = Boolean(isWebmaster || isSubmissionsEnabled(settings));
+  const canSubmit = Boolean(isWebmaster || isPublicSubmissionsAllowed(settings));
 
   return (
     <PublishedCmsPageView

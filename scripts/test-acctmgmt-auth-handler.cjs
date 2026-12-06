@@ -900,7 +900,7 @@ async function runTests() {
                   loader: "js",
                 }));
                 build.onLoad({ filter: /^mock-fb-fs$/, namespace: "mock" }, () => ({
-                  contents: `export function doc() { return {}; } export async function setDoc() {} export async function deleteDoc() {} export function serverTimestamp() { return null; }`,
+                  contents: `export function doc() { return {}; } export function onSnapshot(_ref, onNext) { return () => {}; } export async function setDoc() {} export async function deleteDoc() {} export function serverTimestamp() { return null; }`,
                   loader: "js",
                 }));
                 build.onLoad({ filter: /^mock-sonner$/, namespace: "mock" }, () => ({

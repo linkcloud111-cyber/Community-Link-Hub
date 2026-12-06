@@ -657,7 +657,6 @@ export function ChangeEmailModal({
             });
             const data = await res.json();
             if (res.ok && data?.customToken) {
-              console.log("[REFRESH STATUS READ-ONLY] Fresh custom token received, establishing valid session...");
               await signInWithCustomToken(auth, data.customToken);
               await refreshProfile();
             }

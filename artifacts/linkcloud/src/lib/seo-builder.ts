@@ -1,4 +1,5 @@
 import { CMS_PAGE_DEFAULT_ORDER } from "./cms-schema";
+import { normalizeSiteSettings } from "./default-site-settings";
 import {
   OFFICIAL_CANONICAL_ORIGIN,
   resolveActiveCanonicalOrigin,
@@ -204,17 +205,18 @@ export async function buildDynamicSitemapResult(
   originOptions: Omit<Parameters<typeof resolveDynamicSeoOrigin>[0], "canonicalUrl">
 ): Promise<DynamicSitemapResult> {
   const failedStages: string[] = [];
-  let settings: Record<string, any> | null = null;
+  let rawSettings: Record<string, any> | null = null;
   try {
-    settings = await storage.getDoc("settings/site");
+    rawSettings = await storage.getDoc("settings/site");
   } catch (err: any) {
     failedStages.push("settings");
     console.warn("[SEO Sitemap] settings/site lookup failed:", err?.message || err);
   }
+  const settings = normalizeSiteSettings(rawSettings || undefined);
 
   const origin = resolveDynamicSeoOrigin({
     ...originOptions,
-    canonicalUrl: settings?.canonicalUrl,
+    canonicalUrl: settings.canonicalUrl,
   });
 
   if (failedStages.includes("settings")) {
@@ -229,7 +231,7 @@ export async function buildDynamicSitemapResult(
     };
   }
 
-  if (settings?.allowIndexing === false || settings?.maintenanceMode === true) {
+  if (settings.allowIndexing === false || settings.maintenanceMode === true) {
     return {
       xml: "",
       indexingDisabled: true,
@@ -246,18 +248,9 @@ export async function buildDynamicSitemapResult(
     { loc: `${origin}/`, lastmod: today, changefreq: "daily", priority: "1.0" },
   ];
 
-  const isDirectoryEnabled =
-    settings?.publicDirectoryEnabled !== undefined
-      ? settings.publicDirectoryEnabled !== false
-      : settings?.enableGroupDirectory !== false;
-  const isContactEnabled =
-    settings?.contactFormEnabled !== undefined
-      ? settings.contactFormEnabled !== false
-      : settings?.enableContactPage !== false;
-  const isComplaintEnabled =
-    settings?.complaintSystemEnabled !== undefined
-      ? settings.complaintSystemEnabled !== false
-      : settings?.enableComplaintPage !== false;
+  const isDirectoryEnabled = settings.publicDirectoryEnabled !== false;
+  const isContactEnabled = settings.contactFormEnabled !== false;
+  const isComplaintEnabled = settings.complaintSystemEnabled !== false;
 
   if (isDirectoryEnabled) {
     entries.push({ loc: `${origin}/groups`, lastmod: today, changefreq: "daily", priority: "0.9" });

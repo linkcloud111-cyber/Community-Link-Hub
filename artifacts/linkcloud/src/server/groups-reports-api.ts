@@ -8,8 +8,9 @@ import {
   validateReportPayload,
   validateServerGroupSubmissionPayload,
 } from "../lib/group-validation.ts";
-import { isSubmissionsEnabled } from "../lib/default-site-settings.ts";
+import { isPublicSubmissionsAllowed } from "../lib/default-site-settings.ts";
 import { invalidateNodeSeoCaches } from "./seo-endpoints.ts";
+import { isConfiguredServerWebmasterUid } from "../lib/webmaster-config.ts";
 
 function isTransientFirestoreError(err: any): boolean {
   const code = Number(err?.code);
@@ -147,7 +148,7 @@ export async function handleGroupSubmitRequest(
     const siteSettings = siteSnap.exists ? siteSnap.data() || {} : null;
 
     const isWebmaster = Boolean(
-      uid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+      isConfiguredServerWebmasterUid(uid, process.env) ||
         userData?.role === "webmaster" ||
         (webmasterData && webmasterData.active !== false)
     );
@@ -165,7 +166,7 @@ export async function handleGroupSubmitRequest(
     }
 
     if (!isWebmaster) {
-      if (!isSubmissionsEnabled(siteSettings)) {
+      if (!isPublicSubmissionsAllowed(siteSettings)) {
         const pausedMsg =
           typeof siteSettings?.submissionsClosedMessage === "string" &&
           siteSettings.submissionsClosedMessage.trim()
@@ -218,6 +219,13 @@ export async function handleGroupSubmitRequest(
       userData?.displayName || body.submittedByName || decoded.email || "User"
     ).slice(0, 100);
     const submitterEmail = String(userData?.email || decoded.email || "").slice(0, 150);
+    const publicContactPhone =
+      userData?.showPhonePublicly === true &&
+      userData?.phoneVerified === true &&
+      typeof userData?.phone === "string" &&
+      userData.phone.trim()
+        ? userData.phone.trim().slice(0, 30)
+        : "";
 
     const batch = firestore.batch();
     batch.set(firestore.collection("groups").doc(groupId), {
@@ -237,6 +245,7 @@ export async function handleGroupSubmitRequest(
       minimumAge,
       tags,
       joinUrl,
+      publicContactPhone,
       submittedBy: uid,
       status: safeStatus,
       featured: false,

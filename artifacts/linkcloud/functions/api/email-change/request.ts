@@ -173,6 +173,19 @@ export async function onRequestPost(context: {
       return errorResponse(`Failed to send verification email: ${emailErr.message}`, 500);
     }
 
+    await firestoreSetDoc(
+      `notifications/notif_${uid}_${now}`,
+      {
+        userId: uid,
+        title: "Email Change Requested",
+        message: `A verification link has been sent to ${newEmail}. Please verify within 5 minutes to finalize your email change.`,
+        type: "system",
+        read: false,
+        createdAt: new Date(now).toISOString(),
+      },
+      env
+    ).catch(() => {});
+
     return jsonResponse({
       success: true,
       requestId,

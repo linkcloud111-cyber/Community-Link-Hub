@@ -12,6 +12,7 @@ function adminApiPlugin(): Plugin {
     async configureServer(server) {
       const {
         handleAdminUserStatusRequest,
+        handleAdminUserUpdateRequest,
         handleAdminUserDeleteRequest,
         handleAdminStatsRequest,
         handleAdminMigrationDryRunRequest,
@@ -38,6 +39,7 @@ function adminApiPlugin(): Plugin {
         handleAuthCheckRegistration,
         handleAuthMobilePasswordLogin,
         handleAuthDeleteAccount,
+        handleProfileSyncPhoneRequest,
       } = await server.ssrLoadModule('/src/server/auth-api.ts');
       const {
         handleGroupSubmitRequest,
@@ -67,6 +69,9 @@ function adminApiPlugin(): Plugin {
         handleDynamicRobotsRequest,
         handleDynamicSitemapRequest,
       } = await server.ssrLoadModule('/src/server/seo-endpoints.ts');
+      const {
+        handleAdminNotifyUserRequest,
+      } = await server.ssrLoadModule('/src/server/notify-api.ts');
 
       server.middlewares.use((req, res, next) => {
         const url = req.url?.split('?')[0];
@@ -144,8 +149,17 @@ function adminApiPlugin(): Plugin {
         if (url === '/api/admin/users/status') {
           return handleAdminUserStatusRequest(req, res);
         }
+        if (url === '/api/admin/users/update') {
+          return handleAdminUserUpdateRequest(req, res);
+        }
         if (url === '/api/admin/users/delete') {
           return handleAdminUserDeleteRequest(req, res);
+        }
+        if (url === '/api/admin/notify-user') {
+          return handleAdminNotifyUserRequest(req, res);
+        }
+        if (url === '/api/profile/sync-phone') {
+          return handleProfileSyncPhoneRequest(req, res);
         }
         if (url === '/api/admin/stats') {
           return handleAdminStatsRequest(req, res);

@@ -5,6 +5,11 @@ import { getFirebaseAdminApp } from "./admin-api.ts";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { normalizeIndianMobileNumber } from "../lib/group-validation.ts";
+import {
+  isConfiguredServerWebmasterUid,
+  resolveBootstrapAccountUid,
+  resolveServerWebmasterUid,
+} from "../lib/webmaster-config.ts";
 
 function sendJson(res: ServerResponse, data: any, status = 200) {
   res.statusCode = status;
@@ -157,11 +162,21 @@ export async function handleAuthProvisionUser(
   }
 
   // 1. Validations
-  const cleanName = typeof fullName === "string" ? fullName.trim() : "";
-  if (cleanName.length < 3) {
-    sendJson(res, { error: "Full Name must contain at least 3 letters." }, 400);
+  const rawName = typeof fullName === "string" ? fullName.trim().replace(/\s+/g, " ") : "";
+  if (!rawName || !/^[a-zA-Z\s.']+$/.test(rawName)) {
+    sendJson(res, { error: "Full Name can only contain letters, spaces, dots, and apostrophes." }, 400);
     return;
   }
+  const letterCount = rawName.replace(/[^a-zA-Z]/g, "").length;
+  if (letterCount < 2) {
+    sendJson(res, { error: "Full Name must contain at least 2 letters." }, 400);
+    return;
+  }
+  if (rawName.length > 100) {
+    sendJson(res, { error: "Full Name must not exceed 100 characters." }, 400);
+    return;
+  }
+  const cleanName = rawName.toUpperCase();
 
   if (!dob || typeof dob !== "string") {
     sendJson(res, { error: "Date of Birth is required." }, 400);
@@ -450,7 +465,7 @@ export async function handleAuthProvisionGoogleUser(
           return;
         }
         const isWebmaster = Boolean(
-          existingUid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+          isConfiguredServerWebmasterUid(existingUid, process.env) ||
             userData.role === "webmaster" ||
             (wmSnap.exists && wmSnap.data()?.active !== false)
         );
@@ -596,7 +611,7 @@ export async function handleAuthProvisionPhoneUser(
           return;
         }
         const isWebmaster = Boolean(
-          existingUid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+          isConfiguredServerWebmasterUid(existingUid, process.env) ||
             userData.role === "webmaster" ||
             (wmSnap.exists && wmSnap.data()?.active !== false)
         );
@@ -632,19 +647,20 @@ export async function handleAuthProvisionPhoneUser(
     }
 
     // Check if phone matches canonical Webmaster (never locked out by auth toggles)
-    const canonicalWebmasterUid = "OXGYTyWBcdYNcHkWyXPbOvVlV2h1";
+    const canonicalWebmasterUid = resolveServerWebmasterUid(process.env);
+    const bootstrapAccountUid = resolveBootstrapAccountUid(process.env);
     const webmasterDoc = await firestore.collection("users").doc(canonicalWebmasterUid).get();
     if (webmasterDoc.exists) {
       const wmPhone = webmasterDoc.data()?.phone || "";
       if (wmPhone && (wmPhone === phoneNumber || wmPhone.replace(/\D/g, "") === phoneNumber.replace(/\D/g, ""))) {
         const customToken = await auth.createCustomToken(canonicalWebmasterUid, {
-          accountUid: "linkcloud334520",
+          accountUid: bootstrapAccountUid,
           role: "webmaster",
         });
         sendJson(res, {
           success: true,
           uid: canonicalWebmasterUid,
-          accountUid: "linkcloud334520",
+          accountUid: bootstrapAccountUid,
           customToken,
           isNew: false,
         });
@@ -1061,7 +1077,7 @@ export async function handleAuthMobilePasswordLogin(
     // 4. Enforce portal role isolation
     const wmSnap = await firestore.collection("webmaster").doc(resolvedUid).get();
     const isWebmaster = Boolean(
-      resolvedUid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+      isConfiguredServerWebmasterUid(resolvedUid, process.env) ||
         userData?.role === "webmaster" ||
         (wmSnap.exists && wmSnap.data()?.active !== false)
     );
@@ -1175,7 +1191,7 @@ export async function handleAuthDeleteAccount(
     const userData = userSnap.exists ? userSnap.data() || {} : null;
 
     if (
-      uid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+      isConfiguredServerWebmasterUid(uid, process.env) ||
       userData?.role === "webmaster" ||
       (wmSnap.exists && wmSnap.data()?.active !== false)
     ) {
@@ -1297,4 +1313,167 @@ export async function handleAuthDeleteAccount(
     );
   }
 }
+
+export async function handleProfileSyncPhoneRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { success: false, error: "Method not allowed. Use POST." }, 405);
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || "");
+  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!idToken) {
+    sendJson(res, { success: false, error: "Authentication required." }, 401);
+    return;
+  }
+
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { success: false, error: "Phone sync service is temporarily unavailable." }, 503);
+    return;
+  }
+
+  const adminAuth = getAuth(app);
+  const firestore = getFirestore(app);
+
+  let decoded: { uid: string; email?: string; phone_number?: string };
+  try {
+    decoded = (await adminAuth.verifyIdToken(idToken)) as any;
+  } catch {
+    sendJson(res, { success: false, error: "Invalid or expired session token." }, 401);
+    return;
+  }
+
+  const uid = decoded.uid;
+  const body = await parseBody(req);
+  const rawPhone = typeof body.phone === "string" ? body.phone.trim() : "";
+  const norm = normalizeIndianMobileNumber(rawPhone);
+  if (!norm.valid) {
+    sendJson(res, { success: false, error: "Please enter a valid 10-digit Indian mobile number." }, 400);
+    return;
+  }
+
+  try {
+    const userRef = firestore.collection("users").doc(uid);
+    const userSnap = await userRef.get();
+    if (!userSnap.exists) {
+      sendJson(res, { success: false, error: "User profile was not found." }, 404);
+      return;
+    }
+
+    const userData = userSnap.data() || {};
+    const existingStatus = String(userData.status || "active").toLowerCase();
+    if (
+      existingStatus === "suspended" ||
+      existingStatus === "banned" ||
+      existingStatus === "deleted" ||
+      userData.suspended === true ||
+      userData.banned === true
+    ) {
+      sendJson(res, { success: false, error: "Restricted accounts cannot modify profile contact details." }, 403);
+      return;
+    }
+
+    const wmSnap = await firestore.collection("webmaster").doc(uid).get();
+    const isWebmaster = Boolean(
+      isConfiguredServerWebmasterUid(uid, process.env) ||
+        userData.role === "webmaster" ||
+        (wmSnap.exists && wmSnap.data()?.active !== false)
+    );
+
+    const tokenPhoneRaw = typeof decoded.phone_number === "string" ? decoded.phone_number.trim() : "";
+    const tokenNorm = tokenPhoneRaw ? normalizeIndianMobileNumber(tokenPhoneRaw) : null;
+    const tokenProvesPhone = Boolean(tokenNorm?.valid && tokenNorm.canonical === norm.canonical);
+
+    if (!tokenProvesPhone && !isWebmaster) {
+      const siteSnap = await firestore.doc("settings/site").get();
+      if (siteSnap.exists && siteSnap.data()?.profileEditingEnabled === false) {
+        sendJson(res, { success: false, error: "Profile editing is currently paused by the webmaster." }, 403);
+        return;
+      }
+    }
+
+    for (const variation of norm.variations) {
+      const idxSnap = await firestore.collection("mobileIndex").doc(variation).get();
+      if (idxSnap.exists) {
+        const idxUid = String(idxSnap.data()?.uid || "");
+        if (idxUid && idxUid !== uid) {
+          sendJson(res, { success: false, error: "This mobile number is already registered with another LinkCloud account." }, 409);
+          return;
+        }
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const prevPhone = typeof userData.phone === "string" ? userData.phone.trim() : "";
+    const prevNorm = prevPhone ? normalizeIndianMobileNumber(prevPhone) : null;
+    const oldKeys = new Set<string>();
+    if (prevPhone) oldKeys.add(prevPhone);
+    if (prevNorm?.valid) {
+      for (const v of prevNorm.variations) oldKeys.add(v);
+    }
+
+    const batch = firestore.batch();
+    for (const oldKey of oldKeys) {
+      if (oldKey && oldKey !== norm.canonical) {
+        const oldIdxSnap = await firestore.collection("mobileIndex").doc(oldKey).get();
+        if (oldIdxSnap.exists) {
+          const oldOwner = String(oldIdxSnap.data()?.uid || "");
+          if (!oldOwner || oldOwner === uid) {
+            batch.delete(oldIdxSnap.ref);
+          }
+        }
+      }
+    }
+
+    batch.set(
+      firestore.collection("mobileIndex").doc(norm.canonical),
+      {
+        uid,
+        phone: norm.canonical,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+
+    const phoneChanged = !prevNorm?.valid || prevNorm.canonical !== norm.canonical;
+    const nextPhoneVerified = tokenProvesPhone ? true : phoneChanged ? false : Boolean(userData.phoneVerified);
+    const nextStatus =
+      existingStatus === "pending_verification" && nextPhoneVerified ? "active" : userData.status || "active";
+
+    batch.set(
+      userRef,
+      {
+        phone: norm.canonical,
+        phoneVerified: nextPhoneVerified,
+        status: nextStatus,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+
+    if (nextPhoneVerified && userData.emailVerified === true) {
+      batch.delete(firestore.collection("pendingRegistrations").doc(uid));
+    }
+
+    await batch.commit();
+
+    sendJson(res, {
+      success: true,
+      phone: norm.canonical,
+      phoneVerified: nextPhoneVerified,
+    });
+  } catch (err: any) {
+    console.error("[Auth API] Phone sync error:", err?.message || err);
+    sendJson(res, { success: false, error: "Failed to synchronize mobile number. Please try again." }, 500);
+  }
+}
+
 

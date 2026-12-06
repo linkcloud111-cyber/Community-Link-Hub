@@ -1,4 +1,5 @@
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
+import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
   getServiceAccount,
@@ -52,7 +53,7 @@ export async function onRequestPost(context: {
     const webmasterDoc = await firestoreGetDoc(`webmaster/${uid}`, env);
     const userDoc = await firestoreGetDoc(`users/${uid}`, env);
     if (
-      uid === "OXGYTyWBcdYNcHkWyXPbOvVlV2h1" ||
+      isConfiguredServerWebmasterUid(uid, env) ||
       userDoc?.role === "webmaster" ||
       (webmasterDoc && webmasterDoc.active !== false)
     ) {
