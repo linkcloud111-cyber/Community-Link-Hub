@@ -2,6 +2,7 @@ import {
   getGroupLimits,
   validateServerGroupSubmissionPayload,
 } from "../../../src/lib/group-validation";
+import { isSubmissionsEnabled } from "../../../src/lib/default-site-settings";
 import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import { getServiceAccount, verifyFirebaseIdToken } from "../email-change/_firebase-admin";
 import {
@@ -91,10 +92,15 @@ export async function onRequestPost(context: {
       return errorResponse("Your account is restricted from submitting groups.", 403);
     }
 
-    // 3. Enforce Webmaster groupSubmissionEnabled toggle (fail-closed for non-Webmasters)
+    // 3. Enforce Webmaster submissionsEnabled toggle (with 1-release legacy fallback read)
     if (!isWebmaster) {
-      if (!siteSettings || typeof siteSettings !== "object" || siteSettings.groupSubmissionEnabled !== true) {
-        return errorResponse("Link submissions are temporarily paused by Webmaster.", 403);
+      if (!isSubmissionsEnabled(siteSettings)) {
+        const pausedMsg =
+          typeof siteSettings?.submissionsClosedMessage === "string" &&
+          siteSettings.submissionsClosedMessage.trim()
+            ? siteSettings.submissionsClosedMessage.trim()
+            : "Link submissions are temporarily paused by Webmaster.";
+        return errorResponse(pausedMsg, 403);
       }
     }
 
@@ -162,7 +168,6 @@ export async function onRequestPost(context: {
         tags,
         joinUrl,
         submittedBy: uid,
-        submitterUid: uid,
         status: safeStatus,
         featured: false,
         pinned: false,
@@ -185,7 +190,6 @@ export async function onRequestPost(context: {
       {
         groupId,
         submittedBy: uid,
-        submitterUid: uid,
         ownerUid: uid,
         submittedByName: submitterName,
         submittedByEmail: submitterEmail,

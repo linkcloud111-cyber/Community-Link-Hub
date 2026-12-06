@@ -8,6 +8,7 @@ import {
   validateReportPayload,
   validateServerGroupSubmissionPayload,
 } from "../lib/group-validation.ts";
+import { isSubmissionsEnabled } from "../lib/default-site-settings.ts";
 import { invalidateNodeSeoCaches } from "./seo-endpoints.ts";
 
 function isTransientFirestoreError(err: any): boolean {
@@ -164,8 +165,13 @@ export async function handleGroupSubmitRequest(
     }
 
     if (!isWebmaster) {
-      if (!siteSettings || typeof siteSettings !== "object" || siteSettings.groupSubmissionEnabled !== true) {
-        sendJson(res, { success: false, error: "Link submissions are temporarily paused by Webmaster." }, 403);
+      if (!isSubmissionsEnabled(siteSettings)) {
+        const pausedMsg =
+          typeof siteSettings?.submissionsClosedMessage === "string" &&
+          siteSettings.submissionsClosedMessage.trim()
+            ? siteSettings.submissionsClosedMessage.trim()
+            : "Link submissions are temporarily paused by Webmaster.";
+        sendJson(res, { success: false, error: pausedMsg }, 403);
         return;
       }
     }
@@ -232,7 +238,6 @@ export async function handleGroupSubmitRequest(
       tags,
       joinUrl,
       submittedBy: uid,
-      submitterUid: uid,
       status: safeStatus,
       featured: false,
       pinned: false,
@@ -250,7 +255,6 @@ export async function handleGroupSubmitRequest(
     batch.set(firestore.collection("groupOwnership").doc(groupId), {
       groupId,
       submittedBy: uid,
-      submitterUid: uid,
       ownerUid: uid,
       submittedByName: submitterName,
       submittedByEmail: submitterEmail,

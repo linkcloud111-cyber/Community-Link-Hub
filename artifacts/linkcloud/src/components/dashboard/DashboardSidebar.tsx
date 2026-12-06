@@ -24,6 +24,7 @@ import {
 import type { DashboardTab } from "@/hooks/useDashboardTabs";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { isSubmissionsEnabled } from "@/lib/default-site-settings";
 
 interface DashboardSidebarProps {
   activeTab: DashboardTab;
@@ -171,7 +172,7 @@ export function DashboardSidebar({
           {(!isCollapsed || isDrawer) && (
             <div className="flex flex-col min-w-0">
               <span className="font-bold text-slate-900 dark:text-white leading-tight truncate">
-                {settings?.headerTitle || settings?.siteName || "LinkCloud"}
+                {settings?.headerTitle?.trim() || settings?.siteName?.trim() || "LinkCloud"}
               </span>
               <span className="text-[10px] text-purple-600 dark:text-purple-400 font-semibold">
                 User Dashboard
@@ -215,7 +216,23 @@ export function DashboardSidebar({
 
       {/* Bottom Actions */}
       <div className="p-3 border-t border-slate-100 dark:border-slate-800 space-y-2 bg-slate-50/50 dark:bg-slate-900/50">
-        {(settings?.groupSubmissionEnabled === true || isWebmaster) && (
+        {isWebmaster && (
+          <Link
+            href="/webmaster"
+            onClick={() => {
+              if (onCloseMobile) onCloseMobile();
+            }}
+            className={`w-full min-h-[44px] flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl font-semibold text-sm bg-slate-900 text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white shadow-sm transition ${
+              isCollapsed && !isDrawer ? "px-2" : ""
+            }`}
+            title="Webmaster Console"
+          >
+            <ShieldCheck className="w-4 h-4" />
+            {(!isCollapsed || isDrawer) && <span>Webmaster Console</span>}
+          </Link>
+        )}
+
+        {(isSubmissionsEnabled(settings) || isWebmaster) && (
           <Link
             href="/submit"
             onClick={() => {

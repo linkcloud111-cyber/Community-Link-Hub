@@ -14,6 +14,11 @@ export const MAX_GROUP_DESCRIPTION_UPPER = 2000;
 export const MAX_GROUP_RULES_UPPER = 2000;
 export const MAX_GROUP_TAGS_UPPER = 25;
 
+export function getGroupOwnerUid(group?: { submittedBy?: string; submitterUid?: string } | null): string {
+  if (!group) return "";
+  return String(group.submittedBy || group.submitterUid || "").trim();
+}
+
 export interface GroupSubmissionLimits {
   nameMaxLength: number;
   taglineMaxLength: number;

@@ -19,7 +19,12 @@ import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
 import { usePageSEO } from "@/lib/page-meta";
-import { cleanMobileInput, extract10DigitMobile, validateIndianMobile } from "@/lib/utils";
+import {
+  formatIndianMobileDisplay,
+  normalizeIndianPhoneOnRead,
+  validateIndianMobile,
+} from "@/lib/utils";
+import { PhoneInput } from "@/components/ui/phone-input";
 import {
   buildFormattedAddress,
   cleanContactValue,
@@ -53,7 +58,7 @@ export default function ContactPage() {
       if (profile?.email || user?.email) {
         setEmail((prev) => prev || profile?.email || user?.email || "");
       }
-      const savedPhone = extract10DigitMobile(profile?.phone || "");
+      const savedPhone = normalizeIndianPhoneOnRead(profile?.phone || "");
       if (savedPhone) {
         setPhone((prev) => prev || savedPhone);
       }
@@ -61,7 +66,7 @@ export default function ContactPage() {
   }, [user, profile]);
 
   const officialContactEmail = cleanContactValue(settings?.officialContactEmail);
-  const supportEmail = cleanContactValue(settings?.supportEmail || settings?.contactEmail);
+  const supportEmail = cleanContactValue(settings?.supportEmail);
   const supportMobile = cleanContactValue(settings?.supportMobile);
   const whatsappContactNumber = cleanContactValue(settings?.whatsappContactNumber);
   const officialWebsiteUrl = cleanPublicUrl(settings?.officialWebsiteUrl);
@@ -77,8 +82,8 @@ export default function ContactPage() {
   const canShowPhone = showContactSection && settings?.showPhoneNumber !== false && Boolean(supportMobile);
   const canShowWhatsApp = showContactSection && settings?.showWhatsAppContact !== false && Boolean(whatsappContactNumber);
   const canShowAddress = showContactSection && settings?.showAddress !== false && Boolean(formattedAddress);
-  const canShowHours = showContactSection && Boolean(officeHours);
-  const canShowWebsite = showContactSection && Boolean(officialWebsiteUrl);
+  const canShowHours = showContactSection && settings?.showOfficeHours !== false && Boolean(officeHours);
+  const canShowWebsite = showContactSection && settings?.showOfficialWebsite !== false && Boolean(officialWebsiteUrl);
 
   const hasAnyVisibleCard =
     canShowContactEmail ||
@@ -107,9 +112,14 @@ export default function ContactPage() {
       return;
     }
 
-    if (phone.trim() && !validateIndianMobile(phone.trim()).valid) {
-      toast.error("Please enter a valid 10-digit Indian mobile number (6000000000 - 9999999999).");
-      return;
+    let canonicalPhone = "";
+    if (phone.trim()) {
+      const mobileCheck = validateIndianMobile(phone.trim());
+      if (!mobileCheck.valid) {
+        toast.error("Please enter a valid 10-digit Indian mobile number (6000000000 - 9999999999).");
+        return;
+      }
+      canonicalPhone = mobileCheck.formatted;
     }
 
     if (message.trim().length < 20) {
@@ -122,7 +132,7 @@ export default function ContactPage() {
       await createContactMessage({
         name: name.trim(),
         email: email.trim(),
-        phone: phone.trim(),
+        phone: canonicalPhone,
         subject: subject.trim(),
         message: message.trim(),
       });
@@ -193,10 +203,10 @@ export default function ContactPage() {
               </div>
               <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Helpline</p>
               <a
-                href={`tel:${supportMobile.replace(/\s+/g, "")}`}
+                href={`tel:${normalizeIndianPhoneOnRead(supportMobile).replace(/\s+/g, "")}`}
                 className="text-xs font-semibold text-foreground hover:text-emerald-500 transition-colors block"
               >
-                {supportMobile}
+                {formatIndianMobileDisplay(supportMobile)}
               </a>
             </div>
           )}
@@ -214,10 +224,10 @@ export default function ContactPage() {
                   rel="noopener noreferrer"
                   className="text-xs font-semibold text-foreground hover:text-green-500 transition-colors block"
                 >
-                  {whatsappContactNumber}
+                  {formatIndianMobileDisplay(whatsappContactNumber)}
                 </a>
               ) : (
-                <p className="text-xs font-semibold text-foreground">{whatsappContactNumber}</p>
+                <p className="text-xs font-semibold text-foreground">{formatIndianMobileDisplay(whatsappContactNumber)}</p>
               )}
             </div>
           )}
@@ -351,14 +361,11 @@ export default function ContactPage() {
                   <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
                     <Phone className="w-3.5 h-3.5 text-primary" /> Mobile Number (Optional)
                   </label>
-                  <input
-                    type="tel"
-                    inputMode="numeric"
+                  <PhoneInput
                     value={phone}
-                    onChange={(e) => setPhone(cleanMobileInput(e.target.value))}
-                    placeholder="e.g. 9876543210"
-                    maxLength={10}
-                    className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-primary outline-none transition"
+                    onChange={(val) => setPhone(val)}
+                    required={false}
+                    placeholder="9876543210"
                   />
                 </div>
 

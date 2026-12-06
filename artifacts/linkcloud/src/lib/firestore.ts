@@ -58,9 +58,14 @@ import {
   parseAndValidateTags,
   validateReportPayload,
   getGroupLimits,
+  getGroupOwnerUid,
   MIN_GROUP_DESCRIPTION_LENGTH,
 } from "./group-validation";
-import { DEFAULT_SITE_SETTINGS, normalizeSiteSettings } from "./default-site-settings";
+import {
+  DEFAULT_SITE_SETTINGS,
+  isSubmissionsEnabled,
+  normalizeSiteSettings,
+} from "./default-site-settings";
 
 export {
   DEFAULT_CATEGORIES,
@@ -110,7 +115,7 @@ function groupFromDoc(snap: DocumentSnapshot | QueryDocumentSnapshot): Group {
 export function sanitizePublicGroup(group: Group): Group {
   if (!group) return group;
   const currentUid = auth?.currentUser?.uid;
-  if (currentUid && (group.submittedBy === currentUid || group.submitterUid === currentUid)) {
+  if (currentUid && getGroupOwnerUid(group as any) === currentUid) {
     return group;
   }
   const { submittedByName, submittedByEmail, submittedBy, submitterUid, ...sanitized } = group as any;
@@ -542,8 +547,11 @@ export async function createGroup(
 
   const isWebmaster = await isCurrentUserWebmaster();
   const siteSettings = await getSiteSettings();
-  if (siteSettings?.groupSubmissionEnabled !== true && !isWebmaster) {
-    throw new Error("Link submissions are temporarily paused by Webmaster.");
+  if (!isSubmissionsEnabled(siteSettings) && !isWebmaster) {
+    throw new Error(
+      siteSettings?.submissionsClosedMessage?.trim() ||
+        "Link submissions are temporarily paused by Webmaster."
+    );
   }
 
   const limits = getGroupLimits(siteSettings);

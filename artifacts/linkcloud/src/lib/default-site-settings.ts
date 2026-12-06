@@ -20,13 +20,10 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteTagline: "India's Community Link Directory",
   siteDescription:
     "Discover, join, and share verified WhatsApp, Telegram, Discord, Signal, Facebook, Instagram, YouTube, X, LinkedIn, and Reddit communities across India.",
-  headerTitle: "LinkCloud",
-  siteLogo: "",
+  headerTitle: "",
   logoUrl: "",
-  favicon: "",
   faviconUrl: "",
   primaryColor: "#3b82f6",
-  homepageBanner: "",
   heroTitle: "Discover & Join India's Best Communities",
   heroSubtitle:
     "Verified group links across {states} states & UTs, {categories} categories and {platforms} platforms.",
@@ -34,18 +31,15 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
     "Search communities by keyword, category, state, district, or city...",
   heroButtonText: "Explore Groups",
   heroButtonLink: "/groups",
-  footerLogo: "",
   footerDescription:
     "Discover and join India's best online communities across WhatsApp, Telegram, Discord, and more.",
   copyrightText: "© 2026 LinkCloud. Built for Indian Communities.",
   websiteTheme: "dark",
-  theme: "dark",
   maintenanceMode: false,
   maintenanceMessage:
     "LinkCloud is currently undergoing scheduled system upgrades and database optimization. We will be back online shortly!",
 
-  // Contact Info (neutral placeholders; empty optional values stay hidden on Contact/Footer)
-  contactEmail: "",
+  // Contact Info (neutral blanks; empty optional values stay hidden on Contact/Footer)
   officialContactEmail: "",
   supportEmail: "",
   supportMobile: "",
@@ -65,6 +59,8 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   showPhoneNumber: true,
   showWhatsAppContact: true,
   showAddress: true,
+  showOfficialWebsite: true,
+  showOfficeHours: true,
   showCompleteContactSection: true,
   showContactInFooter: true,
   showContactOnContactPage: true,
@@ -119,10 +115,9 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   allowIndexing: true,
   googleSiteVerification: "",
 
-  // System Master Toggles (submission flags fail closed by default)
-  allowPublicSubmissions: false,
-  groupSubmissionEnabled: false,
-  requireApproval: true,
+  // System Master Toggles
+  submissionsEnabled: true,
+  submissionsClosedMessage: "",
   autoApproveGroups: false,
   requireGroupLogo: false,
   groupNameMaxLength: 100,
@@ -147,8 +142,6 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   filterSettings: { ...DEFAULT_FILTER_SETTINGS },
 
   // Cloudinary Integration (disabled/blank until configured by Webmaster)
-  cloudinaryCloudName: "",
-  cloudinaryUploadPreset: "",
   cloudinarySettings: {
     enabled: false,
     cloudName: "",
@@ -160,12 +153,43 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   },
 };
 
+const RETIRED_SETTINGS_KEYS = [
+  "siteLogo",
+  "favicon",
+  "homepageBanner",
+  "footerLogo",
+  "theme",
+  "contactEmail",
+  "groupSubmissionEnabled",
+  "allowPublicSubmissions",
+  "requireApproval",
+  "cloudinaryCloudName",
+  "cloudinaryUploadPreset",
+  "enableGroupDirectory",
+  "enableContactPage",
+  "enableComplaintPage",
+] as const;
+
+export function isSubmissionsEnabled(
+  settings?: Partial<SiteSettings> | Record<string, any> | null
+): boolean {
+  if (!settings || typeof settings !== "object") return true;
+  if (typeof settings.submissionsEnabled === "boolean") {
+    return settings.submissionsEnabled;
+  }
+  const legacy = (settings as Record<string, any>).groupSubmissionEnabled;
+  if (typeof legacy === "boolean") {
+    return legacy;
+  }
+  return true;
+}
+
 /**
  * Normalizes any raw `settings/site` Firestore document against canonical defaults
- * while keeping legacy field aliases bidirectionally synchronized.
+ * while migrating legacy field aliases on read for one release without emitting duplicates.
  */
 export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteSettings {
-  const input = (raw && typeof raw === "object" ? raw : {}) as Record<string, any>;
+  const input = (raw && typeof raw === "object" ? { ...raw } : {}) as Record<string, any>;
 
   const hasSupportEmail = typeof input.supportEmail === "string";
   const hasLegacyContactEmail = typeof input.contactEmail === "string";
@@ -181,8 +205,6 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
       : hasLegacyContactEmail && hasSupportEmail && input.contactEmail.trim() !== input.supportEmail.trim()
       ? input.contactEmail.trim()
       : "";
-
-  const normalizedContactEmailAlias = normalizedSupportEmail || normalizedOfficialContactEmail || "";
 
   const normalizedLogo =
     (typeof input.logoUrl === "string" && input.logoUrl.trim()) ||
@@ -231,8 +253,33 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
       : typeof input.requireApproval === "boolean"
       ? !input.requireApproval
       : false;
-  const requireApproval =
-    typeof input.requireApproval === "boolean" ? input.requireApproval : !autoApprove;
+
+  const publicDirectoryEnabled =
+    typeof input.publicDirectoryEnabled === "boolean"
+      ? input.publicDirectoryEnabled
+      : typeof input.enableGroupDirectory === "boolean"
+      ? input.enableGroupDirectory
+      : DEFAULT_SITE_SETTINGS.publicDirectoryEnabled;
+
+  const contactFormEnabled =
+    typeof input.contactFormEnabled === "boolean"
+      ? input.contactFormEnabled
+      : typeof input.enableContactPage === "boolean"
+      ? input.enableContactPage
+      : DEFAULT_SITE_SETTINGS.contactFormEnabled;
+
+  const complaintSystemEnabled =
+    typeof input.complaintSystemEnabled === "boolean"
+      ? input.complaintSystemEnabled
+      : typeof input.enableComplaintPage === "boolean"
+      ? input.enableComplaintPage
+      : DEFAULT_SITE_SETTINGS.complaintSystemEnabled;
+
+  const submissionsEnabled = isSubmissionsEnabled(input);
+
+  for (const retiredKey of RETIRED_SETTINGS_KEYS) {
+    delete input[retiredKey];
+  }
 
   const clampNum = (val: unknown, fallback: number, min: number, max: number) => {
     const n = typeof val === "number" ? val : Number(val);
@@ -243,14 +290,27 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
   const cleanText = (val: unknown, fallback = "") =>
     typeof val === "string" ? val.trim() : fallback;
 
+  const normalizeOptionalIndianPhone = (val: unknown) => {
+    const raw = cleanText(val);
+    if (!raw) return "";
+    let digits = raw.startsWith("+91")
+      ? raw.slice(3).replace(/\D/g, "")
+      : raw.replace(/\D/g, "");
+    if (!raw.startsWith("+91")) {
+      if (digits.startsWith("0091") && digits.length > 4) digits = digits.slice(4);
+      else if (digits.startsWith("91") && digits.length >= 12) digits = digits.slice(2);
+    }
+    digits = digits.replace(/^0+/, "");
+    return /^[6-9]\d{9}$/.test(digits) ? `+91${digits}` : raw;
+  };
+
   const merged: SiteSettings = {
     ...DEFAULT_SITE_SETTINGS,
     ...(input as Partial<SiteSettings>),
     supportEmail: normalizedSupportEmail,
     officialContactEmail: normalizedOfficialContactEmail,
-    contactEmail: normalizedContactEmailAlias,
-    supportMobile: cleanText(input.supportMobile),
-    whatsappContactNumber: cleanText(input.whatsappContactNumber),
+    supportMobile: normalizeOptionalIndianPhone(input.supportMobile),
+    whatsappContactNumber: normalizeOptionalIndianPhone(input.whatsappContactNumber),
     businessAddress: cleanText(input.businessAddress),
     city: cleanText(input.city),
     district: cleanText(input.district),
@@ -264,29 +324,37 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
     showPhoneNumber: input.showPhoneNumber !== false,
     showWhatsAppContact: input.showWhatsAppContact !== false,
     showAddress: input.showAddress !== false,
+    showOfficialWebsite: input.showOfficialWebsite !== false,
+    showOfficeHours: input.showOfficeHours !== false,
     showCompleteContactSection: input.showCompleteContactSection !== false,
     showContactInFooter: input.showContactInFooter !== false,
     showContactOnContactPage: input.showContactOnContactPage !== false,
-    siteLogo: normalizedLogo,
+    siteName: cleanText(input.siteName, DEFAULT_SITE_SETTINGS.siteName),
+    siteTagline: cleanText(input.siteTagline, DEFAULT_SITE_SETTINGS.siteTagline),
+    siteDescription: cleanText(input.siteDescription, DEFAULT_SITE_SETTINGS.siteDescription),
+    headerTitle: cleanText(input.headerTitle),
+    searchPlaceholder: cleanText(input.searchPlaceholder, DEFAULT_SITE_SETTINGS.searchPlaceholder),
+    primaryColor:
+      typeof input.primaryColor === "string" && /^#[0-9a-fA-F]{6}$/.test(input.primaryColor.trim())
+        ? input.primaryColor.trim().toLowerCase()
+        : DEFAULT_SITE_SETTINGS.primaryColor,
     logoUrl: normalizedLogo,
-    favicon: normalizedFavicon,
     faviconUrl: normalizedFavicon,
     websiteTheme: normalizedTheme,
-    theme: normalizedTheme,
     allowIndexing: input.allowIndexing !== false,
-    allowPublicSubmissions: false,
-    groupSubmissionEnabled: input.groupSubmissionEnabled === true,
+    submissionsEnabled,
+    submissionsClosedMessage: cleanText(input.submissionsClosedMessage),
     autoApproveGroups: autoApprove,
-    requireApproval,
     requireGroupLogo: input.requireGroupLogo === true,
+    publicDirectoryEnabled,
+    contactFormEnabled,
+    complaintSystemEnabled,
     groupNameMaxLength: clampNum(input.groupNameMaxLength, 100, 30, 150),
     groupTaglineMaxLength: clampNum(input.groupTaglineMaxLength, 120, 30, 200),
     groupDescriptionMaxLength: clampNum(input.groupDescriptionMaxLength, 500, 100, 2000),
     groupRulesMaxLength: clampNum(input.groupRulesMaxLength, 1000, 100, 2000),
     maxTagsPerGroup: clampNum(input.maxTagsPerGroup, 10, 1, 25),
     filterSettings,
-    cloudinaryCloudName: rawCloudName,
-    cloudinaryUploadPreset: rawUploadPreset,
     cloudinarySettings: {
       ...DEFAULT_SITE_SETTINGS.cloudinarySettings,
       ...(input.cloudinarySettings || {}),

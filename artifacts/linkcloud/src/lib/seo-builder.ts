@@ -247,11 +247,17 @@ export async function buildDynamicSitemapResult(
   ];
 
   const isDirectoryEnabled =
-    settings?.publicDirectoryEnabled !== false && settings?.enableGroupDirectory !== false;
+    settings?.publicDirectoryEnabled !== undefined
+      ? settings.publicDirectoryEnabled !== false
+      : settings?.enableGroupDirectory !== false;
   const isContactEnabled =
-    settings?.contactFormEnabled !== false && settings?.enableContactPage !== false;
+    settings?.contactFormEnabled !== undefined
+      ? settings.contactFormEnabled !== false
+      : settings?.enableContactPage !== false;
   const isComplaintEnabled =
-    settings?.complaintSystemEnabled !== false && settings?.enableComplaintPage !== false;
+    settings?.complaintSystemEnabled !== undefined
+      ? settings.complaintSystemEnabled !== false
+      : settings?.enableComplaintPage !== false;
 
   if (isDirectoryEnabled) {
     entries.push({ loc: `${origin}/groups`, lastmod: today, changefreq: "daily", priority: "0.9" });

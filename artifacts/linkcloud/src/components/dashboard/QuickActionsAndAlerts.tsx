@@ -16,6 +16,7 @@ import type { DashboardTab } from "@/hooks/useDashboardTabs";
 import type { Notification } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { isSubmissionsEnabled } from "@/lib/default-site-settings";
 
 interface QuickActionsAndAlertsProps {
   onNavigate: (tab: DashboardTab) => void;
@@ -34,7 +35,7 @@ export function QuickActionsAndAlerts({
 }: QuickActionsAndAlertsProps) {
   const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
-  const canSubmitGroup = Boolean(isWebmaster || settings?.groupSubmissionEnabled === true);
+  const canSubmitGroup = Boolean(isWebmaster || isSubmissionsEnabled(settings));
   const favoritesEnabled = settings?.favoritesEnabled !== false;
   const canEditProfile = Boolean(isWebmaster || settings?.profileEditingEnabled !== false);
 

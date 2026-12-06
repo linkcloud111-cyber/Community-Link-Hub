@@ -10,15 +10,14 @@ import {
   validateDob,
   validateIndianMobile,
   formatFullName,
-  cleanMobileInput,
 } from "@/lib/utils";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { toast } from "sonner";
 import {
   Cloud,
   User,
   Calendar,
   Mail,
-  Phone,
   Lock,
   ArrowRight,
   Loader2,
@@ -216,7 +215,7 @@ export default function Register() {
         fullName: fullName.trim(),
         dob,
         email: email.trim(),
-        phone: phone.trim(),
+        phone: phoneVal.formatted,
         password,
       });
 
@@ -376,33 +375,19 @@ export default function Register() {
                   <span>Mobile Number *</span>
                   <span className="text-[10px] text-muted-foreground font-medium">10 Digits (India)</span>
                 </label>
-                <div className="relative flex items-center">
-                  <div className="absolute left-3.5 flex items-center gap-1.5 text-muted-foreground select-none">
-                    <Phone className="w-5 h-5" />
-                    <span className="text-xs font-bold text-foreground border-r border-border pr-2">+91</span>
-                  </div>
-                  <input
-                    type="tel"
-                    maxLength={10}
-                    value={phone}
-                    onChange={(e) => {
-                      setPhone(cleanMobileInput(e.target.value));
-                      setCustomPhoneError(null);
-                    }}
-                    onBlur={() => handleBlur("phone")}
-                    className={`w-full pl-24 pr-4 py-3 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
-                      phoneError
-                        ? "border-destructive focus:ring-destructive"
-                        : touched.phone && phoneVal.valid
-                        ? "border-emerald-500 focus:ring-emerald-500"
-                        : "border-border focus:ring-primary"
-                    }`}
-                    placeholder="9876543210"
-                  />
-                  {touched.phone && phoneVal.valid && (
-                    <CheckCircle2 className="absolute right-3.5 top-3.5 w-5 h-5 text-emerald-500" />
-                  )}
-                </div>
+                <PhoneInput
+                  required
+                  value={phone}
+                  onChange={(val) => {
+                    setPhone(val);
+                    setCustomPhoneError(null);
+                  }}
+                  onBlur={() => handleBlur("phone")}
+                  showInlineError={false}
+                  showSuccessCheck={Boolean(touched.phone && phoneVal.valid)}
+                  error={phoneError}
+                  placeholder="9876543210"
+                />
                 {phoneError && (
                   <div className="text-xs text-destructive font-medium px-1 flex items-center justify-between gap-1.5 mt-1">
                     <span className="flex items-center gap-1.5">

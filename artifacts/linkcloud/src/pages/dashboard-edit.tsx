@@ -9,6 +9,7 @@ import {
   parseAndValidateTags,
   getLiveTagStats,
   getGroupLimits,
+  getGroupOwnerUid,
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
 import { uploadToCloudinary } from "@/lib/cloudinary";
@@ -133,7 +134,7 @@ export default function DashboardEdit() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!group || !user) return;
-    const isOwner = group.submittedBy === user.uid || (group as any).submitterUid === user.uid;
+    const isOwner = getGroupOwnerUid(group) === user.uid;
     const isWebmasterRole = isWebmaster || profile?.role === "webmaster";
     const ownerCanEditStatus = group.status === "pending" || group.allowResubmit === true;
     const hasEditPermission = isWebmasterRole || (isOwner && ownerCanEditStatus);
@@ -191,8 +192,8 @@ export default function DashboardEdit() {
       if (logoFile) {
         logoUrl = await uploadToCloudinary(
           logoFile,
-          settings?.cloudinaryUploadPreset || settings?.cloudinarySettings?.uploadPreset,
-          settings?.cloudinaryCloudName || settings?.cloudinarySettings?.cloudName,
+          settings?.cloudinarySettings?.uploadPreset,
+          settings?.cloudinarySettings?.cloudName,
           settings?.cloudinarySettings?.enabled !== false
         );
       }
@@ -247,9 +248,7 @@ export default function DashboardEdit() {
     );
   }
 
-  const isOwner = Boolean(
-    user && (group?.submittedBy === user.uid || (group as any)?.submitterUid === user.uid)
-  );
+  const isOwner = Boolean(user && getGroupOwnerUid(group) === user.uid);
   const isWebmasterRole = Boolean(isWebmaster || profile?.role === "webmaster");
   const ownerCanEditStatus = Boolean(group && (group.status === "pending" || group.allowResubmit === true));
   const canEdit = Boolean(isWebmasterRole || (isOwner && ownerCanEditStatus));

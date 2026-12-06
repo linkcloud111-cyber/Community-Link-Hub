@@ -13,6 +13,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { formatIndianMobileDisplay } from "@/lib/utils";
 import type { UserProfile } from "@/lib/types";
 
 interface DashboardHeaderProps {
@@ -176,7 +177,7 @@ export function DashboardHeader({
               {userPhone ? (
                 <div className="inline-flex items-center gap-1.5 bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1 rounded-xl border border-slate-200/70 dark:border-slate-700/60 min-w-0">
                   <Phone className="w-3.5 h-3.5 text-slate-400 flex-shrink-0" />
-                  <span className="text-xs">{userPhone}</span>
+                  <span className="text-xs">{formatIndianMobileDisplay(userPhone)}</span>
                   {isPhoneVerified ? (
                     <span className="inline-flex items-center gap-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300 bg-emerald-100 dark:bg-emerald-950/80 px-1.5 py-0.2 rounded flex-shrink-0">
                       <CheckCircle2 className="w-2.5 h-2.5 text-emerald-600" /> Verified

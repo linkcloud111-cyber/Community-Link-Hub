@@ -14,7 +14,7 @@ import {
   Check,
 } from "lucide-react";
 import { toast } from "sonner";
-import { validatePasswordStrength } from "@/lib/utils";
+import { validatePasswordStrength, formatIndianMobileDisplay } from "@/lib/utils";
 import { AccountSecuritySection } from "@/components/dashboard/AccountSecuritySection";
 import type { UserProfile } from "@/lib/types";
 
@@ -137,7 +137,7 @@ export function SecurityTab({
               )}
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400 font-mono truncate">
-              {profile?.phone || "No mobile number linked"}
+              {profile?.phone ? formatIndianMobileDisplay(profile.phone) : "No mobile number linked"}
             </p>
           </div>
         </div>

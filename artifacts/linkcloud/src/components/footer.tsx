@@ -1,4 +1,4 @@
-import { Cloud, Mail, ExternalLink, Phone, MapPin, Linkedin } from "lucide-react";
+import { Cloud, Mail, ExternalLink, Phone, MapPin, Clock, Linkedin } from "lucide-react";
 import { Link, useLocation } from "wouter";
 import {
   SiWhatsapp,
@@ -23,6 +23,8 @@ import {
   cleanPublicUrl,
   getBalancedSocialGridClass,
 } from "@/lib/contact-utils";
+import { isSubmissionsEnabled } from "@/lib/default-site-settings";
+import { formatIndianMobileDisplay, normalizeIndianPhoneOnRead } from "@/lib/utils";
 
 export default function Footer() {
   const [location] = useLocation();
@@ -45,11 +47,12 @@ export default function Footer() {
 
   const siteName = settings?.siteName || "LinkCloud";
   const officialContactEmail = cleanContactValue(settings?.officialContactEmail);
-  const supportEmail = cleanContactValue(settings?.supportEmail || settings?.contactEmail);
+  const supportEmail = cleanContactValue(settings?.supportEmail);
   const supportMobile = cleanContactValue(settings?.supportMobile);
   const whatsappContactNumber = cleanContactValue(settings?.whatsappContactNumber);
   const whatsappDigits = whatsappContactNumber.replace(/[^0-9]/g, "");
   const officialWebsiteUrl = cleanPublicUrl(settings?.officialWebsiteUrl);
+  const officeHours = cleanContactValue(settings?.officeHours);
   const formattedAddress = buildFormattedAddress(settings);
 
   const showFooterContacts =
@@ -60,7 +63,8 @@ export default function Footer() {
   const canShowPhone = showFooterContacts && settings?.showPhoneNumber !== false && Boolean(supportMobile);
   const canShowWhatsApp = showFooterContacts && settings?.showWhatsAppContact !== false && Boolean(whatsappContactNumber);
   const canShowAddress = showFooterContacts && settings?.showAddress !== false && Boolean(formattedAddress);
-  const canShowWebsite = showFooterContacts && Boolean(officialWebsiteUrl);
+  const canShowHours = showFooterContacts && settings?.showOfficeHours !== false && Boolean(officeHours);
+  const canShowWebsite = showFooterContacts && settings?.showOfficialWebsite !== false && Boolean(officialWebsiteUrl);
 
   const footerDesc =
     settings?.footerDescription ||
@@ -92,9 +96,9 @@ export default function Footer() {
           <div className="lg:col-span-1 space-y-4">
             <Link href="/" className="flex items-center gap-2.5 group w-fit">
               <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
-                {settings?.logoUrl || settings?.siteLogo ? (
+                {settings?.logoUrl ? (
                   <img
-                    src={settings.logoUrl || settings.siteLogo}
+                    src={settings.logoUrl}
                     alt={siteName}
                     className="w-5 h-5 rounded object-contain"
                   />
@@ -108,7 +112,7 @@ export default function Footer() {
               {footerDesc}
             </p>
 
-            {(canShowContactEmail || canShowSupportEmail || canShowPhone || canShowWhatsApp || canShowAddress || canShowWebsite) && (
+            {(canShowContactEmail || canShowSupportEmail || canShowPhone || canShowWhatsApp || canShowAddress || canShowHours || canShowWebsite) && (
               <div className="space-y-1.5 text-sm">
                 {canShowContactEmail && (
                   <a
@@ -134,12 +138,12 @@ export default function Footer() {
 
                 {canShowPhone && (
                   <a
-                    href={`tel:${supportMobile.replace(/\s+/g, "")}`}
+                    href={`tel:${normalizeIndianPhoneOnRead(supportMobile).replace(/\s+/g, "")}`}
                     className="flex items-center gap-2 text-muted-foreground hover:text-primary transition-colors text-xs"
                     title="Official Helpline"
                   >
                     <Phone className="w-3.5 h-3.5 flex-shrink-0" />
-                    <span>{supportMobile}</span>
+                    <span>{formatIndianMobileDisplay(supportMobile)}</span>
                   </a>
                 )}
 
@@ -153,12 +157,12 @@ export default function Footer() {
                       title="WhatsApp Support"
                     >
                       <SiWhatsapp className="w-3.5 h-3.5 flex-shrink-0" />
-                      <span>{whatsappContactNumber}</span>
+                      <span>{formatIndianMobileDisplay(whatsappContactNumber)}</span>
                     </a>
                   ) : (
                     <div className="flex items-center gap-2 text-muted-foreground text-xs">
                       <SiWhatsapp className="w-3.5 h-3.5 flex-shrink-0" />
-                      <span>{whatsappContactNumber}</span>
+                      <span>{formatIndianMobileDisplay(whatsappContactNumber)}</span>
                     </div>
                   )
                 )}
@@ -167,6 +171,13 @@ export default function Footer() {
                   <div className="flex items-start gap-2 text-muted-foreground text-xs leading-relaxed">
                     <MapPin className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
                     <span>{formattedAddress}</span>
+                  </div>
+                )}
+
+                {canShowHours && (
+                  <div className="flex items-center gap-2 text-muted-foreground text-xs">
+                    <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                    <span>{officeHours}</span>
                   </div>
                 )}
 
@@ -224,7 +235,7 @@ export default function Footer() {
                   Browse Communities
                 </Link>
               </li>
-              {(settings?.groupSubmissionEnabled === true || isWebmaster) && (
+              {(isSubmissionsEnabled(settings) || isWebmaster) && (
                 <li>
                   <Link href="/submit" rel="nofollow" className="hover:text-primary transition-colors">
                     Submit a Community

@@ -20,7 +20,8 @@ import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
 import { usePageSEO } from "@/lib/page-meta";
-import { cleanMobileInput, extract10DigitMobile, validateIndianMobile } from "@/lib/utils";
+import { normalizeIndianPhoneOnRead, validateIndianMobile } from "@/lib/utils";
+import { PhoneInput } from "@/components/ui/phone-input";
 
 export default function ComplaintPage() {
   const { user, profile } = useAuth();
@@ -51,7 +52,7 @@ export default function ComplaintPage() {
       if (profile?.email || user?.email) {
         setEmail((prev) => prev || profile?.email || user?.email || "");
       }
-      const savedPhone = extract10DigitMobile(profile?.phone || "");
+      const savedPhone = normalizeIndianPhoneOnRead(profile?.phone || "");
       if (savedPhone) {
         setPhone((prev) => prev || savedPhone);
       }
@@ -77,7 +78,8 @@ export default function ComplaintPage() {
       return;
     }
 
-    if (!validateIndianMobile(phone.trim()).valid) {
+    const phoneCheck = validateIndianMobile(phone.trim());
+    if (!phoneCheck.valid) {
       toast.error("Please enter a valid 10-digit Indian mobile number (e.g. 9876543210).");
       return;
     }
@@ -92,7 +94,7 @@ export default function ComplaintPage() {
       const refId = await createComplaint({
         name: name.trim(),
         email: email.trim(),
-        phone: phone.trim(),
+        phone: phoneCheck.formatted,
         subject: subject.trim(),
         message: message.trim(),
       });
@@ -109,7 +111,7 @@ export default function ComplaintPage() {
   };
 
   if (settings?.complaintSystemEnabled === false) {
-    const rawSupport = (settings?.supportEmail || settings?.contactEmail || "").trim();
+    const rawSupport = (settings?.supportEmail || "").trim();
     const supportEmail = settings?.showSupportEmail !== false ? rawSupport : "";
     return (
       <div className="max-w-2xl mx-auto py-16 px-4 text-center space-y-5">
@@ -244,15 +246,12 @@ export default function ComplaintPage() {
                 <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
                   <Phone className="w-3.5 h-3.5 text-destructive" /> Mobile Number (India) *
                 </label>
-                <input
-                  type="tel"
-                  inputMode="numeric"
+                <PhoneInput
+                  tone="danger"
                   required
                   value={phone}
-                  onChange={(e) => setPhone(cleanMobileInput(e.target.value))}
-                  placeholder="10-digit mobile (e.g. 9876543210)"
-                  maxLength={10}
-                  className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
+                  onChange={(val) => setPhone(val)}
+                  placeholder="9876543210"
                 />
                 <span className="text-[10px] text-muted-foreground">Standard 10-digit Indian mobile number</span>
               </div>

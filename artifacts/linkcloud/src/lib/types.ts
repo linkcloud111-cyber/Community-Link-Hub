@@ -114,7 +114,6 @@ export interface Group {
   joinUrl: string;
   logoUrl: string;
   submittedBy: string;
-  submitterUid?: string;
   submittedByName: string;
   submittedByEmail: string;
   status: GroupStatus;
@@ -184,7 +183,6 @@ export interface UserProfile {
   activeEmailChangeRequestId?: string | null;
   emailAlerts?: boolean;
   groupApprovalAlerts?: boolean;
-  showPhonePublicly?: boolean;
 
   // Account Deletion
   deletionRequested?: boolean;
@@ -346,22 +344,17 @@ export interface SiteSettings {
   siteTagline: string;
   siteDescription?: string;
   headerTitle?: string;
-  siteLogo?: string;
   logoUrl?: string;
-  favicon?: string;
   faviconUrl?: string;
   primaryColor?: string;
-  homepageBanner?: string;
   heroTitle: string;
   heroSubtitle: string;
   searchPlaceholder?: string;
   heroButtonText: string;
   heroButtonLink: string;
-  footerLogo?: string;
   footerDescription: string;
   copyrightText: string;
   websiteTheme: "light" | "dark" | "system";
-  theme?: "light" | "dark" | "system";
   maintenanceMode: boolean;
   maintenanceMessage?: string;
 
@@ -369,7 +362,6 @@ export interface SiteSettings {
   filterSettings?: FilterSettings;
 
   // Contact Info
-  contactEmail: string;
   officialContactEmail?: string;
   supportEmail?: string;
   supportMobile?: string;
@@ -389,6 +381,8 @@ export interface SiteSettings {
   showPhoneNumber?: boolean;
   showWhatsAppContact?: boolean;
   showAddress?: boolean;
+  showOfficialWebsite?: boolean;
+  showOfficeHours?: boolean;
   showCompleteContactSection?: boolean;
   showContactInFooter?: boolean;
   showContactOnContactPage?: boolean;
@@ -414,7 +408,6 @@ export interface SiteSettings {
   statisticsSectionEnabled: boolean;
   faqSectionEnabled: boolean;
   footerEnabled: boolean;
-  sectionOrder?: string[];
 
   // SEO Management
   metaTitle: string;
@@ -432,9 +425,8 @@ export interface SiteSettings {
   googleSiteVerification?: string;
 
   // System Settings / Toggles
-  allowPublicSubmissions: boolean;
-  groupSubmissionEnabled?: boolean;
-  requireApproval?: boolean;
+  submissionsEnabled?: boolean;
+  submissionsClosedMessage?: string;
   autoApproveGroups?: boolean;
   requireGroupLogo?: boolean;
   groupNameMaxLength?: number;
@@ -456,8 +448,6 @@ export interface SiteSettings {
   profileEditingEnabled?: boolean;
 
   // Cloudinary
-  cloudinaryCloudName?: string;
-  cloudinaryUploadPreset?: string;
   cloudinarySettings?: {
     enabled?: boolean;
     cloudName?: string;

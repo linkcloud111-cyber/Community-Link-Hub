@@ -3,7 +3,6 @@ import {
   X,
   User,
   Calendar,
-  Phone,
   MapPin,
   Camera,
   Save,
@@ -20,12 +19,12 @@ import {
   formatFullName,
   validateFullName,
   validateDob,
-  extract10DigitMobile,
-  cleanMobileInput,
+  normalizeIndianPhoneOnRead,
   validateIndianMobile,
   validateProfileLocation,
   validateProfileDetails,
 } from "@/lib/utils";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { uploadToCloudinary } from "@/lib/cloudinary";
 import type { UserProfile } from "@/lib/types";
 
@@ -86,7 +85,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
       setFullName(formatFullName(profile.displayName || ""));
       setDob(profile.dob || "");
       setPhotoURL(profile.photoURL || "");
-      setPhone(extract10DigitMobile(profile.phone || ""));
+      setPhone(normalizeIndianPhoneOnRead(profile.phone || ""));
       setSelectedState(profile.state || "");
       setSelectedDistrict(profile.district || "");
       setCity(profile.city || "");
@@ -279,8 +278,8 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
     try {
       const url = await uploadToCloudinary(
         file,
-        settings?.cloudinaryUploadPreset || settings?.cloudinarySettings?.uploadPreset,
-        settings?.cloudinaryCloudName || settings?.cloudinarySettings?.cloudName,
+        settings?.cloudinarySettings?.uploadPreset,
+        settings?.cloudinarySettings?.cloudName,
         settings?.cloudinarySettings?.enabled !== false
       );
       setPhotoURL(url);
@@ -596,46 +595,19 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
             <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
               Indian Mobile Number <span className="text-rose-500">*</span>
             </label>
-            <div className="relative flex rounded-xl shadow-sm">
-              {/* Permanent +91 Badge */}
-              <div className="inline-flex items-center gap-1.5 px-3 rounded-l-xl border border-r-0 border-slate-200 dark:border-slate-700 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300 text-sm font-semibold select-none">
-                <Phone className="w-3.5 h-3.5 text-slate-400" />
-                <span>+91</span>
-                <span className="text-slate-300 dark:text-slate-600">|</span>
-              </div>
-              <div className="relative flex-1">
-                <input
-                  type="tel"
-                  inputMode="numeric"
-                  maxLength={10}
-                  required
-                  value={phone}
-                  onChange={(e) => {
-                    const cleaned = cleanMobileInput(e.target.value);
-                    setPhone(cleaned);
-                    setPhoneTouched(true);
-                  }}
-                  onBlur={() => setPhoneTouched(true)}
-                  placeholder="9876543210"
-                  aria-invalid={phoneState === "invalid"}
-                  className={`w-full rounded-r-xl rounded-l-none pl-3 pr-9 py-2 text-sm border focus:ring-2 focus:ring-purple-600 focus:outline-none transition min-h-[44px] ${getFieldBorderClass(
-                    phoneState
-                  )}`}
-                />
-                {phoneState === "valid" && (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-500 absolute right-3 top-3 pointer-events-none" />
-                )}
-                {phoneState === "invalid" && (
-                  <AlertCircle className="w-4 h-4 text-rose-500 absolute right-3 top-3 pointer-events-none" />
-                )}
-              </div>
-            </div>
-            {phoneState === "invalid" && phoneErrorMessage && (
-              <p className="text-[11px] font-medium text-rose-500 mt-1 flex items-center gap-1">
-                <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
-                <span>{phoneErrorMessage}</span>
-              </p>
-            )}
+            <PhoneInput
+              required
+              value={phone}
+              onChange={(val) => {
+                setPhone(val);
+                setPhoneTouched(true);
+              }}
+              onBlur={() => setPhoneTouched(true)}
+              error={phoneErrorMessage}
+              showSuccessCheck={phoneState === "valid"}
+              showInlineError={true}
+              placeholder="9876543210"
+            />
           </div>
 
           {/* 5, 6, 7. Location Fields: State, District, City */}

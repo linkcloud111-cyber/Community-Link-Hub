@@ -45,6 +45,7 @@ import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
 import { usePageSEO } from "@/lib/page-meta";
+import { getGroupOwnerUid } from "@/lib/group-validation";
 
 export default function GroupDetail() {
   const { id } = useParams();
@@ -129,7 +130,7 @@ export default function GroupDetail() {
         }
 
         // Security & Directory gate: Only approved & non-hidden groups are visible publicly when directory is enabled
-        const isOwner = user && (data.submittedBy === user.uid || (data as any).submitterUid === user.uid);
+        const isOwner = user && getGroupOwnerUid(data) === user.uid;
         const isWebmasterUser = isWebmaster || profile?.role === "webmaster";
         const isApprovedPublic = data.status === "approved" && !data.hidden;
         const directoryPaused = settings?.publicDirectoryEnabled === false;
@@ -267,9 +268,7 @@ export default function GroupDetail() {
     );
   }
 
-  const isOwner = Boolean(
-    user && (group.submittedBy === user.uid || (group as any).submitterUid === user.uid)
-  );
+  const isOwner = Boolean(user && getGroupOwnerUid(group) === user.uid);
   const isWebmasterUser = Boolean(isWebmaster || profile?.role === "webmaster");
   const canSeePrivateDetails = isOwner || isWebmasterUser;
 

@@ -417,7 +417,14 @@ export default function AdminGroups() {
       toast.error(`Rules must not exceed ${groupLimits.rulesMaxLength} characters.`);
       return;
     }
-    const linkCheck = validateInviteLink(editGroup.joinUrl.trim(), editGroup.platform);
+    const activePlatform = platforms.find(
+      (p) => p.name.toLowerCase() === (editGroup.platform || "").trim().toLowerCase()
+    );
+    const linkCheck = validateInviteLink(
+      editGroup.joinUrl.trim(),
+      editGroup.platform,
+      activePlatform?.invitePattern
+    );
     if (!linkCheck.valid) {
       toast.error(linkCheck.error || "Please enter a valid invite link for the selected platform.");
       return;
@@ -632,12 +639,28 @@ export default function AdminGroups() {
                   Hide
                 </AdminActionButton>
                 <AdminActionButton
+                  variant="secondary"
+                  size="sm"
+                  icon={Eye}
+                  onClick={() => openBulkModal("unhide")}
+                >
+                  Unhide
+                </AdminActionButton>
+                <AdminActionButton
                   variant="primary"
                   size="sm"
                   icon={Star}
                   onClick={() => openBulkModal("feature")}
                 >
                   Feature
+                </AdminActionButton>
+                <AdminActionButton
+                  variant="subtle"
+                  size="sm"
+                  icon={Star}
+                  onClick={() => openBulkModal("unfeature")}
+                >
+                  Unfeature
                 </AdminActionButton>
                 <AdminActionButton
                   variant="danger-ghost"

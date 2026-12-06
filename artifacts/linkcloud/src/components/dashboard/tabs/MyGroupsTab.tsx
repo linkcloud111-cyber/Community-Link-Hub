@@ -17,6 +17,7 @@ import {
 import { PlatformIcon } from "@/components/platform-icon";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { isSubmissionsEnabled } from "@/lib/default-site-settings";
 import type { Group } from "@/lib/types";
 
 interface MyGroupsTabProps {
@@ -36,7 +37,7 @@ export function MyGroupsTab({
   const { isWebmaster } = useAuth();
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<"newest" | "oldest" | "name">("newest");
-  const canSubmit = Boolean(isWebmaster || settings?.groupSubmissionEnabled === true);
+  const canSubmit = Boolean(isWebmaster || isSubmissionsEnabled(settings));
 
   // Filtering
   let filtered = groups;
@@ -208,7 +209,10 @@ export function MyGroupsTab({
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
               {groups.length === 0
-                ? "You haven't submitted any community groups yet. Click below to submit your first link."
+                ? canSubmit
+                  ? "You haven't submitted any community groups yet. Click below to submit your first link."
+                  : settings?.submissionsClosedMessage?.trim() ||
+                    "You haven't submitted any community groups yet. Submissions are currently paused by the webmaster."
                 : "No groups match your current filter or search criteria."}
             </p>
           </div>

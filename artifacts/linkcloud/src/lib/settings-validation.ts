@@ -49,13 +49,12 @@ export const LEGACY_CMS_MANAGED_SETTINGS_KEYS = [
 export const SETTINGS_RELATIVE_OR_HTTP_URL_FIELDS = [
   "ogImage",
   "twitterCardImage",
-  "siteLogo",
   "logoUrl",
-  "favicon",
   "faviconUrl",
   "heroButtonLink",
-  "homepageBanner",
-  "footerLogo",
+  // Legacy alias inputs validated before migrating/stripping
+  "siteLogo",
+  "favicon",
 ] as const;
 
 export const SETTINGS_HTTP_URL_FIELDS = [
@@ -296,7 +295,10 @@ export interface SettingsValidationResult {
 
 const STRING_LENGTH_LIMITS: Array<{ field: string; label: string; max: number }> = [
   { field: "siteName", label: "Website Name", max: 120 },
+  { field: "headerTitle", label: "Header Brand Title", max: 120 },
   { field: "siteTagline", label: "Site Tagline", max: 240 },
+  { field: "siteDescription", label: "Site Description", max: 500 },
+  { field: "searchPlaceholder", label: "Search Placeholder", max: 160 },
   { field: "metaTitle", label: "Meta Title", max: 200 },
   { field: "metaDescription", label: "Meta Description", max: 500 },
   { field: "metaKeywords", label: "Meta Keywords", max: 500 },
@@ -305,6 +307,7 @@ const STRING_LENGTH_LIMITS: Array<{ field: string; label: string; max: number }>
   { field: "twitterCardTitle", label: "Twitter Card Title", max: 200 },
   { field: "twitterCardDescription", label: "Twitter Card Description", max: 500 },
   { field: "maintenanceMessage", label: "Maintenance Notice", max: 300 },
+  { field: "submissionsClosedMessage", label: "Submissions Closed Notice", max: 300 },
   { field: "officialContactEmail", label: "Official Contact Email", max: 160 },
   { field: "supportEmail", label: "Support Email", max: 160 },
   { field: "supportMobile", label: "Support Mobile Number", max: 30 },
@@ -367,19 +370,41 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
     if (trimmedContact && !emailPattern.test(trimmedContact)) {
       return { valid: false, error: "Contact Email must be a valid email address or left blank." };
     }
-    sanitized.contactEmail = trimmedContact;
+    if (typeof sanitized.supportEmail !== "string") {
+      sanitized.supportEmail = trimmedContact;
+    }
   }
+  delete sanitized.contactEmail;
 
-  if (typeof sanitized.supportEmail === "string" || typeof sanitized.officialContactEmail === "string") {
-    sanitized.contactEmail =
-      (typeof sanitized.supportEmail === "string" ? sanitized.supportEmail : "") ||
-      (typeof sanitized.officialContactEmail === "string" ? sanitized.officialContactEmail : "") ||
-      "";
+  for (const phoneField of ["supportMobile", "whatsappContactNumber"] as const) {
+    if (typeof sanitized[phoneField] === "string") {
+      const rawPhone = sanitized[phoneField].trim();
+      if (!rawPhone) {
+        sanitized[phoneField] = "";
+      } else {
+        let digits = rawPhone.startsWith("+91")
+          ? rawPhone.slice(3).replace(/\D/g, "")
+          : rawPhone.replace(/\D/g, "");
+        if (!rawPhone.startsWith("+91")) {
+          if (digits.startsWith("0091") && digits.length > 4) digits = digits.slice(4);
+          else if (digits.startsWith("91") && digits.length >= 12) digits = digits.slice(2);
+        }
+        digits = digits.replace(/^0+/, "");
+        if (/^0+$/.test(rawPhone.replace(/[^0-9]/g, "")) || digits === "1234567890") {
+          sanitized[phoneField] = "";
+        } else if (!/^[6-9]\d{9}$/.test(digits)) {
+          return {
+            valid: false,
+            error: `${phoneField === "supportMobile" ? "Support Mobile Number" : "WhatsApp Contact Number"} must be a valid 10-digit Indian mobile number (+91) or left blank.`,
+          };
+        } else {
+          sanitized[phoneField] = `+91${digits}`;
+        }
+      }
+    }
   }
 
   for (const trimField of [
-    "supportMobile",
-    "whatsappContactNumber",
     "businessAddress",
     "city",
     "district",
@@ -387,6 +412,7 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
     "pinCode",
     "country",
     "officeHours",
+    "submissionsClosedMessage",
   ]) {
     if (typeof sanitized[trimField] === "string") {
       sanitized[trimField] = sanitized[trimField].trim();
@@ -414,12 +440,22 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
     }
   }
 
+  if (typeof sanitized.primaryColor === "string") {
+    const cleanHex = sanitized.primaryColor.trim();
+    if (cleanHex && !/^#[0-9a-fA-F]{6}$/.test(cleanHex)) {
+      return { valid: false, error: "Primary Brand Color must be a valid 6-digit hex code (e.g. #3b82f6)." };
+    }
+    sanitized.primaryColor = cleanHex ? cleanHex.toLowerCase() : "#3b82f6";
+  }
+
   for (const visKey of [
     "showContactEmail",
     "showSupportEmail",
     "showPhoneNumber",
     "showWhatsAppContact",
     "showAddress",
+    "showOfficialWebsite",
+    "showOfficeHours",
     "showCompleteContactSection",
     "showContactInFooter",
     "showContactOnContactPage",
@@ -429,34 +465,53 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
     }
   }
 
-  if (sanitized.cloudinarySettings && typeof sanitized.cloudinarySettings === "object") {
-    const cloudName = String(
-      sanitized.cloudinarySettings.cloudName ?? sanitized.cloudinaryCloudName ?? ""
-    ).trim();
-    const uploadPreset = String(
-      sanitized.cloudinarySettings.uploadPreset ?? sanitized.cloudinaryUploadPreset ?? ""
-    ).trim();
-    sanitized.cloudinaryCloudName = cloudName;
-    sanitized.cloudinaryUploadPreset = uploadPreset;
+  if (
+    (sanitized.cloudinarySettings && typeof sanitized.cloudinarySettings === "object") ||
+    typeof sanitized.cloudinaryCloudName === "string" ||
+    typeof sanitized.cloudinaryUploadPreset === "string"
+  ) {
+    const cloudObj =
+      sanitized.cloudinarySettings && typeof sanitized.cloudinarySettings === "object"
+        ? sanitized.cloudinarySettings
+        : {};
+    const cloudName = String(cloudObj.cloudName ?? sanitized.cloudinaryCloudName ?? "").trim();
+    const uploadPreset = String(cloudObj.uploadPreset ?? sanitized.cloudinaryUploadPreset ?? "").trim();
     sanitized.cloudinarySettings = {
-      ...sanitized.cloudinarySettings,
-      enabled: sanitized.cloudinarySettings.enabled !== false && Boolean(cloudName && uploadPreset),
+      ...cloudObj,
+      enabled: cloudObj.enabled !== false && Boolean(cloudName && uploadPreset),
       cloudName,
       uploadPreset,
     };
   }
+  delete sanitized.cloudinaryCloudName;
+  delete sanitized.cloudinaryUploadPreset;
 
-  // Validate & sync group submission limits and approval switches
-  if (typeof sanitized.autoApproveGroups === "boolean" && typeof sanitized.requireApproval !== "boolean") {
-    sanitized.requireApproval = !sanitized.autoApproveGroups;
-  } else if (typeof sanitized.requireApproval === "boolean" && typeof sanitized.autoApproveGroups !== "boolean") {
-    sanitized.autoApproveGroups = !sanitized.requireApproval;
-  } else if (typeof sanitized.autoApproveGroups === "boolean" && typeof sanitized.requireApproval === "boolean") {
-    // Prefer autoApproveGroups if both were toggled consistently; keep requireApproval inverse if equal
-    if (sanitized.autoApproveGroups === sanitized.requireApproval) {
-      sanitized.requireApproval = !sanitized.autoApproveGroups;
-    }
+  // Migrate legacy theme -> websiteTheme
+  if (typeof sanitized.theme === "string" && typeof sanitized.websiteTheme !== "string") {
+    sanitized.websiteTheme = sanitized.theme;
   }
+  delete sanitized.theme;
+
+  // Canonicalize submission switch -> submissionsEnabled only
+  if (
+    typeof sanitized.submissionsEnabled !== "boolean" &&
+    typeof sanitized.groupSubmissionEnabled === "boolean"
+  ) {
+    sanitized.submissionsEnabled = sanitized.groupSubmissionEnabled;
+  }
+  if (sanitized.submissionsEnabled !== undefined) {
+    sanitized.submissionsEnabled = sanitized.submissionsEnabled !== false;
+  }
+  delete sanitized.groupSubmissionEnabled;
+
+  // Canonicalize approval flag -> autoApproveGroups only
+  if (typeof sanitized.autoApproveGroups !== "boolean" && typeof sanitized.requireApproval === "boolean") {
+    sanitized.autoApproveGroups = !sanitized.requireApproval;
+  }
+  delete sanitized.requireApproval;
+  delete sanitized.allowPublicSubmissions;
+  delete sanitized.homepageBanner;
+  delete sanitized.footerLogo;
 
   const GROUP_NUMERIC_LIMITS: Array<{ field: string; label: string; min: number; max: number }> = [
     { field: "groupNameMaxLength", label: "Group Name Max Length", min: 30, max: 150 },
@@ -531,6 +586,20 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
       }
       sanitized[field] = field === "canonicalUrl" ? val.trim().replace(/\/+$/, "") : val.trim();
     }
+  }
+
+  // Migrate validated legacy URL fields to canonical logoUrl / faviconUrl and strip aliases
+  if (typeof sanitized.siteLogo === "string") {
+    if (typeof sanitized.logoUrl !== "string" || !sanitized.logoUrl.trim()) {
+      sanitized.logoUrl = sanitized.siteLogo.trim();
+    }
+    delete sanitized.siteLogo;
+  }
+  if (typeof sanitized.favicon === "string") {
+    if (typeof sanitized.faviconUrl !== "string" || !sanitized.faviconUrl.trim()) {
+      sanitized.faviconUrl = sanitized.favicon.trim();
+    }
+    delete sanitized.favicon;
   }
 
   return { valid: true, sanitized };

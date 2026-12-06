@@ -42,8 +42,13 @@ service cloud.firestore {
     }
 
     function submissionsGloballyEnabled() {
-      return exists(/databases/$(database)/documents/settings/site) &&
-        getSiteSettings().groupSubmissionEnabled == true;
+      return !exists(/databases/$(database)/documents/settings/site) || (
+        ('submissionsEnabled' in getSiteSettings() && getSiteSettings().submissionsEnabled == true) ||
+        (!('submissionsEnabled' in getSiteSettings()) && (
+          !('groupSubmissionEnabled' in getSiteSettings()) ||
+          getSiteSettings().groupSubmissionEnabled == true
+        ))
+      );
     }
 
     function siteFeatureEnabled(field) {

@@ -1205,7 +1205,6 @@ export async function handleAdminCmsAutoSeed(
   const supportEmail =
     siteSettings?.supportEmail ||
     siteSettings?.officialContactEmail ||
-    siteSettings?.contactEmail ||
     "";
 
   const plan: CmsAutoSeedPlanItem[] = [];

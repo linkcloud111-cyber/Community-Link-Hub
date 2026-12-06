@@ -1,5 +1,6 @@
 import { Link2, ShieldCheck, Mail, Phone, Lock, ExternalLink } from "lucide-react";
 import type { UserProfile } from "@/lib/types";
+import { formatIndianMobileDisplay } from "@/lib/utils";
 
 interface ConnectedAccountsTabProps {
   profile: UserProfile | null;
@@ -67,7 +68,9 @@ export function ConnectedAccountsTab({
               </div>
               <div>
                 <h3 className="text-sm font-bold text-slate-900 dark:text-white">Phone Authentication</h3>
-                <p className="text-xs text-slate-500">{profile?.phone || "No phone linked"}</p>
+                <p className="text-xs text-slate-500">
+                  {profile?.phone ? formatIndianMobileDisplay(profile.phone) : "No phone linked"}
+                </p>
               </div>
             </div>
             <span

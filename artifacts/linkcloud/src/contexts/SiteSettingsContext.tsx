@@ -9,6 +9,7 @@ import type { SiteSettings } from "@/lib/types";
 interface SiteSettingsContextType {
   settings: SiteSettings;
   loading: boolean;
+  error: string | null;
   effectiveTheme: "dark" | "light";
   refreshSettings: () => Promise<void>;
 }
@@ -66,6 +67,7 @@ function upsertFaviconLink(href: string) {
 const SiteSettingsContext = createContext<SiteSettingsContextType>({
   settings: DEFAULT_SITE_SETTINGS,
   loading: true,
+  error: null,
   effectiveTheme: "dark",
   refreshSettings: async () => {},
 });
@@ -86,6 +88,7 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
     return DEFAULT_SITE_SETTINGS;
   });
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
     if (typeof window !== "undefined" && window.matchMedia) {
       return window.matchMedia("(prefers-color-scheme: dark)").matches;
@@ -107,15 +110,18 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
 
   const refreshSettings = async () => {
     try {
-      const fresh = await getSiteSettings();
+      const fresh = await getSiteSettings(true);
       setSettings(fresh);
+      setError(null);
       if (typeof window !== "undefined") {
         try {
           window.localStorage.setItem("lc_cached_site_settings", JSON.stringify(fresh));
         } catch {}
       }
-    } catch (err) {
+    } catch (err: any) {
+      const msg = err?.message || "Failed to load site settings.";
       console.warn("[SiteSettings] Failed to refresh settings:", err);
+      setError(msg);
     } finally {
       setLoading(false);
     }
@@ -133,6 +139,7 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
             ? normalizeSiteSettings(snap.data() as Partial<SiteSettings>)
             : DEFAULT_SITE_SETTINGS;
           setSettings(full);
+          setError(null);
           if (typeof window !== "undefined") {
             try {
               window.localStorage.setItem("lc_cached_site_settings", JSON.stringify(full));
@@ -142,6 +149,7 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
         },
         async (err) => {
           console.warn("[SiteSettings] Snapshot listener fallback:", err);
+          setError(err?.message || "Real-time settings listener interrupted.");
           await refreshSettings();
         }
       );
@@ -189,11 +197,11 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
 
   // Compute effective theme ('dark' | 'light')
   const effectiveTheme: "dark" | "light" = useMemo(() => {
-    const raw = (settings.websiteTheme || (settings as any).theme || "dark").toLowerCase();
+    const raw = (settings.websiteTheme || "dark").toLowerCase();
     if (raw === "light") return "light";
     if (raw === "system") return systemPrefersDark ? "dark" : "light";
     return "dark";
-  }, [settings.websiteTheme, (settings as any).theme, systemPrefersDark]);
+  }, [settings.websiteTheme, systemPrefersDark]);
 
   // Synchronize Theme, Primary Color, Favicon, and SEO Metadata to DOM in real time
   useEffect(() => {
@@ -221,10 +229,9 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
       }
     }
 
-    // Apply Favicon (supports both faviconUrl and legacy/admin favicon field)
-    const activeFavicon = settings.faviconUrl || settings.favicon;
-    if (activeFavicon) {
-      upsertFaviconLink(activeFavicon);
+    // Apply Favicon
+    if (settings.faviconUrl) {
+      upsertFaviconLink(settings.faviconUrl);
     }
   }, [effectiveTheme, settings]);
 
@@ -233,6 +240,7 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
       value={{
         settings,
         loading,
+        error,
         effectiveTheme,
         refreshSettings,
       }}

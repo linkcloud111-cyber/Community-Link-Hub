@@ -104,34 +104,32 @@ export function validateFullName(name: string): { valid: boolean; error?: string
   return { valid: true };
 }
 
-// ─── Indian Mobile Number Validation ───────────────────────────────────────
-
-export function extract10DigitMobile(phone: string | undefined | null): string {
-  if (!phone) return "";
-  let digits = phone.replace(/\D/g, "");
-  if (digits.startsWith("91") && digits.length > 10) {
-    digits = digits.substring(2);
-  } else if (digits.startsWith("0") && digits.length > 10) {
-    digits = digits.substring(1);
-  }
-  if (digits.length > 10) {
-    digits = digits.slice(-10);
-  }
-  return digits;
-}
+// ─── Indian Mobile Number Validation & Formatting ──────────────────────────
 
 export function cleanMobileInput(val: string | undefined | null): string {
   if (!val) return "";
-  let digits = val.replace(/\D/g, "");
-  if (digits.startsWith("91") && digits.length > 10) {
-    digits = digits.substring(2);
-  } else if (digits.startsWith("0") && digits.length > 10) {
-    digits = digits.substring(1);
+  const trimmed = String(val).trim();
+  if (!trimmed) return "";
+
+  let digits: string;
+  if (trimmed.startsWith("+91")) {
+    digits = trimmed.slice(3).replace(/\D/g, "");
+  } else {
+    digits = trimmed.replace(/\D/g, "");
+    if (digits.startsWith("0091") && digits.length > 4) {
+      digits = digits.slice(4);
+    } else if (digits.startsWith("91") && digits.length >= 12) {
+      digits = digits.slice(2);
+    }
   }
-  if (digits.length > 10) {
-    digits = digits.slice(-10);
-  }
+
+  // Strip leading trunk zeros (valid Indian mobile numbers always start with 6-9)
+  digits = digits.replace(/^0+/, "");
   return digits.slice(0, 10);
+}
+
+export function extract10DigitMobile(phone: string | undefined | null): string {
+  return cleanMobileInput(phone);
 }
 
 export function validateIndianMobile(phone: string): { valid: boolean; formatted: string; raw10: string; error?: string } {
@@ -140,9 +138,44 @@ export function validateIndianMobile(phone: string): { valid: boolean; formatted
   }
   const digits = cleanMobileInput(phone);
   if (!/^[6-9]\d{9}$/.test(digits)) {
-    return { valid: false, formatted: phone, raw10: digits, error: "Please enter a valid 10-digit Indian mobile number." };
+    return {
+      valid: false,
+      formatted: phone,
+      raw10: digits,
+      error: "Please enter a valid 10-digit Indian mobile number starting with 6-9.",
+    };
   }
   return { valid: true, formatted: `+91${digits}`, raw10: digits };
+}
+
+/**
+ * Formats an Indian mobile number for storage / API transmission as canonical E.164 `+91XXXXXXXXXX`.
+ */
+export function formatIndianMobileE164(phone: string | undefined | null): string {
+  if (!phone) return "";
+  const check = validateIndianMobile(phone);
+  return check.valid ? check.formatted : "";
+}
+
+/**
+ * Formats an Indian mobile number for human-readable UI display as `+91 XXXXX XXXXX`.
+ */
+export function formatIndianMobileDisplay(phone: string | undefined | null): string {
+  const raw10 = extract10DigitMobile(phone);
+  if (raw10.length === 10) {
+    return `+91 ${raw10.slice(0, 5)} ${raw10.slice(5)}`;
+  }
+  return (phone || "").trim();
+}
+
+/**
+ * Normalizes legacy spaced/bare mobile strings (e.g. "+91 9876543210", "9876543210")
+ * into canonical "+91XXXXXXXXXX" safely on read.
+ */
+export function normalizeIndianPhoneOnRead(phone: string | undefined | null): string {
+  if (!phone || !phone.trim()) return "";
+  const check = validateIndianMobile(phone);
+  return check.valid ? check.formatted : phone.trim();
 }
 
 export function validateNewMobile(

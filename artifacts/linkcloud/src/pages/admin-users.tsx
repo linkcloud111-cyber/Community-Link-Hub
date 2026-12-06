@@ -25,6 +25,12 @@ import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { toast } from "sonner";
 import {
+  formatIndianMobileDisplay,
+  normalizeIndianPhoneOnRead,
+  validateIndianMobile,
+} from "@/lib/utils";
+import { PhoneInput } from "@/components/ui/phone-input";
+import {
   Users,
   Shield,
   Search,
@@ -862,7 +868,7 @@ export default function AdminUsers() {
 
                         <p className="text-xs text-muted-foreground flex flex-wrap items-center gap-x-2 gap-y-1">
                           <span className="truncate">
-                            {u.email || u.phone || "No Contact"}
+                            {u.email || (u.phone ? formatIndianMobileDisplay(u.phone) : "No Contact")}
                           </span>
                           {u.accountUid && (
                             <span
@@ -1095,7 +1101,7 @@ export default function AdminUsers() {
                 </div>
                 <p className="text-xs text-muted-foreground">
                   {viewUser.email || "No Email"} |{" "}
-                  {viewUser.phone || "No phone"}
+                  {viewUser.phone ? formatIndianMobileDisplay(viewUser.phone) : "No phone"}
                 </p>
 
                 <div className="flex items-center gap-2 flex-wrap pt-1">
@@ -1377,13 +1383,13 @@ export default function AdminUsers() {
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <AdminField label="Mobile Phone Number">
-                    <input
-                      value={editUser.phone || ""}
-                      onChange={(e) =>
-                        setEditUser({ ...editUser, phone: e.target.value })
+                    <PhoneInput
+                      tone="admin"
+                      value={normalizeIndianPhoneOnRead(editUser.phone || "")}
+                      onChange={(val) =>
+                        setEditUser({ ...editUser, phone: val })
                       }
-                      className={ADMIN_INPUT_CLASS}
-                      placeholder="+91 9876543210"
+                      placeholder="9876543210"
                     />
                   </AdminField>
 

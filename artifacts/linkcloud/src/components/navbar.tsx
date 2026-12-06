@@ -1,5 +1,4 @@
 import { Link, useLocation } from "wouter";
-import { useTheme } from "next-themes";
 import { useAuth } from "@/contexts/AuthContext";
 import { signOut } from "@/lib/auth";
 import { toast } from "sonner";
@@ -30,9 +29,9 @@ import { useState, useEffect } from "react";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
+import { isSubmissionsEnabled } from "@/lib/default-site-settings";
 
 export default function Navbar() {
-  const { theme, setTheme } = useTheme();
   const { settings, effectiveTheme } = useSiteSettings();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
@@ -64,7 +63,7 @@ export default function Navbar() {
   };
 
   const canSubmitGroup = Boolean(
-    isWebmaster || settings?.groupSubmissionEnabled === true
+    isWebmaster || isSubmissionsEnabled(settings)
   );
 
   const cmsNavLinks =
@@ -115,10 +114,10 @@ export default function Navbar() {
             <div className="flex items-center gap-8">
               <Link href="/" className="flex items-center gap-2 group flex-shrink-0">
                 <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground shadow-lg shadow-primary/30 group-hover:scale-105 transition-transform overflow-hidden">
-                  {settings?.logoUrl || settings?.siteLogo ? (
+                  {settings?.logoUrl ? (
                     <img
-                      src={settings.logoUrl || settings.siteLogo}
-                      alt={settings?.headerTitle || settings?.siteName || "LinkCloud"}
+                      src={settings.logoUrl}
+                      alt={settings?.headerTitle?.trim() || settings?.siteName?.trim() || "LinkCloud"}
                       className="w-full h-full object-contain p-1"
                     />
                   ) : (
@@ -126,7 +125,7 @@ export default function Navbar() {
                   )}
                 </div>
                 <span className="font-bold text-lg tracking-tight">
-                  {settings?.headerTitle || settings?.siteName || "LinkCloud"}
+                  {settings?.headerTitle?.trim() || settings?.siteName?.trim() || "LinkCloud"}
                 </span>
               </Link>
 
@@ -157,15 +156,15 @@ export default function Navbar() {
           <div className="hidden md:flex items-center gap-3">
             <button
               onClick={() => {
-                if ((settings?.websiteTheme || (settings as any)?.theme) === "system") {
+                if (settings?.websiteTheme === "system") {
                   toast.info(`Theme is set by Webmaster to follow your device System Preference (${effectiveTheme.toUpperCase()} mode is currently active).`);
                 } else {
                   toast.info(`Theme is centrally enforced by Webmaster: ${effectiveTheme.toUpperCase()} mode is active.`);
                 }
               }}
               className="min-h-10 min-w-10 flex items-center justify-center rounded-full hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              aria-label={(settings?.websiteTheme || (settings as any)?.theme) === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
-              title={(settings?.websiteTheme || (settings as any)?.theme) === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
+              aria-label={settings?.websiteTheme === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
+              title={settings?.websiteTheme === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
             >
               {mounted && effectiveTheme === "dark" ? (
                 <Moon className="w-4 h-4 text-primary" />
@@ -176,7 +175,7 @@ export default function Navbar() {
 
             {user ? (
               <>
-                {(settings?.groupSubmissionEnabled === true || isWebmaster) && (
+                {canSubmitGroup && (
                   <Link
                     href="/submit"
                     className="flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground text-sm font-semibold rounded-xl hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20"
@@ -202,7 +201,7 @@ export default function Navbar() {
                       </div>
                     )}
                     <span className="text-sm font-medium max-w-[110px] truncate">
-                      {profile?.displayName || user.displayName || user.email?.split("@")[0]}
+                      {profile?.displayName || user.displayName || user.email?.split("@")[0] || profile?.phone || "Member"}
                     </span>
                   </button>
 
@@ -226,7 +225,7 @@ export default function Navbar() {
                             )}
                           </div>
                           <p className="text-[11px] text-muted-foreground truncate">
-                            {profile?.email || user.email}
+                            {profile?.email || user.email || profile?.phone || "Verified Member"}
                           </p>
                           {profile?.accountUid && (
                             <p className="text-[10px] text-muted-foreground/80 font-mono mt-0.5 truncate">
@@ -353,7 +352,7 @@ export default function Navbar() {
                               >
                                 <LayoutDashboard className="w-4 h-4 text-primary" /> Dashboard
                               </button>
-                              {(settings?.groupSubmissionEnabled === true || isWebmaster) && (
+                              {canSubmitGroup && (
                                 <button
                                   onClick={() => navigateAndClose("/submit")}
                                   className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
@@ -431,15 +430,15 @@ export default function Navbar() {
           <div className="md:hidden flex items-center gap-1">
             <button
               onClick={() => {
-                if ((settings?.websiteTheme || (settings as any)?.theme) === "system") {
+                if (settings?.websiteTheme === "system") {
                   toast.info(`Theme is set by Webmaster to follow your device System Preference (${effectiveTheme.toUpperCase()} mode is currently active).`);
                 } else {
                   toast.info(`Theme is centrally enforced by Webmaster: ${effectiveTheme.toUpperCase()} mode is active.`);
                 }
               }}
               className="min-h-10 min-w-10 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors cursor-pointer"
-              aria-label={(settings?.websiteTheme || (settings as any)?.theme) === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
-              title={(settings?.websiteTheme || (settings as any)?.theme) === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
+              aria-label={settings?.websiteTheme === "system" ? `Theme: System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
+              title={settings?.websiteTheme === "system" ? `Theme: Following System Preference (${effectiveTheme} mode active)` : `Theme: ${effectiveTheme} (Enforced by Webmaster)`}
             >
               {mounted && effectiveTheme === "dark" ? (
                 <Moon className="w-4 h-4 text-primary" />
@@ -484,7 +483,7 @@ export default function Navbar() {
                   <div className="px-4 py-2 text-xs text-muted-foreground">
                     Signed in as{" "}
                     <span className="font-medium text-foreground">
-                      {user.email}
+                      {profile?.displayName || profile?.phone || user.email || "Member"}
                     </span>
                   </div>
                   {isWebmaster ? (
@@ -603,7 +602,7 @@ export default function Navbar() {
                       >
                         Dashboard
                       </button>
-                      {(settings?.groupSubmissionEnabled === true || isWebmaster) && (
+                      {canSubmitGroup && (
                         <button
                           onClick={() => navigateAndClose("/submit")}
                           className="w-full text-left block px-4 py-3 text-sm font-medium rounded-xl hover:bg-muted"

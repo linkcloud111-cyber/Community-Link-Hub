@@ -1,7 +1,6 @@
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import {
-  getSiteSettings,
   getAuditLogs,
   getSearchAnalytics,
   getAnnouncements,
@@ -9,6 +8,7 @@ import {
 import {
   DEFAULT_FILTER_SETTINGS,
   DEFAULT_SITE_SETTINGS,
+  isSubmissionsEnabled,
   normalizeSiteSettings,
 } from "@/lib/default-site-settings";
 import {
@@ -39,6 +39,7 @@ import {
   OFFICIAL_CANONICAL_ORIGIN,
   validateAdminSettingsPayload,
 } from "@/lib/settings-validation";
+import { analyzeContactPreview } from "@/lib/contact-utils";
 import {
   getAuthEventLogs,
   type AuthEventLogRecord,
@@ -47,9 +48,11 @@ import {
 } from "@/lib/auth";
 import { validatePasswordStrength } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
+import { PhoneInput } from "@/components/ui/phone-input";
 import CmsPagesManager from "@/components/cms/CmsPagesManager";
 import CmsPageEditorModal from "@/components/cms/CmsPageEditorModal";
 import { useAuth } from "@/contexts/AuthContext";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import AnnouncementBanner, {
   isSafeActionUrl,
   ANNOUNCEMENT_THEMES,
@@ -95,6 +98,7 @@ import {
   Copy,
   Check,
   RefreshCw,
+  MapPin,
 } from "lucide-react";
 import {
   ADMIN_INPUT_CLASS,
@@ -134,6 +138,12 @@ type SettingsTab =
 
 export default function AdminSettings() {
   const { user, profile } = useAuth();
+  const {
+    settings: liveSettings,
+    loading: liveSettingsLoading,
+    error: settingsError,
+    refreshSettings,
+  } = useSiteSettings();
   const [location] = useLocation();
 
   const getInitialTab = (): SettingsTab => {
@@ -165,8 +175,17 @@ export default function AdminSettings() {
     }
   }, [location]);
 
-  // Site Settings State (canonical schema from default-site-settings.ts)
-  const [settings, setSettings] = useState<SiteSettings>(DEFAULT_SITE_SETTINGS);
+  // Site Settings Draft State synced from authoritative SiteSettingsContext
+  const [settings, setSettings] = useState<SiteSettings>(() => liveSettings);
+  const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
+  const [confirmDisableSubmissionsOpen, setConfirmDisableSubmissionsOpen] =
+    useState(false);
+
+  useEffect(() => {
+    if (!hasUnsavedDraft) {
+      setSettings(normalizeSiteSettings(liveSettings));
+    }
+  }, [liveSettings, hasUnsavedDraft]);
 
   // Additional Data Collections
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
@@ -386,18 +405,12 @@ export default function AdminSettings() {
 
   useEffect(() => {
     Promise.allSettled([
-      getSiteSettings(true),
       getAuditLogs(30),
       getSearchAnalytics(),
       getAnnouncements(false, true),
       getAuthEventLogs(40),
     ])
-      .then(([siteRes, auditRes, searchRes, annRes, authLogsRes]) => {
-        if (siteRes.status === "fulfilled" && siteRes.value) {
-          setSettings(normalizeSiteSettings(siteRes.value));
-        } else if (siteRes.status === "rejected") {
-          toast.error("Failed to sync webmaster settings");
-        }
+      .then(([auditRes, searchRes, annRes, authLogsRes]) => {
         if (auditRes.status === "fulfilled" && auditRes.value) {
           setAuditLogs(auditRes.value);
         }
@@ -471,18 +484,12 @@ export default function AdminSettings() {
     }
     const candidatePayload = {
       ...settings,
-      logoUrl: settings.siteLogo || settings.logoUrl || "",
-      faviconUrl: settings.favicon || settings.faviconUrl || "",
+      logoUrl: settings.logoUrl || "",
+      faviconUrl: settings.faviconUrl || "",
       cloudinarySettings: {
         ...(settings.cloudinarySettings || {}),
-        cloudName:
-          settings.cloudinaryCloudName ||
-          settings.cloudinarySettings?.cloudName ||
-          "",
-        uploadPreset:
-          settings.cloudinaryUploadPreset ||
-          settings.cloudinarySettings?.uploadPreset ||
-          "",
+        cloudName: settings.cloudinarySettings?.cloudName || "",
+        uploadPreset: settings.cloudinarySettings?.uploadPreset || "",
       },
     };
 
@@ -513,7 +520,9 @@ export default function AdminSettings() {
         );
       }
 
+      setHasUnsavedDraft(false);
       clearSiteSettingsCache();
+      await refreshSettings();
       toast.success("Webmaster global settings saved successfully");
       getAuditLogs(30)
         .then((updatedLogs) => setAuditLogs(updatedLogs))
@@ -956,12 +965,28 @@ export default function AdminSettings() {
       {/* Wrapped Navigation Sub-Tabs */}
       <AdminSubTabs activeKey={tab} onSelect={setTab} items={subTabItems} />
 
-      {loading ? (
+      {settingsError && (
+        <AdminCard compact className="mb-4 border-rose-500/40 bg-rose-500/5 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-rose-700 dark:text-rose-300">
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>Failed to sync real-time settings: {settingsError}</span>
+          </div>
+          <AdminActionButton size="sm" variant="secondary" icon={RefreshCw} onClick={() => refreshSettings()}>
+            Retry
+          </AdminActionButton>
+        </AdminCard>
+      )}
+
+      {loading || liveSettingsLoading ? (
         <AdminLoadingBox label="Loading webmaster settings..." />
       ) : (
         <>
           {isSiteSettingsTab && (
-            <form onSubmit={handleSaveSettings} className="space-y-6">
+            <form
+              onSubmit={handleSaveSettings}
+              onChange={() => setHasUnsavedDraft(true)}
+              className="space-y-6"
+            >
               {/* TAB 1: GENERAL BRANDING */}
               {tab === "general" && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
@@ -985,6 +1010,21 @@ export default function AdminSettings() {
                       />
                     </AdminField>
 
+                    <AdminField label="Header Brand Override (optional)">
+                      <input
+                        value={settings.headerTitle || ""}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            headerTitle: e.target.value,
+                          }))
+                        }
+                        maxLength={120}
+                        placeholder="Leave blank to display Website Name"
+                        className={ADMIN_INPUT_CLASS}
+                      />
+                    </AdminField>
+
                     <AdminField label="Site Tagline">
                       <input
                         value={settings.siteTagline}
@@ -999,15 +1039,47 @@ export default function AdminSettings() {
                       />
                     </AdminField>
 
-                    <AdminField label="Site Logo URL (PNG/SVG/Cloudinary)">
-                      <input
-                        value={settings.siteLogo || ""}
+                    <AdminField label="Site Description">
+                      <textarea
+                        value={settings.siteDescription || ""}
                         onChange={(e) =>
                           setSettings((s) => ({
                             ...s,
-                            siteLogo: e.target.value,
+                            siteDescription: e.target.value,
                           }))
                         }
+                        rows={2}
+                        maxLength={500}
+                        placeholder="Short directory overview used as metadata fallback"
+                        className={ADMIN_TEXTAREA_CLASS}
+                      />
+                    </AdminField>
+
+                    <AdminField label="Search Bar Placeholder">
+                      <input
+                        value={settings.searchPlaceholder || ""}
+                        onChange={(e) =>
+                          setSettings((s) => ({
+                            ...s,
+                            searchPlaceholder: e.target.value,
+                          }))
+                        }
+                        maxLength={160}
+                        placeholder="Search communities by keyword, category, state, district, or city..."
+                        className={ADMIN_INPUT_CLASS}
+                      />
+                    </AdminField>
+
+                    <AdminField label="Site Logo URL (PNG/SVG/Cloudinary)">
+                      <input
+                        value={settings.logoUrl || ""}
+                        onChange={(e) => {
+                          setHasUnsavedDraft(true);
+                          setSettings((s) => ({
+                            ...s,
+                            logoUrl: e.target.value,
+                          }));
+                        }}
                         placeholder="https://cloudinary.com/.../logo.png"
                         className={ADMIN_INPUT_MONO_CLASS}
                       />
@@ -1015,34 +1087,79 @@ export default function AdminSettings() {
 
                     <AdminField label="Favicon URL (.ico / .png)">
                       <input
-                        value={settings.favicon || ""}
-                        onChange={(e) =>
+                        value={settings.faviconUrl || ""}
+                        onChange={(e) => {
+                          setHasUnsavedDraft(true);
                           setSettings((s) => ({
                             ...s,
-                            favicon: e.target.value,
-                          }))
-                        }
+                            faviconUrl: e.target.value,
+                          }));
+                        }}
                         placeholder="https://yourdomain.com/favicon.ico"
                         className={ADMIN_INPUT_MONO_CLASS}
                       />
                     </AdminField>
 
-                    <AdminField label="Website Theme">
-                      <select
-                        value={settings.websiteTheme}
-                        onChange={(e) =>
-                          setSettings((s) => ({
-                            ...s,
-                            websiteTheme: e.target.value as any,
-                          }))
-                        }
-                        className={ADMIN_SELECT_CLASS}
-                      >
-                        <option value="dark">Dark Theme</option>
-                        <option value="light">Light Theme</option>
-                        <option value="system">System Preference</option>
-                      </select>
-                    </AdminField>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <AdminField label="Website Theme">
+                        <select
+                          value={settings.websiteTheme}
+                          onChange={(e) =>
+                            setSettings((s) => ({
+                              ...s,
+                              websiteTheme: e.target.value as any,
+                            }))
+                          }
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          <option value="dark">Dark Theme</option>
+                          <option value="light">Light Theme</option>
+                          <option value="system">System Preference</option>
+                        </select>
+                      </AdminField>
+
+                      <AdminField label="Primary Brand Color">
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="color"
+                            aria-label="Primary Brand Color Picker"
+                            value={/^#[0-9a-fA-F]{6}$/.test(settings.primaryColor || "") ? settings.primaryColor : "#3b82f6"}
+                            onChange={(e) =>
+                              setSettings((s) => ({
+                                ...s,
+                                primaryColor: e.target.value,
+                              }))
+                            }
+                            className="h-10 w-12 rounded-lg border border-border bg-background p-1 cursor-pointer shrink-0"
+                          />
+                          <input
+                            value={settings.primaryColor || "#3b82f6"}
+                            onChange={(e) =>
+                              setSettings((s) => ({
+                                ...s,
+                                primaryColor: e.target.value,
+                              }))
+                            }
+                            maxLength={7}
+                            placeholder="#3b82f6"
+                            className={ADMIN_INPUT_MONO_CLASS}
+                          />
+                          <AdminActionButton
+                            variant="subtle"
+                            size="sm"
+                            onClick={() =>
+                              setSettings((s) => ({
+                                ...s,
+                                primaryColor: "#3b82f6",
+                              }))
+                            }
+                            title="Reset to default #3b82f6"
+                          >
+                            Reset
+                          </AdminActionButton>
+                        </div>
+                      </AdminField>
+                    </div>
                   </AdminCard>
 
                   <AdminCard className="space-y-4">
@@ -1271,7 +1388,7 @@ export default function AdminSettings() {
                                 officialContactEmail: e.target.value,
                               }))
                             }
-                            placeholder="contact@yourdomain.com (blank if unused)"
+                            placeholder="contact@linkcloud.org (blank if unused)"
                             className={ADMIN_INPUT_CLASS}
                           />
                         </AdminField>
@@ -1285,7 +1402,7 @@ export default function AdminSettings() {
                                 supportEmail: e.target.value,
                               }))
                             }
-                            placeholder="support@yourdomain.com (blank if unused)"
+                            placeholder="support@linkcloud.org (blank if unused)"
                             className={ADMIN_INPUT_CLASS}
                           />
                         </AdminField>
@@ -1293,29 +1410,29 @@ export default function AdminSettings() {
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                         <AdminField label="Phone / Support Mobile">
-                          <input
+                          <PhoneInput
+                            tone="admin"
                             value={settings.supportMobile || ""}
-                            onChange={(e) =>
+                            onChange={(val) =>
                               setSettings((s) => ({
                                 ...s,
-                                supportMobile: e.target.value,
+                                supportMobile: val,
                               }))
                             }
-                            placeholder="e.g. +91 98765 43210 (blank if unused)"
-                            className={ADMIN_INPUT_CLASS}
+                            placeholder="9876543210 (blank if unused)"
                           />
                         </AdminField>
                         <AdminField label="WhatsApp Contact Number">
-                          <input
+                          <PhoneInput
+                            tone="admin"
                             value={settings.whatsappContactNumber || ""}
-                            onChange={(e) =>
+                            onChange={(val) =>
                               setSettings((s) => ({
                                 ...s,
-                                whatsappContactNumber: e.target.value,
+                                whatsappContactNumber: val,
                               }))
                             }
-                            placeholder="e.g. +91 98765 43210 (blank if unused)"
-                            className={ADMIN_INPUT_CLASS}
+                            placeholder="9876543210 (blank if unused)"
                           />
                         </AdminField>
                       </div>
@@ -1330,7 +1447,7 @@ export default function AdminSettings() {
                                 officialWebsiteUrl: e.target.value,
                               }))
                             }
-                            placeholder="https://yourdomain.com"
+                            placeholder="https://community-link-hub.pages.dev"
                             className={ADMIN_INPUT_MONO_CLASS}
                           />
                         </AdminField>
@@ -1609,8 +1726,145 @@ export default function AdminSettings() {
                           }))
                         }
                       />
+                      <ToggleCard
+                        title="Show Official Website"
+                        description="Reveal official website link in Contact & Footer"
+                        enabled={settings.showOfficialWebsite !== false}
+                        onToggle={() =>
+                          setSettings((s) => ({
+                            ...s,
+                            showOfficialWebsite: s.showOfficialWebsite === false,
+                          }))
+                        }
+                      />
+                      <ToggleCard
+                        title="Show Office Hours"
+                        description="Reveal desk working hours in Contact & Footer"
+                        enabled={settings.showOfficeHours !== false}
+                        onToggle={() =>
+                          setSettings((s) => ({
+                            ...s,
+                            showOfficeHours: s.showOfficeHours === false,
+                          }))
+                        }
+                      />
                     </div>
                   </AdminCard>
+
+                  {/* Live Public Contact & Address Preview + Warning Callout */}
+                  {(() => {
+                    const preview = analyzeContactPreview(settings);
+                    const hasWarnings =
+                      preview.placeholderWarnings.length > 0 ||
+                      preview.countryOnlyWarning ||
+                      preview.visibilityWarnings.length > 0;
+                    return (
+                      <AdminCard className="space-y-4">
+                        <AdminCardTitle
+                          icon={MapPin}
+                          title="Public Contact & Address Preview"
+                          helper="Live preview of what visitors see in the public Footer and /contact page after saving."
+                        />
+
+                        {hasWarnings && (
+                          <div className="p-3.5 rounded-lg border border-amber-500/30 bg-amber-500/10 text-xs space-y-1.5">
+                            <p className="font-semibold text-amber-500 flex items-center gap-1.5">
+                              <AlertTriangle className="w-3.5 h-3.5 flex-shrink-0" />
+                              Fields Hidden or Incomplete on Public Pages
+                            </p>
+                            <ul className="list-disc pl-5 space-y-1 text-foreground/90">
+                              {preview.placeholderWarnings.map((w) => (
+                                <li key={w.field}>
+                                  <span className="font-medium">{w.label}:</span> {w.reason}
+                                </li>
+                              ))}
+                              {preview.countryOnlyWarning && (
+                                <li>
+                                  <span className="font-medium">Office Address:</span> Only Country (
+                                  {settings.country}) is set. Add a street, city, district, state, or PIN code so the address displays publicly.
+                                </li>
+                              )}
+                              {preview.visibilityWarnings.map((msg, i) => (
+                                <li key={i}>{msg}</li>
+                              ))}
+                            </ul>
+                          </div>
+                        )}
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                          <div className="p-4 rounded-lg border border-border bg-background/60 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                                Site Footer Output
+                              </p>
+                              <AdminBadge
+                                variant={
+                                  preview.footerVisible && preview.footerItems.length > 0
+                                    ? "success"
+                                    : "neutral"
+                                }
+                              >
+                                {preview.footerVisible
+                                  ? `${preview.footerItems.length} item${preview.footerItems.length === 1 ? "" : "s"}`
+                                  : "Hidden"}
+                              </AdminBadge>
+                            </div>
+                            {preview.footerItems.length > 0 ? (
+                              <ul className="space-y-1.5 text-xs">
+                                {preview.footerItems.map((item) => (
+                                  <li key={item.label} className="flex items-start gap-2">
+                                    <span className="text-muted-foreground font-medium min-w-[84px]">
+                                      {item.label}:
+                                    </span>
+                                    <span className="text-foreground break-words">{item.value}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">
+                                No contact details will render in the Footer.
+                              </p>
+                            )}
+                          </div>
+
+                          <div className="p-4 rounded-lg border border-border bg-background/60 space-y-2.5">
+                            <div className="flex items-center justify-between gap-2">
+                              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                                /contact Page Output
+                              </p>
+                              <AdminBadge
+                                variant={
+                                  preview.contactPageVisible && preview.contactPageItems.length > 0
+                                    ? "success"
+                                    : "neutral"
+                                }
+                              >
+                                {preview.contactPageVisible
+                                  ? `${preview.contactPageItems.length} card${preview.contactPageItems.length === 1 ? "" : "s"}`
+                                  : "Hidden"}
+                              </AdminBadge>
+                            </div>
+                            {preview.contactPageItems.length > 0 ? (
+                              <ul className="space-y-1.5 text-xs">
+                                {preview.contactPageItems.map((item) => (
+                                  <li key={item.label} className="flex items-start gap-2">
+                                    <span className="text-muted-foreground font-medium min-w-[84px]">
+                                      {item.label}:
+                                    </span>
+                                    <span className="text-foreground break-words">{item.value}</span>
+                                  </li>
+                                ))}
+                              </ul>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">
+                                No contact cards will render on the /contact page.
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                      </AdminCard>
+                    );
+                  })()}
                 </div>
               )}
 
@@ -1960,16 +2214,20 @@ export default function AdminSettings() {
                       }
                     />
                     <ToggleCard
-                      title="Group Link Submissions"
+                      title="Public Group Submissions"
                       description="Master platform switch to enable or pause community submissions"
-                      enabled={settings.groupSubmissionEnabled === true}
-                      onToggle={() =>
-                        setSettings((s) => ({
-                          ...s,
-                          groupSubmissionEnabled:
-                            s.groupSubmissionEnabled !== true,
-                        }))
-                      }
+                      enabled={isSubmissionsEnabled(settings)}
+                      onToggle={() => {
+                        if (isSubmissionsEnabled(settings)) {
+                          setConfirmDisableSubmissionsOpen(true);
+                        } else {
+                          setHasUnsavedDraft(true);
+                          setSettings((s) => ({
+                            ...s,
+                            submissionsEnabled: true,
+                          }));
+                        }
+                      }}
                     />
                     <div className="p-4 rounded-xl border border-border bg-muted/30 flex items-start gap-3">
                       <Lock className="w-4 h-4 text-primary shrink-0 mt-0.5" />
@@ -1981,6 +2239,43 @@ export default function AdminSettings() {
                           Sign-in is permanently enforced on all community link
                           submissions to prevent spam and verify ownership.
                         </p>
+                      </div>
+                    </div>
+                    <div
+                      className={`col-span-full rounded-xl p-4 space-y-2 border ${
+                        !isSubmissionsEnabled(settings)
+                          ? "bg-amber-500/10 border-amber-500/30"
+                          : "bg-card border-border"
+                      }`}
+                    >
+                      <label className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5 text-foreground">
+                        {!isSubmissionsEnabled(settings) && (
+                          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                        )}
+                        Custom Submissions Closed Message
+                      </label>
+                      <textarea
+                        value={settings.submissionsClosedMessage || ""}
+                        onChange={(e) => {
+                          setHasUnsavedDraft(true);
+                          setSettings((s) => ({
+                            ...s,
+                            submissionsClosedMessage: e.target.value,
+                          }));
+                        }}
+                        placeholder="Community link submissions are currently paused by the webmaster for review. Please check back later."
+                        className={ADMIN_TEXTAREA_CLASS}
+                        maxLength={300}
+                        rows={2}
+                      />
+                      <div className="flex justify-between items-center text-xs text-muted-foreground">
+                        <span>
+                          Shown on submission pages and returned by the API when
+                          Public Group Submissions is disabled.
+                        </span>
+                        <span className="font-mono">
+                          {(settings.submissionsClosedMessage || "").length} / 300
+                        </span>
                       </div>
                     </div>
                     <ToggleCard
@@ -2078,16 +2373,13 @@ export default function AdminSettings() {
                       title="Auto-Approve Submitted Groups"
                       description="Publish new member group submissions immediately without pending queue review"
                       enabled={settings.autoApproveGroups === true}
-                      onToggle={() =>
-                        setSettings((s) => {
-                          const nextAuto = s.autoApproveGroups !== true;
-                          return {
-                            ...s,
-                            autoApproveGroups: nextAuto,
-                            requireApproval: !nextAuto,
-                          };
-                        })
-                      }
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
+                        setSettings((s) => ({
+                          ...s,
+                          autoApproveGroups: s.autoApproveGroups !== true,
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Require Group Logo Image"
@@ -2475,28 +2767,12 @@ export default function AdminSettings() {
                     description="Route group logos and user avatars through Cloudinary CDN when credentials are set"
                     enabled={Boolean(
                       settings.cloudinarySettings?.enabled !== false &&
-                        (
-                          settings.cloudinaryCloudName ||
-                          settings.cloudinarySettings?.cloudName ||
-                          ""
-                        ).trim() &&
-                        (
-                          settings.cloudinaryUploadPreset ||
-                          settings.cloudinarySettings?.uploadPreset ||
-                          ""
-                        ).trim()
+                        (settings.cloudinarySettings?.cloudName || "").trim() &&
+                        (settings.cloudinarySettings?.uploadPreset || "").trim()
                     )}
                     onToggle={() => {
-                      const cloud = (
-                        settings.cloudinaryCloudName ||
-                        settings.cloudinarySettings?.cloudName ||
-                        ""
-                      ).trim();
-                      const preset = (
-                        settings.cloudinaryUploadPreset ||
-                        settings.cloudinarySettings?.uploadPreset ||
-                        ""
-                      ).trim();
+                      const cloud = (settings.cloudinarySettings?.cloudName || "").trim();
+                      const preset = (settings.cloudinarySettings?.uploadPreset || "").trim();
                       const currentlyEnabled =
                         settings.cloudinarySettings?.enabled !== false &&
                         Boolean(cloud && preset);
@@ -2506,18 +2782,13 @@ export default function AdminSettings() {
                         );
                         return;
                       }
+                      setHasUnsavedDraft(true);
                       setSettings((s) => ({
                         ...s,
                         cloudinarySettings: {
                           ...(s.cloudinarySettings || {}),
-                          cloudName:
-                            s.cloudinaryCloudName ||
-                            s.cloudinarySettings?.cloudName ||
-                            "",
-                          uploadPreset:
-                            s.cloudinaryUploadPreset ||
-                            s.cloudinarySettings?.uploadPreset ||
-                            "",
+                          cloudName: s.cloudinarySettings?.cloudName || "",
+                          uploadPreset: s.cloudinarySettings?.uploadPreset || "",
                           enabled: !currentlyEnabled,
                         },
                       }));
@@ -2527,31 +2798,20 @@ export default function AdminSettings() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <AdminField label="Cloudinary Cloud Name">
                       <input
-                        value={
-                          settings.cloudinaryCloudName ||
-                          settings.cloudinarySettings?.cloudName ||
-                          ""
-                        }
+                        value={settings.cloudinarySettings?.cloudName || ""}
                         onChange={(e) => {
                           const cloudName = e.target.value;
+                          setHasUnsavedDraft(true);
                           setSettings((s) => {
-                            const preset =
-                              s.cloudinaryUploadPreset ||
-                              s.cloudinarySettings?.uploadPreset ||
-                              "";
+                            const preset = s.cloudinarySettings?.uploadPreset || "";
                             const wasConfigured = Boolean(
-                              (
-                                s.cloudinaryCloudName ||
-                                s.cloudinarySettings?.cloudName ||
-                                ""
-                              ).trim() && preset.trim()
+                              (s.cloudinarySettings?.cloudName || "").trim() && preset.trim()
                             );
                             const keepDisabled =
                               wasConfigured &&
                               s.cloudinarySettings?.enabled === false;
                             return {
                               ...s,
-                              cloudinaryCloudName: cloudName,
                               cloudinarySettings: {
                                 ...(s.cloudinarySettings || {}),
                                 cloudName,
@@ -2570,32 +2830,20 @@ export default function AdminSettings() {
 
                     <AdminField label="Unsigned Upload Preset">
                       <input
-                        value={
-                          settings.cloudinaryUploadPreset ||
-                          settings.cloudinarySettings?.uploadPreset ||
-                          ""
-                        }
+                        value={settings.cloudinarySettings?.uploadPreset || ""}
                         onChange={(e) => {
                           const uploadPreset = e.target.value;
+                          setHasUnsavedDraft(true);
                           setSettings((s) => {
-                            const cloud =
-                              s.cloudinaryCloudName ||
-                              s.cloudinarySettings?.cloudName ||
-                              "";
+                            const cloud = s.cloudinarySettings?.cloudName || "";
                             const wasConfigured = Boolean(
-                              cloud.trim() &&
-                                (
-                                  s.cloudinaryUploadPreset ||
-                                  s.cloudinarySettings?.uploadPreset ||
-                                  ""
-                                ).trim()
+                              cloud.trim() && (s.cloudinarySettings?.uploadPreset || "").trim()
                             );
                             const keepDisabled =
                               wasConfigured &&
                               s.cloudinarySettings?.enabled === false;
                             return {
                               ...s,
-                              cloudinaryUploadPreset: uploadPreset,
                               cloudinarySettings: {
                                 ...(s.cloudinarySettings || {}),
                                 cloudName: cloud,
@@ -3632,11 +3880,7 @@ export default function AdminSettings() {
                           <code className="text-primary font-mono">
                             /auth_event_logs
                           </code>{" "}
-                          (with historical backfill from legacy{" "}
-                          <code className="text-primary font-mono">
-                            /auth_logs
-                          </code>
-                          ) tracking login outcomes, signups, failure types, and
+                          tracking login outcomes, signups, failure types, and
                           error codes without storing credentials.
                         </>
                       }
@@ -4065,7 +4309,6 @@ export default function AdminSettings() {
         supportEmail={
           settings.supportEmail ||
           settings.officialContactEmail ||
-          settings.contactEmail ||
           ""
         }
         onClose={() => setEditingCmsPage(null)}
@@ -4415,6 +4658,23 @@ export default function AdminSettings() {
         cancelText="Cancel"
         variant="destructive"
         onConfirm={confirmDeleteAction}
+      />
+
+      <ConfirmDialog
+        open={confirmDisableSubmissionsOpen}
+        onOpenChange={setConfirmDisableSubmissionsOpen}
+        title="Disable Public Group Submissions?"
+        description="Disabling this switch hides all public and dashboard Submit Group buttons across LinkCloud and blocks non-webmaster members from submitting new listings until re-enabled. Existing approved listings remain public."
+        confirmText="Disable Submissions"
+        cancelText="Keep Enabled"
+        variant="warning"
+        onConfirm={() => {
+          setHasUnsavedDraft(true);
+          setSettings((s) => ({
+            ...s,
+            submissionsEnabled: false,
+          }));
+        }}
       />
     </AdminShell>
   );

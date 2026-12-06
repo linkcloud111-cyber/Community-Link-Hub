@@ -18,10 +18,10 @@ export function ComplaintTab({ complaints, onSubmitComplaint }: ComplaintTabProp
 
   const complaintEnabled = settings?.complaintSystemEnabled !== false;
   const visibleContactEmail =
-    settings?.showCompleteContactSection !== false &&
-    settings?.showSupportEmail !== false &&
-    settings?.showContactEmail !== false
-      ? settings?.contactEmail
+    settings?.showCompleteContactSection !== false
+      ? (settings?.showSupportEmail !== false && settings?.supportEmail) ||
+        (settings?.showContactEmail !== false && settings?.officialContactEmail) ||
+        ""
       : "";
 
   const handleSubmit = async (e: React.FormEvent) => {

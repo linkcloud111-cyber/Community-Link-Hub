@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "wouter";
-import { getSiteSettings, invalidateSiteSettingsDocCache } from "./firestore";
+import { invalidateSiteSettingsDocCache } from "./firestore";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import {
   isUnverifiedLegacyDomain,
@@ -30,29 +30,7 @@ export interface SEOProps {
   jsonLd?: Record<string, any>;
 }
 
-// In-memory cache for site settings to prevent repeated reads
-let cachedSiteSettings: SiteSettings | null = null;
-let settingsFetchPromise: Promise<SiteSettings | null> | null = null;
-
-export async function fetchSiteSettingsCached(): Promise<SiteSettings | null> {
-  if (cachedSiteSettings) return cachedSiteSettings;
-  if (!settingsFetchPromise) {
-    settingsFetchPromise = getSiteSettings()
-      .then((data) => {
-        cachedSiteSettings = data;
-        return data;
-      })
-      .catch((err) => {
-        console.warn("[SEO] Could not load dynamic site settings:", err);
-        return null;
-      });
-  }
-  return settingsFetchPromise;
-}
-
 export function clearSiteSettingsCache() {
-  cachedSiteSettings = null;
-  settingsFetchPromise = null;
   invalidateSiteSettingsDocCache();
   if (typeof window !== "undefined") {
     window.dispatchEvent(new CustomEvent("lc-site-settings-updated"));

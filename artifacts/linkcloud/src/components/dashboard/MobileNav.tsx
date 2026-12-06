@@ -37,9 +37,9 @@ export function MobileTopNav({
   const [mounted, setMounted] = useState(false);
   useEffect(() => setMounted(true), []);
 
-  const configuredTheme = settings?.websiteTheme || (settings as any)?.theme || "dark";
+  const configuredTheme = settings?.websiteTheme || "dark";
   const effectiveTheme = configuredTheme === "system" ? (resolvedTheme || "dark") : configuredTheme;
-  const brandTitle = settings?.headerTitle || settings?.siteName || "LinkCloud";
+  const brandTitle = settings?.headerTitle?.trim() || settings?.siteName?.trim() || "LinkCloud";
 
   const getInitials = (name: string) => {
     const parts = name.trim().split(" ");

@@ -1,4 +1,5 @@
 import type { SiteSettings } from "./types";
+import { formatIndianMobileDisplay } from "./utils";
 
 const PLACEHOLDER_TEXT_VALUES = new Set([
   "placeholder",
@@ -7,16 +8,21 @@ const PLACEHOLDER_TEXT_VALUES = new Set([
   "none",
   "tbd",
   "coming soon",
-  "connaught place",
   "sample",
+  "sample address",
   "test",
+  "test address",
   "null",
   "undefined",
 ]);
 
+const PLACEHOLDER_DOMAIN_REGEX =
+  /(?:^|[@./])(?:yourdomain\.com|example\.com|example\.org)(?:$|[/?#])/i;
+
 /**
  * Returns true when a contact or URL field is blank or holds a known placeholder value
- * (e.g. "+000000000000", "Connaught Place", "yourdomain.com", "example.com").
+ * (e.g. "+000000000000", "yourdomain.com", "example.com", exact "N/A" / "TBD" / "test").
+ * Real addresses such as "Connaught Place, New Delhi" or "14 Test Estate" are preserved.
  */
 export function isPlaceholderContactValue(value?: string | null): boolean {
   if (typeof value !== "string") return true;
@@ -26,12 +32,7 @@ export function isPlaceholderContactValue(value?: string | null): boolean {
   const lower = trimmed.toLowerCase();
   if (PLACEHOLDER_TEXT_VALUES.has(lower)) return true;
 
-  if (
-    lower.includes("yourdomain.com") ||
-    lower.includes("example.com") ||
-    lower.includes("example.org") ||
-    lower.includes("connaught place")
-  ) {
+  if (PLACEHOLDER_DOMAIN_REGEX.test(lower)) {
     return true;
   }
 
@@ -101,6 +102,142 @@ export function buildFormattedAddress(
   }
 
   return specificParts.join(", ");
+}
+
+export interface ContactPreviewWarning {
+  field: string;
+  label: string;
+  reason: string;
+}
+
+export interface ContactSurfaceItem {
+  label: string;
+  value: string;
+}
+
+export interface ContactPreviewAnalysis {
+  formattedAddress: string;
+  placeholderWarnings: ContactPreviewWarning[];
+  countryOnlyWarning: boolean;
+  visibilityWarnings: string[];
+  footerVisible: boolean;
+  contactPageVisible: boolean;
+  footerItems: ContactSurfaceItem[];
+  contactPageItems: ContactSurfaceItem[];
+}
+
+export function analyzeContactPreview(
+  settings?: Partial<SiteSettings> | null
+): ContactPreviewAnalysis {
+  const placeholderWarnings: ContactPreviewWarning[] = [];
+  const checkField = (field: string, label: string, raw?: string | null) => {
+    const trimmed = typeof raw === "string" ? raw.trim() : "";
+    if (!trimmed) return;
+    if (isPlaceholderContactValue(trimmed)) {
+      placeholderWarnings.push({
+        field,
+        label,
+        reason: `"${trimmed}" matches a placeholder pattern and will be hidden publicly.`,
+      });
+    }
+  };
+
+  checkField("officialContactEmail", "Official Contact Email", settings?.officialContactEmail);
+  checkField("supportEmail", "Support Email", settings?.supportEmail);
+  checkField("supportMobile", "Phone / Support Mobile", settings?.supportMobile);
+  checkField("whatsappContactNumber", "WhatsApp Contact Number", settings?.whatsappContactNumber);
+  checkField("officeHours", "Office Working Hours", settings?.officeHours);
+  checkField("businessAddress", "Street / Office Address", settings?.businessAddress);
+  checkField("city", "City", settings?.city);
+  checkField("district", "District", settings?.district);
+  checkField("state", "State", settings?.state);
+  checkField("pinCode", "PIN / Postal Code", settings?.pinCode);
+  checkField("country", "Country", settings?.country);
+
+  const rawWebsite = typeof settings?.officialWebsiteUrl === "string" ? settings.officialWebsiteUrl.trim() : "";
+  if (rawWebsite) {
+    if (isPlaceholderContactValue(rawWebsite)) {
+      placeholderWarnings.push({
+        field: "officialWebsiteUrl",
+        label: "Official Website URL",
+        reason: `"${rawWebsite}" matches a placeholder domain and will be hidden publicly.`,
+      });
+    } else if (!cleanPublicUrl(rawWebsite)) {
+      placeholderWarnings.push({
+        field: "officialWebsiteUrl",
+        label: "Official Website URL",
+        reason: "Must start with http:// or https:// to render publicly.",
+      });
+    }
+  }
+
+  const formattedAddress = buildFormattedAddress(settings);
+  const countryOnlyWarning =
+    Boolean(cleanContactValue(settings?.country)) && !formattedAddress;
+
+  const officialContactEmail = cleanContactValue(settings?.officialContactEmail);
+  const supportEmail = cleanContactValue(settings?.supportEmail);
+  const supportMobile = cleanContactValue(settings?.supportMobile);
+  const whatsappContactNumber = cleanContactValue(settings?.whatsappContactNumber);
+  const officialWebsiteUrl = cleanPublicUrl(settings?.officialWebsiteUrl);
+  const officeHours = cleanContactValue(settings?.officeHours);
+
+  const masterOn = settings?.showCompleteContactSection !== false;
+  const footerOn = masterOn && settings?.showContactInFooter !== false;
+  const contactPageOn = masterOn && settings?.showContactOnContactPage !== false;
+
+  const buildItems = (enabled: boolean): ContactSurfaceItem[] => {
+    if (!enabled) return [];
+    const items: ContactSurfaceItem[] = [];
+    if (settings?.showContactEmail !== false && officialContactEmail) {
+      items.push({ label: "Contact Email", value: officialContactEmail });
+    }
+    if (settings?.showSupportEmail !== false && supportEmail) {
+      items.push({ label: "Support Email", value: supportEmail });
+    }
+    if (settings?.showPhoneNumber !== false && supportMobile) {
+      items.push({ label: "Phone", value: formatIndianMobileDisplay(supportMobile) });
+    }
+    if (settings?.showWhatsAppContact !== false && whatsappContactNumber) {
+      items.push({ label: "WhatsApp", value: formatIndianMobileDisplay(whatsappContactNumber) });
+    }
+    if (settings?.showAddress !== false && formattedAddress) {
+      items.push({ label: "Address", value: formattedAddress });
+    }
+    if (settings?.showOfficeHours !== false && officeHours) {
+      items.push({ label: "Hours", value: officeHours });
+    }
+    if (settings?.showOfficialWebsite !== false && officialWebsiteUrl) {
+      items.push({ label: "Website", value: officialWebsiteUrl });
+    }
+    return items;
+  };
+
+  const visibilityWarnings: string[] = [];
+  if (!masterOn) {
+    visibilityWarnings.push("Master switch 'Complete Contact Section' is OFF — all contact cards are hidden in both Footer and /contact.");
+  } else {
+    if (settings?.showContactInFooter === false) {
+      visibilityWarnings.push("'Show in Site Footer' is OFF — contact details are hidden from the public footer.");
+    }
+    if (settings?.showContactOnContactPage === false) {
+      visibilityWarnings.push("'Show on Contact Page' is OFF — contact info cards are hidden on /contact.");
+    }
+    if (formattedAddress && settings?.showAddress === false) {
+      visibilityWarnings.push("An address is entered, but 'Show Office Address' is OFF.");
+    }
+  }
+
+  return {
+    formattedAddress,
+    placeholderWarnings,
+    countryOnlyWarning,
+    visibilityWarnings,
+    footerVisible: footerOn,
+    contactPageVisible: contactPageOn,
+    footerItems: buildItems(footerOn),
+    contactPageItems: buildItems(contactPageOn),
+  };
 }
 
 /**

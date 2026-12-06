@@ -19,7 +19,10 @@ import {
   formatHeroSubtitleText,
   formatIndianNumber,
 } from "@/lib/format";
-import { DEFAULT_SITE_SETTINGS } from "@/lib/default-site-settings";
+import {
+  DEFAULT_SITE_SETTINGS,
+  isSubmissionsEnabled,
+} from "@/lib/default-site-settings";
 import GroupCard from "@/components/group-card";
 import SkeletonCard from "@/components/skeleton-card";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -256,10 +259,8 @@ export default function Home() {
                       onChange={(e) => setSearch(e.target.value)}
                       onFocus={() => search.trim() && setShowSuggestions(true)}
                       placeholder={
-                        settings?.searchPlaceholder?.trim() &&
-                        settings.searchPlaceholder.trim() !== DEFAULT_SITE_SETTINGS.searchPlaceholder
-                          ? settings.searchPlaceholder.trim()
-                          : "Search communities"
+                        settings?.searchPlaceholder?.trim() ||
+                        "Search communities"
                       }
                       aria-label="Search communities"
                       className="w-full h-12 pl-12 pr-10 bg-card border border-border rounded-xl text-sm sm:text-base text-foreground placeholder:text-muted-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring transition-colors"
@@ -340,7 +341,13 @@ export default function Home() {
             {settings?.searchEnabled === false && isPublicDirectoryVisible && (
               <div className="max-w-xl mx-auto w-full pt-2">
                 <Link
-                  href={settings?.heroButtonLink?.trim() || "/groups"}
+                  href={
+                    !isWebmaster &&
+                    !isSubmissionsEnabled(settings) &&
+                    settings?.heroButtonLink?.trim() === "/submit"
+                      ? "/groups"
+                      : settings?.heroButtonLink?.trim() || "/groups"
+                  }
                   className="w-full h-12 px-6 bg-primary text-primary-foreground font-semibold rounded-xl text-sm shadow-sm hover:bg-primary/90 transition-colors inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   <span>{settings?.heroButtonText || "Explore Groups"}</span>

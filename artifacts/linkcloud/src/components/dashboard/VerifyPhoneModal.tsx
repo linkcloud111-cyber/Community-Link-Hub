@@ -1,11 +1,12 @@
 import { useState, useEffect } from "react";
-import { Phone, X, CheckCircle2, AlertCircle, Loader2, ArrowLeft, RotateCw } from "lucide-react";
+import { Phone, X, Loader2, ArrowLeft, RotateCw } from "lucide-react";
 import { toast } from "sonner";
 import type { User, ConfirmationResult } from "firebase/auth";
 import type { UserProfile } from "@/lib/types";
-import { validateNewMobile, cleanMobileInput, extract10DigitMobile } from "@/lib/utils";
+import { validateNewMobile, cleanMobileInput, formatIndianMobileDisplay } from "@/lib/utils";
 import { sendPhoneLinkOTP, linkMobileWithOTP } from "@/lib/auth";
 import { updateUserProfile } from "@/lib/firestore";
+import { PhoneInput } from "@/components/ui/phone-input";
 
 interface VerifyPhoneModalProps {
   isOpen: boolean;
@@ -25,7 +26,6 @@ export function VerifyPhoneModal({
   onSuccess,
 }: VerifyPhoneModalProps) {
   const currentPhone = profile?.phone || user?.phoneNumber || "";
-  const current10Digit = extract10DigitMobile(currentPhone);
 
   // Step 1 states (Inputs start completely EMPTY on open)
   const [phone, setPhone] = useState("");
@@ -154,7 +154,7 @@ export function VerifyPhoneModal({
       setConfirmationResult(res);
       setOtpSent(true);
       setCooldown(60);
-      toast.success(`OTP sent to +91 ${check.raw10}`);
+      toast.success(`OTP sent to ${formatIndianMobileDisplay(check.formatted)}`);
     } catch (err: any) {
       toast.error(err?.message || "Invalid mobile number. Please check and try again.");
     } finally {
@@ -173,7 +173,7 @@ export function VerifyPhoneModal({
       const res = await sendPhoneLinkOTP(check.formatted, "phone-modal-recaptcha");
       setConfirmationResult(res);
       setCooldown(60);
-      toast.success(`New OTP code sent to +91 ${check.raw10}`);
+      toast.success(`New OTP code sent to ${formatIndianMobileDisplay(check.formatted)}`);
     } catch (err: any) {
       toast.error(err?.message || "Failed to resend OTP code.");
     } finally {
@@ -199,7 +199,7 @@ export function VerifyPhoneModal({
       const targetUid = linkedUser?.uid || user?.uid;
       if (targetUid) {
         const check = validateNewMobile(phone, currentPhone);
-        const formattedSaved = `+91 ${check.raw10}`;
+        const formattedSaved = check.formatted;
         await updateUserProfile(
           targetUid,
           {
@@ -278,7 +278,7 @@ export function VerifyPhoneModal({
             Current Mobile:
           </span>
           <span className="text-xs font-bold text-slate-900 dark:text-white">
-            {currentPhone ? (currentPhone.startsWith("+91") ? currentPhone : `+91 ${current10Digit}`) : "No mobile number linked"}
+            {currentPhone ? formatIndianMobileDisplay(currentPhone) : "No mobile number linked"}
           </span>
         </div>
 
@@ -287,112 +287,52 @@ export function VerifyPhoneModal({
           <form onSubmit={handleSendOTP} autoComplete="off" className="space-y-4">
             {/* Field 1: Mobile Number with fixed +91 prefix */}
             <div className="space-y-1">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+              <label
+                htmlFor="lc_target_new_phone"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300"
+              >
                 Mobile Number <span className="text-rose-500">*</span>
               </label>
-              <div className="relative flex items-center">
-                {/* Permanent non-editable +91 prefix badge */}
-                <div className="absolute left-0 inset-y-0 flex items-center pl-3 pr-2.5 pointer-events-none border-r border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 select-none">
-                  +91
-                </div>
-
-                <input
-                  type="tel"
-                  name="lc_target_new_phone"
-                  id="lc_target_new_phone"
-                  autoComplete="off"
-                  data-lpignore="true"
-                  data-1p-ignore="true"
-                  data-form-type="other"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={10}
-                  required
-                  value={phone}
-                  onChange={(e) => {
-                    const cleaned = cleanMobileInput(e.target.value);
-                    setPhone(cleaned);
-                    if (!touchedPhone) setTouchedPhone(true);
-                  }}
-                  onBlur={() => setTouchedPhone(true)}
-                  placeholder="9876543210"
-                  className={`w-full pl-14 pr-10 py-2.5 rounded-xl text-sm font-medium transition focus:outline-none focus:ring-2 ${
-                    phoneStatus === "valid"
-                      ? "border-emerald-500 dark:border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/20 focus:ring-emerald-500 text-slate-900 dark:text-white border"
-                      : phoneStatus === "invalid"
-                      ? "border-rose-500 dark:border-rose-500 bg-rose-50/20 dark:bg-rose-950/20 focus:ring-rose-500 text-slate-900 dark:text-white border"
-                      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:ring-purple-600 text-slate-900 dark:text-white border"
-                  }`}
-                />
-
-                {phoneStatus === "valid" && (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 absolute right-3 pointer-events-none" />
-                )}
-                {phoneStatus === "invalid" && (
-                  <AlertCircle className="w-4 h-4 text-rose-500 absolute right-3 pointer-events-none" />
-                )}
-              </div>
-              {phoneStatus === "invalid" && phoneError && (
-                <p className="text-[11px] font-medium text-rose-500 flex items-center gap-1 mt-1 animate-in fade-in duration-150">
-                  <AlertCircle className="w-3 h-3 flex-shrink-0" />
-                  <span>{phoneError}</span>
-                </p>
-              )}
+              <PhoneInput
+                id="lc_target_new_phone"
+                name="lc_target_new_phone"
+                required
+                value={phone}
+                onChange={(val) => {
+                  setPhone(val);
+                  if (!touchedPhone) setTouchedPhone(true);
+                }}
+                onBlur={() => setTouchedPhone(true)}
+                error={phoneStatus === "invalid" ? phoneError : null}
+                showSuccessCheck={phoneStatus === "valid"}
+                showInlineError={true}
+                placeholder="9876543210"
+              />
             </div>
 
             {/* Field 2: Confirm Mobile Number with fixed +91 prefix */}
             <div className="space-y-1">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300">
+              <label
+                htmlFor="lc_target_confirm_phone"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300"
+              >
                 Confirm Mobile Number <span className="text-rose-500">*</span>
               </label>
-              <div className="relative flex items-center">
-                {/* Permanent non-editable +91 prefix badge */}
-                <div className="absolute left-0 inset-y-0 flex items-center pl-3 pr-2.5 pointer-events-none border-r border-slate-200 dark:border-slate-700 text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300 select-none">
-                  +91
-                </div>
-
-                <input
-                  type="tel"
-                  name="lc_target_confirm_phone"
-                  id="lc_target_confirm_phone"
-                  autoComplete="off"
-                  data-lpignore="true"
-                  data-1p-ignore="true"
-                  data-form-type="other"
-                  inputMode="numeric"
-                  pattern="[0-9]*"
-                  maxLength={10}
-                  required
-                  value={confirmPhone}
-                  onChange={(e) => {
-                    const cleaned = cleanMobileInput(e.target.value);
-                    setConfirmPhone(cleaned);
-                    if (!touchedConfirm) setTouchedConfirm(true);
-                  }}
-                  onBlur={() => setTouchedConfirm(true)}
-                  placeholder="Confirm 9876543210"
-                  className={`w-full pl-14 pr-10 py-2.5 rounded-xl text-sm font-medium transition focus:outline-none focus:ring-2 ${
-                    confirmStatus === "valid"
-                      ? "border-emerald-500 dark:border-emerald-500 bg-emerald-50/20 dark:bg-emerald-950/20 focus:ring-emerald-500 text-slate-900 dark:text-white border"
-                      : confirmStatus === "invalid"
-                      ? "border-rose-500 dark:border-rose-500 bg-rose-50/20 dark:bg-rose-950/20 focus:ring-rose-500 text-slate-900 dark:text-white border"
-                      : "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 focus:ring-purple-600 text-slate-900 dark:text-white border"
-                  }`}
-                />
-
-                {confirmStatus === "valid" && (
-                  <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 absolute right-3 pointer-events-none" />
-                )}
-                {confirmStatus === "invalid" && (
-                  <AlertCircle className="w-4 h-4 text-rose-500 absolute right-3 pointer-events-none" />
-                )}
-              </div>
-              {confirmStatus === "invalid" && confirmError && (
-                <p className="text-[11px] font-medium text-rose-500 flex items-center gap-1 mt-1 animate-in fade-in duration-150">
-                  <AlertCircle className="w-3 h-3 flex-shrink-0" />
-                  <span>{confirmError}</span>
-                </p>
-              )}
+              <PhoneInput
+                id="lc_target_confirm_phone"
+                name="lc_target_confirm_phone"
+                required
+                value={confirmPhone}
+                onChange={(val) => {
+                  setConfirmPhone(val);
+                  if (!touchedConfirm) setTouchedConfirm(true);
+                }}
+                onBlur={() => setTouchedConfirm(true)}
+                error={confirmStatus === "invalid" ? confirmError : null}
+                showSuccessCheck={confirmStatus === "valid"}
+                showInlineError={true}
+                placeholder="Confirm 9876543210"
+              />
             </div>
 
             {/* Action Buttons */}
@@ -426,7 +366,7 @@ export function VerifyPhoneModal({
           /* Step 2: Input 6-digit OTP */
           <form onSubmit={handleVerifyOTP} className="space-y-4">
             <div className="p-3 rounded-xl bg-purple-50/70 dark:bg-purple-950/40 border border-purple-200/70 dark:border-purple-800/50 text-xs text-purple-900 dark:text-purple-200">
-              Enter the 6-digit code sent via SMS to <span className="font-bold">+91 {phone}</span>
+              Enter the 6-digit code sent via SMS to <span className="font-bold">{formatIndianMobileDisplay(phone)}</span>
             </div>
 
             <div className="space-y-1">

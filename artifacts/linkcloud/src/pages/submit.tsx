@@ -15,6 +15,7 @@ import {
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
 import { uploadToCloudinary } from "@/lib/cloudinary";
+import { isSubmissionsEnabled } from "@/lib/default-site-settings";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
 import { toast } from "sonner";
 import {
@@ -139,8 +140,8 @@ export default function Submit() {
     try {
       const uploadedUrl = await uploadToCloudinary(
         file,
-        settings?.cloudinaryUploadPreset || settings?.cloudinarySettings?.uploadPreset,
-        settings?.cloudinaryCloudName || settings?.cloudinarySettings?.cloudName,
+        settings?.cloudinarySettings?.uploadPreset,
+        settings?.cloudinarySettings?.cloudName,
         settings?.cloudinarySettings?.enabled !== false
       );
       update("logoUrl", uploadedUrl);
@@ -367,7 +368,7 @@ export default function Submit() {
   }
 
   // Feature Flag: Group Submissions Disabled (Fail-Closed)
-  if (settings?.groupSubmissionEnabled !== true && !isWebmaster && profile?.role !== "webmaster") {
+  if (!isSubmissionsEnabled(settings) && !isWebmaster && profile?.role !== "webmaster") {
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
         <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20 shadow-lg">
@@ -375,7 +376,8 @@ export default function Submit() {
         </div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">Submissions Temporarily Paused</h1>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Community link submissions are currently paused by the webmaster for database review. Please check back later.
+          {settings?.submissionsClosedMessage?.trim() ||
+            "Community link submissions are currently paused by the webmaster for database review. Please check back later."}
         </p>
         <div className="pt-2">
           <Link

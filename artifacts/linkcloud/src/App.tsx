@@ -252,6 +252,7 @@ const ADMIN_SHELL_PATHS = new Set([
   '/webmaster/announcements',
   '/webmaster/security',
   '/webmaster/change-password',
+  '/webmaster/my-groups',
   '/admin',
   '/admin/dashboard',
   '/admin/groups',

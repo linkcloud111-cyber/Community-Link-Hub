@@ -14,6 +14,7 @@ import {
 import type { UserProfile } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { formatIndianMobileDisplay } from "@/lib/utils";
 import {
   EmailVerificationTooltip,
   EmailVerificationHelperText,
@@ -209,7 +210,7 @@ export function ProfileTab({
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-sm font-semibold text-slate-900 dark:text-white truncate max-w-[180px]">
-                {userPhone || "No mobile number linked"}
+                {userPhone ? formatIndianMobileDisplay(userPhone) : "No mobile number linked"}
               </span>
               <button
                 onClick={onOpenPhoneModal}

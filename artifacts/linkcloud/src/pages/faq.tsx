@@ -4,6 +4,9 @@ import { Link } from "wouter";
 import { fetchPublicFaqs, usePublishedCmsPage } from "@/lib/cms-client";
 import { usePageSEO } from "@/lib/page-meta";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
+import { useAuth } from "@/contexts/AuthContext";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { isSubmissionsEnabled } from "@/lib/default-site-settings";
 import type { FAQItem } from "@/lib/types";
 
 function formatCmsDate(iso?: string): string | null {
@@ -18,6 +21,9 @@ function formatCmsDate(iso?: string): string | null {
 }
 
 export default function FAQPage() {
+  const { settings } = useSiteSettings();
+  const { isWebmaster } = useAuth();
+  const canSubmit = Boolean(isWebmaster || isSubmissionsEnabled(settings));
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("faq");
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
@@ -222,12 +228,14 @@ export default function FAQPage() {
               >
                 Browse Communities
               </Link>
-              <Link
-                href="/submit"
-                className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
-              >
-                Submit a Community
-              </Link>
+              {canSubmit && (
+                <Link
+                  href="/submit"
+                  className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
+                >
+                  Submit a Community
+                </Link>
+              )}
               <Link
                 href="/help"
                 className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"

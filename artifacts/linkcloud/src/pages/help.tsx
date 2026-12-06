@@ -4,6 +4,9 @@ import { Link } from "wouter";
 import { fetchPublicHelpArticles, usePublishedCmsPage } from "@/lib/cms-client";
 import { usePageSEO } from "@/lib/page-meta";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
+import { useAuth } from "@/contexts/AuthContext";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { isSubmissionsEnabled } from "@/lib/default-site-settings";
 import type { HelpArticle } from "@/lib/types";
 
 function formatCmsDate(iso?: string): string | null {
@@ -18,6 +21,9 @@ function formatCmsDate(iso?: string): string | null {
 }
 
 export default function HelpPage() {
+  const { settings } = useSiteSettings();
+  const { isWebmaster } = useAuth();
+  const canSubmit = Boolean(isWebmaster || isSubmissionsEnabled(settings));
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("help");
   const [articles, setArticles] = useState<HelpArticle[]>([]);
   const [articlesLoading, setArticlesLoading] = useState(true);
@@ -253,12 +259,14 @@ export default function HelpPage() {
             >
               Browse Communities
             </Link>
-            <Link
-              href="/submit"
-              className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
-            >
-              Submit a Group
-            </Link>
+            {canSubmit && (
+              <Link
+                href="/submit"
+                className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
+              >
+                Submit a Group
+              </Link>
+            )}
             <Link
               href="/complaint"
               className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
