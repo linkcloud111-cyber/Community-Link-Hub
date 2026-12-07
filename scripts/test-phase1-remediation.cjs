@@ -428,20 +428,334 @@ async function main() {
   // =================================================================
   console.log("\n--- SECTION 3: GROUP SUBMISSION POLICY, TAGS & DESCRIPTION ---");
 
-  await runTest("LOCAL_HTTP", "Groups #1: Unauthenticated POST /api/groups/submit returns 401 (even if legacy allowPublicSubmissions is true)", async () => {
-    const noAuth = await fetch(`${BASE_URL}/api/groups/submit`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: "Unauthorized Group Attempt", tags: ["test"] }),
-    });
-    assert.strictEqual(noAuth.status, 401, `Expected 401, got ${noAuth.status}`);
-
-    const badJwt = await fetch(`${BASE_URL}/api/groups/submit`, {
+  await runTest("LOCAL_HTTP", "Groups #1: submissionMode contract — signin 401, public visitor pending + strip privileged, unreachable 503, closed 403", async () => {
+    // Live port 3000 check: forged Bearer always returns 401 BEFORE any Firestore lookup
+    const liveBadJwt = await fetch(`${BASE_URL}/api/groups/submit`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: "Bearer forged.jwt.token" },
       body: JSON.stringify({ name: "Forged JWT Group Attempt", tags: ["test"] }),
     });
-    assert.strictEqual(badJwt.status, 401, `Expected 401 for forged JWT, got ${badJwt.status}`);
+    assert.strictEqual(liveBadJwt.status, 401, `Expected 401 for forged JWT on live port 3000, got ${liveBadJwt.status}`);
+
+    const { EventEmitter } = require("events");
+    const Module = require("module");
+    const loadBundledWithMocks = async (relPath, mockPlugin) => {
+      const fullPath = path.resolve(APP_ROOT, relPath);
+      const res = await esbuild.build({
+        entryPoints: [fullPath],
+        bundle: true,
+        platform: "node",
+        format: "cjs",
+        target: "node22",
+        write: false,
+        plugins: [mockPlugin],
+      });
+      const m = new Module(fullPath);
+      m.paths = Module._nodeModulePaths(path.dirname(fullPath));
+      m._compile(res.outputFiles[0].text, fullPath);
+      return m.exports;
+    };
+
+    const store = new Map();
+    let mockMode = "signin";
+    let settingsUnreachable = false;
+
+    const getDocImpl = (docPath) => {
+      if (docPath === "settings/site") {
+        if (settingsUnreachable) {
+          const err = new Error("14 UNAVAILABLE: Firestore connection unreachable");
+          err.code = 14;
+          throw err;
+        }
+        return { submissionMode: mockMode, autoApproveGroups: true };
+      }
+      if (docPath === "users/u_active") {
+        return { displayName: "Aarav", email: "user@example.com", status: "active" };
+      }
+      if (docPath === "categories/technology") {
+        return { id: "technology", name: "Technology", enabled: true };
+      }
+      return store.get(docPath) || null;
+    };
+
+    globalThis.__P1_FS__ = {
+      doc(p) {
+        return {
+          path: p,
+          async get() {
+            const d = getDocImpl(p);
+            return d ? { exists: true, data: () => d } : { exists: false, data: () => null };
+          },
+        };
+      },
+      collection(col) {
+        return {
+          doc(id) {
+            const p = `${col}/${id}`;
+            return {
+              path: p,
+              async get() {
+                const d = getDocImpl(p);
+                return d ? { exists: true, data: () => d } : { exists: false, data: () => null };
+              },
+              async set(d) {
+                store.set(p, d);
+              },
+            };
+          },
+          where() {
+            return {
+              limit() {
+                return { async get() { return { empty: true, docs: [] }; } };
+              },
+            };
+          },
+          async add() {
+            return { id: "mail_log_mock" };
+          },
+        };
+      },
+      batch() {
+        const ops = [];
+        return {
+          set(ref, data) {
+            ops.push({ path: ref.path, data });
+          },
+          async commit() {
+            for (const op of ops) store.set(op.path, op.data);
+          },
+        };
+      },
+    };
+    globalThis.__P1_CF_GET__ = async (p) => getDocImpl(p);
+    globalThis.__P1_CF_SET__ = async (p, d) => { store.set(p, d); };
+    globalThis.__P1_CF_ADD__ = async () => "log_1";
+    globalThis.__P1_CF_QUERY__ = async () => [];
+
+    const nodeApi = await loadBundledWithMocks("src/server/groups-reports-api.ts", {
+      name: "p1-node-submit-mocks",
+      setup(build) {
+        build.onResolve({ filter: /^\.\/admin-api\.ts$/ }, () => ({ path: "mock-admin-api", namespace: "mock" }));
+        build.onResolve({ filter: /^firebase-admin\/auth$/ }, () => ({ path: "mock-fb-auth", namespace: "mock" }));
+        build.onResolve({ filter: /^firebase-admin\/firestore$/ }, () => ({ path: "mock-fb-fs", namespace: "mock" }));
+        build.onResolve({ filter: /^\.\/seo-endpoints\.ts$/ }, () => ({ path: "mock-seo", namespace: "mock" }));
+        build.onLoad({ filter: /^mock-admin-api$/, namespace: "mock" }, () => ({
+          contents: `exports.getFirebaseAdminApp = () => ({ name: "mock" });`,
+          loader: "js",
+        }));
+        build.onLoad({ filter: /^mock-fb-auth$/, namespace: "mock" }, () => ({
+          contents: `
+            exports.getAuth = () => ({
+              verifyIdToken: async (t) => {
+                if (t === "active-user") return { uid: "u_active", email: "user@example.com" };
+                throw new Error("bad token");
+              }
+            });
+          `,
+          loader: "js",
+        }));
+        build.onLoad({ filter: /^mock-fb-fs$/, namespace: "mock" }, () => ({
+          contents: `
+            exports.FieldValue = { serverTimestamp: () => "SERVER_TS", increment: (n) => n };
+            exports.getFirestore = () => globalThis.__P1_FS__;
+          `,
+          loader: "js",
+        }));
+        build.onLoad({ filter: /^mock-seo$/, namespace: "mock" }, () => ({
+          contents: `exports.invalidateNodeSeoCaches = () => {};`,
+          loader: "js",
+        }));
+      },
+    });
+
+    const cfApi = await loadBundledWithMocks("functions/api/groups/submit.ts", {
+      name: "p1-cf-submit-mocks",
+      setup(build) {
+        build.onResolve({ filter: /_firebase-admin$/ }, () => ({ path: "mock-cf-auth", namespace: "mock" }));
+        build.onResolve({ filter: /_firestore$/ }, () => ({ path: "mock-cf-fs", namespace: "mock" }));
+        build.onResolve({ filter: /sitemap\.xml$/ }, () => ({ path: "mock-cf-sm", namespace: "mock" }));
+        build.onLoad({ filter: /^mock-cf-auth$/, namespace: "mock" }, () => ({
+          contents: `
+            exports.getServiceAccount = () => ({ project_id: "linkcloud-5bb2f" });
+            exports.verifyFirebaseIdToken = async (t) => {
+              if (t === "active-user") return { uid: "u_active", email: "user@example.com" };
+              throw new Error("bad token");
+            };
+          `,
+          loader: "js",
+        }));
+        build.onLoad({ filter: /^mock-cf-fs$/, namespace: "mock" }, () => ({
+          contents: `
+            exports.firestoreGetDoc = async (p) => globalThis.__P1_CF_GET__(p);
+            exports.firestoreSetDoc = async (p, d) => globalThis.__P1_CF_SET__(p, d);
+            exports.firestoreAddDoc = async (c, d) => globalThis.__P1_CF_ADD__(c, d);
+            exports.firestoreRunQueryField = async () => globalThis.__P1_CF_QUERY__();
+          `,
+          loader: "js",
+        }));
+        build.onLoad({ filter: /^mock-cf-sm$/, namespace: "mock" }, () => ({
+          contents: `exports.purgeCfSitemapEdgeCache = async () => {};`,
+          loader: "js",
+        }));
+      },
+    });
+
+    const callNode = async (headers, body, ip = "198.51.100.70") => {
+      const req = new EventEmitter();
+      req.method = "POST";
+      req.url = "/api/groups/submit";
+      req.headers = { "x-forwarded-for": ip, ...headers };
+      req.socket = { remoteAddress: ip };
+      let raw = "";
+      let statusCode = 200;
+      const res = {
+        set statusCode(s) { statusCode = s; },
+        get statusCode() { return statusCode; },
+        setHeader() {},
+        end(c) { if (c) raw += String(c); },
+      };
+      process.nextTick(() => {
+        req.emit("data", JSON.stringify(body));
+        req.emit("end");
+      });
+      await nodeApi.handleGroupSubmitRequest(req, res);
+      return { status: statusCode, json: JSON.parse(raw || "{}") };
+    };
+
+    const callCf = async (headers, body, env = {}) => {
+      const res = await cfApi.onRequestPost({
+        request: new Request("https://sim.local/api/groups/submit", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", ...headers },
+          body: JSON.stringify(body),
+        }),
+        env,
+      });
+      return { status: res.status, json: await res.json() };
+    };
+
+    const visitorPayload = (extra = {}) => ({
+      submitterName: "Rahul Verma",
+      submitterEmail: "rahul.verma@gmail.com",
+      visitorConsent: true,
+      turnstileToken: "mock_turnstile_ok",
+      name: "Pune Tech Circle",
+      tagline: "Software builders network",
+      platform: "WhatsApp",
+      categoryId: "technology",
+      categoryName: "Technology",
+      contentType: "General Discussion",
+      description: "Active verified engineering community sharing tech events.",
+      language: "English",
+      state: "Maharashtra",
+      district: "Pune",
+      city: "Pune",
+      rules: "Respectful technical discussions only.",
+      minimumAge: "18+",
+      joinUrl: `https://chat.whatsapp.com/TestCode_${Math.random().toString(36).slice(2, 9)}`,
+      logoUrl: "/logos/pune-tech.png",
+      tags: ["tech", "pune"],
+      ...extra,
+    });
+
+    const origFetch = globalThis.fetch;
+    const origTurnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+    globalThis.fetch = async (url, init) => {
+      if (String(url).includes("challenges.cloudflare.com/turnstile/siteverify")) {
+        return new Response(JSON.stringify({ success: true }), { status: 200 });
+      }
+      return origFetch(url, init);
+    };
+    process.env.TURNSTILE_SECRET_KEY = "mock_turnstile_secret";
+
+    try {
+      // (a) submissionMode = "signin": no Authorization header -> 401; forged Bearer -> 401
+      mockMode = "signin";
+      settingsUnreachable = false;
+      const aNoAuthCf = await callCf({}, visitorPayload());
+      const aNoAuthNode = await callNode({}, visitorPayload());
+      const aBadJwtCf = await callCf({ Authorization: "Bearer forged.jwt.token" }, visitorPayload());
+      const aBadJwtNode = await callNode({ authorization: "Bearer forged.jwt.token" }, visitorPayload());
+      assert.strictEqual(aNoAuthCf.status, 401, `(a) CF signin noAuth expected 401, got ${aNoAuthCf.status}`);
+      assert.strictEqual(aNoAuthNode.status, 401, `(a) Node signin noAuth expected 401, got ${aNoAuthNode.status}`);
+      assert.strictEqual(aBadJwtCf.status, 401, `(a) CF signin badJwt expected 401, got ${aBadJwtCf.status}`);
+      assert.strictEqual(aBadJwtNode.status, 401, `(a) Node signin badJwt expected 401, got ${aBadJwtNode.status}`);
+
+      // (b) submissionMode = "public" with mocked Turnstile: visitor accepted as pending & privileged fields stripped
+      mockMode = "public";
+      const bCleanCf = await callCf(
+        { "CF-Connecting-IP": "198.51.100.71" },
+        visitorPayload({ name: "Clean Visitor Community" }),
+        { TURNSTILE_SECRET_KEY: "mock_turnstile_secret" }
+      );
+      assert.strictEqual(bCleanCf.status, 200, `(b) Expected 200 for valid visitor payload, got ${bCleanCf.status}: ${JSON.stringify(bCleanCf.json)}`);
+      assert.strictEqual(bCleanCf.json.status, "pending");
+      const cleanSavedGroup = store.get(`groups/${bCleanCf.json.groupId}`);
+      const cleanSavedOwner = store.get(`groupOwnership/${bCleanCf.json.groupId}`);
+      assert(
+        cleanSavedGroup &&
+          cleanSavedGroup.status === "pending" &&
+          cleanSavedGroup.submitterType === "visitor" &&
+          cleanSavedGroup.submittedBy === "",
+        "(b) Visitor submission must persist as pending under submitterType='visitor' with empty submittedBy"
+      );
+      assert(
+        cleanSavedGroup.submittedByEmail === undefined &&
+          cleanSavedOwner?.submittedByEmail === "rahul.verma@gmail.com",
+        "(b) Visitor email must be isolated into groupOwnership, never stored on public group doc"
+      );
+
+      const bTamperNode = await callNode(
+        {},
+        visitorPayload({
+          submitterEmail: "tamper.probe@gmail.com",
+          status: "approved",
+          featured: true,
+          pinned: true,
+          hidden: true,
+          memberCount: 99999,
+          joinCount: 5000,
+          reportCount: 42,
+          submittedBy: "spoofed_admin_uid",
+        }),
+        "198.51.100.72"
+      );
+      assert.strictEqual(bTamperNode.status, 200, `(b) Tamper payload expected 200 (stripped), got ${bTamperNode.status}`);
+      const strippedGroup = store.get(`groups/${bTamperNode.json.groupId}`);
+      assert.strictEqual(strippedGroup.status, "pending", "(b) Privileged status='approved' must be stripped to pending");
+      assert.strictEqual(strippedGroup.featured, false, "(b) Privileged featured=true must be stripped");
+      assert.strictEqual(strippedGroup.pinned, false, "(b) Privileged pinned=true must be stripped");
+      assert.strictEqual(strippedGroup.hidden, false, "(b) Privileged hidden=true must be stripped");
+      assert.strictEqual(strippedGroup.memberCount, 0, "(b) Privileged memberCount must be zeroed");
+      assert.strictEqual(strippedGroup.joinCount, 0, "(b) Privileged joinCount must be zeroed");
+      assert.strictEqual(strippedGroup.reportCount, 0, "(b) Privileged reportCount must be zeroed");
+      assert.strictEqual(strippedGroup.submitterType, "visitor", "(b) submitterType must remain 'visitor'");
+      assert.strictEqual(strippedGroup.submittedBy, "", "(b) Spoofed submittedBy must be stripped to '' for visitor");
+
+      // (c) settings unreachable -> fails closed with 503
+      settingsUnreachable = true;
+      const cCf = await callCf({}, visitorPayload());
+      const cNode = await callNode({}, visitorPayload(), "198.51.100.73");
+      assert.strictEqual(cCf.status, 503, `(c) CF unreachable expected 503, got ${cCf.status}`);
+      assert.strictEqual(cNode.status, 503, `(c) Node unreachable expected 503, got ${cNode.status}`);
+
+      // (d) submissionMode = "closed" -> rejected (403)
+      settingsUnreachable = false;
+      mockMode = "closed";
+      const dVisCf = await callCf({}, visitorPayload());
+      const dMemberNode = await callNode({ authorization: "Bearer active-user" }, visitorPayload(), "198.51.100.74");
+      assert.strictEqual(dVisCf.status, 403, `(d) CF closed visitor expected 403, got ${dVisCf.status}`);
+      assert.strictEqual(dMemberNode.status, 403, `(d) Node closed member expected 403, got ${dMemberNode.status}`);
+    } finally {
+      globalThis.fetch = origFetch;
+      if (origTurnstileSecret === undefined) delete process.env.TURNSTILE_SECRET_KEY;
+      else process.env.TURNSTILE_SECRET_KEY = origTurnstileSecret;
+      delete globalThis.__P1_FS__;
+      delete globalThis.__P1_CF_GET__;
+      delete globalThis.__P1_CF_SET__;
+      delete globalThis.__P1_CF_ADD__;
+      delete globalThis.__P1_CF_QUERY__;
+    }
   });
 
   await runTest("STATIC", "Groups #2-3: Visitor submit redirects cleanly via ?redirect=/submit & guest bypass removed across UI + Rules + API", () => {

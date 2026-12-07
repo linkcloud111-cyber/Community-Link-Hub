@@ -52,8 +52,9 @@ Every React page and component MUST read global site configuration exclusively t
 ### 1.5 System & Feature Toggles & Limits
 | Concept | Canonical Key | Retired / Migrated Legacy Aliases |
 | :--- | :--- | :--- |
-| Public Group Submissions Master Switch | `allowPublicSubmissions` *(canonical)* | `groupSubmissionEnabled`, `submissionsEnabled` |
+| Community Submission Mode | `submissionMode` (`"closed" \| "signin" \| "public"`, default `"signin"`) | *(read-only migration fallback: `allowPublicSubmissions`, `submissionsEnabled`)* |
 | Submissions Closed Notice | `submissionsClosedMessage` | — |
+| Blocked Submission Emails / Domains | `blockedSubmissionEmails` (`string[]`) | — |
 | Auto-Approve New Groups | `autoApproveGroups` | `requireApproval` (inverted), `requireGroupApproval` |
 | Require Group Logo | `requireGroupLogo` | — |
 | Group Input Limits | `groupNameMaxLength`, `groupTaglineMaxLength`, `groupDescriptionMaxLength`, `groupRulesMaxLength`, `maxTagsPerGroup` | `groupMaxTags` |
@@ -86,26 +87,41 @@ Every React page and component MUST read global site configuration exclusively t
 | Admin Audit Trail | `audit_logs` | `auditLogs` |
 | Auth Security Logs | `auth_event_logs` | `auth_logs` |
 | Transactional Mail Audit Log | `mail_logs` | — |
+| Submission Rate-Limit Buckets | `submissionRateLimits/{key}` | — |
 
 ---
 
 ## 3. Canonical Document Fields & Formats
 
 - **Group Owner UID:** `submittedBy` (retires `submitterUid` and `userId`; backward-compatible reader helper `getGroupOwnerUid()` kept for legacy documents).
+- **Submitter Type:** `submitterType: "visitor" | "user"` (`"visitor"` stores `submittedByName` / `submittedByEmail` strictly in private `groupOwnership/{groupId}`, never on public `groups/{groupId}`).
 - **Indian Mobile Number (`PhoneInput`):**
   - Stored / API format: canonical E.164 `"+91XXXXXXXXXX"` (`^[6-9]\d{9}$` digits).
   - UI display format: `"+91 XXXXX XXXXX"`.
   - Public Group Phone Opt-In: `users.showPhonePublicly` (`boolean`, requires `phoneVerified === true`) -> synced to `groups.publicContactPhone` (never exposing `submittedByPhone`).
 - **Full Name (`FullNameInput`):**
-  - Stored & displayed in `UPPERCASE` (`FIRST LAST`, collapsed whitespace, trimmed).
+  - Supports Unicode letters (`\p{L}`) and combining marks (`\p{M}`) alongside Latin ASCII uppercased (`FIRST LAST`), collapsed whitespace, trimmed, allowing only `.` and `'`.
 
 ---
 
 ## 4. Canonical Shared UI Components & Routes
 
-- **Site Settings Provider & Hook:** `SiteSettingsProvider` & `useSiteSettings` (`src/contexts/SiteSettingsContext.tsx`)
+- **Site Settings Provider & Hooks:** `SiteSettingsProvider`, `useSiteSettings`, and `useSubmissionMode` (`src/contexts/SiteSettingsContext.tsx`)
 - **Admin Shell Chrome & Tab Bar:** `AdminShell`, `AdminTabBar`, `AdminCard`, `AdminRow`, `AdminFilterPills`, `AdminField`, `AdminActionButton` (`src/components/admin/AdminConsoleUI.tsx`) — retires `src/components/admin-nav.tsx`.
 - **Change Email Modal:** `ChangeEmailModal` (`src/components/dashboard/ChangeEmailModal.tsx`) — retires `src/components/profile/ChangeEmailModal.tsx` and `src/services/emailChangeService.ts`.
 - **Phone Input:** `PhoneInput` (`src/components/ui/phone-input.tsx`)
 - **Full Name Input:** `FullNameInput` (`src/components/ui/full-name-input.tsx`)
 - **Admin Routes (`ADMIN_SHELL_PATHS`):** All `/webmaster/*` and `/admin/*` pages, including `/webmaster/my-groups`, render inside `AdminShell` without duplicate public `AppChrome`/`Footer`.
+
+---
+
+## 5. Webmaster Settings Reset (`Restore Default Settings`)
+
+- **Manifest Module (Single Source of Truth):** `src/lib/reset-manifest.ts` (`SETTINGS_RESET_MANIFEST`, `RESET_GROUP_DEFINITIONS`, `TIER3_PROTECTED_SITE_SETTINGS_KEYS`, `TIER1_ALLOWLISTED_STORAGE_KEYS`, `RESET_CONFIRMATION_PHRASE`)
+- **Reset API Endpoint:** `POST /api/admin/settings/reset` (Cloudflare Pages Function `functions/api/admin/settings/reset.ts` + Node dev server `handleAdminSettingsResetRequest` in `src/server/admin-api.ts`)
+- **Default-Checked Tier 2 Groups (`30` keys):** `identity_branding` (`8`), `hero_footer` (`7`), `homepage_sections` (`9`), `directory_filters` (`filterSettings`), `submission_limits` (`5`)
+- **Opt-In Groups (Unchecked by Default):** `seo_defaults` (`9` keys), `feature_toggles` (`8` keys), plus standalone `submissionMode` (`"signin"`) when `includeSubmissionMode: true`
+- **Tier 3 Protected Fields (`46` keys):** Auth/registration/login switches (`userRegistrationEnabled`, `googleLoginEnabled`, `emailLoginEnabled`, `mobileOtpLoginEnabled`), maintenance (`maintenanceMode`, `maintenanceMessage`), moderation switches (`autoApproveGroups`, `requireGroupLogo`, `blockedSubmissionEmails`, `submissionsClosedMessage`), domain/indexing SEO (`canonicalUrl`, `allowIndexing`, `googleSiteVerification`, `structuredDataJson`), all `22` contact/visibility keys, all `9` social URLs, and `cloudinarySettings`
+- **Confirmation Phrase:** `"RESTORE DEFAULT SETTINGS"`
+- **Idempotency Token:** `operationId` (`op_<timestamp>_<random>`) anchored on completion at `audit_logs/reset_<operationId>`
+- **Audit Action Labels:** `"Settings Restored"` (completed) and `"Settings Reset Failed"` (partial/failed attempt) in canonical `audit_logs`

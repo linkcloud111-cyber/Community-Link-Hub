@@ -50,6 +50,7 @@ export const PRIVATE_DISALLOW_PATHS = [
   "/admin/*",
   "/dashboard",
   "/dashboard/*",
+  "/submit",
   "/my-groups",
   "/profile",
   "/settings",
@@ -270,7 +271,7 @@ export async function buildDynamicSitemapResult(
     const publishedPages = cmsPages
       .filter((page) => {
         const slug = String(page.slug || page.id || "").trim();
-        if (!slug) return false;
+        if (!slug || slug === "submit") return false;
         if (page.status !== "published") return false;
         if (page.enabled === false) return false;
         if (page.publicVisible === false) return false;

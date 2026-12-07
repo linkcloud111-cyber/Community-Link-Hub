@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, useMemo } from "react";
 import { useLocation, Link } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import { createGroup, checkDuplicateGroup } from "@/lib/firestore";
@@ -12,7 +12,6 @@ import {
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
 import { uploadToCloudinary } from "@/lib/cloudinary";
-import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
 import { toast } from "sonner";
 import {
@@ -47,6 +46,7 @@ const DRAFT_KEY = "linkcloud_submit_draft";
 export default function DashboardSubmit() {
   const { user, isWebmaster, profile } = useAuth();
   const { settings } = useSiteSettings();
+  const { mode: submissionMode, closedMessage } = useSubmissionMode();
   const groupLimits = getGroupLimits(settings);
   const [, setLocation] = useLocation();
   usePageTitle("Submit a Community", "Public Directory");
@@ -409,7 +409,7 @@ export default function DashboardSubmit() {
   }
 
   // Feature Flag: Group Submissions Disabled (Fail-Closed)
-  if (!isPublicSubmissionsAllowed(settings) && !isWebmaster && profile?.role !== "webmaster") {
+  if (submissionMode === "closed" && !isWebmaster && profile?.role !== "webmaster") {
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
         <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20 shadow-lg">
@@ -417,7 +417,7 @@ export default function DashboardSubmit() {
         </div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">Submissions Temporarily Paused</h1>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          {settings?.submissionsClosedMessage?.trim() ||
+          {closedMessage ||
             "Community link submissions are currently paused by the webmaster for database review. Please check back later."}
         </p>
         <div className="pt-2">
@@ -942,7 +942,7 @@ export default function DashboardSubmit() {
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
                   className={inputClass}
-                  placeholder="e.g. Mumbai, Bengaluru, Connaught Place"
+                  placeholder="e.g. Mumbai, Bengaluru, Jaipur"
                 />
               )}
             </div>

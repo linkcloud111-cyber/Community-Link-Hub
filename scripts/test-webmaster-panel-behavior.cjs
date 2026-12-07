@@ -92,28 +92,29 @@ async function runWebmasterBehavioralAudit() {
   // ─── SUITE 3: SUBMISSION FEATURE FLAGS & GUARDING ────────────────
   console.log("\n--- SUITE 3: SUBMISSION FEATURE FLAGS & GUARDING ---");
   {
-    // Test logic implemented in firestore.ts createGroup
+    // Test canonical submissionMode logic implemented in firestore.ts createGroup
     function validateSubmissionAllowed(settings, isAuthenticated) {
-      if (settings?.groupSubmissionEnabled === false) {
+      const mode = settings?.submissionMode || "signin";
+      if (mode === "closed") {
         return { allowed: false, error: "Community group submissions are currently paused by the administrator." };
       }
-      if (!isAuthenticated && settings?.allowPublicSubmissions === false) {
-        return { allowed: false, error: "Public unauthenticated submissions are currently disabled. Please sign in to submit your group." };
+      if (!isAuthenticated && mode === "signin") {
+        return { allowed: false, error: "Please sign in to submit your group." };
       }
       return { allowed: true };
     }
 
-    const passAll = validateSubmissionAllowed({ groupSubmissionEnabled: true, allowPublicSubmissions: true }, false);
-    record("SubmissionFlags", "Open submissions allow guests", passAll.allowed ? "PASS" : "FAIL", "Guest permitted when flags enabled");
+    const passAll = validateSubmissionAllowed({ submissionMode: "public" }, false);
+    record("SubmissionFlags", "submissionMode='public' allows guests", passAll.allowed ? "PASS" : "FAIL", "Guest permitted when submissionMode='public'");
 
-    const blockPublic = validateSubmissionAllowed({ groupSubmissionEnabled: true, allowPublicSubmissions: false }, false);
-    record("SubmissionFlags", "allowPublicSubmissions=false blocks guest", !blockPublic.allowed ? "PASS" : "FAIL", blockPublic.error);
+    const blockPublic = validateSubmissionAllowed({ submissionMode: "signin" }, false);
+    record("SubmissionFlags", "submissionMode='signin' blocks guest", !blockPublic.allowed ? "PASS" : "FAIL", blockPublic.error);
 
-    const allowAuthed = validateSubmissionAllowed({ groupSubmissionEnabled: true, allowPublicSubmissions: false }, true);
-    record("SubmissionFlags", "allowPublicSubmissions=false allows authed user", allowAuthed.allowed ? "PASS" : "FAIL", "Authenticated user permitted");
+    const allowAuthed = validateSubmissionAllowed({ submissionMode: "signin" }, true);
+    record("SubmissionFlags", "submissionMode='signin' allows authed user", allowAuthed.allowed ? "PASS" : "FAIL", "Authenticated user permitted");
 
-    const blockAll = validateSubmissionAllowed({ groupSubmissionEnabled: false, allowPublicSubmissions: true }, true);
-    record("SubmissionFlags", "groupSubmissionEnabled=false blocks all users", !blockAll.allowed ? "PASS" : "FAIL", blockAll.error);
+    const blockAll = validateSubmissionAllowed({ submissionMode: "closed" }, true);
+    record("SubmissionFlags", "submissionMode='closed' blocks all users", !blockAll.allowed ? "PASS" : "FAIL", blockAll.error);
   }
 
   // ─── SUITE 4: TAXONOMY & SLUG RESOLUTION ─────────────────────────

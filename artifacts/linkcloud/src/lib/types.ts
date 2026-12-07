@@ -79,6 +79,8 @@ export interface LanguageItem {
 
 export type GroupStatus = "pending" | "approved" | "rejected";
 
+export type SubmissionMode = "closed" | "signin" | "public";
+
 export type PersistedUserRole = "user" | "webmaster";
 export type UserRole = "visitor" | "user" | "webmaster";
 
@@ -116,6 +118,7 @@ export interface Group {
   submittedBy: string;
   submittedByName: string;
   submittedByEmail: string;
+  submitterType?: "visitor" | "user";
   publicContactPhone?: string;
   status: GroupStatus;
   featured: boolean;
@@ -440,8 +443,9 @@ export interface SiteSettings {
   googleSiteVerification?: string;
 
   // System Settings / Toggles
-  allowPublicSubmissions?: boolean;
+  submissionMode: SubmissionMode;
   submissionsClosedMessage?: string;
+  blockedSubmissionEmails?: string[];
   autoApproveGroups?: boolean;
   requireGroupLogo?: boolean;
   groupNameMaxLength?: number;
@@ -514,6 +518,8 @@ export interface AuditLog {
     | "Group Approved"
     | "Group Rejected"
     | "Settings Changed"
+    | "Settings Restored"
+    | "Settings Reset Failed"
     | "Category Updated"
     | "Platform Updated"
     | "Location Updated"
@@ -541,6 +547,18 @@ export interface AuditLog {
   actorUid?: string;
   target?: string;
   outcome?: "success" | "failure" | "dry_run";
+  operationId?: string;
+  groupsRequested?: string[];
+  includeSubmissionMode?: boolean;
+  restoredKeys?: string[];
+  skippedKeys?: string[];
+  failedKeys?: string[];
+  status?: "completed" | "partial_failure" | "failed";
+  verificationResult?: {
+    passed: boolean;
+    verifiedCount?: number;
+    mismatchedKeys?: Array<{ key: string; expected: unknown; actual: unknown }>;
+  };
   createdAt: any;
   timestamp?: any;
 }

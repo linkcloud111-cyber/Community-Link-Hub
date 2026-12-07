@@ -526,7 +526,7 @@ export default function DashboardEdit() {
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
                   className={inputClass}
-                  placeholder="e.g. Mumbai, Bengaluru, Connaught Place"
+                  placeholder="e.g. Mumbai, Bengaluru, Jaipur"
                 />
               )}
             </div>

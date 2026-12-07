@@ -61,12 +61,15 @@ import {
   validateReportPayload,
   getGroupLimits,
   getGroupOwnerUid,
+  validateFullName,
+  validateVisitorEmail,
   MIN_GROUP_DESCRIPTION_LENGTH,
 } from "./group-validation";
 import {
   DEFAULT_SITE_SETTINGS,
-  isPublicSubmissionsAllowed,
+  normalizeBlockedSubmissionEmails,
   normalizeSiteSettings,
+  resolveSubmissionMode,
 } from "./default-site-settings";
 import { SYSTEM_WEBMASTER_ACTOR } from "./webmaster-config";
 import { invalidateLocationSessionCache } from "../contexts/LocationContext";
@@ -430,8 +433,53 @@ export async function getPendingGroups(): Promise<Group[]> {
 export async function getAllGroupsAdmin(): Promise<Group[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "groups"));
-    const docs = snap.docs.map(groupFromDoc);
+    const [snap, ownSnap] = await Promise.all([
+      getDocs(collection(db, "groups")),
+      getDocs(collection(db, "groupOwnership")).catch(() => null),
+    ]);
+
+    const ownershipMap = new Map<
+      string,
+      {
+        submittedBy?: string;
+        submittedByName?: string;
+        submittedByEmail?: string;
+        submitterType?: "visitor" | "user";
+      }
+    >();
+
+    if (ownSnap) {
+      for (const ownDoc of ownSnap.docs) {
+        const d = ownDoc.data() || {};
+        ownershipMap.set(ownDoc.id, {
+          submittedBy: typeof d.submittedBy === "string" ? d.submittedBy.trim() : "",
+          submittedByName: typeof d.submittedByName === "string" ? d.submittedByName.trim() : "",
+          submittedByEmail: typeof d.submittedByEmail === "string" ? d.submittedByEmail.trim() : "",
+          submitterType: d.submitterType === "visitor" ? "visitor" : d.submitterType === "user" ? "user" : undefined,
+        });
+      }
+    }
+
+    const docs = snap.docs.map((docSnap) => {
+      const group = groupFromDoc(docSnap);
+      const own = ownershipMap.get(group.id);
+      const submittedBy = (group.submittedBy || own?.submittedBy || "").trim();
+      const submittedByName = (group.submittedByName || own?.submittedByName || "").trim();
+      const submittedByEmail = (group.submittedByEmail || own?.submittedByEmail || "").trim();
+      const submitterType: "visitor" | "user" =
+        group.submitterType === "visitor" || own?.submitterType === "visitor" || !submittedBy
+          ? "visitor"
+          : "user";
+
+      return {
+        ...group,
+        submittedBy,
+        submittedByName,
+        submittedByEmail,
+        submitterType,
+      };
+    });
+
     return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
   } catch (err) {
     console.warn("Error fetching admin groups:", err);
@@ -543,20 +591,43 @@ export async function createGroup(
     description: string;
     submittedBy?: string;
     submittedByName?: string;
+    submitterName?: string;
+    submitterEmail?: string;
+    visitorConsent?: boolean;
+    website?: string;
+    turnstileToken?: string;
   }
 ): Promise<string> {
   const currentUser = auth?.currentUser;
-  if (!currentUser) {
-    throw new Error("Sign in required. Please log in or create an account to submit a community listing.");
-  }
-
-  const isWebmaster = await isCurrentUserWebmaster();
+  const isWebmaster = currentUser ? await isCurrentUserWebmaster() : false;
   const siteSettings = await getSiteSettings();
-  if (!isPublicSubmissionsAllowed(siteSettings) && !isWebmaster) {
+  const mode = resolveSubmissionMode(siteSettings);
+
+  if (mode === "closed" && !isWebmaster) {
     throw new Error(
       siteSettings?.submissionsClosedMessage?.trim() ||
         "Link submissions are temporarily paused by Webmaster."
     );
+  }
+
+  if (!currentUser && mode !== "public") {
+    throw new Error(
+      "Sign in required. Please log in or create an account to submit a community listing."
+    );
+  }
+
+  if (!currentUser) {
+    const nameCheck = validateFullName(data.submitterName || data.submittedByName || "");
+    if (!nameCheck.valid) {
+      throw new Error(nameCheck.error || "Please enter your valid full name.");
+    }
+    const emailCheck = validateVisitorEmail(data.submitterEmail || data.submittedByEmail || "");
+    if (!emailCheck.valid) {
+      throw new Error(emailCheck.error || "Please enter a valid email address.");
+    }
+    if (data.visitorConsent !== true) {
+      throw new Error("Please agree to the LinkCloud Terms & Conditions and Privacy Policy.");
+    }
   }
 
   const limits = getGroupLimits(siteSettings);
@@ -593,32 +664,51 @@ export async function createGroup(
     throw new Error(tagResult.error || "Please enter valid tags.");
   }
 
-  const idToken = await currentUser.getIdToken();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (currentUser) {
+    const idToken = await currentUser.getIdToken();
+    headers.Authorization = `Bearer ${idToken}`;
+  }
+
+  const payload: Record<string, any> = {
+    name: cleanName,
+    tagline: cleanTagline,
+    platform: data.platform,
+    categoryId: data.categoryId,
+    categoryName: data.categoryName,
+    contentType: data.contentType || "General Discussion",
+    logoUrl: cleanLogo,
+    description: cleanDesc,
+    language: data.language || "Hindi",
+    state: data.state || "",
+    district: data.district || "",
+    city: data.city || "",
+    rules: cleanRules,
+    minimumAge: data.minimumAge || "All Ages",
+    tags: tagResult.tags,
+    joinUrl: data.joinUrl,
+  };
+
+  if (currentUser) {
+    payload.status = data.status;
+  } else {
+    payload.submitterName = validateFullName(data.submitterName || data.submittedByName || "").formatted;
+    payload.submitterEmail = validateVisitorEmail(
+      data.submitterEmail || data.submittedByEmail || ""
+    ).cleanEmail;
+    payload.visitorConsent = true;
+    payload.website = data.website || "";
+    if (data.turnstileToken) {
+      payload.turnstileToken = data.turnstileToken;
+    }
+  }
+
   const res = await fetch("/api/groups/submit", {
     method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${idToken}`,
-    },
-    body: JSON.stringify({
-      name: cleanName,
-      tagline: cleanTagline,
-      platform: data.platform,
-      categoryId: data.categoryId,
-      categoryName: data.categoryName,
-      contentType: data.contentType || "General Discussion",
-      logoUrl: cleanLogo,
-      description: cleanDesc,
-      language: data.language || "Hindi",
-      state: data.state || "",
-      district: data.district || "",
-      city: data.city || "",
-      rules: cleanRules,
-      minimumAge: data.minimumAge || "All Ages",
-      tags: tagResult.tags,
-      joinUrl: data.joinUrl,
-      status: data.status,
-    }),
+    headers,
+    body: JSON.stringify(payload),
   });
 
   const resData: any = await res.json().catch(() => ({}));
@@ -688,6 +778,51 @@ export async function updateGroup(id: string, data: Partial<Group>): Promise<voi
   invalidateApprovedGroupsCache();
 }
 
+async function resolveGroupSubmitterInfo(
+  groupId: string,
+  groupData?: Partial<Group> | null
+): Promise<{
+  submittedBy: string;
+  submittedByName: string;
+  submittedByEmail: string;
+  submitterType: "visitor" | "user";
+}> {
+  let submittedBy = typeof groupData?.submittedBy === "string" ? groupData.submittedBy.trim() : "";
+  let submittedByName =
+    typeof groupData?.submittedByName === "string" ? groupData.submittedByName.trim() : "";
+  let submittedByEmail =
+    typeof groupData?.submittedByEmail === "string" ? groupData.submittedByEmail.trim() : "";
+  let submitterType: "visitor" | "user" =
+    groupData?.submitterType === "visitor" || !submittedBy ? "visitor" : "user";
+
+  if ((!submittedByEmail || !submittedByName) && groupId && db && typeof db === "object" && "app" in db) {
+    try {
+      const ownSnap = await getDoc(doc(db, "groupOwnership", groupId));
+      if (ownSnap.exists()) {
+        const own = ownSnap.data() || {};
+        if (!submittedBy && typeof own.submittedBy === "string") {
+          submittedBy = own.submittedBy.trim();
+        }
+        if (!submittedByName && typeof own.submittedByName === "string") {
+          submittedByName = own.submittedByName.trim();
+        }
+        if (!submittedByEmail && typeof own.submittedByEmail === "string") {
+          submittedByEmail = own.submittedByEmail.trim();
+        }
+        if (own.submitterType === "visitor" || !submittedBy) {
+          submitterType = "visitor";
+        } else if (own.submitterType === "user") {
+          submitterType = "user";
+        }
+      }
+    } catch {
+      // Ignore permission or network fallback for non-webmaster callers
+    }
+  }
+
+  return { submittedBy, submittedByName, submittedByEmail, submitterType };
+}
+
 export async function deleteGroup(id: string, reason?: string): Promise<void> {
   const cleanReason = typeof reason === "string" ? reason.trim() : "";
   if (reason !== undefined && cleanReason.length < 10) {
@@ -696,22 +831,36 @@ export async function deleteGroup(id: string, reason?: string): Promise<void> {
   const groupRef = doc(db, "groups", id);
   const snap = await getDoc(groupRef).catch(() => null);
   const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+  const submitter = await resolveGroupSubmitterInfo(id, groupData);
+
   await deleteDoc(groupRef);
-  if (groupData?.submittedBy && groupData.submittedBy !== "deleted" && cleanReason) {
-    await createUserNotification(
-      groupData.submittedBy,
-      "Group Listing Removed",
-      `Your community listing "${groupData.name || "Group"}" was removed by Webmaster. Reason: ${cleanReason}`,
-      "rejection"
-    );
-    void sendAdminTransactionalEmail({
-      event: "group_deleted",
-      uid: groupData.submittedBy,
-      groupName: groupData.name || "Community Group",
-      reason: cleanReason,
-    });
-  }
+  await deleteDoc(doc(db, "groupOwnership", id)).catch(() => {});
+
   if (cleanReason) {
+    if (submitter.submittedBy && submitter.submittedBy !== "deleted") {
+      await createUserNotification(
+        submitter.submittedBy,
+        "Group Listing Removed",
+        `Your community listing "${groupData?.name || "Group"}" was removed by Webmaster. Reason: ${cleanReason}`,
+        "rejection"
+      ).catch(() => {});
+      void sendAdminTransactionalEmail({
+        event: "group_deleted",
+        uid: submitter.submittedBy,
+        to: submitter.submittedByEmail || undefined,
+        recipientName: submitter.submittedByName || undefined,
+        groupName: groupData?.name || "Community Group",
+        reason: cleanReason,
+      });
+    } else if (submitter.submittedByEmail) {
+      void sendAdminTransactionalEmail({
+        event: "group_deleted",
+        to: submitter.submittedByEmail,
+        recipientName: submitter.submittedByName || undefined,
+        groupName: groupData?.name || "Community Group",
+        reason: cleanReason,
+      });
+    }
     await logAuditEvent("Group Deleted", `Deleted group "${groupData?.name || id}" (${id}). Reason: ${cleanReason}`);
   }
   invalidateAdminStatsCache();
@@ -722,22 +871,33 @@ export async function approveGroup(id: string): Promise<void> {
   const groupRef = doc(db, "groups", id);
   const snap = await getDoc(groupRef).catch(() => null);
   const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+  const submitter = await resolveGroupSubmitterInfo(id, groupData);
+
   await updateDoc(groupRef, {
     status: "approved",
     changesRequested: false,
     updatedAt: serverTimestamp(),
   });
-  if (groupData?.submittedBy && groupData.submittedBy !== "deleted") {
+  if (submitter.submittedBy && submitter.submittedBy !== "deleted") {
     await createUserNotification(
-      groupData.submittedBy,
+      submitter.submittedBy,
       "Group Listing Approved",
-      `Your community listing "${groupData.name || "Group"}" has been approved and is now live in the directory.`,
+      `Your community listing "${groupData?.name || "Group"}" has been approved and is now live in the directory.`,
       "approval"
     ).catch(() => {});
     void sendAdminTransactionalEmail({
       event: "group_approved",
-      uid: groupData.submittedBy,
-      groupName: groupData.name || "Community Group",
+      uid: submitter.submittedBy,
+      to: submitter.submittedByEmail || undefined,
+      recipientName: submitter.submittedByName || undefined,
+      groupName: groupData?.name || "Community Group",
+    });
+  } else if (submitter.submittedByEmail) {
+    void sendAdminTransactionalEmail({
+      event: "group_approved",
+      to: submitter.submittedByEmail,
+      recipientName: submitter.submittedByName || undefined,
+      groupName: groupData?.name || "Community Group",
     });
   }
   invalidateAdminStatsCache();
@@ -752,23 +912,34 @@ export async function rejectGroup(id: string, reason = "Rejected by Webmaster re
   const groupRef = doc(db, "groups", id);
   const snap = await getDoc(groupRef).catch(() => null);
   const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+  const submitter = await resolveGroupSubmitterInfo(id, groupData);
 
   await updateDoc(groupRef, {
     status: "rejected",
     rejectionReason: cleanReason,
     updatedAt: serverTimestamp(),
   });
-  if (groupData?.submittedBy && groupData.submittedBy !== "deleted") {
+  if (submitter.submittedBy && submitter.submittedBy !== "deleted") {
     await createUserNotification(
-      groupData.submittedBy,
+      submitter.submittedBy,
       "Group Listing Rejected",
-      `Your community listing "${groupData.name || "Group"}" was rejected. Reason: ${cleanReason}`,
+      `Your community listing "${groupData?.name || "Group"}" was rejected. Reason: ${cleanReason}`,
       "rejection"
-    );
+    ).catch(() => {});
     void sendAdminTransactionalEmail({
       event: "group_rejected",
-      uid: groupData.submittedBy,
-      groupName: groupData.name || "Community Group",
+      uid: submitter.submittedBy,
+      to: submitter.submittedByEmail || undefined,
+      recipientName: submitter.submittedByName || undefined,
+      groupName: groupData?.name || "Community Group",
+      reason: cleanReason,
+    });
+  } else if (submitter.submittedByEmail) {
+    void sendAdminTransactionalEmail({
+      event: "group_rejected",
+      to: submitter.submittedByEmail,
+      recipientName: submitter.submittedByName || undefined,
+      groupName: groupData?.name || "Community Group",
       reason: cleanReason,
     });
   }
@@ -2689,6 +2860,8 @@ export async function requestGroupChanges(id: string, message: string): Promise<
   const groupRef = doc(db, "groups", id);
   const snap = await getDoc(groupRef).catch(() => null);
   const groupData = snap?.exists() ? (snap.data() as Partial<Group>) : null;
+  const submitter = await resolveGroupSubmitterInfo(id, groupData);
+
   await updateDoc(groupRef, {
     status: "pending",
     changesRequested: true,
@@ -2696,17 +2869,27 @@ export async function requestGroupChanges(id: string, message: string): Promise<
     allowResubmit: true,
     updatedAt: serverTimestamp(),
   });
-  if (groupData?.submittedBy && groupData.submittedBy !== "deleted") {
+  if (submitter.submittedBy && submitter.submittedBy !== "deleted") {
     await createUserNotification(
-      groupData.submittedBy,
+      submitter.submittedBy,
       "Group Changes Requested",
-      `Webmaster requested updates for "${groupData.name || "Group"}": ${cleanMessage}`,
+      `Webmaster requested updates for "${groupData?.name || "Group"}": ${cleanMessage}`,
       "system"
     ).catch(() => {});
     void sendAdminTransactionalEmail({
       event: "group_changes_requested",
-      uid: groupData.submittedBy,
-      groupName: groupData.name || "Community Group",
+      uid: submitter.submittedBy,
+      to: submitter.submittedByEmail || undefined,
+      recipientName: submitter.submittedByName || undefined,
+      groupName: groupData?.name || "Community Group",
+      reason: cleanMessage,
+    });
+  } else if (submitter.submittedByEmail) {
+    void sendAdminTransactionalEmail({
+      event: "group_changes_requested",
+      to: submitter.submittedByEmail,
+      recipientName: submitter.submittedByName || undefined,
+      groupName: groupData?.name || "Community Group",
       reason: cleanMessage,
     });
   }
@@ -2732,19 +2915,32 @@ export async function toggleGroupHide(id: string, hidden: boolean, reason?: stri
     payload.moderationReason = null;
   }
   await updateDoc(groupRef, payload);
-  if (hidden && groupData?.submittedBy && groupData.submittedBy !== "deleted" && cleanReason) {
-    await createUserNotification(
-      groupData.submittedBy,
-      "Group Hidden from Directory",
-      `Your community listing "${groupData.name || "Group"}" was hidden from the public directory. Reason: ${cleanReason}`,
-      "rejection"
-    );
-    void sendAdminTransactionalEmail({
-      event: "group_hidden",
-      uid: groupData.submittedBy,
-      groupName: groupData.name || "Community Group",
-      reason: cleanReason,
-    });
+  if (hidden && cleanReason) {
+    const submitter = await resolveGroupSubmitterInfo(id, groupData);
+    if (submitter.submittedBy && submitter.submittedBy !== "deleted") {
+      await createUserNotification(
+        submitter.submittedBy,
+        "Group Hidden from Directory",
+        `Your community listing "${groupData?.name || "Group"}" was hidden from the public directory. Reason: ${cleanReason}`,
+        "rejection"
+      ).catch(() => {});
+      void sendAdminTransactionalEmail({
+        event: "group_hidden",
+        uid: submitter.submittedBy,
+        to: submitter.submittedByEmail || undefined,
+        recipientName: submitter.submittedByName || undefined,
+        groupName: groupData?.name || "Community Group",
+        reason: cleanReason,
+      });
+    } else if (submitter.submittedByEmail) {
+      void sendAdminTransactionalEmail({
+        event: "group_hidden",
+        to: submitter.submittedByEmail,
+        recipientName: submitter.submittedByName || undefined,
+        groupName: groupData?.name || "Community Group",
+        reason: cleanReason,
+      });
+    }
   }
   if (cleanReason || !hidden) {
     await logAuditEvent(
@@ -5128,6 +5324,39 @@ export interface AdminTransactionalEmailParams {
   announcementTitle?: string;
   announcementMessage?: string;
   idempotencyKey?: string;
+}
+
+export async function blockSubmissionEmailAdmin(
+  emailOrDomain: string,
+  currentBlocked: string[] = []
+): Promise<string[]> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const normalizedEntry = String(emailOrDomain || "").trim().toLowerCase();
+  if (!normalizedEntry) {
+    throw new Error("Please provide a valid email address or domain to block.");
+  }
+  const nextList = normalizeBlockedSubmissionEmails([
+    ...normalizeBlockedSubmissionEmails(currentBlocked),
+    normalizedEntry,
+  ]);
+
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/settings", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify({ blockedSubmissionEmails: nextList }),
+  });
+  const payload = await res.json().catch(() => null);
+  if (!res.ok) {
+    throw new Error(payload?.error || `Failed to block email (${res.status}).`);
+  }
+  invalidateSiteSettingsDocCache();
+  return nextList;
 }
 
 export async function sendAdminTransactionalEmail(

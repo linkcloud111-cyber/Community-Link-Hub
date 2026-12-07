@@ -7,7 +7,7 @@ import {
   firestoreListCollection,
 } from "../../email-change/_firestore";
 import { requireWebmasterAuth } from "../_admin-common";
-import { normalizeIndianMobileNumber } from "../../../../src/lib/group-validation";
+import { normalizeIndianMobileNumber, validateFullName } from "../../../../src/lib/group-validation";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
 export async function onRequestOptions(): Promise<Response> {
@@ -21,27 +21,6 @@ export async function onRequestOptions(): Promise<Response> {
   });
 }
 
-function validateAndFormatFullName(raw: unknown): { valid: boolean; formatted: string; error?: string } {
-  const collapsed = typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
-  if (!collapsed) {
-    return { valid: false, formatted: "", error: "Full Name is required." };
-  }
-  if (!/^[a-zA-Z\s.']+$/.test(collapsed)) {
-    return {
-      valid: false,
-      formatted: "",
-      error: "Full Name can only contain letters, spaces, dots, and apostrophes.",
-    };
-  }
-  const letters = collapsed.replace(/[^a-zA-Z]/g, "").length;
-  if (letters < 2) {
-    return { valid: false, formatted: "", error: "Full Name must contain at least 2 letters." };
-  }
-  if (collapsed.length > 100) {
-    return { valid: false, formatted: "", error: "Full Name must not exceed 100 characters." };
-  }
-  return { valid: true, formatted: collapsed.toUpperCase() };
-}
 
 export async function onRequestPost(context: {
   request: Request;
@@ -185,7 +164,7 @@ export async function onRequestPost(context: {
   }
 
   // Validate profile edit fields
-  const nameCheck = validateAndFormatFullName(body.displayName);
+  const nameCheck = validateFullName(typeof body.displayName === "string" ? body.displayName : "");
   if (!nameCheck.valid) {
     return errorResponse(nameCheck.error || "Invalid Full Name.", 400);
   }

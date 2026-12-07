@@ -1,5 +1,336 @@
 import { isSafePublicUrl } from "./settings-validation";
 
+export function sanitizeString(val: string | undefined | null): string {
+  if (!val) return "";
+  return val.replace(/[\x00-\x1F\x7F]/g, "").trim();
+}
+
+export function normalizeFullNameInput(name: string | undefined | null): string {
+  if (!name) return "";
+  return String(name)
+    .replace(/[\x00-\x1F\x7F]/g, "")
+    .replace(/[^\p{L}\p{M}\s.']/gu, "")
+    .replace(/\s+/g, " ")
+    .replace(/^\s+/, "")
+    .replace(/[a-z]+/g, (segment) => segment.toUpperCase());
+}
+
+export function finalizeFullNameInput(name: string | undefined | null): string {
+  return normalizeFullNameInput(name).trim();
+}
+
+export function formatFullName(name: string): string {
+  return finalizeFullNameInput(name);
+}
+
+export function validateFullName(name: string): { valid: boolean; formatted: string; error?: string } {
+  const raw = String(name || "")
+    .replace(/[\x00-\x1F\x7F]/g, "")
+    .trim()
+    .replace(/\s+/g, " ");
+  if (!raw) {
+    return { valid: false, formatted: "", error: "Full Name is required." };
+  }
+  if (!/^[\p{L}\p{M}\s.']+$/u.test(raw)) {
+    return {
+      valid: false,
+      formatted: finalizeFullNameInput(raw),
+      error: "Full Name may only contain letters, spaces, dots (.), and apostrophes (').",
+    };
+  }
+  const formatted = finalizeFullNameInput(raw);
+  const letterMatches = formatted.match(/\p{L}/gu);
+  if (!letterMatches || letterMatches.length < 2 || formatted.length < 2) {
+    return {
+      valid: false,
+      formatted,
+      error: "Full Name must contain at least 2 letters.",
+    };
+  }
+  if (formatted.length > 100) {
+    return {
+      valid: false,
+      formatted,
+      error: "Full Name must not exceed 100 characters.",
+    };
+  }
+  return { valid: true, formatted };
+}
+
+export const STRICT_EMAIL_REGEX = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+
+export function validateVisitorEmail(email: unknown): {
+  valid: boolean;
+  cleanEmail: string;
+  error?: string;
+} {
+  if (typeof email !== "string" || !email.trim()) {
+    return { valid: false, cleanEmail: "", error: "Email address is required." };
+  }
+  const cleanEmail = email.replace(/[\x00-\x1F\x7F]/g, "").trim().toLowerCase();
+  if (cleanEmail.length > 150 || !STRICT_EMAIL_REGEX.test(cleanEmail)) {
+    return { valid: false, cleanEmail, error: "Please enter a valid email address." };
+  }
+  return { valid: true, cleanEmail };
+}
+
+export function isSubmissionEmailBlocked(
+  email: string,
+  blockedEntries: readonly string[] | undefined | null
+): boolean {
+  const cleanEmail = String(email || "").trim().toLowerCase();
+  if (!cleanEmail || !Array.isArray(blockedEntries) || blockedEntries.length === 0) {
+    return false;
+  }
+  const atIdx = cleanEmail.lastIndexOf("@");
+  const emailDomain = atIdx >= 0 ? cleanEmail.slice(atIdx + 1) : "";
+  for (const rawEntry of blockedEntries) {
+    const entry = String(rawEntry || "").trim().toLowerCase();
+    if (!entry) continue;
+    if (entry === cleanEmail) return true;
+    if (emailDomain) {
+      const domainEntry = entry.startsWith("@") ? entry.slice(1) : entry;
+      if (!domainEntry.includes("@")) {
+        if (emailDomain === domainEntry || emailDomain.endsWith(`.${domainEntry}`)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+export interface PlatformLinkHints {
+  placeholder: string;
+  hint: string;
+  exampleError: string;
+}
+
+export function normalizePlatformKey(platform: string): string {
+  const p = String(platform || "").trim().toLowerCase();
+  if (p.includes("whatsapp")) return "whatsapp";
+  if (p.includes("telegram")) return "telegram";
+  if (p.includes("discord")) return "discord";
+  if (p.includes("facebook")) return "facebook";
+  if (p.includes("instagram")) return "instagram";
+  if (p === "x" || p.includes("x communit") || p.includes("twitter")) return "x";
+  if (p.includes("linkedin")) return "linkedin";
+  if (p.includes("youtube")) return "youtube";
+  if (p.includes("reddit")) return "reddit";
+  if (p.includes("signal")) return "signal";
+  if (p.includes("snapchat")) return "snapchat";
+  if (p.includes("slack")) return "slack";
+  return p;
+}
+
+export function getPlatformLinkHints(
+  platform: string,
+  customHelp?: string,
+  customError?: string
+): PlatformLinkHints {
+  const key = normalizePlatformKey(platform);
+  const map: Record<string, PlatformLinkHints> = {
+    whatsapp: {
+      placeholder: "https://chat.whatsapp.com/ABC123xyz",
+      hint: "WhatsApp group invite (chat.whatsapp.com/...) or channel (whatsapp.com/channel/...).",
+      exampleError: "Invalid WhatsApp link format. Example: https://chat.whatsapp.com/Code or https://whatsapp.com/channel/Code",
+    },
+    telegram: {
+      placeholder: "https://t.me/yourchannel",
+      hint: "Telegram public/private link (t.me/..., telegram.me/...).",
+      exampleError: "Invalid Telegram link format. Example: https://t.me/yourchannel",
+    },
+    discord: {
+      placeholder: "https://discord.gg/yourcode",
+      hint: "Discord invite URL (discord.gg/... or discord.com/invite/...).",
+      exampleError: "Invalid Discord invite link format. Example: https://discord.gg/yourcode",
+    },
+    facebook: {
+      placeholder: "https://www.facebook.com/groups/groupname",
+      hint: "Facebook group URL containing /groups/.",
+      exampleError: "Invalid Facebook Group link format. Example: https://facebook.com/groups/groupname",
+    },
+    instagram: {
+      placeholder: "https://www.instagram.com/j/code/",
+      hint: "Instagram broadcast channel link (instagram.com/j/... or /channel/...).",
+      exampleError: "Invalid Instagram Broadcast link format. Example: https://instagram.com/j/code/",
+    },
+    x: {
+      placeholder: "https://x.com/i/communities/123456",
+      hint: "X (Twitter) Community URL containing /communities/.",
+      exampleError: "Invalid X Community link format. Example: https://x.com/i/communities/123456",
+    },
+    linkedin: {
+      placeholder: "https://www.linkedin.com/groups/123456",
+      hint: "LinkedIn Group URL containing /groups/.",
+      exampleError: "Invalid LinkedIn Group link format. Example: https://linkedin.com/groups/123456",
+    },
+    youtube: {
+      placeholder: "https://www.youtube.com/@channelname",
+      hint: "YouTube Channel URL (/@handle, /channel/..., /c/...).",
+      exampleError: "Invalid YouTube Channel link format. Example: https://youtube.com/@channelname",
+    },
+    reddit: {
+      placeholder: "https://www.reddit.com/r/communityname",
+      hint: "Reddit community URL containing /r/.",
+      exampleError: "Invalid Reddit Community link format. Example: https://reddit.com/r/communityname",
+    },
+    signal: {
+      placeholder: "https://signal.group/#...",
+      hint: "Signal group invite link (signal.group/#...).",
+      exampleError: "Invalid Signal link format. Example: https://signal.group/#...",
+    },
+    snapchat: {
+      placeholder: "https://www.snapchat.com/invite/...",
+      hint: "Snapchat community/group invite URL (snapchat.com/...).",
+      exampleError: "Invalid Snapchat invite link format. Example: https://www.snapchat.com/invite/code",
+    },
+    slack: {
+      placeholder: "https://join.slack.com/t/workspace/shared_invite/...",
+      hint: "Slack workspace invite URL (*.slack.com or join.slack.com/t/...).",
+      exampleError: "Invalid Slack invite link format. Example: https://join.slack.com/t/workspace/shared_invite/...",
+    },
+  };
+
+  const base = map[key] || {
+    placeholder: "https://...",
+    hint: `Provide a valid HTTPS invite link for ${platform || "this community"}.`,
+    exampleError: `Invalid invite link format for ${platform || "selected platform"}.`,
+  };
+
+  return {
+    placeholder: base.placeholder,
+    hint: customHelp?.trim() ? customHelp : base.hint,
+    exampleError: customError?.trim() ? customError : base.exampleError,
+  };
+}
+
+export function validateInviteLink(
+  url: string,
+  platform: string,
+  customPattern?: string
+): { valid: boolean; error?: string } {
+  const cleanUrl = sanitizeString(url);
+  if (!cleanUrl) {
+    return { valid: false, error: "Invite link URL is required" };
+  }
+
+  try {
+    const parsed = new URL(cleanUrl);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return { valid: false, error: "Invite link must start with https:// or http://" };
+    }
+
+    if (customPattern && customPattern.trim()) {
+      try {
+        const regex = new RegExp(customPattern.trim(), "i");
+        if (!regex.test(cleanUrl)) {
+          return {
+            valid: false,
+            error: getPlatformLinkHints(platform).exampleError,
+          };
+        }
+        return { valid: true };
+      } catch {
+        // Ignore malformed dynamic regex and fall back to built-in rules
+      }
+    }
+
+    const host = parsed.hostname.toLowerCase();
+    const pathname = parsed.pathname;
+    const key = normalizePlatformKey(platform);
+    const hints = getPlatformLinkHints(platform);
+
+    switch (key) {
+      case "whatsapp":
+        if (
+          (host.includes("whatsapp.com") && pathname.startsWith("/channel/")) ||
+          (host === "chat.whatsapp.com" && pathname.length > 1) ||
+          (host.includes("whatsapp.com") && pathname.startsWith("/chat/")) ||
+          (host === "wa.me" && pathname.length > 1)
+        ) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "telegram":
+        if ((host === "t.me" || host === "telegram.me" || host.includes("telegram.org")) && pathname.length > 1) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "discord":
+        if ((host === "discord.gg" && pathname.length > 1) || (host.includes("discord.com") && pathname.startsWith("/invite/"))) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "facebook":
+        if ((host.includes("facebook.com") || host === "fb.com" || host === "m.me") && (pathname.includes("/groups/") || pathname.length > 1)) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "instagram":
+        if ((host.includes("instagram.com") || host === "ig.me") && (pathname.includes("/j/") || pathname.includes("/channel/") || pathname.length > 1)) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "x":
+        if ((host.includes("x.com") || host.includes("twitter.com")) && pathname.includes("/communities/")) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "linkedin":
+        if (host.includes("linkedin.com") && pathname.includes("/groups/")) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "youtube":
+        if (
+          (host.includes("youtube.com") &&
+            (pathname.startsWith("/@") || pathname.startsWith("/c/") || pathname.startsWith("/channel/") || pathname.startsWith("/user/"))) ||
+          (host === "youtu.be" && pathname.length > 1)
+        ) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "reddit":
+        if (host.includes("reddit.com") && pathname.includes("/r/")) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "signal":
+        if ((host === "signal.group" || host.includes("signal.org")) && (pathname.length > 1 || parsed.hash.length > 1)) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "snapchat":
+        if (host.includes("snapchat.com") && pathname.length > 1) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      case "slack":
+        if (host.endsWith("slack.com") && pathname.length > 1) {
+          return { valid: true };
+        }
+        return { valid: false, error: hints.exampleError };
+
+      default:
+        return { valid: true };
+    }
+  } catch {
+    return { valid: false, error: "Malformed URL. Make sure it starts with https://" };
+  }
+}
+
 export const MAX_GROUP_TAGS = 10;
 export const MAX_TAG_LENGTH = 30;
 export const MAX_GROUP_DESCRIPTION_LENGTH = 500;
@@ -561,4 +892,152 @@ export function validateServerGroupSubmissionPayload(
       tags: tagsResult.tags,
     },
   };
+}
+
+export const VISITOR_IP_WINDOW_MS = 10 * 60 * 1000;
+export const MAX_VISITOR_IP_SUBMISSIONS_PER_WINDOW = 5;
+export const VISITOR_EMAIL_WINDOW_MS = 24 * 60 * 60 * 1000;
+export const MAX_VISITOR_EMAIL_SUBMISSIONS_PER_DAY = 3;
+
+export async function sha256Hex(value: string): Promise<string> {
+  const clean = String(value || "").trim().toLowerCase();
+  const data = new TextEncoder().encode(clean);
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+export function filterWindowTimestamps(
+  raw: unknown,
+  windowMs: number,
+  nowMs: number = Date.now()
+): string[] {
+  if (!Array.isArray(raw)) return [];
+  const cutoff = nowMs - windowMs;
+  const out: string[] = [];
+  for (const item of raw) {
+    if (typeof item !== "string") continue;
+    const t = Date.parse(item);
+    if (Number.isFinite(t) && t >= cutoff && t <= nowMs + 60_000) {
+      out.push(new Date(t).toISOString());
+    }
+  }
+  return out;
+}
+
+export function hasHoneypotTripped(body: Record<string, any>): boolean {
+  if (!body || typeof body !== "object") return false;
+  const honeypotFields = ["website", "_gotcha", "companyUrl", "hpField"] as const;
+  return honeypotFields.some((k) => typeof body[k] === "string" && body[k].trim().length > 0);
+}
+
+export function isRecordDisabled(doc: Record<string, any> | null | undefined): boolean {
+  if (!doc) return false;
+  return doc.enabled === false || doc.status === "disabled";
+}
+
+export async function verifyTurnstileToken(opts: {
+  secretKey?: string;
+  token?: string;
+  remoteIp?: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  const secret = String(opts.secretKey || "").trim();
+  if (!secret) {
+    return { ok: true };
+  }
+  const token = String(opts.token || "").trim();
+  if (!token) {
+    return { ok: false, error: "Please complete the security verification check." };
+  }
+  try {
+    const form = new URLSearchParams();
+    form.set("secret", secret);
+    form.set("response", token);
+    if (opts.remoteIp && opts.remoteIp !== "local") {
+      form.set("remoteip", opts.remoteIp);
+    }
+    const resp = await fetch("https://challenges.cloudflare.com/turnstile/siteverify", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+    });
+    if (!resp.ok) {
+      return { ok: false, error: "Security verification service unavailable. Please retry." };
+    }
+    const data: any = await resp.json().catch(() => ({}));
+    if (data?.success === true) {
+      return { ok: true };
+    }
+    return { ok: false, error: "Security verification failed. Please retry and submit again." };
+  } catch {
+    return { ok: false, error: "Security verification failed. Please retry." };
+  }
+}
+
+export function buildSubmissionDocuments(input: {
+  groupId: string;
+  validated: ValidatedServerGroupPayload;
+  submitterType: "visitor" | "user";
+  submittedByUid: string;
+  submitterName: string;
+  submitterEmail: string;
+  publicContactPhone: string;
+  status: "pending" | "approved";
+  timestampValue: unknown;
+}): {
+  groupDoc: Record<string, any>;
+  ownershipDoc: Record<string, any>;
+} {
+  const isVisitor = input.submitterType === "visitor";
+  const safeStatus = isVisitor ? "pending" : input.status;
+  const safeSubmittedBy = isVisitor ? "" : input.submittedByUid;
+  const safePhone = isVisitor ? "" : input.publicContactPhone;
+
+  const groupDoc: Record<string, any> = {
+    name: input.validated.name,
+    tagline: input.validated.tagline,
+    platform: input.validated.platform,
+    categoryId: input.validated.categoryId,
+    categoryName: input.validated.categoryName,
+    contentType: input.validated.contentType,
+    logoUrl: input.validated.logoUrl,
+    description: input.validated.description,
+    language: input.validated.language,
+    state: input.validated.state,
+    district: input.validated.district,
+    city: input.validated.city,
+    rules: input.validated.rules,
+    minimumAge: input.validated.minimumAge,
+    tags: input.validated.tags,
+    joinUrl: input.validated.joinUrl,
+    publicContactPhone: safePhone,
+    submittedBy: safeSubmittedBy,
+    submitterType: input.submitterType,
+    status: safeStatus,
+    featured: false,
+    pinned: false,
+    hidden: false,
+    trending: false,
+    viewsCount: 0,
+    joinCount: 0,
+    reportCount: 0,
+    memberCount: 0,
+    linkStatus: "Active",
+    createdAt: input.timestampValue,
+    updatedAt: input.timestampValue,
+  };
+
+  const ownershipDoc: Record<string, any> = {
+    groupId: input.groupId,
+    submittedBy: safeSubmittedBy,
+    ownerUid: safeSubmittedBy,
+    submitterType: input.submitterType,
+    submittedByName: input.submitterName.slice(0, 100),
+    submittedByEmail: input.submitterEmail.slice(0, 150),
+    createdAt: input.timestampValue,
+    updatedAt: input.timestampValue,
+  };
+
+  return { groupDoc, ownershipDoc };
 }

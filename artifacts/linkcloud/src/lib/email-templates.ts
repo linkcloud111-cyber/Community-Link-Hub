@@ -10,6 +10,7 @@ export type ForcedEmailEvent =
   | "account_deleted";
 
 export type OptionalEmailEvent =
+  | "group_submitted"
   | "group_approved"
   | "group_changes_requested"
   | "contact_reply"
@@ -30,6 +31,7 @@ export const FORCED_EMAIL_EVENTS: readonly ForcedEmailEvent[] = [
 ];
 
 export const OPTIONAL_EMAIL_EVENTS: readonly OptionalEmailEvent[] = [
+  "group_submitted",
   "group_approved",
   "group_changes_requested",
   "contact_reply",
@@ -321,6 +323,28 @@ export function buildTransactionalEmail(input: TransactionalEmailPayloadInput): 
         `,
       });
       const text = `Hello ${name},\n\nYour group "${groupName}" was permanently removed.\nReason: ${reason}\n\n${appUrl}`;
+      return { subject, html, text, isForced };
+    }
+
+    case "group_submitted": {
+      const subject = `LinkCloud: We Received "${groupName}" for Review`;
+      const html = wrapEmailLayout({
+        badge: "Submission Received",
+        heading: "Community Listing Submitted for Review",
+        accentHex: "#4f46e5",
+        appUrl,
+        footerNote:
+          "You received this email because your address was provided on a LinkCloud community submission. Your email is never shown publicly.",
+        bodyHtml: `
+          <p style="margin:0 0 14px;">Hello ${safeName},</p>
+          <p style="margin:0 0 14px;">Thank you for submitting <strong>${safeGroup}</strong> to LinkCloud.</p>
+          <p style="margin:0 0 14px;">Our moderation team reviews new submissions within 24–48 hours and will send an update to this email address once reviewed.</p>
+          <div style="margin:22px 0;">
+            <a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;padding:11px 22px;border-radius:8px;">Visit LinkCloud</a>
+          </div>
+        `,
+      });
+      const text = `Hello ${name},\n\nWe received your community submission "${groupName}" for review. Our moderation team reviews listings within 24-48 hours and will email you an update.\n\n${appUrl}`;
       return { subject, html, text, isForced };
     }
 

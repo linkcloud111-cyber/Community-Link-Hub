@@ -5,8 +5,7 @@ import { fetchPublicFaqs, usePublishedCmsPage } from "@/lib/cms-client";
 import { usePageSEO } from "@/lib/page-meta";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
+import { useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import type { FAQItem } from "@/lib/types";
 
 function formatCmsDate(iso?: string): string | null {
@@ -21,9 +20,9 @@ function formatCmsDate(iso?: string): string | null {
 }
 
 export default function FAQPage() {
-  const { settings } = useSiteSettings();
+  const { mode: submissionMode } = useSubmissionMode();
   const { isWebmaster } = useAuth();
-  const canSubmit = Boolean(isWebmaster || isPublicSubmissionsAllowed(settings));
+  const canSubmit = Boolean(isWebmaster || submissionMode !== "closed");
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("faq");
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");

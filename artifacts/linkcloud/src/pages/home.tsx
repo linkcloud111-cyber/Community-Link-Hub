@@ -11,7 +11,7 @@ import {
 import { fetchPublicFaqs } from "@/lib/cms-client";
 import type { Group, FAQItem } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useSiteStats } from "@/hooks/useSiteStats";
 import {
@@ -19,10 +19,7 @@ import {
   formatHeroSubtitleText,
   formatIndianNumber,
 } from "@/lib/format";
-import {
-  DEFAULT_SITE_SETTINGS,
-  isPublicSubmissionsAllowed,
-} from "@/lib/default-site-settings";
+import { DEFAULT_SITE_SETTINGS } from "@/lib/default-site-settings";
 import GroupCard from "@/components/group-card";
 import SkeletonCard from "@/components/skeleton-card";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -62,6 +59,7 @@ export default function Home() {
 
   // Settings from live context & FAQs from Firestore
   const { settings } = useSiteSettings();
+  const { mode: submissionMode } = useSubmissionMode();
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
 
   // Suggestions for autocomplete search bar
@@ -343,7 +341,7 @@ export default function Home() {
                 <Link
                   href={
                     !isWebmaster &&
-                    !isPublicSubmissionsAllowed(settings) &&
+                    submissionMode === "closed" &&
                     settings?.heroButtonLink?.trim() === "/submit"
                       ? "/groups"
                       : settings?.heroButtonLink?.trim() || "/groups"

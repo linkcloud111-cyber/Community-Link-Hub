@@ -5,6 +5,7 @@ import {
   adminCreateCustomToken,
 } from "../email-change/_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
+import { validateFullName } from "../../../src/lib/group-validation";
 
 export async function onRequestOptions(): Promise<Response> {
   return new Response(null, {
@@ -43,18 +44,11 @@ export async function onRequestPost(context: {
 
   const { fullName, dob, email, phone, password } = body;
 
-  const rawName = typeof fullName === "string" ? fullName.trim().replace(/\s+/g, " ") : "";
-  if (!rawName || !/^[a-zA-Z\s.']+$/.test(rawName)) {
-    return errorResponse("Full Name can only contain letters, spaces, dots, and apostrophes.", 400);
+  const nameCheck = validateFullName(typeof fullName === "string" ? fullName : "");
+  if (!nameCheck.valid) {
+    return errorResponse(nameCheck.error || "Invalid Full Name.", 400);
   }
-  const letterCount = rawName.replace(/[^a-zA-Z]/g, "").length;
-  if (letterCount < 2) {
-    return errorResponse("Full Name must contain at least 2 letters.", 400);
-  }
-  if (rawName.length > 100) {
-    return errorResponse("Full Name must not exceed 100 characters.", 400);
-  }
-  const cleanName = rawName.toUpperCase();
+  const cleanName = nameCheck.formatted;
 
   if (!dob || typeof dob !== "string") {
     return errorResponse("Date of Birth is required.", 400);

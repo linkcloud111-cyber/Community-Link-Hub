@@ -94,7 +94,7 @@ async function runTests() {
       groupDescriptionMaxLength: 2000,
       groupRulesMaxLength: 2000,
       maxTagsPerGroup: 25,
-      groupSubmissionEnabled: true,
+      submissionMode: "signin",
       autoApproveGroups: false,
     });
 
@@ -251,7 +251,7 @@ async function runTests() {
       let seoCachesInvalidated = 0;
       const writtenDocs = [];
       let currentSiteSettings = {
-        groupSubmissionEnabled: true,
+        submissionMode: "signin",
         autoApproveGroups: false,
         groupNameMaxLength: 150,
         groupTaglineMaxLength: 200,
@@ -333,6 +333,9 @@ async function runTests() {
                   if (col === "users" && id === "user_123") {
                     return { exists: true, data: () => ({ displayName: "Aarav", email: "member@example.com", status: "active" }) };
                   }
+                  if (col === "categories" && id === "cat-tech") {
+                    return { exists: true, data: () => ({ id: "cat-tech", name: "Technology", enabled: true }) };
+                  }
                   return { exists: false, data: () => null };
                 },
               };
@@ -342,7 +345,7 @@ async function runTests() {
                 limit() {
                   return {
                     async get() {
-                      return { empty: !dupExists };
+                      return { empty: !dupExists, docs: [] };
                     },
                   };
                 },
@@ -383,7 +386,7 @@ async function runTests() {
       check(malRes.read().status === 400, "5b. Node /api/groups/submit rejects non-string malformed tagline with 400");
 
       // Submissions paused 403
-      currentSiteSettings.groupSubmissionEnabled = false;
+      currentSiteSettings.submissionMode = "closed";
       const pausedReq = createNodeReq(
         "POST",
         "/api/groups/submit",
@@ -392,10 +395,10 @@ async function runTests() {
       );
       const pausedRes = createNodeRes();
       await handleGroupSubmitRequest(pausedReq, pausedRes);
-      check(pausedRes.read().status === 403, "5c. Node /api/groups/submit blocks non-webmaster when groupSubmissionEnabled=false");
+      check(pausedRes.read().status === 403, "5c. Node /api/groups/submit blocks non-webmaster when submissionMode='closed'");
 
       // Re-enable + Anti-tamper + PII isolation check
-      currentSiteSettings.groupSubmissionEnabled = true;
+      currentSiteSettings.submissionMode = "signin";
       currentSiteSettings.autoApproveGroups = false;
       const tamperReq = createNodeReq(
         "POST",
@@ -496,6 +499,7 @@ async function runTests() {
                 contents: `
                   exports.firestoreGetDoc = async (p) => globalThis.__MOCK_CF_GET__(p);
                   exports.firestoreSetDoc = async (p, d) => { globalThis.__MOCK_CF_WRITES__.push({ path: p, data: d }); };
+                  exports.firestoreAddDoc = async (col, d) => { globalThis.__MOCK_CF_WRITES__.push({ path: col + "/mock", data: d }); return "mock_doc_id"; };
                   exports.firestoreRunQueryField = async () => [];
                 `,
                 loader: "js",
@@ -515,9 +519,10 @@ async function runTests() {
       };
       globalThis.__MOCK_CF_GET__ = async (p) => {
         if (p === "users/cf_uid_1") return { displayName: "CF User", email: "cf@example.com", status: "active" };
+        if (p === "categories/cat-tech") return { id: "cat-tech", name: "Technology", enabled: true };
         if (p === "settings/site") {
           return {
-            groupSubmissionEnabled: true,
+            submissionMode: "signin",
             autoApproveGroups: true,
             groupNameMaxLength: 150,
             groupTaglineMaxLength: 200,

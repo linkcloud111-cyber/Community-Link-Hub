@@ -1,4 +1,4 @@
-import type { FilterSettings, SiteSettings } from "./types";
+import type { FilterSettings, SiteSettings, SubmissionMode } from "./types";
 
 export const DEFAULT_FILTER_SETTINGS: FilterSettings = {
   categoryFilterEnabled: true,
@@ -116,8 +116,9 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   googleSiteVerification: "",
 
   // System Master Toggles
-  allowPublicSubmissions: true,
+  submissionMode: "signin",
   submissionsClosedMessage: "",
+  blockedSubmissionEmails: [],
   autoApproveGroups: false,
   requireGroupLogo: false,
   groupNameMaxLength: 100,
@@ -160,6 +161,7 @@ const RETIRED_SETTINGS_KEYS = [
   "footerLogo",
   "theme",
   "contactEmail",
+  "allowPublicSubmissions",
   "groupSubmissionEnabled",
   "submissionsEnabled",
   "requireApproval",
@@ -170,21 +172,42 @@ const RETIRED_SETTINGS_KEYS = [
   "enableComplaintPage",
 ] as const;
 
-export function isPublicSubmissionsAllowed(
+export function resolveSubmissionMode(
   settings?: Partial<SiteSettings> | Record<string, any> | null
-): boolean {
-  if (!settings || typeof settings !== "object") return true;
-  if (typeof settings.allowPublicSubmissions === "boolean") {
-    return settings.allowPublicSubmissions;
+): SubmissionMode {
+  if (!settings || typeof settings !== "object") return "signin";
+  const rawMode = (settings as Record<string, any>).submissionMode;
+  if (rawMode === "closed" || rawMode === "signin" || rawMode === "public") {
+    return rawMode;
   }
   const legacy = settings as Record<string, any>;
-  if (typeof legacy.submissionsEnabled === "boolean") {
-    return legacy.submissionsEnabled;
+  for (const legacyKey of ["allowPublicSubmissions", "submissionsEnabled", "groupSubmissionEnabled"] as const) {
+    if (typeof legacy[legacyKey] === "boolean") {
+      return legacy[legacyKey] ? "signin" : "closed";
+    }
   }
-  if (typeof legacy.groupSubmissionEnabled === "boolean") {
-    return legacy.groupSubmissionEnabled;
+  return "signin";
+}
+
+
+export function normalizeBlockedSubmissionEmails(raw: unknown): string[] {
+  const entries = Array.isArray(raw)
+    ? raw
+    : typeof raw === "string"
+    ? raw.split(/[\n,;]+/)
+    : [];
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const entry of entries) {
+    const clean = String(entry || "").trim().toLowerCase();
+    if (!clean || clean.length > 160 || /\s/.test(clean)) continue;
+    if (!seen.has(clean)) {
+      seen.add(clean);
+      out.push(clean);
+    }
+    if (out.length >= 500) break;
   }
-  return true;
+  return out;
 }
 
 /**
@@ -278,7 +301,8 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
       ? input.enableComplaintPage
       : DEFAULT_SITE_SETTINGS.complaintSystemEnabled;
 
-  const allowPublicSubmissions = isPublicSubmissionsAllowed(input);
+  const submissionMode = resolveSubmissionMode(input);
+  const blockedSubmissionEmails = normalizeBlockedSubmissionEmails(input.blockedSubmissionEmails);
 
   for (const retiredKey of RETIRED_SETTINGS_KEYS) {
     delete input[retiredKey];
@@ -345,8 +369,9 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
     faviconUrl: normalizedFavicon,
     websiteTheme: normalizedTheme,
     allowIndexing: input.allowIndexing !== false,
-    allowPublicSubmissions,
+    submissionMode,
     submissionsClosedMessage: cleanText(input.submissionsClosedMessage),
+    blockedSubmissionEmails,
     autoApproveGroups: autoApprove,
     requireGroupLogo: input.requireGroupLogo === true,
     publicDirectoryEnabled,

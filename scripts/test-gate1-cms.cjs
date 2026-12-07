@@ -87,7 +87,7 @@ async function runTests() {
       maintenanceMode: false,
       websiteTheme: "dark",
       userRegistrationEnabled: true,
-      groupSubmissionEnabled: true,
+      submissionMode: "signin",
       filterSettings: { categoryFilterEnabled: true, platformFilterEnabled: true },
       privacyPolicyContent:
         "LinkCloud respects user privacy. We do not store or inspect private chat content, messages, or member lists.",

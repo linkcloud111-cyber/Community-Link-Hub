@@ -8,8 +8,9 @@ import {
 import {
   DEFAULT_FILTER_SETTINGS,
   DEFAULT_SITE_SETTINGS,
-  isPublicSubmissionsAllowed,
+  normalizeBlockedSubmissionEmails,
   normalizeSiteSettings,
+  resolveSubmissionMode,
 } from "@/lib/default-site-settings";
 import {
   adminCreateFaq,
@@ -24,6 +25,7 @@ import {
 } from "@/lib/cms-client";
 import type {
   SiteSettings,
+  SubmissionMode,
   FAQItem,
   AuditLog,
   SearchAnalytics,
@@ -99,7 +101,13 @@ import {
   Check,
   RefreshCw,
   MapPin,
+  RotateCcw,
 } from "lucide-react";
+import {
+  RestoreDefaultSettingsDialog,
+  type SettingsResetApiResponse,
+} from "@/components/admin/RestoreDefaultSettingsDialog";
+import { TIER1_ALLOWLISTED_STORAGE_KEYS } from "@/lib/reset-manifest";
 import {
   ADMIN_INPUT_CLASS,
   ADMIN_INPUT_MONO_CLASS,
@@ -142,6 +150,7 @@ export default function AdminSettings() {
     settings: liveSettings,
     loading: liveSettingsLoading,
     error: settingsError,
+    setUserThemePreference,
     refreshSettings,
   } = useSiteSettings();
   const [location] = useLocation();
@@ -178,14 +187,40 @@ export default function AdminSettings() {
   // Site Settings Draft State synced from authoritative SiteSettingsContext
   const [settings, setSettings] = useState<SiteSettings>(() => liveSettings);
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
-  const [confirmDisableSubmissionsOpen, setConfirmDisableSubmissionsOpen] =
-    useState(false);
+  const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
+  const [lastResetSummary, setLastResetSummary] =
+    useState<SettingsResetApiResponse | null>(null);
+  const [pendingSubmissionModeConfirm, setPendingSubmissionModeConfirm] =
+    useState<"closed" | "public" | null>(null);
+  const [blockedEmailInput, setBlockedEmailInput] = useState("");
+  const [turnstileConfigured, setTurnstileConfigured] = useState<boolean>(() =>
+    Boolean((import.meta as any)?.env?.VITE_TURNSTILE_SITE_KEY)
+  );
 
   useEffect(() => {
     if (!hasUnsavedDraft) {
       setSettings(normalizeSiteSettings(liveSettings));
     }
   }, [liveSettings, hasUnsavedDraft]);
+
+  useEffect(() => {
+    if (tab !== "system") return;
+    let cancelled = false;
+    fetch("/api/groups/submit")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!cancelled && data && typeof data.turnstileEnabled === "boolean") {
+          setTurnstileConfigured(
+            data.turnstileEnabled ||
+              Boolean((import.meta as any)?.env?.VITE_TURNSTILE_SITE_KEY)
+          );
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [tab]);
 
   // Additional Data Collections
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
@@ -2213,161 +2248,355 @@ export default function AdminSettings() {
                         }))
                       }
                     />
-                    <ToggleCard
-                      title="Public Group Submissions"
-                      description="When OFF, users see the Submissions Paused message everywhere."
-                      enabled={isPublicSubmissionsAllowed(settings)}
-                      onToggle={() => {
-                        if (isPublicSubmissionsAllowed(settings)) {
-                          setConfirmDisableSubmissionsOpen(true);
-                        } else {
-                          setHasUnsavedDraft(true);
-                          setSettings((s) => ({
-                            ...s,
-                            allowPublicSubmissions: true,
-                          }));
+                    {(() => {
+                      const activeSubmissionMode = resolveSubmissionMode(settings);
+                      const blockedList = normalizeBlockedSubmissionEmails(
+                        settings.blockedSubmissionEmails
+                      );
+                      const modeOptions: Array<{
+                        value: SubmissionMode;
+                        label: string;
+                        helper: string;
+                      }> = [
+                        {
+                          value: "closed",
+                          label: "Closed",
+                          helper:
+                            "Hides all Submit links and pauses user submissions.",
+                        },
+                        {
+                          value: "signin",
+                          label: "Sign-in required",
+                          helper:
+                            "Signed-in active members may submit; guests redirect to login.",
+                        },
+                        {
+                          value: "public",
+                          label: "Open to public visitors",
+                          helper:
+                            "Anyone can submit with Name, Email, consent, and pending review.",
+                        },
+                      ];
+
+                      const activeModeMeta =
+                        modeOptions.find(
+                          (o) => o.value === activeSubmissionMode
+                        ) || modeOptions[1];
+
+                      const handleSelectSubmissionMode = (
+                        targetMode: SubmissionMode
+                      ) => {
+                        if (targetMode === activeSubmissionMode) return;
+                        if (targetMode === "closed" || targetMode === "public") {
+                          setPendingSubmissionModeConfirm(targetMode);
+                          return;
                         }
-                      }}
-                    />
-                    <div className="p-4 rounded-xl border border-border bg-muted/30 flex items-start gap-3">
-                      <Lock className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                      <div className="min-w-0">
-                        <div className="text-sm font-semibold text-foreground">
-                          Authenticated Submissions Policy
+                        setHasUnsavedDraft(true);
+                        setSettings((s) => ({
+                          ...s,
+                          submissionMode: targetMode,
+                        }));
+                      };
+
+                      const handleAddBlockedEntries = () => {
+                        const incoming = normalizeBlockedSubmissionEmails(
+                          blockedEmailInput
+                        );
+                        if (incoming.length === 0) {
+                          toast.error(
+                            "Enter a valid email (user@domain.com) or domain (tempmail.com)."
+                          );
+                          return;
+                        }
+                        const merged = normalizeBlockedSubmissionEmails([
+                          ...blockedList,
+                          ...incoming,
+                        ]);
+                        setHasUnsavedDraft(true);
+                        setSettings((s) => ({
+                          ...s,
+                          blockedSubmissionEmails: merged,
+                        }));
+                        setBlockedEmailInput("");
+                      };
+
+                      const handleRemoveBlockedEntry = (target: string) => {
+                        setHasUnsavedDraft(true);
+                        setSettings((s) => ({
+                          ...s,
+                          blockedSubmissionEmails: blockedList.filter(
+                            (item) => item !== target
+                          ),
+                        }));
+                      };
+
+                      return (
+                        <div className="col-span-full space-y-4">
+                          <AdminCard className="p-4 sm:p-5 space-y-4">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <h4 className="text-sm font-semibold text-foreground">
+                                  Community Submission Mode
+                                </h4>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                  Controls who can access /submit and whether Submit CTAs are shown publicly. Webmaster can always add groups.
+                                </p>
+                              </div>
+                              <AdminBadge
+                                variant={
+                                  activeSubmissionMode === "closed"
+                                    ? "warning"
+                                    : activeSubmissionMode === "public"
+                                    ? "success"
+                                    : "primary"
+                                }
+                              >
+                                Active: {activeModeMeta.label}
+                              </AdminBadge>
+                            </div>
+
+                            <div
+                              role="radiogroup"
+                              aria-label="Community Submission Mode"
+                              className="grid grid-cols-1 md:grid-cols-3 gap-2.5"
+                            >
+                              {modeOptions.map((opt) => {
+                                const selected =
+                                  activeSubmissionMode === opt.value;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    role="radio"
+                                    aria-checked={selected}
+                                    onClick={() =>
+                                      handleSelectSubmissionMode(opt.value)
+                                    }
+                                    className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                      selected
+                                        ? "border-primary bg-primary/10"
+                                        : "border-border bg-background hover:bg-muted/60"
+                                    }`}
+                                  >
+                                    <div className="flex items-center justify-between gap-2">
+                                      <span className="text-sm font-semibold text-foreground">
+                                        {opt.label}
+                                      </span>
+                                      {selected && (
+                                        <AdminBadge variant="primary">
+                                          Selected
+                                        </AdminBadge>
+                                      )}
+                                    </div>
+                                    <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
+                                      {opt.helper}
+                                    </p>
+                                  </button>
+                                );
+                              })}
+                            </div>
+
+                            {!turnstileConfigured && (
+                              <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
+                                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                                <div className="space-y-0.5">
+                                  <p className="font-semibold">
+                                    CAPTCHA not configured
+                                  </p>
+                                  <p className="text-amber-800 dark:text-amber-300 leading-relaxed">
+                                    Cloudflare Turnstile keys (TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY) are not configured yet. Public visitor submissions still work with honeypot, email rate limits, and disposable-email blocking, and will automatically enforce Turnstile once keys are added.
+                                  </p>
+                                </div>
+                              </div>
+                            )}
+
+                            <AdminField
+                              label="Custom Submissions Closed Message"
+                              rightLabel={
+                                <span className="text-xs font-mono text-muted-foreground">
+                                  {(settings.submissionsClosedMessage || "").length} / 300
+                                </span>
+                              }
+                              helper="Shown on /submit and returned by the API when Submission Mode is Closed."
+                            >
+                              <textarea
+                                value={settings.submissionsClosedMessage || ""}
+                                onChange={(e) => {
+                                  setHasUnsavedDraft(true);
+                                  setSettings((s) => ({
+                                    ...s,
+                                    submissionsClosedMessage: e.target.value,
+                                  }));
+                                }}
+                                placeholder="Community link submissions are currently paused by the webmaster for review. Please check back later."
+                                className={ADMIN_TEXTAREA_CLASS}
+                                maxLength={300}
+                                rows={2}
+                              />
+                            </AdminField>
+
+                            <AdminField
+                              label="Blocked & Disposable Submission Emails / Domains"
+                              rightLabel={
+                                <AdminBadge variant="neutral">
+                                  {blockedList.length} blocked
+                                </AdminBadge>
+                              }
+                              helper="Optional list (empty by default). Enter exact addresses (spam@example.com) or domains (tempmail.com) separated by comma or newline."
+                            >
+                              <div className="space-y-2.5">
+                                <div className="flex flex-col sm:flex-row gap-2">
+                                  <input
+                                    type="text"
+                                    value={blockedEmailInput}
+                                    onChange={(e) =>
+                                      setBlockedEmailInput(e.target.value)
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === "Enter") {
+                                        e.preventDefault();
+                                        handleAddBlockedEntries();
+                                      }
+                                    }}
+                                    placeholder="e.g. tempmail.com, mailinator.com, spam@example.com"
+                                    className={ADMIN_INPUT_CLASS}
+                                  />
+                                  <AdminActionButton
+                                    type="button"
+                                    variant="secondary"
+                                    size="header"
+                                    icon={Plus}
+                                    onClick={handleAddBlockedEntries}
+                                  >
+                                    Add Entry
+                                  </AdminActionButton>
+                                </div>
+                                {blockedList.length > 0 && (
+                                  <div className="flex flex-wrap gap-1.5 pt-1">
+                                    {blockedList.map((entry) => (
+                                      <span
+                                        key={entry}
+                                        className="inline-flex items-center gap-1.5 rounded-md border border-border bg-muted px-2.5 py-1 text-xs font-mono text-foreground"
+                                      >
+                                        <span>{entry}</span>
+                                        <button
+                                          type="button"
+                                          onClick={() =>
+                                            handleRemoveBlockedEntry(entry)
+                                          }
+                                          aria-label={`Remove ${entry}`}
+                                          className="text-muted-foreground hover:text-destructive cursor-pointer"
+                                        >
+                                          ×
+                                        </button>
+                                      </span>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </AdminField>
+                          </AdminCard>
                         </div>
-                        <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">
-                          Sign-in is permanently enforced on all community link
-                          submissions to prevent spam and verify ownership.
-                        </p>
-                      </div>
-                    </div>
-                    <div
-                      className={`col-span-full rounded-xl p-4 space-y-2 border ${
-                        !isPublicSubmissionsAllowed(settings)
-                          ? "bg-amber-500/10 border-amber-500/30"
-                          : "bg-card border-border"
-                      }`}
-                    >
-                      <label className="text-xs font-semibold uppercase tracking-wide flex items-center gap-1.5 text-foreground">
-                        {!isPublicSubmissionsAllowed(settings) && (
-                          <AlertTriangle className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
-                        )}
-                        Custom Submissions Closed Message
-                      </label>
-                      <textarea
-                        value={settings.submissionsClosedMessage || ""}
-                        onChange={(e) => {
-                          setHasUnsavedDraft(true);
-                          setSettings((s) => ({
-                            ...s,
-                            submissionsClosedMessage: e.target.value,
-                          }));
-                        }}
-                        placeholder="Community link submissions are currently paused by the webmaster for review. Please check back later."
-                        className={ADMIN_TEXTAREA_CLASS}
-                        maxLength={300}
-                        rows={2}
-                      />
-                      <div className="flex justify-between items-center text-xs text-muted-foreground">
-                        <span>
-                          Shown on submission pages and returned by the API when
-                          Public Group Submissions is disabled.
-                        </span>
-                        <span className="font-mono">
-                          {(settings.submissionsClosedMessage || "").length} / 300
-                        </span>
-                      </div>
-                    </div>
+                      );
+                    })()}
                     <ToggleCard
                       title="Bookmark & Favorites"
                       description="Allow users to save groups to dashboard"
                       enabled={settings.favoritesEnabled}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           favoritesEnabled: !s.favoritesEnabled,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Abuse Report System"
                       description="Enable community report links on group pages"
                       enabled={settings.reportSystemEnabled}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           reportSystemEnabled: !s.reportSystemEnabled,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Grievance & Complaints"
                       description="Allow filing legal/formal grievances"
                       enabled={settings.complaintSystemEnabled}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           complaintSystemEnabled: !s.complaintSystemEnabled,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Contact Support Form"
                       description="Enable public webmaster contact page"
                       enabled={settings.contactFormEnabled}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           contactFormEnabled: !s.contactFormEnabled,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Website Announcements Banner"
                       description="Show active global announcements banner across the site"
                       enabled={settings.announcementsEnabled !== false}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           announcementsEnabled:
                             s.announcementsEnabled === false,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Global Directory Search"
                       description="Enable search bars on homepage and community directory"
                       enabled={settings.searchEnabled !== false}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           searchEnabled: s.searchEnabled === false,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Public Group Directory"
                       description="Allow public visitors to browse approved communities"
                       enabled={settings.publicDirectoryEnabled !== false}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           publicDirectoryEnabled:
                             s.publicDirectoryEnabled === false,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Member Profile Editing"
                       description="Allow signed-in members to edit profile details and avatar"
                       enabled={settings.profileEditingEnabled !== false}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           profileEditingEnabled:
                             s.profileEditingEnabled === false,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Auto-Approve Submitted Groups"
@@ -2385,24 +2614,26 @@ export default function AdminSettings() {
                       title="Require Group Logo Image"
                       description="Require submitting a community logo image URL or upload before acceptance"
                       enabled={settings.requireGroupLogo === true}
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           requireGroupLogo: s.requireGroupLogo !== true,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     <ToggleCard
                       title="Maintenance Mode"
                       description="Block directory access & show maintenance screen"
                       enabled={settings.maintenanceMode}
                       danger
-                      onToggle={() =>
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
                         setSettings((s) => ({
                           ...s,
                           maintenanceMode: !s.maintenanceMode,
-                        }))
-                      }
+                        }));
+                      }}
                     />
                     {settings.maintenanceMode && (
                       <div className="col-span-full bg-amber-500/10 border border-amber-500/30 rounded-xl p-4 space-y-2">
@@ -2412,12 +2643,13 @@ export default function AdminSettings() {
                         </label>
                         <textarea
                           value={settings.maintenanceMessage || ""}
-                          onChange={(e) =>
+                          onChange={(e) => {
+                            setHasUnsavedDraft(true);
                             setSettings((s) => ({
                               ...s,
                               maintenanceMessage: e.target.value,
-                            }))
-                          }
+                            }));
+                          }}
                           placeholder="LinkCloud is currently undergoing scheduled system upgrades and database optimization. We will be back online shortly!"
                           className={ADMIN_TEXTAREA_CLASS}
                           maxLength={300}
@@ -2525,6 +2757,61 @@ export default function AdminSettings() {
                         />
                       </AdminField>
                     </div>
+                  </div>
+
+                  {/* Webmaster Maintenance — Factory Reset Settings Only */}
+                  <div className="pt-4 border-t border-border space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-border bg-muted/20">
+                      <div className="space-y-1 min-w-0">
+                        <h3 className="font-semibold text-base text-foreground flex items-center gap-2">
+                          <RotateCcw className="w-4 h-4 text-primary shrink-0" />
+                          <span>Webmaster Maintenance</span>
+                        </h3>
+                        <p className="text-xs text-muted-foreground leading-relaxed">
+                          Restore allowlisted platform branding, layout, directory
+                          filters, SEO defaults, and master switches back to factory
+                          defaults. Never deletes users, communities, ownership, CMS,
+                          locations, blocked emails, contact details, or logs.
+                        </p>
+                      </div>
+                      <AdminActionButton
+                        type="button"
+                        variant="danger-ghost"
+                        size="card"
+                        icon={RotateCcw}
+                        disabled={saving || restoreDialogOpen}
+                        onClick={() => setRestoreDialogOpen(true)}
+                        className="min-h-[44px]"
+                      >
+                        Restore Default Settings
+                      </AdminActionButton>
+                    </div>
+
+                    {lastResetSummary && lastResetSummary.success && (
+                      <div
+                        role="status"
+                        className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                      >
+                        <div className="space-y-0.5">
+                          <p className="font-semibold text-emerald-700 dark:text-emerald-400">
+                            Settings Restored ({lastResetSummary.restoredKeys.length}{" "}
+                            restored, {lastResetSummary.skippedKeys.length} protected/skipped)
+                          </p>
+                          <p className="text-muted-foreground font-mono text-[11px]">
+                            Operation: {lastResetSummary.operationId}
+                            {lastResetSummary.idempotentReplay ? " (verified replay)" : ""}
+                          </p>
+                        </div>
+                        <AdminActionButton
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          onClick={() => setTab("auditLog")}
+                        >
+                          View Audit Entry
+                        </AdminActionButton>
+                      </div>
+                    )}
                   </div>
                 </AdminCard>
               )}
@@ -4000,17 +4287,41 @@ export default function AdminSettings() {
                               : "Recently";
                           return (
                             <AdminRow key={log.id}>
-                              <div className="space-y-0.5 min-w-0 flex-1">
+                              <div className="space-y-1 min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-semibold text-xs text-primary">
+                                  <AdminBadge
+                                    variant={
+                                      log.action === "Settings Restored"
+                                        ? "success"
+                                        : log.action === "Settings Reset Failed"
+                                        ? "danger"
+                                        : "primary"
+                                    }
+                                  >
                                     {log.action}
-                                  </span>
+                                  </AdminBadge>
                                   <span className="text-xs text-muted-foreground">
                                     by{" "}
                                     {log.adminEmail ||
                                       log.actorEmail ||
                                       "webmaster"}
                                   </span>
+                                  {log.operationId && (
+                                    <AdminBadge variant="neutral" className="font-mono">
+                                      {log.operationId}
+                                    </AdminBadge>
+                                  )}
+                                  {Array.isArray(log.restoredKeys) && (
+                                    <AdminBadge variant="neutral" className="font-mono">
+                                      {log.restoredKeys.length} restored
+                                    </AdminBadge>
+                                  )}
+                                  {Array.isArray(log.failedKeys) &&
+                                    log.failedKeys.length > 0 && (
+                                      <AdminBadge variant="danger" className="font-mono">
+                                        {log.failedKeys.length} failed
+                                      </AdminBadge>
+                                    )}
                                 </div>
                                 <p className="text-xs text-muted-foreground">
                                   {log.details}
@@ -4661,19 +4972,76 @@ export default function AdminSettings() {
       />
 
       <ConfirmDialog
-        open={confirmDisableSubmissionsOpen}
-        onOpenChange={setConfirmDisableSubmissionsOpen}
-        title="Disable Public Group Submissions?"
-        description="Disabling this switch hides all public and dashboard Submit Group buttons across LinkCloud and blocks non-webmaster members from submitting new listings until re-enabled. Existing approved listings remain public."
-        confirmText="Disable Submissions"
-        cancelText="Keep Enabled"
+        open={pendingSubmissionModeConfirm === "closed"}
+        onOpenChange={(open) => {
+          if (!open) setPendingSubmissionModeConfirm(null);
+        }}
+        title="Switch Submission Mode to Closed?"
+        description="Switching to Closed hides every Submit link and CTA across public pages and member dashboards, and blocks non-webmaster submissions until re-enabled. Existing approved communities remain public."
+        confirmText="Switch to Closed"
+        cancelText="Cancel"
         variant="warning"
         onConfirm={() => {
           setHasUnsavedDraft(true);
           setSettings((s) => ({
             ...s,
-            allowPublicSubmissions: false,
+            submissionMode: "closed",
           }));
+          setPendingSubmissionModeConfirm(null);
+        }}
+      />
+
+      <ConfirmDialog
+        open={pendingSubmissionModeConfirm === "public"}
+        onOpenChange={(open) => {
+          if (!open) setPendingSubmissionModeConfirm(null);
+        }}
+        title="Open Submissions to Public Visitors?"
+        description="Unauthenticated visitors can submit communities without creating an account, which increases spam exposure unless CAPTCHA and moderation review are monitored. The visitor form collects only Submitter Full Name, Submitter Email, privacy consent, and standard group listing fields, and every visitor submission enters the pending review queue."
+        confirmText="Enable Public Visitor Mode"
+        cancelText="Keep Current Mode"
+        variant="warning"
+        onConfirm={() => {
+          setHasUnsavedDraft(true);
+          setSettings((s) => ({
+            ...s,
+            submissionMode: "public",
+          }));
+          setPendingSubmissionModeConfirm(null);
+        }}
+      />
+      <RestoreDefaultSettingsDialog
+        open={restoreDialogOpen}
+        onClose={() => setRestoreDialogOpen(false)}
+        getIdToken={async () => {
+          if (!user) {
+            throw new Error(
+              "Webmaster authentication session missing. Please sign in again."
+            );
+          }
+          return user.getIdToken();
+        }}
+        onCompleted={async (result) => {
+          if (typeof window !== "undefined" && window.localStorage) {
+            for (const storageKey of TIER1_ALLOWLISTED_STORAGE_KEYS) {
+              try {
+                window.localStorage.removeItem(storageKey);
+              } catch {}
+            }
+          }
+          setUserThemePreference(null);
+          setHasUnsavedDraft(false);
+          setPreviewDevice("desktop");
+          setBlockedEmailInput("");
+          clearSiteSettingsCache();
+          await refreshSettings();
+          setLastResetSummary(result);
+          toast.success(
+            `Restored ${result.restoredKeys.length} default setting(s) (${result.skippedKeys.length} protected/skipped).`
+          );
+          getAuditLogs(30)
+            .then((updatedLogs) => setAuditLogs(updatedLogs))
+            .catch(() => {});
         }}
       />
     </AdminShell>

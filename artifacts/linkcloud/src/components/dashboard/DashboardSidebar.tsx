@@ -22,9 +22,8 @@ import {
   Layers,
 } from "lucide-react";
 import type { DashboardTab } from "@/hooks/useDashboardTabs";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 
 interface DashboardSidebarProps {
   activeTab: DashboardTab;
@@ -77,6 +76,7 @@ export function DashboardSidebar({
   }, [isMobileOpen, onCloseMobile]);
 
   const { settings } = useSiteSettings();
+  const { mode } = useSubmissionMode();
   const { isWebmaster } = useAuth();
 
   const mainNavItems: { id: DashboardTab; label: string; icon: any; badge?: number }[] = [
@@ -242,7 +242,7 @@ export function DashboardSidebar({
           </Link>
         )}
 
-        {(isPublicSubmissionsAllowed(settings) || isWebmaster) && (
+        {(mode !== "closed" || isWebmaster) && (
           <Link
             href="/submit"
             onClick={() => {

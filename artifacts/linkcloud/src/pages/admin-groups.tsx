@@ -18,11 +18,13 @@ import {
   bulkFeatureGroups,
   getUserProfile,
   getUserGroups,
+  blockSubmissionEmailAdmin,
 } from "@/lib/firestore";
 import {
   parseAndValidateTags,
   getLiveTagStats,
   getGroupLimits,
+  isSubmissionEmailBlocked,
   MAX_TAG_LENGTH,
   MIN_GROUP_DESCRIPTION_LENGTH,
 } from "@/lib/group-validation";
@@ -32,6 +34,7 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import { AdminShell } from "@/components/admin/AdminShell";
+import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   AdminActionButton,
   AdminCard,
@@ -73,12 +76,27 @@ import {
   MapPin,
   BadgeCheck,
   Download,
+  Ban,
+  Copy,
+  Check,
 } from "lucide-react";
 
-type FilterTab = "all" | "pending" | "approved" | "rejected" | "featured" | "hidden" | "inactive";
+type FilterTab =
+  | "all"
+  | "pending"
+  | "approved"
+  | "rejected"
+  | "visitor"
+  | "featured"
+  | "hidden"
+  | "inactive";
+
+function isVisitorSubmission(g: Group): boolean {
+  return g.submitterType === "visitor" || !g.submittedBy;
+}
 
 export default function AdminGroups() {
-  const { settings } = useSiteSettings();
+  const { settings, refreshSettings } = useSiteSettings();
   const groupLimits = getGroupLimits(settings);
   const {
     activeCategories: categories,
@@ -123,11 +141,47 @@ export default function AdminGroups() {
     "Misleading or inaccurate description",
   ];
 
-  // Submitter inspector modal state
+  // Submitter inspector & visitor email moderation state
   const [inspectSubmitterUid, setInspectSubmitterUid] = useState<string | null>(null);
   const [submitterProfile, setSubmitterProfile] = useState<UserProfile | null>(null);
   const [submitterHistory, setSubmitterHistory] = useState<Group[]>([]);
   const [submitterLoading, setSubmitterLoading] = useState(false);
+  const [blockEmailTarget, setBlockEmailTarget] = useState<string | null>(null);
+  const [blockingEmail, setBlockingEmail] = useState(false);
+  const [copiedEmailKey, setCopiedEmailKey] = useState<string | null>(null);
+
+  const handleCopyEmail = async (email: string, key: string) => {
+    const clean = (email || "").trim();
+    if (!clean) return;
+    try {
+      await navigator.clipboard.writeText(clean);
+      setCopiedEmailKey(key);
+      toast.success(`Copied ${clean}`);
+      setTimeout(() => {
+        setCopiedEmailKey((prev) => (prev === key ? null : prev));
+      }, 1800);
+    } catch {
+      toast.error("Could not copy email to clipboard");
+    }
+  };
+
+  const handleConfirmBlockEmail = async () => {
+    if (!blockEmailTarget) return;
+    setBlockingEmail(true);
+    try {
+      await blockSubmissionEmailAdmin(
+        blockEmailTarget,
+        settings.blockedSubmissionEmails || []
+      );
+      await refreshSettings();
+      toast.success(`Blocked "${blockEmailTarget}" from future public submissions.`);
+      setBlockEmailTarget(null);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to block submission email");
+    } finally {
+      setBlockingEmail(false);
+    }
+  };
 
   const handleInspectSubmitter = async (uid: string) => {
     if (!uid) return;
@@ -525,6 +579,7 @@ export default function AdminGroups() {
     if (filter === "pending" && g.status !== "pending") return false;
     if (filter === "approved" && g.status !== "approved") return false;
     if (filter === "rejected" && g.status !== "rejected") return false;
+    if (filter === "visitor" && !isVisitorSubmission(g)) return false;
     if (filter === "featured" && !g.featured) return false;
     if (filter === "hidden" && !g.hidden) return false;
     if (filter === "inactive" && g.linkStatus !== "inactive") return false;
@@ -584,6 +639,7 @@ export default function AdminGroups() {
     pending: groups.filter((g) => g.status === "pending").length,
     approved: groups.filter((g) => g.status === "approved").length,
     rejected: groups.filter((g) => g.status === "rejected").length,
+    visitor: groups.filter(isVisitorSubmission).length,
     featured: groups.filter((g) => g.featured).length,
     hidden: groups.filter((g) => g.hidden).length,
     inactive: groups.filter((g) => g.linkStatus === "inactive").length,
@@ -619,6 +675,7 @@ export default function AdminGroups() {
             { key: "pending", label: "Pending", count: counts.pending },
             { key: "approved", label: "Approved", count: counts.approved },
             { key: "rejected", label: "Rejected", count: counts.rejected },
+            { key: "visitor", label: "Visitor submissions", count: counts.visitor },
             { key: "featured", label: "Featured", count: counts.featured },
             { key: "hidden", label: "Hidden", count: counts.hidden },
             { key: "inactive", label: "Inactive", count: counts.inactive },
@@ -773,6 +830,9 @@ export default function AdminGroups() {
                           status={group.status}
                           changesRequested={group.changesRequested}
                         />
+                        {isVisitorSubmission(group) && (
+                          <AdminBadge variant="neutral">Visitor</AdminBadge>
+                        )}
                         {group.featured && <AdminBadge variant="warning">Featured</AdminBadge>}
                         {group.pinned && <AdminBadge variant="primary">Pinned</AdminBadge>}
                         {group.hidden && <AdminBadge variant="neutral">Hidden</AdminBadge>}
@@ -793,17 +853,65 @@ export default function AdminGroups() {
                           />
                           <span>{group.categoryName}</span>
                         </span>
-                        <button
-                          type="button"
-                          onClick={() => handleInspectSubmitter(group.submittedBy)}
-                          className="inline-flex items-center gap-1 text-primary hover:underline font-medium cursor-pointer"
-                          title="Inspect submitter profile & submission history"
-                        >
-                          <User className="w-3.5 h-3.5 shrink-0" />
-                          <span className="truncate max-w-[180px]">
-                            {group.submittedByName || group.submittedByEmail || "User"}
-                          </span>
-                        </button>
+                        {isVisitorSubmission(group) ? (
+                          <div className="inline-flex flex-wrap items-center gap-2">
+                            <span className="inline-flex items-center gap-1 font-medium text-foreground">
+                              <User className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
+                              <span className="truncate max-w-[160px]">
+                                {group.submittedByName || "Public Visitor"}
+                              </span>
+                            </span>
+                            {group.submittedByEmail && (
+                              <>
+                                <span className="text-muted-foreground/60">•</span>
+                                <span className="font-mono text-[11px] text-muted-foreground truncate max-w-[200px]">
+                                  {group.submittedByEmail}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleCopyEmail(group.submittedByEmail!, `row-${group.id}`)}
+                                  className="inline-flex items-center gap-1 text-[11px] text-primary hover:underline cursor-pointer"
+                                  title="Copy visitor email"
+                                >
+                                  {copiedEmailKey === `row-${group.id}` ? (
+                                    <Check className="w-3 h-3" />
+                                  ) : (
+                                    <Copy className="w-3 h-3" />
+                                  )}
+                                  <span>{copiedEmailKey === `row-${group.id}` ? "Copied" : "Copy"}</span>
+                                </button>
+                                {isSubmissionEmailBlocked(
+                                  group.submittedByEmail,
+                                  settings.blockedSubmissionEmails
+                                ) ? (
+                                  <AdminBadge variant="danger">Blocked</AdminBadge>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setBlockEmailTarget(group.submittedByEmail!.toLowerCase())}
+                                    className="inline-flex items-center gap-1 text-[11px] text-destructive hover:underline font-medium cursor-pointer"
+                                    title="Block this email from future public submissions"
+                                  >
+                                    <Ban className="w-3 h-3" />
+                                    <span>Block email</span>
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => handleInspectSubmitter(group.submittedBy)}
+                            className="inline-flex items-center gap-1 text-primary hover:underline font-medium cursor-pointer"
+                            title="Inspect submitter profile & submission history"
+                          >
+                            <User className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate max-w-[180px]">
+                              {group.submittedByName || group.submittedByEmail || "User"}
+                            </span>
+                          </button>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -937,23 +1045,67 @@ export default function AdminGroups() {
 
               <div className="p-4 bg-muted/30 border border-border rounded-xl space-y-2 text-xs">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <p>
-                    <strong className="text-foreground">Submitter:</strong>{" "}
-                    {viewGroup.submittedByName} ({viewGroup.submittedByEmail || "No Email"})
-                  </p>
-                  <AdminActionButton
-                    variant="secondary"
-                    size="sm"
-                    icon={User}
-                    onClick={() => handleInspectSubmitter(viewGroup.submittedBy)}
-                  >
-                    Inspect Submitter
-                  </AdminActionButton>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p>
+                      <strong className="text-foreground">Submitter:</strong>{" "}
+                      {viewGroup.submittedByName || (isVisitorSubmission(viewGroup) ? "Public Visitor" : "User")}{" "}
+                      ({viewGroup.submittedByEmail || "No Email"})
+                    </p>
+                    {isVisitorSubmission(viewGroup) && (
+                      <AdminBadge variant="neutral">Visitor</AdminBadge>
+                    )}
+                  </div>
+                  {isVisitorSubmission(viewGroup) ? (
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {viewGroup.submittedByEmail && (
+                        <>
+                          <AdminActionButton
+                            variant="secondary"
+                            size="sm"
+                            icon={copiedEmailKey === `modal-${viewGroup.id}` ? Check : Copy}
+                            onClick={() =>
+                              handleCopyEmail(viewGroup.submittedByEmail!, `modal-${viewGroup.id}`)
+                            }
+                          >
+                            {copiedEmailKey === `modal-${viewGroup.id}` ? "Copied" : "Copy Email"}
+                          </AdminActionButton>
+                          {isSubmissionEmailBlocked(
+                            viewGroup.submittedByEmail,
+                            settings.blockedSubmissionEmails
+                          ) ? (
+                            <AdminBadge variant="danger">Email Blocked</AdminBadge>
+                          ) : (
+                            <AdminActionButton
+                              variant="danger-ghost"
+                              size="sm"
+                              icon={Ban}
+                              onClick={() =>
+                                setBlockEmailTarget(viewGroup.submittedByEmail!.toLowerCase())
+                              }
+                            >
+                              Block Email
+                            </AdminActionButton>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  ) : (
+                    <AdminActionButton
+                      variant="secondary"
+                      size="sm"
+                      icon={User}
+                      onClick={() => handleInspectSubmitter(viewGroup.submittedBy)}
+                    >
+                      Inspect Submitter
+                    </AdminActionButton>
+                  )}
                 </div>
-                <p>
-                  <strong className="text-foreground">Submitter UID:</strong>{" "}
-                  <span className="font-mono text-muted-foreground">{viewGroup.submittedBy}</span>
-                </p>
+                {!isVisitorSubmission(viewGroup) && (
+                  <p>
+                    <strong className="text-foreground">Submitter UID:</strong>{" "}
+                    <span className="font-mono text-muted-foreground">{viewGroup.submittedBy}</span>
+                  </p>
+                )}
                 <p>
                   <strong className="text-foreground">Join URL:</strong>{" "}
                   <a
@@ -1020,8 +1172,10 @@ export default function AdminGroups() {
         {changesGroup && (
           <>
             <p className="text-sm text-muted-foreground">
-              Provide feedback to <strong className="text-foreground">{changesGroup.name}</strong>{" "}
-              owner. They will see this message in their dashboard and can update their group.
+              Provide feedback for <strong className="text-foreground">{changesGroup.name}</strong>.{" "}
+              {isVisitorSubmission(changesGroup)
+                ? "For visitor submissions, this feedback will be sent to their submission email address."
+                : "The owner will see this message in their dashboard and can update their group."}
             </p>
 
             <textarea
@@ -1808,6 +1962,19 @@ export default function AdminGroups() {
           </div>
         )}
       </AdminModal>
+
+      <ConfirmDialog
+        open={!!blockEmailTarget}
+        onOpenChange={(open) => {
+          if (!open && !blockingEmail) setBlockEmailTarget(null);
+        }}
+        title="Block Submitter Email"
+        description={`Block "${blockEmailTarget || ""}" from making future public group submissions? Existing listings remain unchanged and you can unblock this address later in Webmaster Settings.`}
+        confirmText="Block Email"
+        variant="destructive"
+        loading={blockingEmail}
+        onConfirm={handleConfirmBlockEmail}
+      />
     </AdminShell>
   );
 }

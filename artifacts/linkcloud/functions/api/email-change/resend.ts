@@ -161,6 +161,13 @@ export async function onRequestPost(context: {
           env
         ),
       ]);
+      if (emailErr?.code === "not_configured" || emailErr?.name === "ResendNotConfiguredError") {
+        return errorResponse(
+          "Email delivery service is not configured on the server.",
+          503,
+          { reason: "not_configured" }
+        );
+      }
       return errorResponse(`Failed to resend verification email: ${emailErr.message}`, 500);
     }
 

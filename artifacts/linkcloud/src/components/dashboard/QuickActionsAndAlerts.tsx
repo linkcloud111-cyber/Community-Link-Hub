@@ -14,9 +14,8 @@ import {
 } from "lucide-react";
 import type { DashboardTab } from "@/hooks/useDashboardTabs";
 import type { Notification } from "@/lib/types";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 
 interface QuickActionsAndAlertsProps {
   onNavigate: (tab: DashboardTab) => void;
@@ -34,8 +33,9 @@ export function QuickActionsAndAlerts({
   hasPhone,
 }: QuickActionsAndAlertsProps) {
   const { settings } = useSiteSettings();
+  const { mode: submissionMode } = useSubmissionMode();
   const { isWebmaster } = useAuth();
-  const canSubmitGroup = Boolean(isWebmaster || isPublicSubmissionsAllowed(settings));
+  const canSubmitGroup = Boolean(isWebmaster || submissionMode !== "closed");
   const favoritesEnabled = settings?.favoritesEnabled !== false;
   const canEditProfile = Boolean(isWebmaster || settings?.profileEditingEnabled !== false);
 

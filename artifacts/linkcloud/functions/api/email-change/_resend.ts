@@ -1,5 +1,13 @@
 import type { Env } from "./_common";
 
+export class ResendNotConfiguredError extends Error {
+  readonly code = "not_configured";
+  constructor() {
+    super("RESEND_API_KEY environment variable is not configured on the server.");
+    this.name = "ResendNotConfiguredError";
+  }
+}
+
 export async function sendEmailViaResend({
   to,
   subject,
@@ -12,8 +20,8 @@ export async function sendEmailViaResend({
   env: Env;
 }): Promise<{ id: string }> {
   const apiKey = env.RESEND_API_KEY;
-  if (!apiKey) {
-    throw new Error("RESEND_API_KEY environment variable is not configured on the server.");
+  if (!apiKey || !apiKey.trim()) {
+    throw new ResendNotConfiguredError();
   }
 
   const res = await fetch("https://api.resend.com/emails", {

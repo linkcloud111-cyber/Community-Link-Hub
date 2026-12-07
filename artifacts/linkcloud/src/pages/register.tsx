@@ -420,8 +420,9 @@ export default function Register() {
                   />
                   <button
                     type="button"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3.5 top-3.5 text-muted-foreground hover:text-foreground"
+                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
@@ -454,14 +455,15 @@ export default function Register() {
                     }`}
                     placeholder="Repeat password"
                   />
-                  <div className="absolute right-3.5 top-3.5 flex items-center gap-2">
+                  <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                     {touched.confirmPassword && confirmMatch && (
                       <CheckCircle2 className="w-5 h-5 text-emerald-500" />
                     )}
                     <button
                       type="button"
+                      aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="text-muted-foreground hover:text-foreground focus:outline-none"
+                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>

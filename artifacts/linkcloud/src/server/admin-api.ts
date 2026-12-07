@@ -3,7 +3,14 @@ import { initializeApp, getApps, cert, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { validateAdminSettingsPayload } from "../lib/settings-validation";
-import { normalizeIndianMobileNumber } from "../lib/group-validation";
+import {
+  buildResetExecutionPlan,
+  isAllowlistedResetField,
+  isProtectedTier3Field,
+  validateResetRequestPayload,
+  verifyRestoredSiteDoc,
+} from "../lib/reset-manifest";
+import { normalizeIndianMobileNumber, validateFullName } from "../lib/group-validation";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
 import { invalidateNodeSeoCaches } from "./seo-endpoints";
 
@@ -482,27 +489,6 @@ export async function handleAdminUserStatusRequest(
   }
 }
 
-function validateAndFormatAdminFullName(raw: unknown): { valid: boolean; formatted: string; error?: string } {
-  const collapsed = typeof raw === "string" ? raw.trim().replace(/\s+/g, " ") : "";
-  if (!collapsed) {
-    return { valid: false, formatted: "", error: "Full Name is required." };
-  }
-  if (!/^[a-zA-Z\s.']+$/.test(collapsed)) {
-    return {
-      valid: false,
-      formatted: "",
-      error: "Full Name can only contain letters, spaces, dots, and apostrophes.",
-    };
-  }
-  const letters = collapsed.replace(/[^a-zA-Z]/g, "").length;
-  if (letters < 2) {
-    return { valid: false, formatted: "", error: "Full Name must contain at least 2 letters." };
-  }
-  if (collapsed.length > 100) {
-    return { valid: false, formatted: "", error: "Full Name must not exceed 100 characters." };
-  }
-  return { valid: true, formatted: collapsed.toUpperCase() };
-}
 
 export async function handleAdminUserUpdateRequest(
   req: IncomingMessage,
@@ -627,7 +613,7 @@ export async function handleAdminUserUpdateRequest(
       }
     }
 
-    const nameCheck = validateAndFormatAdminFullName(body.displayName);
+    const nameCheck = validateFullName(typeof body.displayName === "string" ? body.displayName : "");
     if (!nameCheck.valid) {
       sendJson(res, { error: nameCheck.error || "Invalid Full Name." }, 400);
       return;
@@ -1452,6 +1438,262 @@ export async function handleAdminSettingsUpdateRequest(
       },
       isQuota ? 503 : 500
     );
+  }
+}
+
+/**
+ * POST /api/admin/settings/reset
+ * Restores selected Tier 2 (and optional opt-in submissionMode) fields to defaults
+ * via field-level mergeFields updates, re-read verification, idempotent operationId, and audit_logs.
+ */
+export async function handleAdminSettingsResetRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405);
+    return;
+  }
+
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error || "Unauthorized" }, authResult.statusCode || 401);
+    return;
+  }
+
+  const body = await parseBody(req);
+  const validation = validateResetRequestPayload(body);
+  if (!validation.valid || !validation.data) {
+    sendJson(res, { error: validation.error || "Invalid settings reset payload." }, 400);
+    return;
+  }
+
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore service unavailable." }, 503);
+    return;
+  }
+
+  const { groups, includeSubmissionMode, operationId } = validation.data;
+  const completedAuditDocId = `reset_${operationId}`;
+  const actorEmail = resolveWebmasterActorEmail(authResult.email);
+  const actorUid = authResult.uid || "webmaster";
+
+  try {
+    const firestore = getFirestore(app);
+    const completedAuditRef = firestore.collection("audit_logs").doc(completedAuditDocId);
+
+    // 1. Idempotency check
+    const existingOpSnap = await completedAuditRef.get();
+    if (existingOpSnap.exists) {
+      const existingOp = existingOpSnap.data() || {};
+      if (existingOp.status === "completed") {
+        sendJson(res, {
+          success: true,
+          idempotentReplay: true,
+          status: "completed",
+          operationId,
+          auditId: completedAuditDocId,
+          groupsRequested: existingOp.groupsRequested || groups,
+          includeSubmissionMode: Boolean(existingOp.includeSubmissionMode),
+          restoredKeys: Array.isArray(existingOp.restoredKeys) ? existingOp.restoredKeys : [],
+          skippedKeys: Array.isArray(existingOp.skippedKeys) ? existingOp.skippedKeys : [],
+          failedKeys: [],
+          verificationResult: existingOp.verificationResult || {
+            passed: true,
+            verifiedCount: Array.isArray(existingOp.restoredKeys) ? existingOp.restoredKeys.length : 0,
+            mismatchedKeys: [],
+          },
+          updatedAt: existingOp.timestamp || existingOp.createdAt,
+          message: "Settings restore already completed for this operation.",
+        });
+        return;
+      }
+    }
+
+    // 2. Allowlist plan
+    const plan = buildResetExecutionPlan(validation.data);
+    for (const key of Object.keys(plan.patch)) {
+      if (!isAllowlistedResetField(key) || isProtectedTier3Field(key)) {
+        sendJson(res, { error: `Security guard: Field '${key}' is not allowlisted for reset.` }, 500);
+        return;
+      }
+    }
+
+    const nowIso = new Date().toISOString();
+    const updatePayload: Record<string, any> = {
+      ...plan.patch,
+      updatedAt: nowIso,
+      updatedByUid: actorUid,
+      updatedByEmail: actorEmail,
+    };
+
+    const siteSettingsRef = firestore.collection("settings").doc("site");
+
+    // 3. Field-level update via mergeFields (never whole-doc overwrite or collection delete)
+    try {
+      await siteSettingsRef.set(updatePayload, {
+        mergeFields: Object.keys(updatePayload),
+      });
+    } catch (writeErr: any) {
+      try {
+        await firestore.collection("audit_logs").add({
+          action: "Settings Reset Failed",
+          details: `Settings reset write failed for ${plan.targetKeys.length} key(s): ${writeErr?.message || "Firestore write error"}`,
+          operationId,
+          adminUid: actorUid,
+          adminEmail: actorEmail,
+          actorUid,
+          actorEmail,
+          groupsRequested: groups,
+          includeSubmissionMode,
+          restoredKeys: [],
+          skippedKeys: plan.skippedKeys,
+          failedKeys: plan.targetKeys,
+          status: "failed",
+          outcome: "failure",
+          createdAt: nowIso,
+          timestamp: nowIso,
+        });
+      } catch {
+        // ignore secondary audit error on write failure
+      }
+      sendAdminError(res, writeErr, "Failed to apply settings reset patch.");
+      return;
+    }
+
+    // 4. Re-read & verify
+    const afterSnap = await siteSettingsRef.get();
+    const afterDoc = afterSnap.exists ? (afterSnap.data() as Record<string, unknown>) : null;
+    const verification = verifyRestoredSiteDoc(afterDoc, plan.targetKeys);
+    invalidateNodeSeoCaches();
+
+    if (!verification.passed) {
+      const failedKeys = verification.mismatchedKeys.map((m) => m.key);
+      let auditWritten = true;
+      try {
+        await firestore.collection("audit_logs").add({
+          action: "Settings Reset Failed",
+          details: `Partial failure: ${verification.verifiedKeys.length} restored, ${failedKeys.length} mismatched after verification.`,
+          operationId,
+          adminUid: actorUid,
+          adminEmail: actorEmail,
+          actorUid,
+          actorEmail,
+          groupsRequested: groups,
+          includeSubmissionMode,
+          restoredKeys: verification.verifiedKeys,
+          skippedKeys: plan.skippedKeys,
+          failedKeys,
+          status: "partial_failure",
+          outcome: "failure",
+          verificationResult: {
+            passed: false,
+            verifiedCount: verification.verifiedKeys.length,
+            mismatchedKeys: verification.mismatchedKeys,
+          },
+          createdAt: nowIso,
+          timestamp: nowIso,
+        });
+      } catch {
+        auditWritten = false;
+      }
+
+      sendJson(
+        res,
+        {
+          success: false,
+          status: "partial_failure",
+          auditWritten,
+          operationId,
+          restoredKeys: verification.verifiedKeys,
+          skippedKeys: plan.skippedKeys,
+          failedKeys,
+          verificationResult: verification,
+          error:
+            "Post-reset verification failed on one or more settings. You can safely retry using the same operation ID.",
+        },
+        500
+      );
+      return;
+    }
+
+    // 5. Persist completion audit log (fail-closed)
+    try {
+      await completedAuditRef.set({
+        action: "Settings Restored",
+        details: `Restored ${verification.verifiedKeys.length} default setting(s) across ${groups.length} group(s)${
+          includeSubmissionMode ? " + submissionMode -> signin" : ""
+        }`,
+        operationId,
+        adminUid: actorUid,
+        adminEmail: actorEmail,
+        actorUid,
+        actorEmail,
+        groupsRequested: groups,
+        includeSubmissionMode,
+        restoredKeys: verification.verifiedKeys,
+        skippedKeys: plan.skippedKeys,
+        failedKeys: [],
+        status: "completed",
+        outcome: "success",
+        verificationResult: {
+          passed: true,
+          verifiedCount: verification.verifiedKeys.length,
+          mismatchedKeys: [],
+        },
+        createdAt: nowIso,
+        timestamp: nowIso,
+      });
+    } catch (auditErr: any) {
+      sendJson(
+        res,
+        {
+          success: false,
+          status: "audit_failed",
+          auditWritten: false,
+          operationId,
+          restoredKeys: verification.verifiedKeys,
+          skippedKeys: plan.skippedKeys,
+          failedKeys: [],
+          verificationResult: {
+            passed: true,
+            verifiedCount: verification.verifiedKeys.length,
+            mismatchedKeys: [],
+          },
+          error: `Settings were restored, but audit log persistence failed (${auditErr?.message || "Firestore error"}). Retry safely to record completion.`,
+        },
+        500
+      );
+      return;
+    }
+
+    sendJson(res, {
+      success: true,
+      idempotentReplay: false,
+      status: "completed",
+      operationId,
+      auditId: completedAuditDocId,
+      groupsRequested: groups,
+      includeSubmissionMode,
+      restoredKeys: verification.verifiedKeys,
+      skippedKeys: plan.skippedKeys,
+      failedKeys: [],
+      verificationResult: {
+        passed: true,
+        verifiedCount: verification.verifiedKeys.length,
+        mismatchedKeys: [],
+      },
+      updatedAt: nowIso,
+      message: `Restored ${verification.verifiedKeys.length} Webmaster setting(s) to default.`,
+    });
+  } catch (err: any) {
+    console.error("[Admin API] Settings reset failed:", err);
+    sendAdminError(res, err, "Failed to restore default settings.");
   }
 }
 

@@ -13,10 +13,16 @@ service cloud.firestore {
 
     function isWebmaster() {
       return isSignedIn() && (
-        exists(/databases/$(database)/documents/webmaster/$(request.auth.uid)) ||
+        (
+          exists(/databases/$(database)/documents/webmaster/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/webmaster/$(request.auth.uid)).data.get('active', true) != false
+        ) ||
         (
           exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
-          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'webmaster'
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'webmaster' &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('status', 'active') == 'active' &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('suspended', false) != true &&
+          get(/databases/$(database)/documents/users/$(request.auth.uid)).data.get('banned', false) != true
         )
       );
     }
@@ -55,13 +61,11 @@ service cloud.firestore {
 
     function submissionsGloballyEnabled() {
       return !exists(/databases/$(database)/documents/settings/site) || (
-        ('allowPublicSubmissions' in getSiteSettings() && getSiteSettings().allowPublicSubmissions == true) ||
-        (!('allowPublicSubmissions' in getSiteSettings()) && (
+        ('submissionMode' in getSiteSettings() && getSiteSettings().submissionMode in ['signin', 'public']) ||
+        (!('submissionMode' in getSiteSettings()) && (
+          ('allowPublicSubmissions' in getSiteSettings() && getSiteSettings().allowPublicSubmissions == true) ||
           ('submissionsEnabled' in getSiteSettings() && getSiteSettings().submissionsEnabled == true) ||
-          (!('submissionsEnabled' in getSiteSettings()) && (
-            !('groupSubmissionEnabled' in getSiteSettings()) ||
-            getSiteSettings().groupSubmissionEnabled == true
-          ))
+          (!('submissionsEnabled' in getSiteSettings()) && !('allowPublicSubmissions' in getSiteSettings()))
         ))
       );
     }
@@ -558,6 +562,11 @@ service cloud.firestore {
     match /mail_logs/{logId} {
       allow read: if isWebmaster();
       allow write: if false;
+    }
+
+    // ─── Visitor Submission Rate Limit Buckets (Server-Managed) ───
+    match /submissionRateLimits/{bucketId} {
+      allow read, write: if false;
     }
 
     // ─── Site Settings ───

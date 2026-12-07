@@ -3,8 +3,12 @@ import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { getSiteSettings } from "@/lib/firestore";
 import { isSafePublicUrl } from "@/lib/settings-validation";
-import { DEFAULT_SITE_SETTINGS, normalizeSiteSettings } from "@/lib/default-site-settings";
-import type { SiteSettings } from "@/lib/types";
+import {
+  DEFAULT_SITE_SETTINGS,
+  normalizeSiteSettings,
+  resolveSubmissionMode,
+} from "@/lib/default-site-settings";
+import type { SiteSettings, SubmissionMode } from "@/lib/types";
 
 interface SiteSettingsContextType {
   settings: SiteSettings;
@@ -309,4 +313,19 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
 
 export function useSiteSettings() {
   return useContext(SiteSettingsContext);
+}
+
+export function useSubmissionMode(): {
+  mode: SubmissionMode;
+  closedMessage: string;
+  loading: boolean;
+  error: string | null;
+} {
+  const { settings, loading, error } = useSiteSettings();
+  return {
+    mode: resolveSubmissionMode(settings),
+    closedMessage: (settings?.submissionsClosedMessage || "").trim(),
+    loading,
+    error,
+  };
 }

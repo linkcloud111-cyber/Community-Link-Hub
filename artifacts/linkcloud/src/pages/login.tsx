@@ -623,7 +623,7 @@ export default function Login() {
                           setForgotModalOpen(true);
                           setForgotEmail(isEmail ? identifier : "");
                         }}
-                        className="text-xs font-medium text-primary hover:underline"
+                        className="text-xs font-medium text-primary hover:underline min-h-[40px] px-1 inline-flex items-center"
                       >
                         Forgot Password?
                       </button>
@@ -654,7 +654,7 @@ export default function Login() {
                       />
 
                       {/* Status icon and Toggle */}
-                      <div className="absolute right-3.5 top-3.5 flex items-center gap-2">
+                      <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                         {(passwordTouched || submitted) && passwordError && (
                           <AlertCircle className="w-5 h-5 text-destructive" />
                         )}
@@ -663,8 +663,9 @@ export default function Login() {
                         )}
                         <button
                           type="button"
+                          aria-label={showPassword ? "Hide password" : "Show password"}
                           onClick={() => setShowPassword(!showPassword)}
-                          className="text-muted-foreground hover:text-foreground focus:outline-none"
+                          className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                         >
                           {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                         </button>

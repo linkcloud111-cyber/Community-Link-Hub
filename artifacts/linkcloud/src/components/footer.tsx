@@ -11,7 +11,7 @@ import {
   SiReddit,
   SiGithub,
 } from "react-icons/si";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteStats } from "@/hooks/useSiteStats";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -23,12 +23,12 @@ import {
   cleanPublicUrl,
   getBalancedSocialGridClass,
 } from "@/lib/contact-utils";
-import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import { formatIndianMobileDisplay, normalizeIndianPhoneOnRead } from "@/lib/utils";
 
 export default function Footer() {
   const [location] = useLocation();
   const { settings } = useSiteSettings();
+  const { mode: submissionMode } = useSubmissionMode();
   const { user, isWebmaster } = useAuth();
   const { enabledPlatforms } = useSiteStats();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
@@ -235,7 +235,7 @@ export default function Footer() {
                   Browse Communities
                 </Link>
               </li>
-              {(isPublicSubmissionsAllowed(settings) || isWebmaster) && (
+              {(submissionMode !== "closed" || isWebmaster) && (
                 <li>
                   <Link href="/submit" rel="nofollow" className="hover:text-primary transition-colors">
                     Submit a Community

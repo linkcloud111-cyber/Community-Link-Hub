@@ -12,6 +12,9 @@ export interface Env {
   VITE_APP_URL?: string;
   CRON_SECRET?: string;
   CLEANUP_CRON_SECRET?: string;
+  TURNSTILE_SITE_KEY?: string;
+  VITE_TURNSTILE_SITE_KEY?: string;
+  TURNSTILE_SECRET_KEY?: string;
 }
 
 export function jsonResponse(data: any, status = 200, extraHeaders: Record<string, string> = {}): Response {

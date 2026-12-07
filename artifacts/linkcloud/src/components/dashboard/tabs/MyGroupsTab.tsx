@@ -15,9 +15,8 @@ import {
   AlertCircle,
 } from "lucide-react";
 import { PlatformIcon } from "@/components/platform-icon";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import type { Group } from "@/lib/types";
 
 interface MyGroupsTabProps {
@@ -33,11 +32,11 @@ export function MyGroupsTab({
   onFilterChange,
   onDeleteGroup,
 }: MyGroupsTabProps) {
-  const { settings } = useSiteSettings();
+  const { mode: submissionMode, closedMessage } = useSubmissionMode();
   const { isWebmaster } = useAuth();
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState<"newest" | "oldest" | "name">("newest");
-  const canSubmit = Boolean(isWebmaster || isPublicSubmissionsAllowed(settings));
+  const canSubmit = Boolean(isWebmaster || submissionMode !== "closed");
 
   // Filtering
   let filtered = groups;
@@ -211,7 +210,7 @@ export function MyGroupsTab({
               {groups.length === 0
                 ? canSubmit
                   ? "You haven't submitted any community groups yet. Click below to submit your first link."
-                  : settings?.submissionsClosedMessage?.trim() ||
+                  : closedMessage ||
                     "You haven't submitted any community groups yet. Submissions are currently paused by the webmaster."
                 : "No groups match your current filter or search criteria."}
             </p>

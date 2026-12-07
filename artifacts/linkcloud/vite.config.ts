@@ -19,6 +19,7 @@ function adminApiPlugin(): Plugin {
         handleAdminCleanupUnverifiedRequest,
         handleAdminSettingsGetRequest,
         handleAdminSettingsUpdateRequest,
+        handleAdminSettingsResetRequest,
         handleAnnouncementsGetRequest,
         handleAdminAnnouncementsListRequest,
         handleAdminAnnouncementCreateRequest,
@@ -145,6 +146,9 @@ function adminApiPlugin(): Plugin {
             return handleAdminSettingsGetRequest(req, res);
           }
           return handleAdminSettingsUpdateRequest(req, res);
+        }
+        if (url === '/api/admin/settings/reset') {
+          return handleAdminSettingsResetRequest(req, res);
         }
         if (url === '/api/admin/users/status') {
           return handleAdminUserStatusRequest(req, res);

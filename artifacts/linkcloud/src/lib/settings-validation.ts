@@ -492,24 +492,67 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
   }
   delete sanitized.theme;
 
-  // Canonicalize submission switch -> allowPublicSubmissions only (with legacy fallback read)
-  if (
-    typeof sanitized.allowPublicSubmissions !== "boolean" &&
-    typeof sanitized.submissionsEnabled === "boolean"
-  ) {
-    sanitized.allowPublicSubmissions = sanitized.submissionsEnabled;
+  // Canonicalize submission mode -> submissionMode only ("closed" | "signin" | "public")
+  if (sanitized.submissionMode !== undefined) {
+    if (
+      sanitized.submissionMode !== "closed" &&
+      sanitized.submissionMode !== "signin" &&
+      sanitized.submissionMode !== "public"
+    ) {
+      return {
+        valid: false,
+        error: "Submission Mode must be 'closed', 'signin', or 'public'.",
+      };
+    }
+  } else {
+    for (const legacyKey of ["allowPublicSubmissions", "submissionsEnabled", "groupSubmissionEnabled"] as const) {
+      if (typeof sanitized[legacyKey] === "boolean") {
+        sanitized.submissionMode = sanitized[legacyKey] ? "signin" : "closed";
+        break;
+      }
+    }
   }
-  if (
-    typeof sanitized.allowPublicSubmissions !== "boolean" &&
-    typeof sanitized.groupSubmissionEnabled === "boolean"
-  ) {
-    sanitized.allowPublicSubmissions = sanitized.groupSubmissionEnabled;
-  }
-  if (sanitized.allowPublicSubmissions !== undefined) {
-    sanitized.allowPublicSubmissions = sanitized.allowPublicSubmissions !== false;
-  }
+  delete sanitized.allowPublicSubmissions;
   delete sanitized.submissionsEnabled;
   delete sanitized.groupSubmissionEnabled;
+
+  // Validate & normalize blockedSubmissionEmails (disposable domains or exact addresses)
+  if (sanitized.blockedSubmissionEmails !== undefined) {
+    const rawList = Array.isArray(sanitized.blockedSubmissionEmails)
+      ? sanitized.blockedSubmissionEmails
+      : typeof sanitized.blockedSubmissionEmails === "string"
+      ? sanitized.blockedSubmissionEmails.split(/[\n,;]+/)
+      : null;
+    if (!rawList) {
+      return {
+        valid: false,
+        error: "Blocked submission emails must be a list of emails or domains.",
+      };
+    }
+    const cleanBlocked: string[] = [];
+    const seenBlocked = new Set<string>();
+    for (const item of rawList) {
+      const normalizedItem = String(item || "").trim().toLowerCase();
+      if (!normalizedItem) continue;
+      if (normalizedItem.length > 160 || /\s/.test(normalizedItem) || !/^(@?[a-z0-9.-]+\.[a-z]{2,}|[^\s@]+@[^\s@]+\.[^\s@]+)$/i.test(normalizedItem)) {
+        return {
+          valid: false,
+          error: `Invalid blocked email or domain entry: '${normalizedItem.slice(0, 40)}'. Use an email (user@domain.com) or domain (tempmail.com).`,
+        };
+      }
+      if (!seenBlocked.has(normalizedItem)) {
+        seenBlocked.add(normalizedItem);
+        cleanBlocked.push(normalizedItem);
+      }
+      if (cleanBlocked.length > 500) {
+        return {
+          valid: false,
+          error: "Blocked submission emails list cannot exceed 500 entries.",
+        };
+      }
+    }
+    sanitized.blockedSubmissionEmails = cleanBlocked;
+  }
 
   // Canonicalize directory/contact/complaint master toggles -> canonical keys only
   if (typeof sanitized.publicDirectoryEnabled !== "boolean" && typeof sanitized.enableGroupDirectory === "boolean") {

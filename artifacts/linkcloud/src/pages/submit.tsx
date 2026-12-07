@@ -1,7 +1,7 @@
-import { useState, useEffect } from "react";
-import { Link } from "wouter";
+import { useState, useEffect, useRef } from "react";
+import { Link, useLocation as useWouterLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation } from "@/contexts/LocationContext";
 import {
@@ -12,11 +12,13 @@ import {
   parseAndValidateTags,
   getLiveTagStats,
   getGroupLimits,
+  validateFullName,
+  validateVisitorEmail,
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
 import { uploadToCloudinary } from "@/lib/cloudinary";
-import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
+import { FullNameInput } from "@/components/ui/full-name-input";
 import { toast } from "sonner";
 import {
   Loader2,
@@ -30,6 +32,7 @@ import {
   AlertCircle,
   CloudUpload,
   Check,
+  Mail,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -57,6 +60,8 @@ interface FormData {
 export default function Submit() {
   const { user, profile, isWebmaster, loading: authLoading } = useAuth();
   const { settings } = useSiteSettings();
+  const { mode: submissionMode, closedMessage, loading: modeLoading } = useSubmissionMode();
+  const [, setWouterLocation] = useWouterLocation();
   const groupLimits = getGroupLimits(settings);
   const {
     activeCategories: categories,
@@ -74,6 +79,18 @@ export default function Submit() {
   const [submitted, setSubmitted] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+
+  // Visitor submission identity & anti-spam state (only active when mode === "public" & signed out)
+  const [submitterName, setSubmitterName] = useState("");
+  const [submitterEmail, setSubmitterEmail] = useState("");
+  const [honeypot, setHoneypot] = useState("");
+  const [turnstileConfig, setTurnstileConfig] = useState<{ enabled: boolean; siteKey: string }>({
+    enabled: false,
+    siteKey: String(import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim(),
+  });
+  const [turnstileToken, setTurnstileToken] = useState("");
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
 
   const [form, setForm] = useState<FormData>({
     name: "",
@@ -122,6 +139,92 @@ export default function Submit() {
     }
   }, [categories, platforms, contentTypes, languages]);
 
+  useEffect(() => {
+    if (
+      !authLoading &&
+      !modeLoading &&
+      submissionMode === "signin" &&
+      !user
+    ) {
+      setWouterLocation("/login?redirect=%2Fsubmit");
+    }
+  }, [authLoading, modeLoading, submissionMode, user, setWouterLocation]);
+
+  const isVisitorFlow = submissionMode === "public" && !user;
+
+  useEffect(() => {
+    if (!isVisitorFlow) return;
+    let active = true;
+    fetch("/api/groups/submit")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!active || !data) return;
+        const siteKey = String(data.turnstileSiteKey || import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim();
+        setTurnstileConfig({
+          enabled: Boolean(data.turnstileEnabled && siteKey),
+          siteKey,
+        });
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [isVisitorFlow]);
+
+  useEffect(() => {
+    if (!isVisitorFlow || !turnstileConfig.enabled || !turnstileConfig.siteKey || submitted) {
+      return;
+    }
+
+    let cancelled = false;
+    const renderWidget = () => {
+      if (cancelled || !turnstileContainerRef.current) return;
+      const ts = (window as any).turnstile;
+      if (!ts || typeof ts.render !== "function") return;
+      if (turnstileWidgetIdRef.current) {
+        try {
+          ts.remove(turnstileWidgetIdRef.current);
+        } catch {}
+        turnstileWidgetIdRef.current = null;
+      }
+      turnstileWidgetIdRef.current = ts.render(turnstileContainerRef.current, {
+        sitekey: turnstileConfig.siteKey,
+        callback: (token: string) => setTurnstileToken(token || ""),
+        "expired-callback": () => setTurnstileToken(""),
+        "error-callback": () => setTurnstileToken(""),
+      });
+    };
+
+    if ((window as any).turnstile) {
+      renderWidget();
+    } else {
+      const existingScript = document.querySelector<HTMLScriptElement>(
+        'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]'
+      );
+      if (existingScript) {
+        existingScript.addEventListener("load", renderWidget, { once: true });
+      } else {
+        const script = document.createElement("script");
+        script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
+        script.async = true;
+        script.defer = true;
+        script.onload = renderWidget;
+        document.head.appendChild(script);
+      }
+    }
+
+    return () => {
+      cancelled = true;
+      const ts = (window as any).turnstile;
+      if (ts && turnstileWidgetIdRef.current) {
+        try {
+          ts.remove(turnstileWidgetIdRef.current);
+        } catch {}
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, [isVisitorFlow, turnstileConfig.enabled, turnstileConfig.siteKey, submitted]);
+
   const update = (key: keyof FormData, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
 
@@ -155,7 +258,15 @@ export default function Submit() {
   };
 
   const validate = (): string | null => {
-    if (!user) return "Please sign in to submit a community listing.";
+    if (!user && submissionMode !== "public") {
+      return "Please sign in to submit a community listing.";
+    }
+    if (!user && submissionMode === "public") {
+      const nameCheck = validateFullName(submitterName);
+      if (!nameCheck.valid) return nameCheck.error || "Please enter your valid Full Name.";
+      const emailCheck = validateVisitorEmail(submitterEmail);
+      if (!emailCheck.valid) return emailCheck.error || "Please enter a valid email address.";
+    }
     if (!form.name.trim()) return "1. Group Name is required";
     if (form.name.trim().length < 3) return "Group Name must be at least 3 characters";
     if (form.name.trim().length > groupLimits.nameMaxLength) {
@@ -190,6 +301,9 @@ export default function Submit() {
     const linkCheck = validateInviteLink(form.joinUrl, form.platform, activePlatform?.invitePattern);
     if (!linkCheck.valid) return linkCheck.error || linkHints.exampleError;
     if (!termsAccepted) return "15. Please confirm the Terms & Conditions checkbox";
+    if (!user && submissionMode === "public" && turnstileConfig.enabled && !turnstileToken) {
+      return "Please complete the security verification check.";
+    }
     return null;
   };
 
@@ -218,7 +332,7 @@ export default function Submit() {
   };
 
   const handleFinalSubmit = async () => {
-    if (!user) {
+    if (!user && submissionMode !== "public") {
       toast.error("Please sign in to submit a community listing.");
       return;
     }
@@ -240,43 +354,80 @@ export default function Submit() {
     try {
       const categoryName = categories.find((c) => c.id === form.categoryId)?.name || "";
 
-      await createGroup({
-        name: form.name.trim(),
-        tagline: form.tagline.trim(),
-        platform: form.platform,
-        categoryId: form.categoryId,
-        categoryName,
-        contentType: form.contentType,
-        state: form.state,
-        district: form.district,
-        city: form.city.trim(),
-        language: form.language,
-        description: form.description.trim(),
-        rules: form.rules.trim(),
-        minimumAge: form.minimumAge || "All Ages",
-        tags: tagCheck.tags,
-        joinUrl: form.joinUrl.trim(),
-        logoUrl: form.logoUrl.trim(),
-        submittedBy: user.uid,
-        submittedByName: profile?.displayName || user.displayName || user.email || "User",
-        submittedByEmail: user.email || "",
-        status: (isWebmaster || profile?.role === "webmaster" || groupLimits.autoApproveGroups) ? "approved" : "pending",
-        featured: false,
-        trending: false,
-      });
+      if (user) {
+        await createGroup({
+          name: form.name.trim(),
+          tagline: form.tagline.trim(),
+          platform: form.platform,
+          categoryId: form.categoryId,
+          categoryName,
+          contentType: form.contentType,
+          state: form.state,
+          district: form.district,
+          city: form.city.trim(),
+          language: form.language,
+          description: form.description.trim(),
+          rules: form.rules.trim(),
+          minimumAge: form.minimumAge || "All Ages",
+          tags: tagCheck.tags,
+          joinUrl: form.joinUrl.trim(),
+          logoUrl: form.logoUrl.trim(),
+          submittedBy: user.uid,
+          submittedByName: profile?.displayName || user.displayName || user.email || "User",
+          submittedByEmail: user.email || "",
+          status:
+            isWebmaster || profile?.role === "webmaster" || groupLimits.autoApproveGroups
+              ? "approved"
+              : "pending",
+          featured: false,
+          trending: false,
+        });
+      } else {
+        await createGroup({
+          name: form.name.trim(),
+          tagline: form.tagline.trim(),
+          platform: form.platform,
+          categoryId: form.categoryId,
+          categoryName,
+          contentType: form.contentType,
+          state: form.state,
+          district: form.district,
+          city: form.city.trim(),
+          language: form.language,
+          description: form.description.trim(),
+          rules: form.rules.trim(),
+          minimumAge: form.minimumAge || "All Ages",
+          tags: tagCheck.tags,
+          joinUrl: form.joinUrl.trim(),
+          logoUrl: form.logoUrl.trim(),
+          submitterName: validateFullName(submitterName).formatted,
+          submitterEmail: validateVisitorEmail(submitterEmail).cleanEmail,
+          visitorConsent: termsAccepted,
+          website: honeypot,
+          turnstileToken,
+        });
+      }
 
       setPreviewOpen(false);
       setSubmitted(true);
     } catch (err: any) {
       console.error(err);
       toast.error(err.message || "Failed to submit. Please try again.");
+      if (!user && turnstileConfig.enabled && (window as any).turnstile && turnstileWidgetIdRef.current) {
+        try {
+          (window as any).turnstile.reset(turnstileWidgetIdRef.current);
+          setTurnstileToken("");
+        } catch {}
+      }
     } finally {
       setSubmitting(false);
     }
   };
 
   if (submitted) {
-    const isAutoApproved = Boolean(isWebmaster || profile?.role === "webmaster" || groupLimits.autoApproveGroups);
+    const isAutoApproved = Boolean(
+      user && (isWebmaster || profile?.role === "webmaster" || groupLimits.autoApproveGroups)
+    );
     return (
       <div className="max-w-lg mx-auto text-center py-24 px-4">
         <motion.div
@@ -288,12 +439,14 @@ export default function Submit() {
             <CheckCircle2 className="w-12 h-12 text-emerald-500" />
           </div>
           <h1 className="text-3xl font-bold">
-            {isAutoApproved ? "Approved & Published!" : "Submitted Successfully!"}
+            {isAutoApproved ? "Approved & Published!" : "Submitted for Review"}
           </h1>
           <p className="text-muted-foreground text-lg leading-relaxed">
             {isAutoApproved
               ? `Your community "${form.name}" has been auto-approved and is now live on LinkCloud.`
-              : `Your community has been submitted for review. Our team will approve it within 24–48 hours.`}
+              : `Your community "${form.name}" has been submitted for review. Our team will review it within 24–48 hours${
+                  !user ? " and notify you by email." : "."
+                }`}
           </p>
           <div className="flex flex-col sm:flex-row gap-3 justify-center pt-4">
             <Link
@@ -305,6 +458,9 @@ export default function Submit() {
             <button
               onClick={() => {
                 setSubmitted(false);
+                setTermsAccepted(false);
+                setHoneypot("");
+                setTurnstileToken("");
                 setForm((f) => ({
                   ...f,
                   name: "",
@@ -329,8 +485,8 @@ export default function Submit() {
     );
   }
 
-  // Wait for auth settlement before showing Sign In Required or form
-  if (authLoading) {
+  // Wait for auth & settings settlement before evaluating mode redirects
+  if (authLoading || modeLoading) {
     return (
       <div className="flex justify-center py-24">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
@@ -338,8 +494,34 @@ export default function Submit() {
     );
   }
 
-  // Authentication Required for all community submissions (no guest bypass)
-  if (!user) {
+  const isAdminActor = Boolean(isWebmaster || profile?.role === "webmaster");
+
+  // Closed Mode (Webmaster can always add groups)
+  if (submissionMode === "closed" && !isAdminActor) {
+    return (
+      <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
+        <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20 shadow-lg">
+          <Shield className="w-8 h-8" />
+        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">Submissions Currently Closed</h1>
+        <p className="text-sm text-muted-foreground leading-relaxed">
+          {closedMessage ||
+            "Community link submissions are currently paused by the webmaster for database review. Please check back later."}
+        </p>
+        <div className="pt-2">
+          <Link
+            href="/groups"
+            className="px-6 py-2.5 bg-primary text-primary-foreground font-semibold text-sm rounded-xl hover:bg-primary/90 transition inline-block"
+          >
+            Browse Directory
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // Sign-In Required Mode: signed-out visitors redirect to /login?redirect=/submit
+  if (submissionMode === "signin" && !user) {
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
         <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto border border-primary/20 shadow-lg">
@@ -347,7 +529,7 @@ export default function Submit() {
         </div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">Sign In Required</h1>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Community submissions require a signed-in LinkCloud account. Please sign in or create an account to submit your group listing.
+          Redirecting you to sign in so you can submit your community listing and track it from your dashboard.
         </p>
         <div className="pt-2 flex items-center justify-center gap-3">
           <Link
@@ -361,30 +543,6 @@ export default function Submit() {
             className="px-6 py-2.5 bg-muted text-foreground font-semibold text-sm rounded-xl hover:bg-muted/80 transition inline-block border border-border"
           >
             Create Account
-          </Link>
-        </div>
-      </div>
-    );
-  }
-
-  // Feature Flag: Group Submissions Disabled (Fail-Closed)
-  if (!isPublicSubmissionsAllowed(settings) && !isWebmaster && profile?.role !== "webmaster") {
-    return (
-      <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
-        <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20 shadow-lg">
-          <Shield className="w-8 h-8" />
-        </div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">Submissions Temporarily Paused</h1>
-        <p className="text-sm text-muted-foreground leading-relaxed">
-          {settings?.submissionsClosedMessage?.trim() ||
-            "Community link submissions are currently paused by the webmaster for database review. Please check back later."}
-        </p>
-        <div className="pt-2">
-          <Link
-            href="/groups"
-            className="px-6 py-2.5 bg-primary text-primary-foreground font-semibold text-sm rounded-xl hover:bg-primary/90 transition inline-block"
-          >
-            Browse Directory
           </Link>
         </div>
       </div>
@@ -432,6 +590,94 @@ export default function Submit() {
       </div>
 
       <form onSubmit={handleOpenPreview} className="space-y-8">
+        {/* Invisible honeypot field against automated spam bots */}
+        {isVisitorFlow && (
+          <div className="sr-only" aria-hidden="true">
+            <label htmlFor="lc-website-hp">Leave this field empty</label>
+            <input
+              id="lc-website-hp"
+              name="website"
+              type="text"
+              tabIndex={-1}
+              autoComplete="off"
+              value={honeypot}
+              onChange={(e) => setHoneypot(e.target.value)}
+            />
+          </div>
+        )}
+
+        {/* PUBLIC MODE CONTACT SECTION (visitor form or signed-in read-only prefill) */}
+        {submissionMode === "public" && (
+          <div className="bg-card border border-border/80 rounded-3xl p-6 sm:p-8 shadow-sm space-y-5">
+            <div className="flex items-center justify-between border-b border-border/60 pb-4">
+              <div className="flex items-center gap-3">
+                <span className="w-8 h-8 rounded-xl bg-primary/10 text-primary font-bold text-xs flex items-center justify-center">
+                  <Mail className="w-4 h-4" />
+                </span>
+                <div>
+                  <h2 className="text-base font-extrabold text-foreground uppercase tracking-wide">
+                    SUBMITTER CONTACT DETAILS
+                  </h2>
+                  <p className="text-xs text-muted-foreground">
+                    Your email is used only to contact you about this submission and is never shown publicly.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {user ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className={labelClass}>Your Name</label>
+                  <input
+                    type="text"
+                    readOnly
+                    disabled
+                    value={profile?.displayName || user.displayName || "Registered Member"}
+                    className={`${inputClass} opacity-75 cursor-not-allowed`}
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Email Address</label>
+                  <input
+                    type="email"
+                    readOnly
+                    disabled
+                    value={profile?.email || user.email || ""}
+                    className={`${inputClass} opacity-75 cursor-not-allowed`}
+                  />
+                </div>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className={labelClass}>Your Full Name *</label>
+                  <FullNameInput
+                    required
+                    value={submitterName}
+                    onChange={setSubmitterName}
+                    placeholder="e.g. Rahul Sharma / तुषार"
+                    showSuccessCheck
+                  />
+                </div>
+                <div>
+                  <label className={labelClass}>Your Email Address *</label>
+                  <input
+                    required
+                    type="email"
+                    maxLength={150}
+                    value={submitterEmail}
+                    onChange={(e) => setSubmitterEmail(e.target.value)}
+                    placeholder="name@example.com"
+                    autoComplete="email"
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* SECTION 1: COMMUNITY INFORMATION */}
         <div className="bg-card border border-border/80 rounded-3xl p-6 sm:p-8 shadow-sm space-y-6">
           <div className="flex items-center justify-between border-b border-border/60 pb-4">
@@ -772,7 +1018,7 @@ export default function Submit() {
                   value={form.city}
                   onChange={(e) => update("city", e.target.value)}
                   className={inputClass}
-                  placeholder="e.g. Mumbai, Bengaluru, Connaught Place"
+                  placeholder="e.g. Mumbai, Bengaluru, Jaipur"
                 />
               )}
             </div>
@@ -904,11 +1150,28 @@ export default function Submit() {
                   <li>I own or have permission to submit this community.</li>
                   <li>The invite link is valid.</li>
                   <li>The submitted information is accurate.</li>
-                  <li>I agree to the LinkCloud Terms, Privacy Policy and Community Guidelines.</li>
+                  <li>
+                    I agree to the{" "}
+                    <Link href="/terms" className="underline font-semibold text-primary hover:text-primary/80">
+                      LinkCloud Terms
+                    </Link>
+                    ,{" "}
+                    <Link href="/privacy" className="underline font-semibold text-primary hover:text-primary/80">
+                      Privacy Policy
+                    </Link>{" "}
+                    and Community Guidelines.
+                  </li>
                 </ul>
               </div>
             </label>
           </div>
+
+          {isVisitorFlow && turnstileConfig.enabled && (
+            <div className="space-y-2 pt-1">
+              <p className="text-xs font-semibold text-foreground">Security Verification *</p>
+              <div ref={turnstileContainerRef} className="min-h-[65px]" />
+            </div>
+          )}
         </div>
 
         {/* SECTION 7: ACTIONS */}

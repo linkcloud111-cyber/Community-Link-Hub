@@ -44,134 +44,97 @@ currentPref = true; // OS changes to dark
 resolvedTheme = computeEffectiveTheme("system", currentPref);
 assert(resolvedTheme === "dark", "Theme: System mode dynamically switches to dark upon OS preference change");
 
-// 2. Submission Flags Service-Layer Enforcement Simulation (Mandatory Login + Fail-Closed)
-function validateSubmissionFlags(siteSettings, isWebmaster, isGuest) {
-  const settings = siteSettings || {};
-  // STRICT FAIL-CLOSED POLICY: groupSubmissionEnabled must explicitly be true
-  const submissionEnabled = settings.groupSubmissionEnabled === true;
+// 2. Canonical Submission Modes Service-Layer Enforcement (closed / signin / public + legacy migration)
+function resolveSubmissionModeLocal(settings) {
+  const s = settings || {};
+  if (s.submissionMode === "closed" || s.submissionMode === "signin" || s.submissionMode === "public") {
+    return s.submissionMode;
+  }
+  for (const key of ["allowPublicSubmissions", "submissionsEnabled", "groupSubmissionEnabled"]) {
+    if (typeof s[key] === "boolean") {
+      return s[key] ? "signin" : "closed";
+    }
+  }
+  return "closed";
+}
 
-  if (!submissionEnabled && !isWebmaster) {
+function validateSubmissionFlags(siteSettings, isWebmaster, isGuest) {
+  const mode = resolveSubmissionModeLocal(siteSettings);
+  if (mode === "closed" && !isWebmaster) {
     throw new Error("Link submissions are temporarily paused by Webmaster.");
   }
-  // Phase 1 Security Policy: All group submissions require an authenticated account (no guest bypass).
-  if (isGuest && !isWebmaster) {
+  if (mode === "signin" && isGuest && !isWebmaster) {
     throw new Error("Sign in required to submit a group.");
   }
   return true;
 }
 
-// Scenario 1: Submissions disabled; guest attempts submission
+// Scenario 1: closed mode blocks guest & member
 try {
-  validateSubmissionFlags({ groupSubmissionEnabled: false, allowPublicSubmissions: true }, false, true);
-  assert(false, "Flags #1: Should have thrown when submissions disabled for guest");
+  validateSubmissionFlags({ submissionMode: "closed" }, false, true);
+  assert(false, "Flags #1: Should have thrown when submissionMode='closed' for guest");
 } catch (e) {
-  assert(e.message.includes("temporarily paused"), "Flags #1: Submissions disabled blocks guest at service layer");
+  assert(e.message.includes("temporarily paused"), "Flags #1: submissionMode='closed' blocks guest at service layer");
+}
+try {
+  validateSubmissionFlags({ submissionMode: "closed" }, false, false);
+  assert(false, "Flags #2: Should have thrown when submissionMode='closed' for member");
+} catch (e) {
+  assert(e.message.includes("temporarily paused"), "Flags #2: submissionMode='closed' blocks member at service layer");
 }
 
-// Scenario 2: Submissions disabled; authenticated user attempts submission
+// Scenario 3: closed mode allows Webmaster
 try {
-  validateSubmissionFlags({ groupSubmissionEnabled: false, allowPublicSubmissions: true }, false, false);
-  assert(false, "Flags #2: Should have thrown when submissions disabled for member");
-} catch (e) {
-  assert(e.message.includes("temporarily paused"), "Flags #2: Submissions disabled blocks authenticated user at service layer");
-}
-
-// Scenario 3: Submissions disabled; Webmaster attempts submission
-try {
-  const allowed = validateSubmissionFlags({ groupSubmissionEnabled: false, allowPublicSubmissions: false }, true, false);
-  assert(allowed === true, "Flags #3: Webmaster can submit even when submissions paused platform-wide");
-} catch (e) {
+  assert(validateSubmissionFlags({ submissionMode: "closed" }, true, false) === true, "Flags #3: Webmaster can submit even when submissionMode='closed'");
+} catch {
   assert(false, "Flags #3: Webmaster should not be blocked");
 }
 
-// Scenario 4: Submissions enabled and public submissions disabled; guest attempts submission
+// Scenario 4 & 5: signin mode blocks guest, allows signed-in member
 try {
-  validateSubmissionFlags({ groupSubmissionEnabled: true, allowPublicSubmissions: false }, false, true);
-  assert(false, "Flags #4: Should have thrown for guest when allowPublicSubmissions=false");
+  validateSubmissionFlags({ submissionMode: "signin" }, false, true);
+  assert(false, "Flags #4: Should have thrown for guest when submissionMode='signin'");
 } catch (e) {
-  assert(e.message.includes("Sign in required"), "Flags #4: Guest blocked when public submissions disabled");
+  assert(e.message.includes("Sign in required"), "Flags #4: Guest blocked when submissionMode='signin'");
+}
+try {
+  assert(validateSubmissionFlags({ submissionMode: "signin" }, false, false) === true, "Flags #5: Signed-in member can submit when submissionMode='signin'");
+} catch {
+  assert(false, "Flags #5: Signed-in member was unexpectedly blocked");
 }
 
-// Scenario 5: Submissions enabled and public submissions disabled; ordinary user submits
+// Scenario 6 & 7: public mode allows both visitor and member
 try {
-  const allowed = validateSubmissionFlags({ groupSubmissionEnabled: true, allowPublicSubmissions: false }, false, false);
-  assert(allowed === true, "Flags #5: Authenticated member can submit when public submissions are disabled");
-} catch (e) {
-  assert(false, "Flags #5: Authenticated member was unexpectedly blocked");
+  assert(validateSubmissionFlags({ submissionMode: "public" }, false, true) === true, "Flags #6: Public visitor allowed when submissionMode='public'");
+  assert(validateSubmissionFlags({ submissionMode: "public" }, false, false) === true, "Flags #7: Signed-in member allowed when submissionMode='public'");
+} catch {
+  assert(false, "Flags #6-7: Public mode unexpectedly blocked submission");
 }
 
-// Scenario 6: Submissions enabled and public submissions disabled; Webmaster submits
-try {
-  const allowed = validateSubmissionFlags({ groupSubmissionEnabled: true, allowPublicSubmissions: false }, true, false);
-  assert(allowed === true, "Flags #6: Webmaster can submit when public submissions are disabled");
-} catch (e) {
-  assert(false, "Flags #6: Webmaster was unexpectedly blocked");
-}
+// Scenario 8: Legacy allowPublicSubmissions migration on read (true -> signin, false -> closed)
+assert(resolveSubmissionModeLocal({ allowPublicSubmissions: true }) === "signin", "Flags #8A: Legacy allowPublicSubmissions=true migrates to 'signin'");
+assert(resolveSubmissionModeLocal({ allowPublicSubmissions: false }) === "closed", "Flags #8B: Legacy allowPublicSubmissions=false migrates to 'closed'");
 
-// Scenario 7: Legacy allowPublicSubmissions=true MUST STILL block unauthenticated guest submission
-try {
-  validateSubmissionFlags({ groupSubmissionEnabled: true, allowPublicSubmissions: true }, false, true);
-  assert(false, "Flags #7: Legacy allowPublicSubmissions=true must NOT allow guest submissions");
-} catch (e) {
-  assert(e.message.includes("Sign in required"), "Flags #7: Guests strictly blocked even when legacy allowPublicSubmissions=true");
-}
-
-// Scenario 8: Both flags enabled; authenticated-user submission
-try {
-  const allowed = validateSubmissionFlags({ groupSubmissionEnabled: true, allowPublicSubmissions: true }, false, false);
-  assert(allowed === true, "Flags #8: Authenticated users can submit when submissions enabled");
-} catch (e) {
-  assert(false, "Flags #8: Authenticated user unexpectedly blocked");
-}
-
-// Scenario 9: Missing, null, malformed, or unreadable settings MUST FAIL-CLOSED
+// Scenario 9: Missing/null settings fail-closed for non-webmaster
 try {
   validateSubmissionFlags(null, false, true);
   assert(false, "Flags #9A: Missing null settings must NOT allow guest submissions");
 } catch (e) {
-  assert(e.message.includes("temporarily paused"), "Flags #9A: Missing null settings safely reject guest submissions (fail-closed)");
+  assert(e.message.includes("temporarily paused"), "Flags #9A: Missing null settings reject guest (fail-closed)");
 }
+assert(validateSubmissionFlags(null, true, false) === true, "Flags #9B: Webmaster exception preserved with missing settings");
 
-try {
-  validateSubmissionFlags({}, false, true);
-  assert(false, "Flags #9B: Empty settings object must NOT allow guest submissions");
-} catch (e) {
-  assert(e.message.includes("temporarily paused"), "Flags #9B: Empty settings object safely rejects guest submissions (fail-closed)");
-}
-
-try {
-  validateSubmissionFlags({ groupSubmissionEnabled: undefined, allowPublicSubmissions: undefined }, false, true);
-  assert(false, "Flags #9C: Undefined settings flags must NOT allow guest submissions");
-} catch (e) {
-  assert(e.message.includes("temporarily paused"), "Flags #9C: Undefined settings flags safely reject guest submissions (fail-closed)");
-}
-
-try {
-  validateSubmissionFlags({ groupSubmissionEnabled: true, allowPublicSubmissions: undefined }, false, true);
-  assert(false, "Flags #9D: Undefined allowPublicSubmissions must NOT allow guest submissions");
-} catch (e) {
-  assert(e.message.includes("Sign in required"), "Flags #9D: Undefined allowPublicSubmissions safely rejects guest submissions");
-}
-
-try {
-  const wmAllowed = validateSubmissionFlags(null, true, false);
-  assert(wmAllowed === true, "Flags #9E: Authorized Webmaster exception preserved even with missing settings");
-} catch (e) {
-  assert(false, "Flags #9E: Webmaster should be permitted even with missing settings");
-}
-
-// Scenario 10: Direct service/API invocation that bypasses frontend (createGroup + server + rules check)
+// Scenario 10: Service/API invocation parity check
 const firestoreFile = path.resolve(__dirname, '../artifacts/linkcloud/src/lib/firestore.ts');
 const fsCode = fs.readFileSync(firestoreFile, 'utf8');
 const cfSubmitCode = fs.readFileSync(path.resolve(__dirname, '../artifacts/linkcloud/functions/api/groups/submit.ts'), 'utf8');
 const nodeSubmitCode = fs.readFileSync(path.resolve(__dirname, '../artifacts/linkcloud/src/server/groups-reports-api.ts'), 'utf8');
-const enforcesServiceLayer = fsCode.includes('if (!currentUser)') &&
-  fsCode.includes('!isPublicSubmissionsAllowed(siteSettings) && !isWebmaster') &&
-  cfSubmitCode.includes('if (!idToken)') &&
-  cfSubmitCode.includes('!isPublicSubmissionsAllowed(siteSettings)') &&
-  nodeSubmitCode.includes('if (!idToken)') &&
-  nodeSubmitCode.includes('!isPublicSubmissionsAllowed(siteSettings)');
-assert(enforcesServiceLayer, "Flags #10: createGroup() & server endpoints strictly enforce authenticated user + allowPublicSubmissions");
+const enforcesServiceLayer =
+  fsCode.includes('resolveSubmissionMode(siteSettings)') &&
+  !fsCode.includes('isPublicSubmissionsAllowed') &&
+  cfSubmitCode.includes('resolveSubmissionMode(siteSettings)') &&
+  nodeSubmitCode.includes('resolveSubmissionMode(siteSettings)');
+assert(enforcesServiceLayer, "Flags #10: createGroup() & server endpoints enforce canonical resolveSubmissionMode");
 
 // 3. Fallback Integrity
 const appRoot = path.resolve(__dirname, '../artifacts/linkcloud');

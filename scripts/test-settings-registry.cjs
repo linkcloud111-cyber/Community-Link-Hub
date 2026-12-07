@@ -144,7 +144,7 @@ async function main() {
     "footerLogo",
     "theme",
     "contactEmail",
-    "groupSubmissionEnabled",
+    "allowPublicSubmissions",
     "submissionsEnabled",
     "requireApproval",
     "cloudinaryCloudName",
@@ -161,17 +161,19 @@ async function main() {
     footerLogo: "legacy-footer-logo",
     theme: "light",
     contactEmail: "help@example.com",
+    allowPublicSubmissions: false,
     submissionsEnabled: false,
-    groupSubmissionEnabled: false,
     requireApproval: false,
     cloudinaryCloudName: "demo-cloud",
     cloudinaryUploadPreset: "demo-preset",
     enableGroupDirectory: false,
     enableContactPage: false,
     enableComplaintPage: false,
+    blockedSubmissionEmails: ["TEMPMAIL.COM ", "spam@example.com"],
   };
 
   const normalized = defaultsMod.normalizeSiteSettings(legacyInput);
+  const normalizedTrue = defaultsMod.normalizeSiteSettings({ allowPublicSubmissions: true });
   const leakedNormalized = retiredKeys.filter((k) => Object.prototype.hasOwnProperty.call(normalized, k));
   check(
     leakedNormalized.length === 0 &&
@@ -179,17 +181,21 @@ async function main() {
       normalized.faviconUrl === "/favicon-custom.ico" &&
       normalized.websiteTheme === "light" &&
       normalized.supportEmail === "help@example.com" &&
-      normalized.allowPublicSubmissions === false &&
+      normalized.submissionMode === "closed" &&
+      normalizedTrue.submissionMode === "signin" &&
+      Array.isArray(normalized.blockedSubmissionEmails) &&
+      normalized.blockedSubmissionEmails[0] === "tempmail.com" &&
       normalized.autoApproveGroups === true &&
       normalized.publicDirectoryEnabled === false &&
       normalized.contactFormEnabled === false &&
       normalized.complaintSystemEnabled === false &&
       normalized.cloudinarySettings.cloudName === "demo-cloud" &&
       normalized.cloudinarySettings.uploadPreset === "demo-preset",
-    "normalizeSiteSettings migrates legacy aliases into canonical keys and emits zero retired keys"
+    "normalizeSiteSettings migrates legacy aliases (including allowPublicSubmissions -> closed/signin) and emits zero retired keys"
   );
 
   const validated = validationMod.validateAdminSettingsPayload(legacyInput);
+  const validatedTrue = validationMod.validateAdminSettingsPayload({ allowPublicSubmissions: true });
   const leakedValidated = validated.sanitized
     ? retiredKeys.filter((k) => Object.prototype.hasOwnProperty.call(validated.sanitized, k))
     : ["VALIDATION_FAILED"];
@@ -200,12 +206,15 @@ async function main() {
       validated.sanitized.faviconUrl === "/favicon-custom.ico" &&
       validated.sanitized.websiteTheme === "light" &&
       validated.sanitized.supportEmail === "help@example.com" &&
-      validated.sanitized.allowPublicSubmissions === false &&
+      validated.sanitized.submissionMode === "closed" &&
+      validatedTrue.sanitized?.submissionMode === "signin" &&
+      Array.isArray(validated.sanitized.blockedSubmissionEmails) &&
+      validated.sanitized.blockedSubmissionEmails[0] === "tempmail.com" &&
       validated.sanitized.autoApproveGroups === true &&
       validated.sanitized.publicDirectoryEnabled === false &&
       validated.sanitized.contactFormEnabled === false &&
       validated.sanitized.complaintSystemEnabled === false,
-    "validateAdminSettingsPayload strips retired keys on save and canonicalizes legacy inputs"
+    "validateAdminSettingsPayload strips retired keys on save and canonicalizes submissionMode"
   );
 
   // 3. Every SiteSettings key & FilterSettings key referenced in codebase consumers
@@ -223,6 +232,110 @@ async function main() {
   check(
     unconsumedSiteKeys.length === 0 && unconsumedFilterKeys.length === 0,
     `All SiteSettings (${siteSettingsKeys.length}) & FilterSettings (${filterSettingsKeys.length}) keys are actively referenced outside type/default definitions`
+  );
+
+  // 3B. Reset Manifest Completeness, Default Parity, Opt-In & Zero Tier-3 Overlap
+  const manifestMod = loadTsModule(appRoot, "src/lib/reset-manifest.ts");
+  const groupValMod = loadTsModule(appRoot, "src/lib/group-validation.ts");
+  const manifestSiteEntries = manifestMod.SETTINGS_RESET_MANIFEST.filter(
+    (e) => e.storagePath === "settings/site"
+  );
+  const manifestSiteKeys = manifestSiteEntries.map((e) => e.key);
+  const tier3Keys = manifestMod.TIER3_PROTECTED_SITE_SETTINGS_KEYS;
+
+  const overlapKeys = manifestSiteKeys.filter((k) => tier3Keys.includes(k));
+  const combinedClassified = new Set([...manifestSiteKeys, ...tier3Keys]);
+  const unclassifiedSiteKeys = siteSettingsKeys.filter((k) => !combinedClassified.has(k));
+  const unknownManifestKeys = manifestSiteKeys.filter((k) => !siteSettingsKeys.includes(k));
+  const mismatchedDefaultKeys = manifestSiteEntries
+    .filter(
+      (e) =>
+        !manifestMod.deepEqualManifestValue(
+          e.defaultValue,
+          defaultsMod.DEFAULT_SITE_SETTINGS[e.key]
+        ) || !e.validator(e.defaultValue)
+    )
+    .map((e) => e.key);
+  const unconsumedManifestKeys = manifestSiteKeys.filter(
+    (k) => !combinedSource.includes(k)
+  );
+  const submissionModeIncludedByDefault = manifestSiteEntries.some(
+    (e) => e.key === "submissionMode" && e.tier !== "opt_in_submission_mode"
+  );
+
+  const riskyTier3Required = [
+    "maintenanceMode",
+    "maintenanceMessage",
+    "userRegistrationEnabled",
+    "googleLoginEnabled",
+    "emailLoginEnabled",
+    "mobileOtpLoginEnabled",
+    "autoApproveGroups",
+    "requireGroupLogo",
+    "blockedSubmissionEmails",
+    "submissionsClosedMessage",
+    "cloudinarySettings",
+    "canonicalUrl",
+    "googleSiteVerification",
+    "allowIndexing",
+    "supportEmail",
+  ];
+  const allRiskyProtected = riskyTier3Required.every((k) => tier3Keys.includes(k));
+
+  const seoGroupDef = manifestMod.RESET_GROUP_DEFINITIONS.find((g) => g.id === "seo_defaults");
+  const featureGroupDef = manifestMod.RESET_GROUP_DEFINITIONS.find((g) => g.id === "feature_toggles");
+  const identityGroupDef = manifestMod.RESET_GROUP_DEFINITIONS.find((g) => g.id === "identity_branding");
+
+  check(
+    overlapKeys.length === 0 &&
+      unclassifiedSiteKeys.length === 0 &&
+      unknownManifestKeys.length === 0 &&
+      mismatchedDefaultKeys.length === 0 &&
+      unconsumedManifestKeys.length === 0 &&
+      !submissionModeIncludedByDefault &&
+      allRiskyProtected &&
+      seoGroupDef?.defaultSelected === false &&
+      Boolean(seoGroupDef?.warning?.includes("search engines and social apps")) &&
+      featureGroupDef?.defaultSelected === false &&
+      Boolean(featureGroupDef?.warning?.includes("visitors can use right now")) &&
+      identityGroupDef?.warning === "Your uploaded logo or favicon will be replaced by the default",
+    `Reset manifest classifies 100% of SiteSettings (${manifestSiteKeys.length} resettable/opt-in + ${tier3Keys.length} Tier 3 protected), protects risky auth/maintenance/moderation keys, and marks seo_defaults + feature_toggles opt-in`
+  );
+
+  // 3C. Submission Limit Defaults Within Firestore Rules & Server Validation Caps
+  const rootRulesSrc = fs.readFileSync(path.resolve(__dirname, "../firestore.rules"), "utf8");
+  const appRulesSrc = fs.readFileSync(path.join(appRoot, "firestore.rules"), "utf8");
+  const rulesMatchedCaps =
+    rootRulesSrc === appRulesSrc &&
+    rootRulesSrc.includes("incoming().name.size() <= 150") &&
+    rootRulesSrc.includes("incoming().tagline.size() <= 200") &&
+    rootRulesSrc.includes("incoming().description.size() <= 2000") &&
+    rootRulesSrc.includes("incoming().rules.size() <= 2000") &&
+    rootRulesSrc.includes("incoming().tags.size() <= 25");
+
+  const ds = defaultsMod.DEFAULT_SITE_SETTINGS;
+  const limitsWithinRulesAndServer =
+    rulesMatchedCaps &&
+    ds.groupNameMaxLength >= 30 &&
+    ds.groupNameMaxLength <= 150 &&
+    ds.groupNameMaxLength <= groupValMod.MAX_GROUP_NAME_UPPER &&
+    ds.groupTaglineMaxLength >= 30 &&
+    ds.groupTaglineMaxLength <= 200 &&
+    ds.groupTaglineMaxLength <= groupValMod.MAX_GROUP_TAGLINE_UPPER &&
+    ds.groupDescriptionMaxLength >= 100 &&
+    ds.groupDescriptionMaxLength <= 2000 &&
+    ds.groupDescriptionMaxLength <= groupValMod.MAX_GROUP_DESCRIPTION_UPPER &&
+    ds.groupRulesMaxLength >= 100 &&
+    ds.groupRulesMaxLength <= 2000 &&
+    ds.groupRulesMaxLength <= groupValMod.MAX_GROUP_RULES_UPPER &&
+    ds.maxTagsPerGroup >= 1 &&
+    ds.maxTagsPerGroup <= 25 &&
+    ds.maxTagsPerGroup <= groupValMod.MAX_GROUP_TAGS_UPPER &&
+    groupValMod.MAX_TAG_LENGTH === 30;
+
+  check(
+    limitsWithinRulesAndServer,
+    `Submission limit defaults (${ds.groupNameMaxLength}/${ds.groupTaglineMaxLength}/${ds.groupDescriptionMaxLength}/${ds.groupRulesMaxLength}/${ds.maxTagsPerGroup}, tagLen=${groupValMod.MAX_TAG_LENGTH}) are strictly within both firestore.rules (150/200/2000/2000/25) and server validation caps`
   );
 
   // 4. Full Name & Indian Mobile Number Normalization / Display Helpers

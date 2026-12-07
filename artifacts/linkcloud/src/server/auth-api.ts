@@ -4,7 +4,7 @@ import path from "path";
 import { getFirebaseAdminApp } from "./admin-api.ts";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
-import { normalizeIndianMobileNumber } from "../lib/group-validation.ts";
+import { normalizeIndianMobileNumber, validateFullName } from "../lib/group-validation.ts";
 import {
   isConfiguredServerWebmasterUid,
   resolveBootstrapAccountUid,
@@ -162,21 +162,12 @@ export async function handleAuthProvisionUser(
   }
 
   // 1. Validations
-  const rawName = typeof fullName === "string" ? fullName.trim().replace(/\s+/g, " ") : "";
-  if (!rawName || !/^[a-zA-Z\s.']+$/.test(rawName)) {
-    sendJson(res, { error: "Full Name can only contain letters, spaces, dots, and apostrophes." }, 400);
+  const nameCheck = validateFullName(typeof fullName === "string" ? fullName : "");
+  if (!nameCheck.valid) {
+    sendJson(res, { error: nameCheck.error || "Invalid Full Name." }, 400);
     return;
   }
-  const letterCount = rawName.replace(/[^a-zA-Z]/g, "").length;
-  if (letterCount < 2) {
-    sendJson(res, { error: "Full Name must contain at least 2 letters." }, 400);
-    return;
-  }
-  if (rawName.length > 100) {
-    sendJson(res, { error: "Full Name must not exceed 100 characters." }, 400);
-    return;
-  }
-  const cleanName = rawName.toUpperCase();
+  const cleanName = nameCheck.formatted;
 
   if (!dob || typeof dob !== "string") {
     sendJson(res, { error: "Date of Birth is required." }, 400);
@@ -1471,7 +1462,8 @@ export async function handleProfileSyncPhoneRequest(
       phoneVerified: nextPhoneVerified,
     });
   } catch (err: any) {
-    console.error("[Auth API] Phone sync error:", err?.message || err);
+    const errMsg = String(err?.message ?? "");
+    console.error("[Auth API] Phone sync error:", errMsg || "unexpected");
     sendJson(res, { success: false, error: "Failed to synchronize mobile number. Please try again." }, 500);
   }
 }

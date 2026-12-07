@@ -296,7 +296,7 @@ export default function WebmasterLogin() {
         <div className="w-[600px] h-[600px] bg-gradient-to-tr from-purple-500/10 via-indigo-500/5 to-transparent rounded-full blur-[140px] opacity-70" />
       </div>
 
-      <div className="w-full max-w-[500px] sm:max-w-[540px] mx-auto space-y-6 relative z-10 my-auto">
+      <main className="w-full max-w-[500px] sm:max-w-[540px] mx-auto space-y-6 relative z-10 my-auto">
         {/* Header */}
         <div className="text-center space-y-2.5">
           <div className="inline-flex items-center gap-2.5">
@@ -431,7 +431,7 @@ export default function WebmasterLogin() {
                     type="button"
                     onClick={handleForgotPassword}
                     disabled={status !== "idle"}
-                    className="text-xs font-semibold text-purple-600 hover:text-purple-700 dark:text-purple-400 dark:hover:text-purple-300 hover:underline transition-colors disabled:opacity-50"
+                    className="min-h-[40px] px-1 inline-flex items-center text-xs font-semibold text-purple-600 hover:text-purple-700 dark:text-purple-400 dark:hover:text-purple-300 hover:underline transition-colors disabled:opacity-50"
                   >
                     Forgot Password?
                   </button>
@@ -451,14 +451,14 @@ export default function WebmasterLogin() {
                       if (errorMsg) setErrorMsg("");
                     }}
                     placeholder="•••••••••••••••••"
-                    className="w-full h-11 sm:h-12 pl-10 pr-11 bg-slate-50/80 dark:bg-muted/30 border border-slate-200 dark:border-border rounded-xl text-sm focus:border-purple-600 focus:bg-white dark:focus:bg-card focus:ring-2 focus:ring-purple-600/20 transition-all disabled:opacity-50"
+                    className="w-full h-11 sm:h-12 pl-10 pr-12 bg-slate-50/80 dark:bg-muted/30 border border-slate-200 dark:border-border rounded-xl text-sm focus:border-purple-600 focus:bg-white dark:focus:bg-card focus:ring-2 focus:ring-purple-600/20 transition-all disabled:opacity-50"
                   />
                   <button
                     type="button"
                     aria-label={showEmailPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowEmailPassword(!showEmailPassword)}
                     disabled={status !== "idle"}
-                    className="absolute right-1 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500/30 disabled:opacity-50"
+                    className="absolute right-0.5 w-11 h-11 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500/30 disabled:opacity-50"
                   >
                     {showEmailPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                   </button>
@@ -710,14 +710,14 @@ export default function WebmasterLogin() {
                           if (errorMsg) setErrorMsg("");
                         }}
                         placeholder="•••••••••••••••••"
-                        className="w-full h-11 sm:h-12 pl-10 pr-11 bg-slate-50/80 dark:bg-muted/30 border border-slate-200 dark:border-border rounded-xl text-sm focus:border-purple-600 focus:bg-white dark:focus:bg-card focus:ring-2 focus:ring-purple-600/20 transition-all disabled:opacity-50"
+                        className="w-full h-11 sm:h-12 pl-10 pr-12 bg-slate-50/80 dark:bg-muted/30 border border-slate-200 dark:border-border rounded-xl text-sm focus:border-purple-600 focus:bg-white dark:focus:bg-card focus:ring-2 focus:ring-purple-600/20 transition-all disabled:opacity-50"
                       />
                       <button
                         type="button"
                         aria-label={showMobilePassword ? "Hide password" : "Show password"}
                         onClick={() => setShowMobilePassword(!showMobilePassword)}
                         disabled={status !== "idle"}
-                        className="absolute right-1 w-9 h-9 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500/30 disabled:opacity-50"
+                        className="absolute right-0.5 w-11 h-11 flex items-center justify-center text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500/30 disabled:opacity-50"
                       >
                         {showMobilePassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                       </button>
@@ -848,7 +848,7 @@ export default function WebmasterLogin() {
             </Link>
           </div>
         </div>
-      </div>
+      </main>
 
       {/* Invisible reCAPTCHA container for Phone Auth */}
       <div id="webmaster-recaptcha-container" />

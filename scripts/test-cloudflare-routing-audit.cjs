@@ -186,7 +186,7 @@ async function runAudit() {
   const unexpectedNonApi = nonApiFnRoutes.filter((f) => f.route !== "/sitemap.xml" && f.route !== "/robots.txt");
 
   check(
-    allApiIncluded && apiFnRoutes.length === 40,
+    allApiIncluded && apiFnRoutes.length === 41,
     `3. All ${apiFnRoutes.length} /api/* Cloudflare Function routes match _routes.json include patterns (zero accidentally excluded)`,
     allApiIncluded ? undefined : "Some /api/* Function route failed _routes.json match"
   );

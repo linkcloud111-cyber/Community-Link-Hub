@@ -502,3 +502,138 @@ When an administrator saves an office/business address in **Settings & SEO → C
 3. **Deploy Built Application:** Deploy from `artifacts/linkcloud` (`npm --prefix artifacts/linkcloud run build` / `npx wrangler pages deploy artifacts/linkcloud/dist`) to Cloudflare Pages when ready to unfreeze production.
 4. **Post-Deploy Live Smoke Verification:** After unfreezing and deploying, run live E2E checks against staging/production (`test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `/robots.txt`, `/sitemap.xml`, test `notify-user` delivery, and `/webmaster/*` Webmaster role verification).
 
+---
+
+## Submission Modes (P1–P9) & Second Forensic Gap Pass (2026-12-07)
+
+**Mode:** Offline Source, Local Rules & Headless Browser Verification Under Strict Production Freeze  
+**Production Freeze Compliance:** Zero Cloudflare deploys executed, zero Firebase Rules deploys executed, zero live Firestore/Firebase Auth mutations or reads executed, zero real emails sent.
+
+### Phase Completion Table (P1–P9)
+
+| Phase | Scope | Status | Verdict / Evidence |
+| :--- | :--- | :--- | :--- |
+| **P1** | Canonical `submissionMode` (`"closed" \| "signin" \| "public"`, default `"signin"`), `resolveSubmissionMode()`, `blockedSubmissionEmails`, `docs/GLOSSARY.md` & Webmaster 3-mode Settings UI | **DONE** | **PASS (Local)** — `default-site-settings.ts`, `settings-validation.ts`, `admin-settings.tsx`, `docs/GLOSSARY.md` |
+| **P2** | `useSubmissionMode()` wiring across public/dashboard UI (`navbar`, `footer`, `home`, `about`, `help`, `faq`, `QuickActionsAndAlerts`, `RecentGroups`, `MyGroupsTab`, `DashboardSidebar`, `dashboard-submit`) & `/submit` `noindex`/sitemap exclusions | **DONE** | **PASS (Local)** — `SiteSettingsContext.tsx`, `seo-builder.ts` |
+| **P3** | Public `/submit` visitor flow, Unicode `FullNameInput` (`/^[\p{L}\p{M}\s.']+$/u`), CF & Node `/api/groups/submit` parity, Turnstile, honeypot, IP `5/10m` & Email `3/24h` `submissionRateLimits`, `groupOwnership` PII isolation, `"group_submitted"` ack email + `/mail_logs`, local `firestore.rules` | **DONE** | **PASS (Local)** / **BLOCKED (Live deploy & Turnstile keys pending)** — `submit.tsx`, `functions/api/groups/submit.ts`, `src/server/groups-reports-api.ts` |
+| **P4** | Webmaster visitor review queue (`Visitor submissions` tab, `"Visitor"` badge, Copy Email & `"Block email"` + ConfirmDialog), `getAllGroupsAdmin()` `groupOwnership` join, visitor moderation email routing & `groupOwnership` delete cleanup | **DONE** | **PASS (Local)** — `src/lib/firestore.ts`, `src/pages/admin-groups.tsx` |
+| **P5** | Second forensic gap pass: hardened `isWebmaster()` active checks & `submissionsGloballyEnabled()` in `firestore.rules`; HTTP `503` `{ reason: "not_configured" }` on missing `RESEND_API_KEY` in `email-change/*`; unsaved-draft guard on System tab toggles in `admin-settings.tsx`; null-safe `.docs` guards in Node `groups-reports-api.ts`; full grep confirming zero remaining legacy `allowPublicSubmissions` UI/API references | **DONE** | **PASS (Local)** — `firestore.rules` (`30,105` bytes identical), all existing offline suites pass |
+| **P6** | Comprehensive offline submission-modes verification suite (`scripts/test-submission-modes.cjs`) | **DONE** | **PASS (Local)** — `13 passed, 0 failed` |
+| **P7** | Headless Chromium responsive & accessibility audit across `360x800`, `390x844`, `768x1024`, `1280x800` in Light & Dark modes (`/`, `/groups`, `/submit`, `/contact`, `/login`, `/webmaster/login`); fixed `aria-label` + mobile touch targets in `login.tsx`/`register.tsx`/`webmaster-login.tsx` & `<main>` landmark in `webmaster-login.tsx` | **DONE** | **PASS (Local)** — `scripts/test-responsive-a11y.cjs` (`49 passed, 0 failed`, 0 overflow, 0 broken images, 0 pageerrors) |
+| **P8** | Update `/AUDIT_REPORT.md` with P1–P9 verdicts, verification ledger, rules parity & manual owner checklist | **DONE** | **PASS (Local)** — `/AUDIT_REPORT.md` |
+| **P9** | Final verification (`typecheck`, dual `build` + `dist/` sync, `sync-rules.cjs --check`, 18 offline suites, `compile_applet` + `lint_applet`) | **DONE** | **PASS (Local)** — All 18 offline suites + build/typecheck/lint exit `0` |
+
+### Offline Verification Run Ledger (2026-12-07)
+
+- `npm run typecheck` & `npm --prefix artifacts/linkcloud run typecheck` → **PASS** (`exit 0`)
+- `npm run build` (dual `artifacts/linkcloud/dist` + root `dist/` + `generate-sitemap.cjs`) → **PASS** (`exit 0`)
+- `node scripts/sync-rules.cjs --check` → **PASS** (`30,105` bytes identical across root `firestore.rules` and `artifacts/linkcloud/firestore.rules`)
+- `node scripts/test-submission-modes.cjs` → **PASS** (`13 passed, 0 failed`)
+- `node scripts/test-responsive-a11y.cjs` → **PASS** (`49 passed, 0 failed`, headless Chromium)
+- `node scripts/test-settings-registry.cjs` → **PASS** (`10 passed, 0 failed`)
+- `node scripts/test-settings-behavior.cjs` → **PASS** (`23 passed, 0 failed`)
+- `node scripts/test-settings-seo-dedup.cjs` → **PASS** (`24 passed, 0 failed`)
+- `node scripts/test-integrations-behavior.cjs` → **PASS** (`15 passed, 0 failed`)
+- `node scripts/test-email-change-regression.cjs` → **PASS** (`14 passed, 0 failed`)
+- `node scripts/test-all-panels-integration.cjs` → **PASS** (`32 passed, 0 failed`)
+- `node scripts/test-group-validation-security.cjs` → **PASS** (`16 passed, 0 failed`)
+- `node scripts/test-robots-blocker-fix.cjs` → **PASS** (`9 passed, 0 failed`)
+- `node scripts/test-gate1-cms.cjs` → **PASS** (`46 passed, 0 failed`)
+- `node scripts/test-gap-closure-sitemap-cms.cjs` → **PASS** (`42 passed, 0 failed`, headless Chromium)
+- `node scripts/test-acctmgmt-auth-handler.cjs` → **PASS** (`14 passed, 0 failed`, headless Chromium)
+- `node scripts/test-core-features-regression.cjs` → **PASS** (`14 passed, 0 failed`)
+- `node scripts/test-cloudflare-routing-audit.cjs` → **PASS** (`10 passed, 0 failed`)
+- `node scripts/test-browser-seo.cjs` → **PASS** (`6 passed, 0 failed`, headless Chromium)
+- `node scripts/test-telemetry-behavior.cjs` → **PASS** (`7 passed, 0 failed`)
+- `node scripts/forensic-verification-suite.cjs` → **PASS** (`70 passed, 0 failed`)
+- **Blocked / Not Executed Under Production Freeze:** Live Firebase Auth/Firestore scripts (`test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs`, `test-phase1-remediation.cjs`, `test-registration-security.cjs`, `verify-visitor-hit.cjs`), live Cloudflare deploy, live `firestore.rules` deploy, live Resend emails.
+
+### Needs Manual Action By Owner
+
+1. **Configure Cloudflare Turnstile Keys:** Create a Turnstile widget for `community-link-hub.pages.dev` and configure `TURNSTILE_SITE_KEY`, `VITE_TURNSTILE_SITE_KEY`, and `TURNSTILE_SECRET_KEY` in Cloudflare Pages environment variables/secrets (and `.env` for local testing if using Public Mode).
+2. **Add Cloudflare WAF Rate-Limiting Rule:** Configure a Cloudflare WAF rate-limiting rule on `POST /api/groups/submit` (e.g., max 5–10 requests / 10 minutes per IP) as edge defense-in-depth alongside Firestore `submissionRateLimits`.
+3. **Verify Resend & Identity Env Vars:** Confirm `RESEND_API_KEY`, `RESEND_FROM_EMAIL` (with verified sending domain), `WEBMASTER_UID`, and Firebase Admin service account secrets (`FIREBASE_SERVICE_ACCOUNT_JSON` / `FIREBASE_CLIENT_EMAIL` + `FIREBASE_PRIVATE_KEY`) are set in Cloudflare Pages.
+4. **Verify & Deploy Security Rules:** Verify your active Webmaster `/webmaster/{uid}` document has `role: "webmaster"` and `active: true` (not `false`) and your `/users/{uid}` has `status: "active"`, then run `firebase deploy --only firestore:rules`.
+5. **Deploy Application & Run Live Smoke Check:** Deploy the production build to Cloudflare Pages, then test switching `submissionMode` (`"closed"` -> `"signin"` -> `"public"`) in **Settings → System**, submit a test visitor group in `"public"` mode, verify moderation + acknowledgment email delivery in `/mail_logs`, and inspect `groupOwnership/{id}` PII isolation in Firebase Console.
+
+---
+
+## Restore Default Settings — Settings-Only Factory Reset (2026-12-07)
+
+**Mode:** Offline Implementation, Security & Behavioral Verification Under Strict Production Freeze  
+**Zero Data Deletion Guarantee:** Never deletes collections, never overwrites the whole `settings/site` document (`merge: false`), never calls `localStorage.clear()` or `sessionStorage.clear()`, and preserves all 38 Tier 3 settings fields plus all 23 data/CMS/user/group/taxonomy/location/log collections byte-for-byte.
+
+### Status Summary (`PASS / FAIL / BLOCKED / NOT TESTED`)
+
+| Area | Status | Notes |
+| :--- | :--- | :--- |
+| **Inventory & Single Allowlist Manifest (`reset-manifest.ts`)** | **PASS (Local)** | All 94 `SiteSettings` keys classified with 100% coverage & 0 overlap (`test-settings-registry.cjs`: 12/12) |
+| **Webmaster-Only Auth & Fail-Closed API Validation** | **PASS (Local)** | `401`/`403`/`405`/`400` verified across Cloudflare Function & Node dev middleware; Bearer `401` enforced before `503` on `/api/groups/submit` & `/api/reports/submit` |
+| **Field-Level Reset + Post-Write Re-Read Verification** | **PASS (Local)** | Default reset restores 30 Tier 2 keys (5 groups); opt-in groups (`seo_defaults` 9, `feature_toggles` 8, `submissionMode` 1) restore up to 48 total; strips legacy filter keys; re-reads every key |
+| **Idempotency & Immutable `audit_logs`** | **PASS (Local)** | Deterministic completion anchor `audit_logs/reset_{operationId}`, zero-write replay, HTTP `500` `audit_failed` on audit failure |
+| **Tier 3 & Collection Byte-Identical Preservation** | **PASS (Local)** | All 46 Tier 3 keys (auth/registration/maintenance/moderation switches, `blockedSubmissionEmails`, `canonicalUrl`, GSC token, contacts, socials, Cloudinary) & 24 collections untouched |
+| **Webmaster Maintenance UI & Browser Storage Allowlist** | **PASS (Local)** | Single `"Restore Default Settings"` button (`admin-settings.tsx` System tab); `seo_defaults`, `feature_toggles`, and `submissionMode` unchecked by default with warnings; `identity_branding` displays upload-replacement warning; typed phrase confirmation; only `lc_user_theme_preference` removed |
+| **Submission Limits Rules & Server Parity** | **PASS (Local)** | Defaults (`100/120/500/1000/10`, `MAX_TAG_LENGTH=30`) verified strictly within both `firestore.rules` (`150/200/2000/2000/25`) and `group-validation.ts` (`test-settings-registry.cjs` Section 3C) |
+| **Duplicate Key Removal (`groupSubmissionEnabled`)** | **PASS (Local)** | Removed `groupSubmissionEnabled` from both `firestore.rules` files (`29,963` bytes), `docs/GLOSSARY.md`, `test-gate1-cms.cjs`, `test-group-validation-security.cjs`, `test-settings-registry.cjs`, `test-webmaster-panel-behavior.cjs`; only read-only legacy migration fallback retained in `resolveSubmissionMode` / `normalizeSiteSettings` / `validateAdminSettingsPayload` |
+| **Security Suite (`test-registration-security.cjs`)** | **PASS (Local)** | Fixed real regression in `auth-api.ts:1465` (`console.error` used `err?.message ||`); suite passes `13/13` |
+| **Phase 1 Remediation (`test-phase1-remediation.cjs`)** | **PASS (Local, 13/13)** | Updated outdated `#7 Groups #1` (which predated anonymous P3 visitor submissions) to current `submissionMode` contract across live HTTP forged-Bearer (`401`) + Node & CF handlers: `(a)` `signin` noAuth/forged=`401`, `(b)` `public` Turnstile-mocked visitor=`pending` + privileged fields stripped, `(c)` settings unreachable=`503`, `(d)` `closed`=`403` |
+| **Full Offline Regression & Build / Typecheck / Lint** | **PASS (Local)** | `test-settings-reset.cjs` (18/18), `test-phase1-remediation.cjs` (13/13), `test-registration-security.cjs` (13/13), 18 other offline/browser suites, `compile_applet`, `lint_applet`, `typecheck`, dual `npm run build`, and `sync-rules.cjs --check` pass |
+| **Live Firebase Auth / Firestore / Cloudflare Deploy** | **BLOCKED / NOT TESTED** | Intentionally not executed under local-only production freeze (steps documented in `/DEPLOY_CHECKLIST.md`) |
+
+### 9-Tab Inventory & Final Tier Classification (`94` `SiteSettings` Keys + `1` Browser Key, `0 UNRESOLVED`)
+
+- **Console Coverage (9 Tabs):** `Overview`, `Groups`, `Users`, `Taxonomy`, `Locations`, `Reports & Links`, `Inbox & Grievances`, `Broadcasts`, `Settings & SEO` (14 sub-tabs).
+- **Tier 1 — Browser Storage Allowlist (`1` key):** `lc_user_theme_preference` (cleared via `localStorage.removeItem`, never `.clear()`). Auth/draft/dismissed/session keys (`saved_email`, `remember_me_email`, `lc_group_draft_*`, `dismissed_announcement_*`, `lc_session_*`) remain untouched.
+- **Tier 2 — Resettable Default-Checked Groups on `settings/site` (`30` keys across `5` groups):**
+  1. `identity_branding` (`8`): `siteName`, `siteTagline`, `siteDescription`, `headerTitle`, `logoUrl`, `faviconUrl`, `primaryColor`, `websiteTheme` *(warning shown next to checkbox: `"Your uploaded logo or favicon will be replaced by the default"`)*
+  2. `hero_footer` (`7`): `heroTitle`, `heroSubtitle`, `searchPlaceholder`, `heroButtonText`, `heroButtonLink`, `footerDescription`, `copyrightText`
+  3. `homepage_sections` (`9`): `heroSectionEnabled`, `featuredGroupsEnabled`, `latestGroupsEnabled`, `popularGroupsEnabled`, `popularCategoriesEnabled`, `popularPlatformsEnabled`, `statisticsSectionEnabled`, `faqSectionEnabled`, `footerEnabled`
+  4. `directory_filters` (`1` nested map w/ `11` switches): `filterSettings` (replaced as top-level map field to strip retired nested keys)
+  5. `submission_limits` (`5`): `groupNameMaxLength` (`100` <= `150`), `groupTaglineMaxLength` (`120` <= `200`), `groupDescriptionMaxLength` (`500` <= `2000`), `groupRulesMaxLength` (`1000` <= `2000`), `maxTagsPerGroup` (`10` <= `25`)
+- **Tier 2 — Opt-In Groups UNCHECKED by Default on `settings/site` (`17` keys across `2` groups + `1` standalone key):**
+  1. `seo_defaults` (`9`, UNCHECKED by default; warning: `"This changes the title, description and share images that search engines and social apps show."`): `metaTitle`, `metaDescription`, `metaKeywords`, `ogTitle`, `ogDescription`, `ogImage`, `twitterCardTitle`, `twitterCardDescription`, `twitterCardImage`
+  2. `feature_toggles` (`8`, UNCHECKED by default; warning: `"This changes what visitors can use right now..."`): `favoritesEnabled`, `reportSystemEnabled`, `complaintSystemEnabled`, `contactFormEnabled`, `announcementsEnabled`, `searchEnabled`, `publicDirectoryEnabled`, `profileEditingEnabled`
+  3. `submissionMode` (`1`, UNCHECKED by default; `"Also reset group submission mode to Sign-in required"` -> `"signin"`)
+- **Tier 3 — Protected / Never Reset (`46` keys on `settings/site` + all `24` operational collections):**
+  - Auth, Registration, Moderation & Production Availability (`8`): `userRegistrationEnabled`, `googleLoginEnabled`, `emailLoginEnabled`, `mobileOtpLoginEnabled`, `autoApproveGroups`, `requireGroupLogo`, `maintenanceMode`, `maintenanceMessage`
+  - Submission Notice & Moderation Blocklist (`2`): `blockedSubmissionEmails`, `submissionsClosedMessage`
+  - Canonical, Indexing & Ownership Verification SEO (`4`): `canonicalUrl`, `allowIndexing`, `googleSiteVerification`, `structuredDataJson`
+  - Contact & Granular Visibility (`22`): `officialContactEmail`, `supportEmail`, `supportMobile`, `whatsappContactNumber`, `businessAddress`, `city`, `district`, `state`, `pinCode`, `country`, `officialWebsiteUrl`, `officeHours`, `showContactEmail`, `showSupportEmail`, `showPhoneNumber`, `showWhatsAppContact`, `showAddress`, `showOfficialWebsite`, `showOfficeHours`, `showCompleteContactSection`, `showContactInFooter`, `showContactOnContactPage`
+  - Social URLs (`9`): `whatsappUrl`, `telegramUrl`, `youtubeUrl`, `instagramUrl`, `facebookUrl`, `linkedinUrl`, `twitterUrl`, `redditUrl`, `githubUrl`
+  - Media integration metadata (`1`): `cloudinarySettings`
+  - Collections & docs never touched: `users`, `webmaster`, `groups`, `groupOwnership`, `submissions`, `submissionRateLimits`, `reports`, `grievances`, `contactMessages`, `notifications`, `announcements`, `categories`, `platforms`, `locations`, `settings/locations_meta`, `cms_pages`, `cms_page_versions`, `cms_faqs`, `cms_help_articles`, `emailIndex`, `mobileIndex`, `emailChangeRequests`, `audit_logs`, `mail_logs`
+
+### Modified & Created Files (Reset + Final Readiness Pass)
+
+- **Reset & Corrections:** `artifacts/linkcloud/src/lib/reset-manifest.ts`, `artifacts/linkcloud/functions/api/admin/settings/reset.ts`, `artifacts/linkcloud/src/components/admin/RestoreDefaultSettingsDialog.tsx`, `artifacts/linkcloud/src/pages/admin-settings.tsx`, `artifacts/linkcloud/src/server/admin-api.ts`, `artifacts/linkcloud/src/lib/types.ts`, `artifacts/linkcloud/vite.config.ts`, `docs/GLOSSARY.md`
+- **Duplicate Key, Placeholder & Auth-Before-503 Fixes:** `firestore.rules`, `artifacts/linkcloud/firestore.rules`, `artifacts/linkcloud/src/server/auth-api.ts`, `artifacts/linkcloud/src/server/groups-reports-api.ts`, `artifacts/linkcloud/functions/api/groups/submit.ts`, `artifacts/linkcloud/src/pages/submit.tsx`, `artifacts/linkcloud/src/pages/dashboard-submit.tsx`, `artifacts/linkcloud/src/pages/dashboard-edit.tsx`
+- **Deployment Checklist & Test Suites:** `/DEPLOY_CHECKLIST.md`, `scripts/test-settings-reset.cjs`, `scripts/test-settings-registry.cjs`, `scripts/test-phase1-remediation.cjs`, `scripts/test-cloudflare-routing-audit.cjs`, `scripts/test-gate1-cms.cjs`, `scripts/test-group-validation-security.cjs`, `scripts/test-webmaster-panel-behavior.cjs`
+
+### Offline Verification Run Ledger (`Final Readiness` Pass)
+
+- `node scripts/test-settings-reset.cjs` → **PASS** (`18 passed, 0 failed`)
+- `node scripts/test-settings-registry.cjs` → **PASS** (`12 passed, 0 failed`)
+- `node scripts/test-registration-security.cjs` → **PASS** (`13 passed, 0 failed`)
+- `node scripts/test-phase1-remediation.cjs` → **PASS** (`13 passed, 0 failed`)
+- `node scripts/test-cloudflare-routing-audit.cjs` → **PASS** (`10 passed, 0 failed`, all `43` CF Functions verified)
+- `node scripts/test-submission-modes.cjs` → **PASS** (`13 passed, 0 failed`)
+- `node scripts/test-settings-behavior.cjs` → **PASS** (`23 passed, 0 failed`)
+- `node scripts/test-settings-seo-dedup.cjs` → **PASS** (`24 passed, 0 failed`)
+- `node scripts/test-core-features-regression.cjs` → **PASS** (`14 passed, 0 failed`)
+- `node scripts/test-group-validation-security.cjs` → **PASS** (`16 passed, 0 failed`)
+- `node scripts/test-integrations-behavior.cjs` → **PASS** (`15 passed, 0 failed`)
+- `node scripts/test-gate1-cms.cjs` → **PASS** (`46 passed, 0 failed`)
+- `node scripts/test-robots-blocker-fix.cjs` → **PASS** (`9 passed, 0 failed`)
+- `node scripts/test-browser-seo.cjs` → **PASS** (`6 passed, 0 failed`, headless Chromium)
+- `node scripts/test-acctmgmt-auth-handler.cjs` → **PASS** (`14 passed, 0 failed`, headless Chromium)
+- `node scripts/test-gap-closure-sitemap-cms.cjs` → **PASS** (`42 passed, 0 failed`, headless Chromium)
+- `node scripts/test-responsive-a11y.cjs` → **PASS** (`49 passed, 0 failed`, headless Chromium)
+- `node scripts/test-all-panels-integration.cjs` → **PASS** (`32 passed, 0 failed`)
+- `node scripts/test-email-change-regression.cjs` → **PASS** (`14 passed, 0 failed`)
+- `node scripts/test-telemetry-behavior.cjs` → **PASS** (`7 passed, 0 failed`)
+- `node scripts/forensic-verification-suite.cjs` → **PASS** (`70 passed, 0 failed`)
+- `npm run typecheck && npm run build && node scripts/sync-rules.cjs --check` → **PASS** (`0` errors, dual `dist/` parity, `29,963`-byte rules parity)
+
+
+
+

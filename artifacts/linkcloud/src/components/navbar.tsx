@@ -26,14 +26,14 @@ import {
   LayoutGrid,
 } from "lucide-react";
 import { useState, useEffect } from "react";
-import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
-import { isPublicSubmissionsAllowed } from "@/lib/default-site-settings";
 import { formatIndianMobileDisplay } from "@/lib/utils";
 
 export default function Navbar() {
   const { settings, effectiveTheme, isThemeLockedByAdmin, toggleUserTheme } = useSiteSettings();
+  const { mode: submissionMode } = useSubmissionMode();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
   const { user, isWebmaster, profile } = useAuth();
@@ -80,9 +80,7 @@ export default function Navbar() {
     setMobileMenuOpen(false);
   };
 
-  const canSubmitGroup = Boolean(
-    isWebmaster || isPublicSubmissionsAllowed(settings)
-  );
+  const canSubmitGroup = Boolean(isWebmaster || submissionMode !== "closed");
 
   const cmsNavLinks =
     exploreLoading || exploreError
