@@ -5,7 +5,6 @@ import {
   ExternalLink,
   BadgeCheck,
   Pin,
-  MapPin,
   Share2,
   Copy,
   Check,
@@ -24,6 +23,7 @@ import { PlatformIcon } from "@/components/platform-icon";
 import { CategoryIcon } from "@/components/category-icon";
 import { getPlatformVisual, getCategoryVisual } from "@/lib/taxonomy-visuals";
 import ReportModal from "@/components/report-modal";
+import { GroupLocationLine } from "@/components/group-location-line";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { formatCountLabel } from "@/lib/format";
@@ -94,10 +94,6 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
     e.stopPropagation();
     setReportOpen(true);
   };
-
-  const locationParts = [group.city, group.district, group.state]
-    .filter(Boolean)
-    .join(", ");
 
   return (
     <>
@@ -176,12 +172,9 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
                   {group.tagline}
                 </p>
               )}
-              {locationParts && (
-                <p className="text-xs text-muted-foreground mt-1 flex items-center gap-1 line-clamp-1">
-                  <MapPin className="w-3.5 h-3.5 flex-shrink-0 text-primary/70" />
-                  <span className="truncate">{locationParts}</span>
-                </p>
-              )}
+              <GroupLocationLine
+                location={{ city: group.city, district: group.district, state: group.state }}
+              />
             </div>
 
             {/* Badges row: Content Type, Language, Active Status (wrap cleanly) */}

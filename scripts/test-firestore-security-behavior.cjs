@@ -1,7 +1,16 @@
-const { initializeApp } = require('firebase/app');
-const { getFirestore, doc, getDoc, setDoc, getDocs, collection, query, where, limit } = require('firebase/firestore');
+const { createRequire } = require('module');
 const fs = require('fs');
 const path = require('path');
+const appRequire = (() => {
+  try {
+    require.resolve('firebase/app');
+    return require;
+  } catch {
+    return createRequire(path.resolve(__dirname, '../artifacts/linkcloud/package.json'));
+  }
+})();
+const { initializeApp } = appRequire('firebase/app');
+const { getFirestore, doc, getDoc, setDoc, getDocs, collection, query, where, limit } = appRequire('firebase/firestore');
 
 console.log("=== FIRESTORE RULES BEHAVIORAL SECURITY TEST SUITE ===");
 

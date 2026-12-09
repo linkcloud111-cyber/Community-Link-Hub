@@ -428,3 +428,105 @@ export async function firestoreIncrementField(
   }
 }
 
+export async function firestoreGetDocWithMeta(
+  path: string,
+  env: Env
+): Promise<{ data: { id: string; [key: string]: any } | null; updateTime: string | null }> {
+  const projectId = getProjectId(env);
+  const serviceAccount = getServiceAccount(env);
+  const headers: Record<string, string> = {};
+
+  if (serviceAccount) {
+    const token = await getGoogleAccessToken(serviceAccount);
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${path}`;
+  const res = await fetch(url, { headers });
+  if (res.status === 404) return { data: null, updateTime: null };
+  if (!res.ok) {
+    const text = await res.text();
+    throw makeFirestoreHttpError(`Firestore GET ${path}`, res.status, text);
+  }
+
+  const docData: any = await res.json();
+  const id = docData.name ? docData.name.split("/").pop() : path.split("/").pop();
+  return {
+    data: { id, ...fromFirestoreFields(docData.fields) },
+    updateTime: typeof docData.updateTime === "string" ? docData.updateTime : null,
+  };
+}
+
+export async function firestoreCommitWrites(
+  writes: Array<Record<string, any>>,
+  env: Env
+): Promise<void> {
+  const projectId = getProjectId(env);
+  const serviceAccount = getServiceAccount(env);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  if (serviceAccount) {
+    const token = await getGoogleAccessToken(serviceAccount);
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:commit`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ writes }),
+  });
+
+  if (!res.ok) {
+    const text = await res.text();
+    throw makeFirestoreHttpError("Firestore commit", res.status, text);
+  }
+}
+
+export function buildFirestoreDocResourceName(docPath: string, env: Env): string {
+  const projectId = getProjectId(env);
+  return `projects/${projectId}/databases/(default)/documents/${docPath}`;
+}
+
+export async function firestoreUpsertWithIncrement(
+  docPath: string,
+  fieldsData: Record<string, any>,
+  counterField: string,
+  timestampField: string,
+  env: Env,
+  delta = 1
+): Promise<void> {
+  const fullDocName = buildFirestoreDocResourceName(docPath, env);
+  const fieldPaths = Object.keys(fieldsData);
+  const write: Record<string, any> = {
+    updateTransforms: [
+      {
+        fieldPath: counterField,
+        increment: { integerValue: String(delta) },
+      },
+      {
+        fieldPath: timestampField,
+        setToServerValue: "REQUEST_TIME",
+      },
+    ],
+  };
+
+  if (fieldPaths.length > 0) {
+    write.update = {
+      name: fullDocName,
+      fields: toFirestoreFields(fieldsData),
+    };
+    write.updateMask = { fieldPaths };
+  } else {
+    write.transform = {
+      document: fullDocName,
+      fieldTransforms: write.updateTransforms,
+    };
+    delete write.updateTransforms;
+  }
+
+  await firestoreCommitWrites([write], env);
+}
+

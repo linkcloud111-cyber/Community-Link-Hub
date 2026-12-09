@@ -1,4 +1,4 @@
-import { jsonResponse, errorResponse, type Env } from "../../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../../email-change/_common";
 import { getServiceAccount, getGoogleAccessToken } from "../../email-change/_firebase-admin";
 import {
   firestoreGetDoc,
@@ -6,19 +6,15 @@ import {
   firestoreDeleteDoc,
   firestoreListCollection,
 } from "../../email-change/_firestore";
-import { requireWebmasterAuth } from "../_admin-common";
+import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 import { normalizeIndianMobileNumber, validateFullName } from "../../../../src/lib/group-validation";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 
@@ -47,68 +43,70 @@ export async function onRequestPost(context: {
   if (!targetUid) {
     return errorResponse("Missing or invalid 'uid' parameter.", 400);
   }
+  const encodedTargetUid = encodeURIComponent(targetUid);
 
-  const existingUser = await firestoreGetDoc(`users/${targetUid}`, env);
-  if (!existingUser) {
-    return errorResponse(`User document for UID '${targetUid}' was not found.`, 404);
-  }
+  try {
+    const existingUser = await firestoreGetDoc(`users/${encodedTargetUid}`, env);
+    if (!existingUser) {
+      return errorResponse(`User document for UID '${targetUid}' was not found.`, 404);
+    }
 
-  const nowIso = new Date().toISOString();
+    const nowIso = new Date().toISOString();
 
-  // Optional explicit Role management (promote to webmaster / demote to user)
-  if (body.role === "webmaster" || body.role === "user") {
-    const nextRole: "webmaster" | "user" = body.role;
-    const currentRole = existingUser.role === "webmaster" ? "webmaster" : "user";
+    // Optional explicit Role management (promote to webmaster / demote to user)
+    if (body.role === "webmaster" || body.role === "user") {
+      const nextRole: "webmaster" | "user" = body.role;
+      const currentRole = existingUser.role === "webmaster" ? "webmaster" : "user";
 
-    if (nextRole !== currentRole) {
-      if (targetUid === callerUid && nextRole !== "webmaster") {
-        return errorResponse(
-          "Self-Protection: You cannot demote your own active Webmaster account.",
-          403
-        );
-      }
-
-      if (nextRole === "user") {
-        const activeWebmasters = await firestoreListCollection("webmaster", env, 50);
-        const activeCount = activeWebmasters.filter(
-          (doc) => doc.active !== false && (doc.role === "webmaster" || !doc.role)
-        ).length;
-        if (activeCount <= 1) {
+      if (nextRole !== currentRole) {
+        if (targetUid === callerUid && nextRole !== "webmaster") {
           return errorResponse(
-            "Last-Webmaster Safeguard: At least one active Webmaster must remain in the system.",
+            "Self-Protection: You cannot demote your own active Webmaster account.",
             403
           );
         }
-      }
 
-      if (nextRole === "webmaster") {
+        if (nextRole === "user") {
+          const activeWebmasters = await firestoreListCollection("webmaster", env, 50);
+          const activeCount = activeWebmasters.filter(
+            (doc) => doc.active !== false && (doc.role === "webmaster" || !doc.role)
+          ).length;
+          if (activeCount <= 1) {
+            return errorResponse(
+              "Last-Webmaster Safeguard: At least one active Webmaster must remain in the system.",
+              403
+            );
+          }
+        }
+
+        if (nextRole === "webmaster") {
+          await firestoreSetDoc(
+            `webmaster/${encodedTargetUid}`,
+            {
+              uid: targetUid,
+              email: existingUser.email || "",
+              role: "webmaster",
+              active: true,
+              promotedBy: callerUid,
+              promotedByEmail: callerEmail,
+              updatedAt: nowIso,
+            },
+            env,
+            true
+          );
+        } else {
+          await firestoreDeleteDoc(`webmaster/${encodedTargetUid}`, env);
+        }
+
         await firestoreSetDoc(
-          `webmaster/${targetUid}`,
+          `users/${encodedTargetUid}`,
           {
-            uid: targetUid,
-            email: existingUser.email || "",
-            role: "webmaster",
-            active: true,
-            promotedBy: callerUid,
-            promotedByEmail: callerEmail,
+            role: nextRole,
             updatedAt: nowIso,
           },
           env,
           true
         );
-      } else {
-        await firestoreDeleteDoc(`webmaster/${targetUid}`, env);
-      }
-
-      await firestoreSetDoc(
-        `users/${targetUid}`,
-        {
-          role: nextRole,
-          updatedAt: nowIso,
-        },
-        env,
-        true
-      );
 
       // Sync custom claim if service account configured
       const sa = getServiceAccount(env);
@@ -180,7 +178,7 @@ export async function onRequestPost(context: {
 
     // Duplicate mobileIndex check across all variations
     for (const variation of phoneNorm.variations) {
-      const existingIdx = await firestoreGetDoc(`mobileIndex/${variation}`, env);
+      const existingIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(variation)}`, env);
       if (existingIdx && existingIdx.uid && String(existingIdx.uid) !== targetUid) {
         return errorResponse("This mobile number is already registered with another LinkCloud user.", 409);
       }
@@ -196,15 +194,15 @@ export async function onRequestPost(context: {
     }
     for (const oldKey of oldKeys) {
       if (oldKey && oldKey !== canonicalPhone) {
-        const oldIdx = await firestoreGetDoc(`mobileIndex/${oldKey}`, env);
+        const oldIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(oldKey)}`, env);
         if (oldIdx && (!oldIdx.uid || String(oldIdx.uid) === targetUid)) {
-          await firestoreDeleteDoc(`mobileIndex/${oldKey}`, env);
+          await firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(oldKey)}`, env);
         }
       }
     }
 
     await firestoreSetDoc(
-      `mobileIndex/${canonicalPhone}`,
+      `mobileIndex/${encodeURIComponent(canonicalPhone)}`,
       {
         uid: targetUid,
         phone: canonicalPhone,
@@ -224,9 +222,9 @@ export async function onRequestPost(context: {
     }
     for (const oldKey of oldKeys) {
       if (oldKey) {
-        const oldIdx = await firestoreGetDoc(`mobileIndex/${oldKey}`, env);
+        const oldIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(oldKey)}`, env);
         if (oldIdx && (!oldIdx.uid || String(oldIdx.uid) === targetUid)) {
-          await firestoreDeleteDoc(`mobileIndex/${oldKey}`, env);
+          await firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(oldKey)}`, env);
         }
       }
     }
@@ -252,7 +250,7 @@ export async function onRequestPost(context: {
     updates.phoneVerified = false;
   }
 
-  await firestoreSetDoc(`users/${targetUid}`, updates, env, true);
+  await firestoreSetDoc(`users/${encodedTargetUid}`, updates, env, true);
 
   // Sync Firebase Auth displayName cleanly if service account configured
   const sa = getServiceAccount(env);
@@ -291,10 +289,19 @@ export async function onRequestPost(context: {
     false
   );
 
-  return jsonResponse({
-    success: true,
-    uid: targetUid,
-    user: updates,
-    timestamp: nowIso,
-  });
+  return jsonResponse(
+    {
+      success: true,
+      uid: targetUid,
+      user: updates,
+      timestamp: nowIso,
+    },
+    200,
+    {},
+    request,
+    env
+  );
+  } catch (err: any) {
+    return handleAdminFirestoreError(err, "Failed to update user profile.", request, env);
+  }
 }

@@ -45,6 +45,8 @@ function adminApiPlugin(): Plugin {
       const {
         handleGroupSubmitRequest,
         handleReportSubmitRequest,
+        handleContactSubmitRequest,
+        handleComplaintSubmitRequest,
       } = await server.ssrLoadModule('/src/server/groups-reports-api.ts');
       const {
         handleTelemetryVisitorHit,
@@ -198,6 +200,12 @@ function adminApiPlugin(): Plugin {
         if (url === '/api/reports/submit') {
           return handleReportSubmitRequest(req, res);
         }
+        if (url === '/api/contacts/submit') {
+          return handleContactSubmitRequest(req, res);
+        }
+        if (url === '/api/complaints/submit') {
+          return handleComplaintSubmitRequest(req, res);
+        }
         if (url === '/api/email-change/request') {
           return handleDevEmailChangeRequest(req, res);
         }
@@ -267,13 +275,26 @@ export default defineConfig(async ({ command }) => ({
   optimizeDeps: {
     include: ['recharts', 'lucide-react', 'wouter', 'sonner', 'framer-motion'],
   },
+  esbuild:
+    command === 'build'
+      ? {
+          pure: ['console.log', 'console.info', 'console.debug'],
+        }
+      : undefined,
   build: {
     outDir: path.resolve(import.meta.dirname, 'dist'),
     emptyOutDir: true,
-    chunkSizeWarningLimit: 1000,
+    chunkSizeWarningLimit: 500,
     rollupOptions: {
       output: {
         manualChunks(id) {
+          if (
+            id.includes('/src/lib/india-data') ||
+            id.includes('/src/lib/default-taxonomies') ||
+            id.includes('/src/lib/taxonomy-visuals')
+          ) {
+            return 'app-static-data';
+          }
           if (!id.includes('node_modules')) {
             return;
           }

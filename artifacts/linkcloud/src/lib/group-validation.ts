@@ -529,6 +529,45 @@ export function parseAndValidateTags(
 }
 
 /**
+ * Safely normalizes legacy tag arrays read from Firestore without discarding existing items.
+ * Trims whitespace, ignores non-string/empty entries, and deduplicates case-insensitively.
+ */
+export function normalizeLegacyTagsArray(raw: unknown): string[] {
+  if (Array.isArray(raw)) {
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of raw) {
+      if (typeof item !== "string") continue;
+      const clean = item.replace(/\s+/g, " ").trim();
+      if (!clean) continue;
+      const lower = clean.toLowerCase();
+      if (seen.has(lower)) continue;
+      seen.add(lower);
+      out.push(clean);
+    }
+    return out;
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    return normalizeLegacyTagsArray(raw.split(","));
+  }
+  return [];
+}
+
+/**
+ * Trims a comma-separated tag string cleanly to at most maxTags unique, clipped entries.
+ */
+export function trimTagsInputToMax(rawText: string, maxTags: number = MAX_GROUP_TAGS): string {
+  const safeMax =
+    typeof maxTags === "number" && Number.isFinite(maxTags)
+      ? Math.min(MAX_GROUP_TAGS_UPPER, Math.max(1, Math.round(maxTags)))
+      : MAX_GROUP_TAGS;
+  const cleaned = normalizeLegacyTagsArray(rawText)
+    .map((t) => t.slice(0, MAX_TAG_LENGTH).trim())
+    .filter(Boolean);
+  return cleaned.slice(0, safeMax).join(", ");
+}
+
+/**
  * Computes real-time tag UI counts & inline warning while typing.
  */
 export function getLiveTagStats(
@@ -628,6 +667,137 @@ export function validateReportPayload(input: ReportValidationInput): ReportValid
       reporterName: cleanName,
       reason: cleanReason,
       details: cleanDetails,
+    },
+  };
+}
+
+export const REPORT_IP_WINDOW_MS = 10 * 60 * 1000;
+export const MAX_REPORTS_PER_IP = 10;
+export const DUPLICATE_REPORT_COOLDOWN_MS = 10 * 60 * 1000;
+export const SUPPORT_FORM_IP_WINDOW_MS = 10 * 60 * 1000;
+export const MAX_SUPPORT_FORM_PER_IP = 5;
+
+export function validateContactPayload(input: {
+  name?: unknown;
+  email?: unknown;
+  phone?: unknown;
+  subject?: unknown;
+  message?: unknown;
+}): {
+  valid: boolean;
+  error?: string;
+  cleanData?: {
+    name: string;
+    email: string;
+    phone: string;
+    subject: string;
+    message: string;
+  };
+} {
+  const nameRes = validateFullName(typeof input.name === "string" ? input.name : "");
+  if (!nameRes.valid) {
+    return { valid: false, error: nameRes.error || "Please enter a valid full name." };
+  }
+  const emailRes = validateVisitorEmail(input.email);
+  if (!emailRes.valid) {
+    return { valid: false, error: emailRes.error || "Please enter a valid email address." };
+  }
+  const rawPhone = typeof input.phone === "string" ? sanitizeString(input.phone) : "";
+  let cleanPhone = "";
+  if (rawPhone) {
+    const mobileRes = normalizeIndianMobileNumber(rawPhone);
+    if (!mobileRes.valid) {
+      return { valid: false, error: "Please enter a valid 10-digit Indian mobile number." };
+    }
+    cleanPhone = mobileRes.canonical;
+  }
+  const cleanSubject = sanitizeString(typeof input.subject === "string" ? input.subject : "");
+  if (!cleanSubject || cleanSubject.length < 3) {
+    return { valid: false, error: "Subject must be at least 3 characters long." };
+  }
+  if (cleanSubject.length > 200) {
+    return { valid: false, error: "Subject must not exceed 200 characters." };
+  }
+  const cleanMessage = sanitizeString(typeof input.message === "string" ? input.message : "");
+  if (!cleanMessage || cleanMessage.length < 20) {
+    return { valid: false, error: "Message must be at least 20 characters long." };
+  }
+  if (cleanMessage.length > 2000) {
+    return { valid: false, error: "Message must not exceed 2000 characters." };
+  }
+  return {
+    valid: true,
+    cleanData: {
+      name: nameRes.formatted,
+      email: emailRes.cleanEmail,
+      phone: cleanPhone,
+      subject: cleanSubject,
+      message: cleanMessage,
+    },
+  };
+}
+
+export function validateComplaintPayload(input: {
+  name?: unknown;
+  email?: unknown;
+  phone?: unknown;
+  subject?: unknown;
+  message?: unknown;
+  isSignedIn?: boolean;
+}): {
+  valid: boolean;
+  error?: string;
+  cleanData?: {
+    name: string;
+    email: string;
+    phone: string;
+    subject: string;
+    message: string;
+  };
+} {
+  const nameRes = validateFullName(typeof input.name === "string" ? input.name : "");
+  if (!nameRes.valid) {
+    return { valid: false, error: nameRes.error || "Please enter a valid full name." };
+  }
+  const emailRes = validateVisitorEmail(input.email);
+  if (!emailRes.valid) {
+    return { valid: false, error: emailRes.error || "Please enter a valid email address." };
+  }
+  const rawPhone = typeof input.phone === "string" ? sanitizeString(input.phone) : "";
+  let cleanPhone = "";
+  if (!rawPhone) {
+    if (!input.isSignedIn) {
+      return { valid: false, error: "A valid 10-digit Indian mobile number is required." };
+    }
+  } else {
+    const mobileRes = normalizeIndianMobileNumber(rawPhone);
+    if (!mobileRes.valid) {
+      return { valid: false, error: "Please enter a valid 10-digit Indian mobile number." };
+    }
+    cleanPhone = mobileRes.canonical;
+  }
+  const cleanSubject = sanitizeString(typeof input.subject === "string" ? input.subject : "");
+  if (!cleanSubject || cleanSubject.length < 3) {
+    return { valid: false, error: "Grievance subject must be at least 3 characters long." };
+  }
+  if (cleanSubject.length > 200) {
+    return { valid: false, error: "Grievance subject must not exceed 200 characters." };
+  }
+  const cleanMessage = sanitizeString(typeof input.message === "string" ? input.message : "");
+  if (!cleanMessage || cleanMessage.length < 20) {
+    return { valid: false, error: "Grievance description must be at least 20 characters long." };
+  }
+  if (cleanMessage.length > 2000) {
+    return { valid: false, error: "Grievance description must not exceed 2000 characters." };
+  }
+  return {
+    valid: true,
+    cleanData: {
+      name: nameRes.formatted,
+      email: emailRes.cleanEmail,
+      phone: cleanPhone,
+      subject: cleanSubject,
+      message: cleanMessage,
     },
   };
 }
@@ -941,15 +1111,21 @@ export async function verifyTurnstileToken(opts: {
   secretKey?: string;
   token?: string;
   remoteIp?: string;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; misconfigured?: boolean }> {
   const secret = String(opts.secretKey || "").trim();
   if (!secret) {
-    return { ok: true };
+    return {
+      ok: false,
+      misconfigured: true,
+      error: "Security verification is unavailable because server CAPTCHA configuration is missing.",
+    };
   }
   const token = String(opts.token || "").trim();
   if (!token) {
     return { ok: false, error: "Please complete the security verification check." };
   }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 6000);
   try {
     const form = new URLSearchParams();
     form.set("secret", secret);
@@ -961,6 +1137,7 @@ export async function verifyTurnstileToken(opts: {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
+      signal: controller.signal,
     });
     if (!resp.ok) {
       return { ok: false, error: "Security verification service unavailable. Please retry." };
@@ -971,7 +1148,9 @@ export async function verifyTurnstileToken(opts: {
     }
     return { ok: false, error: "Security verification failed. Please retry and submit again." };
   } catch {
-    return { ok: false, error: "Security verification failed. Please retry." };
+    return { ok: false, error: "Security verification failed or timed out. Please retry." };
+  } finally {
+    clearTimeout(timeout);
   }
 }
 
@@ -1023,7 +1202,7 @@ export function buildSubmissionDocuments(input: {
     joinCount: 0,
     reportCount: 0,
     memberCount: 0,
-    linkStatus: "Active",
+    linkStatus: "active",
     createdAt: input.timestampValue,
     updatedAt: input.timestampValue,
   };

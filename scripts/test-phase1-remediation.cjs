@@ -547,7 +547,7 @@ async function main() {
           contents: `
             exports.getAuth = () => ({
               verifyIdToken: async (t) => {
-                if (t === "active-user") return { uid: "u_active", email: "user@example.com" };
+                if (t === "active.user.token") return { uid: "u_active", email: "user@example.com" };
                 throw new Error("bad token");
               }
             });
@@ -578,7 +578,7 @@ async function main() {
           contents: `
             exports.getServiceAccount = () => ({ project_id: "linkcloud-5bb2f" });
             exports.verifyFirebaseIdToken = async (t) => {
-              if (t === "active-user") return { uid: "u_active", email: "user@example.com" };
+              if (t === "active.user.token") return { uid: "u_active", email: "user@example.com" };
               throw new Error("bad token");
             };
           `,
@@ -743,7 +743,7 @@ async function main() {
       settingsUnreachable = false;
       mockMode = "closed";
       const dVisCf = await callCf({}, visitorPayload());
-      const dMemberNode = await callNode({ authorization: "Bearer active-user" }, visitorPayload(), "198.51.100.74");
+      const dMemberNode = await callNode({ authorization: "Bearer active.user.token" }, visitorPayload(), "198.51.100.74");
       assert.strictEqual(dVisCf.status, 403, `(d) CF closed visitor expected 403, got ${dVisCf.status}`);
       assert.strictEqual(dMemberNode.status, 403, `(d) Node closed member expected 403, got ${dMemberNode.status}`);
     } finally {

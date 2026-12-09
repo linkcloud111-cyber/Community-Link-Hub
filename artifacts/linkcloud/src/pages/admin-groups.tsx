@@ -25,10 +25,13 @@ import {
   getLiveTagStats,
   getGroupLimits,
   isSubmissionEmailBlocked,
+  normalizeLegacyTagsArray,
+  trimTagsInputToMax,
   MAX_TAG_LENGTH,
   MIN_GROUP_DESCRIPTION_LENGTH,
 } from "@/lib/group-validation";
 import { validateInviteLink, formatIndianMobileDisplay } from "@/lib/utils";
+import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import type { Group, GroupStatus, UserProfile } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
@@ -104,7 +107,7 @@ export default function AdminGroups() {
     activeContentTypes: contentTypes,
     activeLanguages: languages,
   } = useTaxonomy();
-  const { activeStates, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
+  const { states, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);
 
@@ -129,6 +132,7 @@ export default function AdminGroups() {
   // Modals state
   const [editGroup, setEditGroup] = useState<Group | null>(null);
   const [editTagsInput, setEditTagsInput] = useState("");
+  const [editInitialTagCount, setEditInitialTagCount] = useState(0);
   const [viewGroup, setViewGroup] = useState<Group | null>(null);
   const [changesGroup, setChangesGroup] = useState<Group | null>(null);
   const [changesMsg, setChangesMsg] = useState("");
@@ -417,7 +421,8 @@ export default function AdminGroups() {
   };
 
   const handleToggleLinkStatus = async (id: string, currentStatus?: string) => {
-    const nextStatus = currentStatus === "inactive" ? "active" : "inactive";
+    const nextStatus =
+      (currentStatus || "active").toLowerCase() === "inactive" ? "active" : "inactive";
     setActionLoading(id);
     try {
       const g = groups.find((item) => item.id === id);
@@ -530,14 +535,23 @@ export default function AdminGroups() {
       toast.error(linkCheck.error || "Please enter a valid invite link for the selected platform.");
       return;
     }
+    const currentTagCount = normalizeLegacyTagsArray(editTagsInput).length;
+    const preserveLegacyTags =
+      editInitialTagCount > groupLimits.maxTags && currentTagCount <= editInitialTagCount;
+    const effectiveMaxTags = preserveLegacyTags
+      ? Math.max(groupLimits.maxTags, currentTagCount)
+      : groupLimits.maxTags;
     const tagCheck = parseAndValidateTags(editTagsInput, {
       required: false,
-      maxTags: groupLimits.maxTags,
+      maxTags: effectiveMaxTags,
     });
     if (!tagCheck.valid) {
       toast.error(tagCheck.error || "Please enter valid tags.");
       return;
     }
+
+    const normalizedLinkStatus =
+      (editGroup.linkStatus || "active").toLowerCase() === "inactive" ? "inactive" : "active";
 
     setActionLoading(editGroup.id);
     try {
@@ -556,7 +570,7 @@ export default function AdminGroups() {
         minimumAge: editGroup.minimumAge || "All Ages",
         tags: tagCheck.tags,
         status: editGroup.status,
-        linkStatus: editGroup.linkStatus || "active",
+        linkStatus: normalizedLinkStatus,
         state: editGroup.state || "",
         district: editGroup.district || "",
         city: editGroup.city || "",
@@ -582,7 +596,7 @@ export default function AdminGroups() {
     if (filter === "visitor" && !isVisitorSubmission(g)) return false;
     if (filter === "featured" && !g.featured) return false;
     if (filter === "hidden" && !g.hidden) return false;
-    if (filter === "inactive" && g.linkStatus !== "inactive") return false;
+    if (filter === "inactive" && (g.linkStatus || "active").toLowerCase() !== "inactive") return false;
 
     if (search) {
       const s = search.toLowerCase().trim();
@@ -642,7 +656,7 @@ export default function AdminGroups() {
     visitor: groups.filter(isVisitorSubmission).length,
     featured: groups.filter((g) => g.featured).length,
     hidden: groups.filter((g) => g.hidden).length,
-    inactive: groups.filter((g) => g.linkStatus === "inactive").length,
+    inactive: groups.filter((g) => (g.linkStatus || "active").toLowerCase() === "inactive").length,
   };
 
   return (
@@ -836,7 +850,7 @@ export default function AdminGroups() {
                         {group.featured && <AdminBadge variant="warning">Featured</AdminBadge>}
                         {group.pinned && <AdminBadge variant="primary">Pinned</AdminBadge>}
                         {group.hidden && <AdminBadge variant="neutral">Hidden</AdminBadge>}
-                        {group.linkStatus === "inactive" && (
+                        {(group.linkStatus || "active").toLowerCase() === "inactive" && (
                           <AdminBadge variant="danger">Broken Link</AdminBadge>
                         )}
                       </div>
@@ -931,8 +945,16 @@ export default function AdminGroups() {
                       size="icon"
                       icon={Edit3}
                       onClick={() => {
-                        setEditGroup(group);
-                        setEditTagsInput(Array.isArray(group.tags) ? group.tags.join(", ") : "");
+                        const normalized = normalizeLegacyTagsArray(group.tags);
+                        setEditGroup({
+                          ...group,
+                          linkStatus:
+                            (group.linkStatus || "active").toLowerCase() === "inactive"
+                              ? "inactive"
+                              : "active",
+                        });
+                        setEditInitialTagCount(normalized.length);
+                        setEditTagsInput(normalized.join(", "));
                       }}
                       title="Edit Group"
                       aria-label="Edit Group"
@@ -1119,8 +1141,10 @@ export default function AdminGroups() {
                 </p>
                 <p>
                   <strong className="text-foreground">Location:</strong>{" "}
-                  {[viewGroup.city, viewGroup.district, viewGroup.state].filter(Boolean).join(", ") ||
-                    "All India"}
+                  {formatLocation(
+                    { city: viewGroup.city, district: viewGroup.district, state: viewGroup.state },
+                    { fallback: "All India" }
+                  )}
                 </p>
                 <p>
                   <strong className="text-foreground">Language:</strong>{" "}
@@ -1128,8 +1152,8 @@ export default function AdminGroups() {
                 </p>
                 <div className="flex flex-wrap items-center gap-2 pt-1">
                   <strong className="text-foreground">Link Status:</strong>
-                  <AdminBadge variant={viewGroup.linkStatus === "inactive" ? "danger" : "success"}>
-                    {viewGroup.linkStatus || "active"}
+                  <AdminBadge variant={(viewGroup.linkStatus || "active").toLowerCase() === "inactive" ? "danger" : "success"}>
+                    {(viewGroup.linkStatus || "active").toLowerCase()}
                   </AdminBadge>
                   <AdminActionButton
                     variant="secondary"
@@ -1137,7 +1161,7 @@ export default function AdminGroups() {
                     disabled={actionLoading === viewGroup.id}
                     onClick={() => handleToggleLinkStatus(viewGroup.id, viewGroup.linkStatus)}
                   >
-                    {viewGroup.linkStatus === "inactive" ? "Mark Active" : "Mark Inactive"}
+                    {(viewGroup.linkStatus || "active").toLowerCase() === "inactive" ? "Mark Active" : "Mark Inactive"}
                   </AdminActionButton>
                 </div>
               </div>
@@ -1211,9 +1235,9 @@ export default function AdminGroups() {
       >
         {editGroup &&
           (() => {
-            const editDistricts = editGroup.state ? getDistrictsForState(editGroup.state) : [];
+            const editDistricts = editGroup.state ? getDistrictsForState(editGroup.state, true) : [];
             const editCities = editGroup.state
-              ? getCitiesForDistrict(editGroup.state, editGroup.district)
+              ? getCitiesForDistrict(editGroup.state, editGroup.district, true)
               : [];
             return (
               <form onSubmit={handleSaveGroupEdit} className="space-y-4">
@@ -1354,9 +1378,9 @@ export default function AdminGroups() {
                       className={ADMIN_SELECT_CLASS}
                     >
                       <option value="">All India / Select State</option>
-                      {activeStates.map((s) => (
+                      {states.map((s) => (
                         <option key={s.id} value={s.name}>
-                          {s.name}
+                          {isLocationOptionDisabled(s) ? `${s.name} (Disabled)` : s.name}
                         </option>
                       ))}
                     </select>
@@ -1376,7 +1400,7 @@ export default function AdminGroups() {
                       </option>
                       {editDistricts.map((d) => (
                         <option key={d.id} value={d.name}>
-                          {d.name}
+                          {isLocationOptionDisabled(d) ? `${d.name} (Disabled)` : d.name}
                         </option>
                       ))}
                     </select>
@@ -1392,7 +1416,7 @@ export default function AdminGroups() {
                         <option value="">Select City</option>
                         {editCities.map((c) => (
                           <option key={c.id} value={c.name}>
-                            {c.name}
+                            {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
                           </option>
                         ))}
                         {editGroup.city &&
@@ -1454,13 +1478,19 @@ export default function AdminGroups() {
                     />
                   </AdminField>
 
-                  <div className="md:col-span-2">
+                  <div className="md:col-span-2 space-y-2">
                     {(() => {
                       const tagStats = getLiveTagStats(editTagsInput, groupLimits.maxTags);
+                      const isLegacyOver =
+                        tagStats.count > groupLimits.maxTags &&
+                        editInitialTagCount > groupLimits.maxTags;
+                      const effectiveUiMax = isLegacyOver
+                        ? Math.max(groupLimits.maxTags, editInitialTagCount)
+                        : groupLimits.maxTags;
                       const tagCheck = editTagsInput.trim()
                         ? parseAndValidateTags(editTagsInput, {
                             required: false,
-                            maxTags: groupLimits.maxTags,
+                            maxTags: effectiveUiMax,
                           })
                         : null;
                       return (
@@ -1471,7 +1501,7 @@ export default function AdminGroups() {
                               className={`text-xs font-semibold ${
                                 tagStats.count > groupLimits.maxTags ||
                                 (tagCheck && !tagCheck.valid)
-                                  ? "text-destructive"
+                                  ? "text-amber-600 dark:text-amber-400"
                                   : "text-muted-foreground"
                               }`}
                             >
@@ -1497,6 +1527,24 @@ export default function AdminGroups() {
                               tagCheck && !tagCheck.valid ? "border-destructive" : ""
                             }`}
                           />
+                          {tagStats.count > groupLimits.maxTags && (
+                            <div className="mt-2 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <span className="text-amber-800 dark:text-amber-300 font-medium">
+                                Legacy group has {tagStats.count} tags (limit {groupLimits.maxTags}). Non-tag edits can still be saved.
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setEditTagsInput(
+                                    trimTagsInputToMax(editTagsInput, groupLimits.maxTags)
+                                  )
+                                }
+                                className="px-2.5 py-1 rounded-md bg-amber-600 text-white font-semibold hover:bg-amber-700 transition shrink-0"
+                              >
+                                Auto-trim to max tags ({groupLimits.maxTags})
+                              </button>
+                            </div>
+                          )}
                         </AdminField>
                       );
                     })()}
@@ -1810,9 +1858,14 @@ export default function AdminGroups() {
                   <p className="flex items-center gap-1.5 truncate">
                     <MapPin className="w-4 h-4 text-amber-500 shrink-0" />
                     <span className="truncate">
-                      {[submitterProfile?.city, submitterProfile?.district, submitterProfile?.state]
-                        .filter(Boolean)
-                        .join(", ") || "Not specified"}
+                      {formatLocation(
+                        {
+                          city: submitterProfile?.city,
+                          district: submitterProfile?.district,
+                          state: submitterProfile?.state,
+                        },
+                        { fallback: "Not specified" }
+                      )}
                     </span>
                   </p>
                 </div>

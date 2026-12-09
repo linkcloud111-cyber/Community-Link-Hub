@@ -7,6 +7,7 @@
  */
 
 import {
+  corsPreflightResponse,
   errorResponse,
   type Env,
 } from "../email-change/_common";
@@ -36,15 +37,11 @@ function isRateLimited(ip: string): boolean {
   return record.count > MAX_REQUESTS_PER_WINDOW;
 }
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -60,7 +57,7 @@ export async function onRequestPost(context: {
     "direct";
 
   if (isRateLimited(clientIp)) {
-    return errorResponse("Too many requests. Please try again later.", 429);
+    return errorResponse("Too many requests. Please try again later.", 429, undefined, {}, request, env);
   }
 
   // Unauthenticated account-existence lookup is permanently disabled to prevent
@@ -68,6 +65,10 @@ export async function onRequestPost(context: {
   // Legitimate sign-in, registration, and password-reset flows operate directly via Firebase Auth.
   return errorResponse(
     "Account lookup is disabled to protect user privacy. Please sign in or reset your password directly.",
-    403
+    403,
+    undefined,
+    {},
+    request,
+    env
   );
 }

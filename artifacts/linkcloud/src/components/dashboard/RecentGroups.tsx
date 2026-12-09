@@ -74,6 +74,7 @@ export function RecentGroups({ groups, onViewAll }: RecentGroupsProps) {
 
         {groups.length > 0 && (
           <button
+            type="button"
             onClick={onViewAll}
             className="inline-flex items-center gap-1 text-xs font-bold text-purple-600 dark:text-purple-400 hover:text-purple-700 dark:hover:text-purple-300 hover:underline transition"
           >

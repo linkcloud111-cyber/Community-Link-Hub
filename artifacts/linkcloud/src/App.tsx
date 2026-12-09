@@ -16,18 +16,9 @@ import AppChrome from '@/components/app-chrome';
 import Footer from '@/components/footer';
 import { useGlobalSEO } from '@/lib/page-meta';
 
-// Core direct imports to avoid dynamic chunk loading failures on primary landing routes
+// Core direct imports only for immediate landing & fallback; secondary routes are lazy-loaded to keep index <500 kB
 import Home from '@/pages/home';
 import NotFound from '@/pages/not-found';
-import Login from '@/pages/login';
-import Register from '@/pages/register';
-import VerifyEmail from '@/pages/verify-email';
-import AcctMgmtPage from '@/pages/acctmgmt';
-import EmailActionPage from '@/pages/email-action';
-import VerifyHandlerPage from '@/pages/verify-handler';
-import Dashboard from '@/pages/dashboard';
-import GroupsPage from '@/pages/groups';
-import GroupDetail from '@/pages/group-detail';
 
 // Helper for resilient lazy loading with auto-retry and stale-chunk reload recovery
 function lazyWithRetry<T extends React.ComponentType<any>>(
@@ -68,6 +59,17 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
     })
   );
 }
+
+// Primary directory & authentication routes (lazy-loaded with retry)
+const GroupsPage = lazyWithRetry(() => import('@/pages/groups'));
+const GroupDetail = lazyWithRetry(() => import('@/pages/group-detail'));
+const Login = lazyWithRetry(() => import('@/pages/login'));
+const Register = lazyWithRetry(() => import('@/pages/register'));
+const VerifyEmail = lazyWithRetry(() => import('@/pages/verify-email'));
+const AcctMgmtPage = lazyWithRetry(() => import('@/pages/acctmgmt'));
+const EmailActionPage = lazyWithRetry(() => import('@/pages/email-action'));
+const VerifyHandlerPage = lazyWithRetry(() => import('@/pages/verify-handler'));
+const Dashboard = lazyWithRetry(() => import('@/pages/dashboard'));
 
 // User Dashboard secondary pages
 const PublicSubmitPage = lazyWithRetry(() => import('@/pages/submit'));
@@ -129,6 +131,7 @@ class RouteErrorBoundary extends Component<
             We encountered a temporary loading issue. Please reload the view to continue.
           </p>
           <button
+            type="button"
             onClick={() => {
               this.setState({ hasError: false, error: null });
               window.location.reload();
@@ -203,7 +206,7 @@ function BlockedAccountScreen({
           <ShieldAlert className="w-7 h-7" />
         </div>
         <div className="space-y-1.5">
-          <span className="inline-block px-3 py-1 rounded-full text-[11px] font-bold uppercase tracking-wider bg-rose-500/10 text-rose-600 dark:text-rose-400">
+          <span className="inline-block px-3 py-1 rounded-md text-[11px] font-bold uppercase tracking-wider bg-rose-500/10 text-rose-600 dark:text-rose-400">
             {statusLabel}
           </span>
           <h1 className="text-xl sm:text-2xl font-extrabold text-foreground">

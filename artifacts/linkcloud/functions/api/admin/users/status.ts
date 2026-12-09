@@ -1,18 +1,14 @@
-import { jsonResponse, errorResponse, type Env } from "../../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../../email-change/_common";
 import { getServiceAccount, getGoogleAccessToken } from "../../email-change/_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc, firestoreListCollection } from "../../email-change/_firestore";
-import { requireWebmasterAuth } from "../_admin-common";
+import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -61,9 +57,11 @@ export async function onRequestPost(context: {
     return errorResponse("Self-Protection: You cannot suspend, ban, or deactivate your active Webmaster account.", 403);
   }
 
-  // Check target user isn't webmaster
-  const targetWebmasterDoc = await firestoreGetDoc(`webmaster/${targetUid}`, env);
-  const targetUserDoc = await firestoreGetDoc(`users/${targetUid}`, env);
+  const encodedTargetUid = encodeURIComponent(targetUid);
+  try {
+    // Check target user isn't webmaster
+    const targetWebmasterDoc = await firestoreGetDoc(`webmaster/${encodedTargetUid}`, env);
+    const targetUserDoc = await firestoreGetDoc(`users/${encodedTargetUid}`, env);
 
   const isTargetWebmaster = Boolean(
     (targetWebmasterDoc && (targetWebmasterDoc.role === "webmaster" || targetWebmasterDoc.active === true)) ||
@@ -139,7 +137,7 @@ export async function onRequestPost(context: {
     updateFields.activatedAt = nowIso;
   }
 
-  await firestoreSetDoc(`users/${targetUid}`, updateFields, env, true);
+  await firestoreSetDoc(`users/${encodedTargetUid}`, updateFields, env, true);
 
   // 3. Create notification record for user
   const notifId = `notif_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
@@ -193,12 +191,21 @@ export async function onRequestPost(context: {
     false
   );
 
-  return jsonResponse({
-    success: true,
-    uid: targetUid,
-    status,
-    disabled: shouldDisable,
-    authUpdated,
-    timestamp: nowIso,
-  });
+  return jsonResponse(
+    {
+      success: true,
+      uid: targetUid,
+      status,
+      disabled: shouldDisable,
+      authUpdated,
+      timestamp: nowIso,
+    },
+    200,
+    {},
+    request,
+    env
+  );
+  } catch (err: any) {
+    return handleAdminFirestoreError(err, "Failed to update user status.", request, env);
+  }
 }

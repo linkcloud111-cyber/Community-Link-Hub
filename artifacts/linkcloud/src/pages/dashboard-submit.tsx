@@ -13,6 +13,7 @@ import {
 } from "@/lib/group-validation";
 import { uploadToCloudinary } from "@/lib/cloudinary";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
+import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import { toast } from "sonner";
 import {
   Loader2,
@@ -40,8 +41,6 @@ import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { usePageTitle } from "@/lib/page-meta";
 
 const AGE_OPTIONS = ["All Ages", "13+", "16+", "18+", "21+"];
-
-const DRAFT_KEY = "linkcloud_submit_draft";
 
 export default function DashboardSubmit() {
   const { user, isWebmaster, profile } = useAuth();
@@ -128,9 +127,9 @@ export default function DashboardSubmit() {
     }
   }, [draftKey]);
 
-  const { activeStates, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
-  const districts = state ? getDistrictsForState(state) : [];
-  const cities = state ? getCitiesForDistrict(state, district) : [];
+  const { states, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
+  const districts = state ? getDistrictsForState(state, true) : [];
+  const cities = state ? getCitiesForDistrict(state, district, true) : [];
 
   const activePlatform = platforms.find(
     (p) =>
@@ -465,11 +464,13 @@ export default function DashboardSubmit() {
           </div>
           <div className="flex justify-between py-1 border-b border-border/60">
             <span className="text-muted-foreground font-medium">Location</span>
-            <span className="font-bold">{city}, {district}, {state}</span>
+            <span className="font-bold">
+              {formatLocation({ city, district, state }, { fallback: "All India" })}
+            </span>
           </div>
           <div className="flex justify-between py-1">
             <span className="text-muted-foreground font-medium">Status</span>
-            <span className={`font-bold px-2 py-0.5 rounded-full text-[10px] uppercase ${
+            <span className={`font-bold px-2 py-0.5 rounded-md text-[10px] uppercase ${
               isWebmaster || groupLimits.autoApproveGroups
                 ? "text-emerald-600 bg-emerald-500/10 border border-emerald-500/20"
                 : "text-amber-600 bg-amber-500/10"
@@ -488,6 +489,7 @@ export default function DashboardSubmit() {
           </Link>
 
           <button
+            type="button"
             onClick={() => {
               setName("");
               setTagline("");
@@ -553,12 +555,14 @@ export default function DashboardSubmit() {
           </div>
           <div className="flex items-center gap-2 flex-shrink-0">
             <button
+              type="button"
               onClick={handleRestoreDraft}
               className="px-3 py-1.5 bg-primary text-primary-foreground font-bold rounded-lg hover:bg-primary/90 transition text-xs"
             >
               Restore Draft
             </button>
             <button
+              type="button"
               onClick={handleDiscardDraft}
               className="px-3 py-1.5 bg-muted hover:bg-muted/80 text-foreground font-bold rounded-lg transition text-xs"
             >
@@ -886,9 +890,9 @@ export default function DashboardSubmit() {
                 className={`${inputClass} cursor-pointer`}
               >
                 <option value="">Select State</option>
-                {activeStates.map((s) => (
+                {states.map((s) => (
                   <option key={s.id} value={s.name}>
-                    {s.name}
+                    {isLocationOptionDisabled(s) ? `${s.name} (Disabled)` : s.name}
                   </option>
                 ))}
               </select>
@@ -910,7 +914,7 @@ export default function DashboardSubmit() {
                 <option value="">{state ? "Select District" : "Select State First"}</option>
                 {districts.map((d) => (
                   <option key={d.id} value={d.name}>
-                    {d.name}
+                    {isLocationOptionDisabled(d) ? `${d.name} (Disabled)` : d.name}
                   </option>
                 ))}
               </select>
@@ -929,7 +933,7 @@ export default function DashboardSubmit() {
                   <option value="">Select City</option>
                   {cities.map((c) => (
                     <option key={c.id} value={c.name}>
-                      {c.name}
+                      {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
                     </option>
                   ))}
                   {city && !cities.some((c) => c.name === city) && (
@@ -1145,6 +1149,7 @@ export default function DashboardSubmit() {
         <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-in fade-in">
           <div className="bg-card border border-border rounded-3xl max-w-xl w-full p-6 sm:p-8 space-y-6 shadow-2xl relative my-8">
             <button
+              type="button"
               onClick={() => setPreviewOpen(false)}
               className="absolute top-5 right-5 p-2 text-muted-foreground hover:text-foreground rounded-full bg-muted/50"
             >
@@ -1202,7 +1207,9 @@ export default function DashboardSubmit() {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="p-2.5 bg-muted/20 rounded-xl">
                   <span className="text-muted-foreground block text-[10px] uppercase font-bold">Location</span>
-                  <span className="font-bold text-foreground">{city}, {district}, {state}</span>
+                  <span className="font-bold text-foreground">
+                    {formatLocation({ city, district, state }, { fallback: "All India" })}
+                  </span>
                 </div>
 
                 <div className="p-2.5 bg-muted/20 rounded-xl">

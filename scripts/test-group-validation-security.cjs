@@ -288,7 +288,7 @@ async function runTests() {
                 contents: `
                   exports.getAuth = () => ({
                     verifyIdToken: async (tok) => {
-                      if (tok === "user-token") return { uid: "user_123", email: "member@example.com" };
+                      if (tok === "user.id.token") return { uid: "user_123", email: "member@example.com" };
                       throw new Error("Invalid token");
                     }
                   });
@@ -378,7 +378,7 @@ async function runTests() {
       const malReq = createNodeReq(
         "POST",
         "/api/groups/submit",
-        { authorization: "Bearer user-token" },
+        { authorization: "Bearer user.id.token" },
         { ...baseValidPayload(), tagline: 99999 }
       );
       const malRes = createNodeRes();
@@ -390,7 +390,7 @@ async function runTests() {
       const pausedReq = createNodeReq(
         "POST",
         "/api/groups/submit",
-        { authorization: "Bearer user-token" },
+        { authorization: "Bearer user.id.token" },
         baseValidPayload()
       );
       const pausedRes = createNodeRes();
@@ -403,7 +403,7 @@ async function runTests() {
       const tamperReq = createNodeReq(
         "POST",
         "/api/groups/submit",
-        { authorization: "Bearer user-token" },
+        { authorization: "Bearer user.id.token" },
         {
           ...baseValidPayload(),
           status: "approved",
@@ -447,7 +447,7 @@ async function runTests() {
       const autoReq = createNodeReq(
         "POST",
         "/api/groups/submit",
-        { authorization: "Bearer user-token" },
+        { authorization: "Bearer user.id.token" },
         baseValidPayload()
       );
       const autoRes = createNodeRes();
@@ -489,7 +489,7 @@ async function runTests() {
                 contents: `
                   exports.getServiceAccount = () => ({ project_id: "linkcloud-5bb2f" });
                   exports.verifyFirebaseIdToken = async (tok) => {
-                    if (tok === "cf-user") return { uid: "cf_uid_1", email: "cf@example.com" };
+                    if (tok === "cf.user.token") return { uid: "cf_uid_1", email: "cf@example.com" };
                     throw new Error("bad token");
                   };
                 `,
@@ -539,7 +539,7 @@ async function runTests() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer cf-user",
+          Authorization: "Bearer cf.user.token",
         },
         body: JSON.stringify({
           ...baseValidPayload(),
@@ -557,7 +557,7 @@ async function runTests() {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Authorization: "Bearer cf-user",
+          Authorization: "Bearer cf.user.token",
         },
         body: JSON.stringify({
           ...baseValidPayload(),

@@ -3,6 +3,8 @@
 # compiled output
 dist/
 artifacts/linkcloud/dist/
+/index.html
+/assets/
 .tmp-*
 tmp
 out-tsc

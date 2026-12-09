@@ -13,7 +13,7 @@
  *    and /pendingRegistrations/{uid} so the user can register anew with the same Gmail address.
  */
 
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import { getServiceAccount, getGoogleAccessToken } from "../email-change/_firebase-admin";
 import {
   firestoreGetDoc,
@@ -21,17 +21,18 @@ import {
   firestoreDeleteDoc,
   firestoreListCollection,
 } from "../email-change/_firestore";
-import { requireWebmasterAuth } from "./_admin-common";
+import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Cron-Secret",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(
+    context?.request,
+    context?.env,
+    "GET, POST, OPTIONS",
+    "Content-Type, Authorization, X-Cron-Secret"
+  );
 }
 
 /**
@@ -93,12 +94,19 @@ export async function onRequestPost(context: {
     // Caller is explicitly identifying as an automated Cron Scheduler
     if (!envCronSecret) {
       console.error("[Cleanup Auth Error] CRON_SECRET is not configured in environment bindings.");
-      return errorResponse("Server configuration error: CRON_SECRET missing", 500);
+      return errorResponse(
+        "Server configuration error: CRON_SECRET or CLEANUP_CRON_SECRET missing",
+        500,
+        undefined,
+        {},
+        request,
+        env
+      );
     }
 
     if (cronSecretHeader !== envCronSecret) {
       console.warn("[Cleanup Auth Warning] Invalid Cron secret received.");
-      return errorResponse("Unauthorized: Invalid Cron secret", 401);
+      return errorResponse("Unauthorized: Invalid Cron secret", 401, undefined, {}, request, env);
     }
 
     // Valid Cron secret verified
@@ -106,7 +114,14 @@ export async function onRequestPost(context: {
   } else {
     // No Cron header provided. Authenticate as Webmaster using standard Firebase Bearer token.
     if (!authHeader) {
-      return errorResponse("Unauthorized: Requires Webmaster role or valid Cron secret", 401);
+      return errorResponse(
+        "Unauthorized: Requires Webmaster role or valid Cron secret",
+        401,
+        undefined,
+        {},
+        request,
+        env
+      );
     }
 
     // Check if the bearer token happens to match the cron secret (fallback for direct curl with bearer)
@@ -115,7 +130,7 @@ export async function onRequestPost(context: {
     } else {
       const webmasterCheck = await requireWebmasterAuth(request, env);
       if (!webmasterCheck.valid) {
-        return errorResponse("Unauthorized: Requires Webmaster role or valid Cron secret", 401);
+        return webmasterCheck.response!;
       }
       callerActor = webmasterCheck.email || "webmaster";
     }
@@ -136,12 +151,12 @@ export async function onRequestPost(context: {
     }
   }
 
-  // 1. Discover candidate unverified registrations
+  // 1. Discover candidate unverified registrations (paginated beyond 100 docs via pageToken)
   const candidateUids = new Map<string, { uid: string; email: string; phone?: string; createdAt: string }>();
 
   // A. Check pendingRegistrations collection
   try {
-    const pendingDocs = await firestoreListCollection("pendingRegistrations", env, 100);
+    const pendingDocs = await firestoreListCollection("pendingRegistrations", env, 2000);
     for (const doc of pendingDocs) {
       if (doc.uid) {
         candidateUids.set(doc.uid, {
@@ -152,13 +167,13 @@ export async function onRequestPost(context: {
         });
       }
     }
-  } catch (e) {
-    console.warn("[Cleanup] pendingRegistrations list note:", e);
+  } catch (e: any) {
+    return handleAdminFirestoreError(e, "Failed to scan pending registrations for cleanup.", request, env);
   }
 
   // B. Check users collection for pending_verification status
   try {
-    const usersDocs = await firestoreListCollection("users", env, 100);
+    const usersDocs = await firestoreListCollection("users", env, 2000);
     for (const u of usersDocs) {
       if (
         u.uid &&
@@ -175,8 +190,8 @@ export async function onRequestPost(context: {
         }
       }
     }
-  } catch (e) {
-    console.warn("[Cleanup] users list note:", e);
+  } catch (e: any) {
+    return handleAdminFirestoreError(e, "Failed to scan users collection for cleanup.", request, env);
   }
 
   const results: any[] = [];
@@ -275,13 +290,14 @@ export async function onRequestPost(context: {
       await deleteFirebaseAuthUser(uid, accessToken);
     }
 
+    const encodedUid = encodeURIComponent(uid);
     // B. Delete Firestore user document and userProfiles document if present
-    await firestoreDeleteDoc(`users/${uid}`, env);
-    await firestoreDeleteDoc(`userProfiles/${uid}`, env).catch(() => {});
+    await firestoreDeleteDoc(`users/${encodedUid}`, env);
+    await firestoreDeleteDoc(`userProfiles/${encodedUid}`, env).catch(() => {});
 
     // C. Delete emailIndex document so Gmail is free to register again
     if (cleanEmail) {
-      await firestoreDeleteDoc(`emailIndex/${cleanEmail}`, env);
+      await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(cleanEmail)}`, env);
     }
 
     // D. Delete mobileIndex document variations if exist
@@ -297,10 +313,10 @@ export async function onRequestPost(context: {
     }
 
     // E. Delete accountUidRegistry document
-    await firestoreDeleteDoc(`accountUidRegistry/${uid}`, env);
+    await firestoreDeleteDoc(`accountUidRegistry/${encodedUid}`, env);
 
     // F. Delete pendingRegistrations document
-    await firestoreDeleteDoc(`pendingRegistrations/${uid}`, env);
+    await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env);
 
     // G. Write audit log (Monotonic counter is NEVER touched / decremented)
     const auditId = `audit_cleanup_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
@@ -343,7 +359,7 @@ export async function onRequestPost(context: {
     skippedRecentCount,
     skippedProtectedCount,
     results,
-  });
+  }, 200, {}, request, env);
 }
 
 export const onRequestGet = onRequestPost;

@@ -1,6 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp } from "./admin-api";
+import { buildCorsHeaders } from "../lib/cors-config";
 
 // ─── Rate Limiting & Abuse Prevention ─────────────────────────────────────────
 
@@ -70,12 +71,20 @@ function isTransientFirestoreError(err: any): boolean {
   );
 }
 
-function sendJson(res: ServerResponse, data: any, status = 200) {
+function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMessage) {
+  const effectiveReq = req || (res as any).req;
+  const cors = buildCorsHeaders({
+    requestOrigin: typeof effectiveReq?.headers?.origin === "string" ? effectiveReq.headers.origin : undefined,
+    requestUrl: effectiveReq?.url,
+    env: process.env as any,
+    methods: "POST, OPTIONS",
+    allowHeaders: "Content-Type",
+  });
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type");
+  for (const [k, v] of Object.entries(cors)) {
+    res.setHeader(k, v);
+  }
   res.end(JSON.stringify(data));
 }
 

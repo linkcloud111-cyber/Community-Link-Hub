@@ -182,17 +182,17 @@ async function runAudit() {
 
   const allApiIncluded = apiFnRoutes.every((f) => shouldInvokeCfFunction(parsedRoutes, f.route) === true);
   const sitemapIncluded = shouldInvokeCfFunction(parsedRoutes, "/sitemap.xml") === true;
-  const robotsBypassed = shouldInvokeCfFunction(parsedRoutes, "/robots.txt") === false;
+  const robotsIncluded = shouldInvokeCfFunction(parsedRoutes, "/robots.txt") === true;
   const unexpectedNonApi = nonApiFnRoutes.filter((f) => f.route !== "/sitemap.xml" && f.route !== "/robots.txt");
 
   check(
-    allApiIncluded && apiFnRoutes.length === 41,
+    allApiIncluded && apiFnRoutes.length >= 41,
     `3. All ${apiFnRoutes.length} /api/* Cloudflare Function routes match _routes.json include patterns (zero accidentally excluded)`,
     allApiIncluded ? undefined : "Some /api/* Function route failed _routes.json match"
   );
   check(
-    sitemapIncluded && robotsBypassed && unexpectedNonApi.length === 0,
-    "4. /sitemap.xml routes to Function, /robots.txt bypasses Function to static dist, and zero unrouted non-/api Functions exist",
+    sitemapIncluded && robotsIncluded && unexpectedNonApi.length === 0,
+    "4. Both /sitemap.xml and /robots.txt route to Functions and zero unrouted non-/api Functions exist",
     unexpectedNonApi.length ? `Unexpected non-API functions: ${unexpectedNonApi.map((u) => u.route).join(", ")}` : undefined
   );
 

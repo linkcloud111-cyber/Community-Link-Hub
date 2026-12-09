@@ -97,7 +97,7 @@ export default function ComplaintPage() {
 
     const phoneCheck = validateIndianMobile(phone.trim());
     if (!phoneCheck.valid) {
-      toast.error("Please enter a valid 10-digit Indian mobile number (e.g. 9876543210).");
+      toast.error("Please enter a valid 10-digit Indian mobile number.");
       return;
     }
 
@@ -163,7 +163,7 @@ export default function ComplaintPage() {
       <PageBreadcrumb items={[{ label: "Grievance Desk" }]} />
 
       <div className="text-center space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-destructive/10 text-destructive text-xs font-semibold uppercase tracking-wider">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-destructive/10 text-destructive text-xs font-semibold uppercase tracking-wider">
           <ShieldAlert className="w-3.5 h-3.5" /> Official Grievance Desk
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Submit a Grievance</h1>
@@ -212,6 +212,7 @@ export default function ComplaintPage() {
             </div>
 
             <button
+              type="button"
               onClick={() => {
                 setSubmitted(false);
                 setComplaintRefNumber("");
@@ -266,7 +267,7 @@ export default function ComplaintPage() {
                   maxLength={150}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="name@example.com"
+                  placeholder="Enter your email address"
                   className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
                 />
               </div>
@@ -283,7 +284,7 @@ export default function ComplaintPage() {
                   required
                   value={phone}
                   onChange={(val) => setPhone(val)}
-                  placeholder="9876543210"
+                  placeholder="Enter 10-digit mobile number"
                 />
                 <span className="text-[10px] text-muted-foreground">Standard 10-digit Indian mobile number</span>
               </div>

@@ -10,13 +10,22 @@ import {
   resolveBootstrapAccountUid,
   resolveServerWebmasterUid,
 } from "../lib/webmaster-config.ts";
+import { buildCorsHeaders } from "../lib/cors-config.ts";
 
-function sendJson(res: ServerResponse, data: any, status = 200) {
+function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMessage) {
+  const effectiveReq = req || (res as any).req;
+  const cors = buildCorsHeaders({
+    requestOrigin: typeof effectiveReq?.headers?.origin === "string" ? effectiveReq.headers.origin : undefined,
+    requestUrl: effectiveReq?.url,
+    env: process.env as any,
+    methods: "POST, OPTIONS",
+    allowHeaders: "Content-Type, Authorization",
+  });
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  for (const [k, v] of Object.entries(cors)) {
+    res.setHeader(k, v);
+  }
   res.end(JSON.stringify(data));
 }
 
@@ -832,11 +841,14 @@ export async function handleAuthCheckRegistration(
   res: ServerResponse
 ): Promise<void> {
   if (req.method === "OPTIONS") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+    const cors = buildCorsHeaders({
+      requestOrigin: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
+      requestUrl: req.url,
+      env: process.env as any,
+      methods: "POST, OPTIONS",
+      allowHeaders: "Content-Type, Authorization",
     });
+    res.writeHead(204, cors);
     res.end();
     return;
   }

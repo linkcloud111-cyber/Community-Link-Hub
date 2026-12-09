@@ -12,6 +12,7 @@ import {
 } from "../lib/reset-manifest";
 import { normalizeIndianMobileNumber, validateFullName } from "../lib/group-validation";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
+import { buildCorsHeaders } from "../lib/cors-config";
 import { invalidateNodeSeoCaches } from "./seo-endpoints";
 
 let adminApp: App | null = null;
@@ -53,12 +54,20 @@ export function getFirebaseAdminApp(): App | null {
   }
 }
 
-function sendJson(res: ServerResponse, data: any, status = 200) {
+function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMessage) {
+  const effectiveReq = req || (res as any).req;
+  const cors = buildCorsHeaders({
+    requestOrigin: typeof effectiveReq?.headers?.origin === "string" ? effectiveReq.headers.origin : undefined,
+    requestUrl: effectiveReq?.url,
+    env: process.env as any,
+    methods: "GET, POST, OPTIONS",
+    allowHeaders: "Content-Type, Authorization, X-Cron-Secret",
+  });
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  for (const [k, v] of Object.entries(cors)) {
+    res.setHeader(k, v);
+  }
   res.end(JSON.stringify(data));
 }
 
@@ -209,10 +218,10 @@ export async function verifyWebmasterToken(
   }
 
   const idToken = authHeader.replace("Bearer ", "").trim();
-  if (!idToken) {
+  if (!idToken || idToken.split(".").length !== 3) {
     return {
       valid: false,
-      error: "Authentication required: Empty Bearer token.",
+      error: "Authentication required: Empty or malformed Bearer token.",
       statusCode: 401,
     };
   }
@@ -221,7 +230,7 @@ export async function verifyWebmasterToken(
   if (!app) {
     return {
       valid: false,
-      error: "Server authentication service unavailable.",
+      error: "Server authentication service unavailable (check FIREBASE_SERVICE_ACCOUNT_KEY).",
       statusCode: 503,
     };
   }
@@ -1057,17 +1066,20 @@ export async function handleAdminCleanupUnverifiedRequest(
   res: ServerResponse
 ): Promise<void> {
   if (req.method === "OPTIONS") {
-    res.writeHead(204, {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization, X-Cron-Secret",
+    const cors = buildCorsHeaders({
+      requestOrigin: typeof req.headers.origin === "string" ? req.headers.origin : undefined,
+      requestUrl: req.url,
+      env: process.env as any,
+      methods: "POST, OPTIONS",
+      allowHeaders: "Content-Type, Authorization, X-Cron-Secret",
     });
+    res.writeHead(204, cors);
     res.end();
     return;
   }
 
   if (req.method !== "POST") {
-    sendJson(res, { error: "Method not allowed" }, 405);
+    sendJson(res, { error: "Method not allowed" }, 405, req);
     return;
   }
 
@@ -1084,12 +1096,12 @@ export async function handleAdminCleanupUnverifiedRequest(
 
     if (cronSecretHeader) {
       if (!envCronSecret) {
-        sendJson(res, { error: "Server configuration error: CRON_SECRET missing" }, 500);
+        sendJson(res, { error: "Server configuration error: CRON_SECRET or CLEANUP_CRON_SECRET missing" }, 500, req);
         return;
       }
 
       if (cronSecretHeader !== envCronSecret) {
-        sendJson(res, { error: "Unauthorized: Invalid Cron secret" }, 401);
+        sendJson(res, { error: "Unauthorized: Invalid Cron secret" }, 401, req);
         return;
       }
 

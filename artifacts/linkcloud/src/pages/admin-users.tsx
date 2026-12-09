@@ -31,6 +31,7 @@ import {
   validateFullName,
   validateIndianMobile,
 } from "@/lib/utils";
+import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { SYSTEM_WEBMASTER_ACTOR } from "@/lib/webmaster-config";
@@ -77,7 +78,7 @@ import { AdminShell } from "@/components/admin/AdminShell";
 
 export default function AdminUsers() {
   const { user: currentUser } = useAuth();
-  const { states, activeStates, getDistrictsForState, getCitiesForDistrict } =
+  const { states, getDistrictsForState, getCitiesForDistrict } =
     useAppLocation();
   const [tab, setTab] = useState<"users" | "deletions">("users");
 
@@ -864,9 +865,9 @@ export default function AdminUsers() {
                     className={`${ADMIN_SELECT_CLASS} sm:w-64`}
                   >
                     <option value="all">All Districts</option>
-                    {getDistrictsForState(stateFilter).map((d) => (
+                    {getDistrictsForState(stateFilter, true).map((d) => (
                       <option key={d.id} value={d.name}>
-                        {d.name}
+                        {isLocationOptionDisabled(d) ? `${d.name} (Disabled)` : d.name}
                       </option>
                     ))}
                   </select>
@@ -994,8 +995,7 @@ export default function AdminUsers() {
                           )}
                           {u.state && (
                             <span>
-                              • {u.state}
-                              {u.district ? `, ${u.district}` : ""}
+                              • {formatLocation({ district: u.district, state: u.state })}
                             </span>
                           )}
                         </p>
@@ -1324,11 +1324,10 @@ export default function AdminUsers() {
                   Location
                 </span>
                 <p className="font-medium text-foreground">
-                  {viewUser.state
-                    ? `${viewUser.state}${
-                        viewUser.district ? `, ${viewUser.district}` : ""
-                      }${viewUser.city ? `, ${viewUser.city}` : ""}`
-                    : "Not provided"}
+                  {formatLocation(
+                    { city: viewUser.city, district: viewUser.district, state: viewUser.state },
+                    { fallback: "Not provided" }
+                  )}
                 </p>
               </div>
               <div className="sm:col-span-2 space-y-0.5">
@@ -1503,10 +1502,10 @@ export default function AdminUsers() {
         {editUser &&
           (() => {
             const editDistricts = editUser.state
-              ? getDistrictsForState(editUser.state)
+              ? getDistrictsForState(editUser.state, true)
               : [];
             const editCities = editUser.state
-              ? getCitiesForDistrict(editUser.state, editUser.district)
+              ? getCitiesForDistrict(editUser.state, editUser.district, true)
               : [];
             return (
               <form onSubmit={handleSaveUserEdit} className="space-y-4">
@@ -1542,7 +1541,7 @@ export default function AdminUsers() {
                       onChange={(val) =>
                         setEditUser({ ...editUser, phone: val })
                       }
-                      placeholder="9876543210"
+                      placeholder="Enter 10-digit mobile number"
                     />
                   </AdminField>
 
@@ -1573,13 +1572,13 @@ export default function AdminUsers() {
                       className={ADMIN_SELECT_CLASS}
                     >
                       <option value="">Select State</option>
-                      {activeStates.map((s) => (
+                      {states.map((s) => (
                         <option key={s.id} value={s.name}>
-                          {s.name}
+                          {isLocationOptionDisabled(s) ? `${s.name} (Disabled)` : s.name}
                         </option>
                       ))}
                       {editUser.state &&
-                        !activeStates.some((s) => s.name === editUser.state) && (
+                        !states.some((s) => s.name === editUser.state) && (
                           <option value={editUser.state}>
                             {editUser.state}
                           </option>
@@ -1607,7 +1606,7 @@ export default function AdminUsers() {
                       </option>
                       {editDistricts.map((d) => (
                         <option key={d.id} value={d.name}>
-                          {d.name}
+                          {isLocationOptionDisabled(d) ? `${d.name} (Disabled)` : d.name}
                         </option>
                       ))}
                       {editUser.district &&
@@ -1635,7 +1634,7 @@ export default function AdminUsers() {
                       <option value="">Select City</option>
                       {editCities.map((c) => (
                         <option key={c.id} value={c.name}>
-                          {c.name}
+                          {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
                         </option>
                       ))}
                       {editUser.city &&

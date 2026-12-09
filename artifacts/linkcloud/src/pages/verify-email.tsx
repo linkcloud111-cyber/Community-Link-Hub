@@ -233,6 +233,7 @@ export default function VerifyEmailPage() {
             </p>
             <div className="space-y-3">
               <button
+                type="button"
                 onClick={() => {
                   if (user || auth.currentUser) {
                     setLocation(isWebmaster ? "/webmaster/dashboard" : "/dashboard?tab=profile");
@@ -270,6 +271,7 @@ export default function VerifyEmailPage() {
             </p>
             <div className="space-y-3">
               <button
+                type="button"
                 onClick={() => {
                   if (user || auth.currentUser) {
                     setLocation(isWebmaster ? "/webmaster/dashboard" : "/dashboard?tab=profile");
@@ -417,6 +419,7 @@ export default function VerifyEmailPage() {
           {/* Action Buttons */}
           <div className="space-y-3">
             <button
+              type="button"
               onClick={handleRefreshStatus}
               disabled={checking}
               className="w-full py-3.5 px-6 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition shadow-lg shadow-primary/20 flex items-center justify-center gap-2 disabled:opacity-60"
@@ -433,6 +436,7 @@ export default function VerifyEmailPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleResend}
               disabled={resending || cooldown > 0}
               className="w-full py-3.5 px-6 rounded-xl bg-secondary text-secondary-foreground font-semibold text-sm hover:bg-secondary/80 transition border border-border flex items-center justify-center gap-2 disabled:opacity-60"
@@ -453,6 +457,7 @@ export default function VerifyEmailPage() {
             </button>
 
             <button
+              type="button"
               onClick={handleLogout}
               className="w-full py-3 px-6 rounded-xl bg-background border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 font-medium text-xs transition flex items-center justify-center gap-2 pt-3"
             >

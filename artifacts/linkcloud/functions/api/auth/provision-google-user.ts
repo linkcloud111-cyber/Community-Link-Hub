@@ -1,22 +1,17 @@
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
   getServiceAccount,
-  getGoogleAccessToken,
   adminCreateCustomToken,
   verifyFirebaseIdToken,
 } from "../email-change/_firebase-admin";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
-import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
+import { firestoreGetDoc } from "../email-change/_firestore";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -29,12 +24,12 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const { idToken } = body;
-  if (!idToken) {
-    return errorResponse("Missing required idToken", 400);
+  if (!idToken || typeof idToken !== "string" || idToken.split(".").length !== 3) {
+    return errorResponse("Missing or malformed idToken", 401, undefined, {}, request, env);
   }
 
   let decoded: any = {};
@@ -42,15 +37,24 @@ export async function onRequestPost(context: {
     decoded = await verifyFirebaseIdToken(idToken, env);
   } catch (err: any) {
     console.warn("[Cloudflare Auth] Google token verification failed:", err?.message);
-    return errorResponse("Invalid or expired authentication token.", 401);
+    return errorResponse("Invalid or expired authentication token.", 401, undefined, {}, request, env);
+  }
+
+  if (!getServiceAccount(env)) {
+    return errorResponse(
+      "Authentication service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+      503,
+      undefined,
+      {},
+      request,
+      env
+    );
   }
 
   const googleEmail = (decoded.email || "").trim().toLowerCase();
-  const googleName = decoded.displayName || decoded.name || "Google User";
-  const googlePicture = decoded.photoURL || decoded.picture || "";
 
   if (!googleEmail) {
-    return errorResponse("Google account does not have a verified email.", 400);
+    return errorResponse("Google account does not have a verified email.", 400, undefined, {}, request, env);
   }
 
   try {
@@ -70,7 +74,14 @@ export async function onRequestPost(context: {
         userDoc?.suspended === true ||
         userDoc?.banned === true
       ) {
-        return errorResponse("Your account has been suspended or disabled. Please contact support.", 403);
+        return errorResponse(
+          "Your account has been suspended or disabled. Please contact support.",
+          403,
+          undefined,
+          {},
+          request,
+          env
+        );
       }
 
       const isWebmaster = Boolean(
@@ -81,9 +92,14 @@ export async function onRequestPost(context: {
       if (!isWebmaster) {
         const siteSettings = await firestoreGetDoc("settings/site", env);
         if (siteSettings && siteSettings.googleLoginEnabled === false) {
-          return errorResponse("Google sign-in is currently disabled by the webmaster.", 403, {
-            code: "AUTH_METHOD_DISABLED",
-          });
+          return errorResponse(
+            "Google sign-in is currently disabled by the webmaster.",
+            403,
+            { code: "AUTH_METHOD_DISABLED" },
+            {},
+            request,
+            env
+          );
         }
       }
 
@@ -91,19 +107,28 @@ export async function onRequestPost(context: {
         accountUid: userDoc?.accountUid || existingUid,
         role: isWebmaster ? "webmaster" : "user",
       });
-      return jsonResponse({
-        success: true,
-        uid: existingUid,
-        customToken,
-        isNew: false,
-      });
+      return jsonResponse(
+        {
+          success: true,
+          uid: existingUid,
+          customToken,
+          isNew: false,
+        },
+        200,
+        {},
+        request,
+        env
+      );
     }
 
     // Registration-First Rule: If Google identity is not registered in LinkCloud, reject
     return errorResponse(
       "Please register first. This Google account is not registered with LinkCloud.",
       403,
-      { code: "ACCOUNT_NOT_REGISTERED" }
+      { code: "ACCOUNT_NOT_REGISTERED" },
+      {},
+      request,
+      env
     );
   } catch (err: any) {
     const msg = String(err?.message || "");
@@ -118,7 +143,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Authentication service is temporarily busy. Please try again in a moment."
         : "Authentication failed. Please try again.",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

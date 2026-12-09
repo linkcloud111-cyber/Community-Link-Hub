@@ -148,6 +148,7 @@ export function MyGroupsTab({
               { id: "rejected", label: "Rejected", count: counts.rejected },
             ].map((tab) => (
               <button
+                type="button"
                 key={tab.id}
                 onClick={() => onFilterChange(tab.id as any)}
                 className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition whitespace-nowrap ${
@@ -304,6 +305,7 @@ export function MyGroupsTab({
 
                   {(isWebmaster || group.status === "pending") && (
                     <button
+                      type="button"
                       onClick={() => onDeleteGroup(group.id, group.name)}
                       className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-500 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-950/50 transition"
                       title="Delete Pending Group"

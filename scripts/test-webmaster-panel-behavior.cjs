@@ -3,10 +3,19 @@
  * Tests Phase 3 (Every Webmaster Control Must Work) and Phase 4 (Settings Must Change Real Behavior)
  */
 
-const { initializeApp } = require('firebase/app');
-const { getFirestore, doc, getDoc, setDoc, deleteDoc } = require('firebase/firestore');
+const { createRequire } = require('module');
 const fs = require('fs');
 const path = require('path');
+const appRequire = (() => {
+  try {
+    require.resolve('firebase/app');
+    return require;
+  } catch {
+    return createRequire(path.resolve(__dirname, '../artifacts/linkcloud/package.json'));
+  }
+})();
+const { initializeApp } = appRequire('firebase/app');
+const { getFirestore, doc, getDoc, setDoc, deleteDoc } = appRequire('firebase/firestore');
 
 const configPath = path.resolve(__dirname, '../artifacts/linkcloud/firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));

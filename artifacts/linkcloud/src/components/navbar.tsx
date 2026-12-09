@@ -283,54 +283,63 @@ export default function Navbar() {
                                 Webmaster Control
                               </div>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <LayoutDashboard className="w-4 h-4 text-primary" /> Dashboard
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster/groups")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <LayoutGrid className="w-4 h-4 text-amber-500" /> Groups
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster/users")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <UsersIcon className="w-4 h-4 text-rose-500" /> Users
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster/categories")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <FolderTree className="w-4 h-4 text-emerald-500" /> Taxonomy
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster/locations")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <MapPin className="w-4 h-4 text-cyan-500" /> Locations
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster/reports")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <ShieldAlert className="w-4 h-4 text-destructive" /> Reports & Links
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster/contacts")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <MessageSquare className="w-4 h-4 text-blue-500" /> Inbox & Grievances
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster/notifications")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <Bell className="w-4 h-4 text-indigo-500" /> Broadcasts
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/webmaster/settings")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
@@ -342,12 +351,14 @@ export default function Navbar() {
                                 Account
                               </div>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/submit")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <Plus className="w-4 h-4" /> Submit Group
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=my-submitted-groups")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
@@ -355,6 +366,7 @@ export default function Navbar() {
                               </button>
                               {settings?.favoritesEnabled !== false && (
                                 <button
+                                  type="button"
                                   onClick={() => navigateAndClose("/dashboard?tab=favorites")}
                                   className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                                 >
@@ -362,24 +374,28 @@ export default function Navbar() {
                                 </button>
                               )}
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=my-profile")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <User className="w-4 h-4" /> My Profile
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=profile-settings")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <Settings className="w-4 h-4" /> Profile Settings
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=change-password")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <KeyRound className="w-4 h-4" /> Change Password
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=security")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
@@ -389,6 +405,7 @@ export default function Navbar() {
                           ) : (
                             <>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm font-semibold hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
@@ -396,6 +413,7 @@ export default function Navbar() {
                               </button>
                               {canSubmitGroup && (
                                 <button
+                                  type="button"
                                   onClick={() => navigateAndClose("/submit")}
                                   className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                                 >
@@ -403,6 +421,7 @@ export default function Navbar() {
                                 </button>
                               )}
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=my-groups")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
@@ -410,6 +429,7 @@ export default function Navbar() {
                               </button>
                               {settings?.favoritesEnabled !== false && (
                                 <button
+                                  type="button"
                                   onClick={() => navigateAndClose("/dashboard?tab=favorites")}
                                   className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                                 >
@@ -417,24 +437,28 @@ export default function Navbar() {
                                 </button>
                               )}
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=notifications")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <Bell className="w-4 h-4" /> Notifications
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=profile")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <User className="w-4 h-4" /> Profile
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=settings")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
                                 <Settings className="w-4 h-4" /> Settings
                               </button>
                               <button
+                                type="button"
                                 onClick={() => navigateAndClose("/dashboard?tab=security")}
                                 className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm hover:bg-primary/10 hover:text-primary transition-colors text-left"
                               >
@@ -445,6 +469,7 @@ export default function Navbar() {
                         </div>
                         <div className="border-t border-border p-2">
                           <button
+                            type="button"
                             onClick={handleSignOut}
                             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-destructive hover:bg-destructive/10 transition-colors"
                           >
@@ -553,54 +578,63 @@ export default function Navbar() {
                         Webmaster Control
                       </div>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-semibold rounded-xl hover:bg-muted"
                       >
                         Dashboard
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster/groups")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Groups Moderation
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster/users")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         User Management
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster/categories")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Taxonomy & Categories
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster/locations")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Locations & States
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster/reports")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Reports & Links
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster/contacts")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Inbox & Grievances
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster/notifications")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Broadcasts
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/webmaster/settings")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
@@ -611,12 +645,14 @@ export default function Navbar() {
                         Account
                       </div>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/submit")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Submit Group
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=my-submitted-groups")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
@@ -624,6 +660,7 @@ export default function Navbar() {
                       </button>
                       {settings?.favoritesEnabled !== false && (
                         <button
+                          type="button"
                           onClick={() => navigateAndClose("/dashboard?tab=favorites")}
                           className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                         >
@@ -631,24 +668,28 @@ export default function Navbar() {
                         </button>
                       )}
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=my-profile")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         My Profile
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=profile-settings")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Profile Settings
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=change-password")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Change Password
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=security")}
                         className="w-full text-left block px-4 py-2.5 text-sm font-medium rounded-xl hover:bg-muted"
                       >
@@ -658,6 +699,7 @@ export default function Navbar() {
                   ) : (
                     <>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard")}
                         className="w-full text-left block px-4 py-3 text-sm font-semibold rounded-xl hover:bg-muted"
                       >
@@ -665,6 +707,7 @@ export default function Navbar() {
                       </button>
                       {canSubmitGroup && (
                         <button
+                          type="button"
                           onClick={() => navigateAndClose("/submit")}
                           className="w-full text-left block px-4 py-3 text-sm font-medium rounded-xl hover:bg-muted"
                         >
@@ -672,6 +715,7 @@ export default function Navbar() {
                         </button>
                       )}
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=my-groups")}
                         className="w-full text-left block px-4 py-3 text-sm font-medium rounded-xl hover:bg-muted"
                       >
@@ -679,6 +723,7 @@ export default function Navbar() {
                       </button>
                       {settings?.favoritesEnabled !== false && (
                         <button
+                          type="button"
                           onClick={() => navigateAndClose("/dashboard?tab=favorites")}
                           className="w-full text-left block px-4 py-3 text-sm font-medium rounded-xl hover:bg-muted"
                         >
@@ -686,18 +731,21 @@ export default function Navbar() {
                         </button>
                       )}
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=notifications")}
                         className="w-full text-left block px-4 py-3 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Notifications
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=profile-settings")}
                         className="w-full text-left block px-4 py-3 text-sm font-medium rounded-xl hover:bg-muted"
                       >
                         Profile Settings
                       </button>
                       <button
+                        type="button"
                         onClick={() => navigateAndClose("/dashboard?tab=change-password")}
                         className="w-full text-left block px-4 py-3 text-sm font-medium rounded-xl hover:bg-muted"
                       >
@@ -706,6 +754,7 @@ export default function Navbar() {
                     </>
                   )}
                   <button
+                    type="button"
                     onClick={handleSignOut}
                     className="w-full text-left px-4 py-3 text-sm font-medium text-destructive rounded-xl hover:bg-destructive/10"
                   >

@@ -53,7 +53,7 @@ export function PhoneInput({
   onBlur,
   id,
   name,
-  placeholder = "9876543210",
+  placeholder = "Enter 10-digit mobile number",
   required = false,
   disabled = false,
   error,

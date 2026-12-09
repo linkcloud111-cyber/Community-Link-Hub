@@ -210,6 +210,7 @@ export function SettingsTab({
         </div>
 
         <button
+          type="button"
           onClick={handleSave}
           disabled={saving}
           className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-bold text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-50 transition shadow-sm self-start sm:self-auto flex-shrink-0"

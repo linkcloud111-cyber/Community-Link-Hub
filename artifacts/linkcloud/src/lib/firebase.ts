@@ -36,6 +36,15 @@ const isValidApiKey =
   !rawApiKey.includes("YOUR_") &&
   !rawApiKey.includes("Dummy");
 
+if (
+  import.meta.env.PROD &&
+  (!isValidApiKey || !import.meta.env.VITE_FIREBASE_PROJECT_ID)
+) {
+  console.error(
+    "[Firebase] Missing VITE_FIREBASE_API_KEY / VITE_FIREBASE_PROJECT_ID build environment variables; falling back to default project config."
+  );
+}
+
 const firebaseConfig = {
   apiKey: isValidApiKey ? rawApiKey : "AIzaSyDUsh9Q9XNmcRrrK1779uSnaMZ7Oi87qc0",
   authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "linkcloud-5bb2f.firebaseapp.com",

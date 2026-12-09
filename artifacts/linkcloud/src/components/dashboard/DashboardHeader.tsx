@@ -109,6 +109,7 @@ export function DashboardHeader({
             </div>
             {canEditProfile && (
               <button
+                type="button"
                 onClick={onEditProfile}
                 className="absolute -bottom-1 -right-1 min-w-[40px] min-h-[40px] sm:min-w-[44px] sm:min-h-[44px] flex items-center justify-center bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs shadow-md transition"
                 title="Edit Profile"
@@ -145,6 +146,7 @@ export function DashboardHeader({
                 <span className="text-[10px] uppercase font-sans text-purple-500 font-bold flex-shrink-0">UID:</span>
                 <span className="truncate max-w-[140px] sm:max-w-none">{accountUid}</span>
                 <button
+                  type="button"
                   id="copy-dashboard-uid-btn"
                   onClick={handleCopyUid}
                   className="min-w-[40px] min-h-[40px] flex items-center justify-center rounded-lg text-purple-600 dark:text-purple-400 hover:bg-purple-200/50 dark:hover:bg-purple-900/50 transition flex-shrink-0"
@@ -197,6 +199,7 @@ export function DashboardHeader({
         <div className="flex items-center gap-2.5 self-stretch sm:self-auto justify-end border-t lg:border-t-0 pt-3 lg:pt-0 border-slate-100 dark:border-slate-800">
           {canEditProfile && (
             <button
+              type="button"
               id="dash-edit-profile-btn"
               onClick={onEditProfile}
               className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-purple-50 hover:text-purple-700 dark:hover:bg-purple-950/50 dark:hover:text-purple-300 border border-slate-200 dark:border-slate-700 transition"
@@ -207,6 +210,7 @@ export function DashboardHeader({
           )}
 
           <button
+            type="button"
             id="dash-logout-btn"
             onClick={onLogout}
             className="flex-1 sm:flex-initial min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200 dark:border-rose-800 transition"

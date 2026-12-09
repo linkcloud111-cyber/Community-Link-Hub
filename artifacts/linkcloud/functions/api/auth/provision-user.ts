@@ -1,21 +1,18 @@
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
   getServiceAccount,
   getGoogleAccessToken,
   adminCreateCustomToken,
 } from "../email-change/_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
+import { allocateNextSequentialUidRest } from "./_sequence";
 import { validateFullName } from "../../../src/lib/group-validation";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -40,6 +37,18 @@ export async function onRequestPost(context: {
   } catch (err) {
     console.error("[Cloudflare Auth] Failed to verify userRegistrationEnabled setting:", err);
     return errorResponse("Unable to verify registration availability. Please try again.", 503);
+  }
+
+  const sa = getServiceAccount(env);
+  if (!sa) {
+    return errorResponse(
+      "Registration service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+      503,
+      undefined,
+      {},
+      request,
+      env
+    );
   }
 
   const { fullName, dob, email, phone, password } = body;
@@ -90,183 +99,136 @@ export async function onRequestPost(context: {
     const SAFE_CONFLICT_MSG =
       "Unable to complete registration with the provided details. If you already have an account, please sign in.";
 
-    const existingEmail = await firestoreGetDoc(`emailIndex/${cleanEmail}`, env);
-  if (existingEmail) {
-    return errorResponse(SAFE_CONFLICT_MSG, 409);
-  }
-
-  const existingPhone = await firestoreGetDoc(`mobileIndex/${cleanPhone}`, env);
-  if (existingPhone) {
-    return errorResponse(SAFE_CONFLICT_MSG, 409);
-  }
-
-  // 2. Allocate sequential UID
-  const sequenceDoc = await firestoreGetDoc("counters/userSequence", env);
-  let currentNumber = typeof sequenceDoc?.currentNumber === "number" ? sequenceDoc.currentNumber : 100;
-  const prefix = sequenceDoc?.prefix || "linkcloud";
-
-  let nextNumber = currentNumber + 1;
-  let candidateUid = `${prefix}${nextNumber}`;
-
-  let existingRegistry = await firestoreGetDoc(`accountUidRegistry/${candidateUid}`, env);
-  while (existingRegistry) {
-    nextNumber++;
-    candidateUid = `${prefix}${nextNumber}`;
-    existingRegistry = await firestoreGetDoc(`accountUidRegistry/${candidateUid}`, env);
-  }
-
-  const nowIso = new Date().toISOString();
-
-  // Update sequence counter
-  await firestoreSetDoc(
-    "counters/userSequence",
-    {
-      currentNumber: nextNumber,
-      prefix,
-      updatedAt: nowIso,
-      updatedBy: "system_provisioner",
-    },
-    env,
-    true
-  );
-
-  // Reserve in registry
-  await firestoreSetDoc(
-    `accountUidRegistry/${candidateUid}`,
-    {
-      accountUid: candidateUid,
-      firebaseUid: candidateUid,
-      status: "active",
-      activatedAt: nowIso,
-    },
-    env,
-    false
-  );
-
-  // 3. Create Firebase Auth user with exact UID
-  const sa = getServiceAccount(env);
-  if (sa) {
-    try {
-      const accessToken = await getGoogleAccessToken(sa);
-      const authRes = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          localId: candidateUid,
-          email: cleanEmail,
-          password,
-          displayName: cleanName,
-        }),
-      });
-
-      if (!authRes.ok) {
-        const errText = await authRes.text();
-        console.warn("[Cloudflare Auth] IdentityToolkit signUp notice:", errText);
-      }
-    } catch (authErr: any) {
-      console.warn("[Cloudflare Auth] Auth creation notice:", authErr.message);
+    const existingEmail = await firestoreGetDoc(`emailIndex/${encodeURIComponent(cleanEmail)}`, env);
+    if (existingEmail) {
+      return errorResponse(SAFE_CONFLICT_MSG, 409);
     }
-  }
 
-  // 4. Create Firestore user document and indexes
-  await firestoreSetDoc(
-    `users/${candidateUid}`,
-    {
-      uid: candidateUid,
-      accountUid: candidateUid,
-      displayName: cleanName,
-      dob,
-      email: cleanEmail,
-      phone: cleanPhone,
-      photoURL: "",
-      emailVerified: false,
-      phoneVerified: false,
-      role: "user",
-      status: "pending_verification",
-      groupCount: 0,
-      registrationCreatedAt: nowIso,
-      createdAt: nowIso,
-      updatedAt: nowIso,
-    },
-    env,
-    false
-  );
-
-  await firestoreSetDoc(
-    `pendingRegistrations/${candidateUid}`,
-    {
-      uid: candidateUid,
-      email: cleanEmail,
-      phone: cleanPhone,
-      registrationCreatedAt: nowIso,
-      expiresAt: new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString(),
-      status: "pending_verification",
-    },
-    env,
-    false
-  );
-
-  await firestoreSetDoc(
-    `emailIndex/${cleanEmail}`,
-    {
-      uid: candidateUid,
-      email: cleanEmail,
-      createdAt: nowIso,
-    },
-    env,
-    false
-  );
-
-  await firestoreSetDoc(
-    `mobileIndex/${cleanPhone}`,
-    {
-      uid: candidateUid,
-      phone: cleanPhone,
-      createdAt: nowIso,
-    },
-    env,
-    false
-  );
-
-  // 5. Audit log
-  const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
-  await firestoreSetDoc(
-    `audit_logs/${auditId}`,
-    {
-      action: "USER_PROVISIONED",
-      targetUid: candidateUid,
-      actorUid: "system",
-      details: { email: cleanEmail, phone: cleanPhone, accountUid: candidateUid },
-      createdAt: nowIso,
-      timestamp: nowIso,
-    },
-    env,
-    false
-  );
-
-  // 6. Create custom token
-  let customToken = "";
-  if (sa) {
-    try {
-      customToken = await adminCreateCustomToken(env, candidateUid, {
-        accountUid: candidateUid,
-        role: "user",
-      });
-    } catch (tokenErr: any) {
-      console.warn("[Cloudflare Auth] Custom token creation notice:", tokenErr.message);
+    const existingPhone = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(cleanPhone)}`, env);
+    if (existingPhone) {
+      return errorResponse(SAFE_CONFLICT_MSG, 409);
     }
-  }
 
-    return jsonResponse({
-      success: true,
-      uid: candidateUid,
-      accountUid: candidateUid,
-      customToken,
-      message: "User successfully provisioned with canonical UID.",
+    // 2. Atomically allocate sequential UID via Firestore preconditions
+    const candidateUid = await allocateNextSequentialUidRest(env);
+    const nowIso = new Date().toISOString();
+
+    // 3. Create Firebase Auth user with exact UID
+    const accessToken = await getGoogleAccessToken(sa);
+    const authRes = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        localId: candidateUid,
+        email: cleanEmail,
+        password,
+        displayName: cleanName,
+      }),
     });
+
+    if (!authRes.ok) {
+      const errText = await authRes.text();
+      console.warn("[Cloudflare Auth] IdentityToolkit signUp notice:", errText);
+    }
+
+    // 4. Create Firestore user document and indexes
+    await firestoreSetDoc(
+      `users/${encodeURIComponent(candidateUid)}`,
+      {
+        uid: candidateUid,
+        accountUid: candidateUid,
+        displayName: cleanName,
+        dob,
+        email: cleanEmail,
+        phone: cleanPhone,
+        photoURL: "",
+        emailVerified: false,
+        phoneVerified: false,
+        role: "user",
+        status: "pending_verification",
+        groupCount: 0,
+        registrationCreatedAt: nowIso,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      },
+      env,
+      false
+    );
+
+    await firestoreSetDoc(
+      `pendingRegistrations/${encodeURIComponent(candidateUid)}`,
+      {
+        uid: candidateUid,
+        email: cleanEmail,
+        phone: cleanPhone,
+        registrationCreatedAt: nowIso,
+        expiresAt: new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString(),
+        status: "pending_verification",
+      },
+      env,
+      false
+    );
+
+    await firestoreSetDoc(
+      `emailIndex/${encodeURIComponent(cleanEmail)}`,
+      {
+        uid: candidateUid,
+        email: cleanEmail,
+        createdAt: nowIso,
+      },
+      env,
+      false
+    );
+
+    await firestoreSetDoc(
+      `mobileIndex/${encodeURIComponent(cleanPhone)}`,
+      {
+        uid: candidateUid,
+        phone: cleanPhone,
+        createdAt: nowIso,
+      },
+      env,
+      false
+    );
+
+    // 5. Audit log
+    const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    await firestoreSetDoc(
+      `audit_logs/${encodeURIComponent(auditId)}`,
+      {
+        action: "USER_PROVISIONED",
+        targetUid: candidateUid,
+        actorUid: "system",
+        details: { email: cleanEmail, phone: cleanPhone, accountUid: candidateUid },
+        createdAt: nowIso,
+        timestamp: nowIso,
+      },
+      env,
+      false
+    );
+
+    // 6. Create custom token
+    const customToken = await adminCreateCustomToken(env, candidateUid, {
+      accountUid: candidateUid,
+      role: "user",
+    });
+
+    return jsonResponse(
+      {
+        success: true,
+        uid: candidateUid,
+        accountUid: candidateUid,
+        customToken,
+        message: "User successfully provisioned with canonical UID.",
+      },
+      200,
+      {},
+      request,
+      env
+    );
   } catch (err: any) {
     const msg = String(err?.message || "");
     const isTransient =
@@ -281,7 +243,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Registration service is temporarily busy. Please try again in a moment."
         : "Unable to complete registration. Please try again later.",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

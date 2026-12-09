@@ -39,9 +39,9 @@ async function runForensicAudit() {
   const registryLocked = rulesContent.includes("match /accountUidRegistry/") && rulesContent.includes("allow write: if false;");
   record("Firestore Rules", "AccountUidRegistry Write Lock", registryLocked, "Client-side writes to /accountUidRegistry explicitly forbidden (allow write: if false)");
 
-  // Check /auditLogs
-  const auditLogsProtected = rulesContent.includes("match /auditLogs/") && rulesContent.includes("allow update, delete: if isWebmaster();");
-  record("Firestore Rules", "AuditLogs Tamper Proofing", auditLogsProtected, "Only Webmaster can update/delete auditLogs; clients can only create if actorUid matches auth.uid");
+  // Check /audit_logs
+  const auditLogsProtected = rulesContent.includes("match /audit_logs/") && rulesContent.includes("allow update, delete: if false;");
+  record("Firestore Rules", "AuditLogs Tamper Proofing", auditLogsProtected, "Audit logs are append-only/immutable (allow update, delete: if false;)");
 
   // Check Role Escalation prevention
   const roleProtected = rulesContent.includes("(!('role' in incoming()) || incoming().role == existing().role)");
@@ -91,8 +91,12 @@ async function runForensicAudit() {
   const sanitizePublicGroupPresent = firestoreLibContent.includes("function sanitizePublicGroup") && firestoreLibContent.includes("submittedByName") && firestoreLibContent.includes("submittedByEmail");
   record("PII Protection", "Application-level Sanitization", sanitizePublicGroupPresent, "sanitizePublicGroup strips submittedByName, submittedByEmail, and submittedBy for public viewers");
 
-  const createGroupSeparation = firestoreLibContent.includes("groupOwnership") && firestoreLibContent.includes("setDoc(doc(db, \"groupOwnership\", ref.id)");
-  record("PII Protection", "Database-level PII Separation", createGroupSeparation, "createGroup isolates submitter PII in protected /groupOwnership, omitting them from public /groups");
+  const groupValPath = path.resolve("artifacts/linkcloud/src/lib/group-validation.ts");
+  const cfSubmitPath = path.resolve("artifacts/linkcloud/functions/api/groups/submit.ts");
+  const groupValContent = fs.readFileSync(groupValPath, "utf-8");
+  const cfSubmitContent = fs.readFileSync(cfSubmitPath, "utf-8");
+  const createGroupSeparation = firestoreLibContent.includes("groupOwnership") && groupValContent.includes("ownershipDoc") && cfSubmitContent.includes("groupOwnership/");
+  record("PII Protection", "Database-level PII Separation", createGroupSeparation, "submit isolates submitter PII in protected /groupOwnership, omitting them from public /groups");
 
   // 5. EMAIL CHANGE SECURITY AUDIT
   const devEmailChangePath = path.resolve("artifacts/linkcloud/src/server/dev-email-change.ts");
@@ -121,10 +125,15 @@ async function runForensicAudit() {
   const isMonotonicAndUnique = allocatedUids.length === 10 && uniqueUids.size === 10;
   record("UID Concurrency", "Atomic Sequential UID Generation", isMonotonicAndUnique, `10 allocations generated 10 unique sequential UIDs: ${Array.from(uniqueUids).join(", ")}`);
 
+  const failedCount = auditResults.filter(r => r.status === "FAIL").length;
   console.log("\n================================================================");
   console.log("FORENSIC VERIFICATION AUDIT COMPLETE");
-  console.log(`TOTAL CHECKS: ${auditResults.length} | PASSED: ${auditResults.filter(r => r.status === "PASS").length} | FAILED: ${auditResults.filter(r => r.status === "FAIL").length}`);
+  console.log(`TOTAL CHECKS: ${auditResults.length} | PASSED: ${auditResults.filter(r => r.status === "PASS").length} | FAILED: ${failedCount}`);
   console.log("================================================================");
+  process.exit(failedCount > 0 ? 1 : 0);
 }
 
-runForensicAudit().catch(console.error);
+runForensicAudit().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

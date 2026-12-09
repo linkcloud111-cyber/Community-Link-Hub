@@ -1,20 +1,18 @@
 import {
+  corsPreflightResponse,
   jsonResponse,
   errorResponse,
+  getServiceAccount,
   type Env,
 } from "./_common";
 import { verifyFirebaseIdToken } from "./_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc } from "./_firestore";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -26,18 +24,28 @@ export async function onRequestPost(context: {
   try {
     const authHeader = request.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
-      return errorResponse("Missing or invalid Authorization header", 401);
+      return errorResponse("Missing or invalid Authorization header", 401, undefined, {}, request, env);
     }
     const idToken = authHeader.split("Bearer ")[1].trim();
-    if (!idToken) {
-      return errorResponse("Missing ID token in Authorization header", 401);
+    if (!idToken || idToken.split(".").length !== 3) {
+      return errorResponse("Missing or malformed ID token in Authorization header", 401, undefined, {}, request, env);
+    }
+    if (!getServiceAccount(env)) {
+      return errorResponse(
+        "Email change service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+        503,
+        undefined,
+        {},
+        request,
+        env
+      );
     }
 
     let decodedUser: { uid: string; email?: string };
     try {
       decodedUser = await verifyFirebaseIdToken(idToken, env);
     } catch (authErr: any) {
-      return errorResponse(`Authentication failed: ${authErr.message}`, 401);
+      return errorResponse(`Authentication failed: ${authErr.message}`, 401, undefined, {}, request, env);
     }
 
     const uid = decodedUser.uid;

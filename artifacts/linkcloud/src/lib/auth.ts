@@ -1682,9 +1682,6 @@ export async function invalidateUserPendingEmailRequests(userId: string, exceptR
       }
     }
     await Promise.all(updates);
-    if (updates.length > 0) {
-      console.log(`[EMAIL REQUEST] Invalidation: marked ${updates.length} previous pending request(s) as superseded for UID: ${userId}`);
-    }
   } catch (err) {
     console.warn("[EMAIL REQUEST] Error invalidating pending email change requests:", err);
   }
@@ -1696,7 +1693,6 @@ export async function updateUserEmailAddress(
   currentPass: string,
   displayName?: string
 ): Promise<{ requestId: string; expiresAt: number; newEmail: string; nextAllowedAt?: number }> {
-  console.log("[EMAIL CHANGE] Initiating email change request for UID:", user.uid);
   const targetUser = auth.currentUser || user;
   try {
     await targetUser.getIdToken(true);
@@ -1743,7 +1739,6 @@ export async function updateUserEmailAddress(
   try {
     const cred = EmailAuthProvider.credential(user.email, currentPass);
     await reauthenticateWithCredential(user, cred);
-    console.log("[EMAIL CHANGE] User re-authentication verified successfully");
   } catch (err: any) {
     console.warn("[EMAIL CHANGE] Re-authentication error:", err?.code || err?.message);
     await logAuthEvent({
@@ -1806,7 +1801,6 @@ export async function updateUserEmailAddress(
         customApiRequestId = data.requestId;
         customApiExpiresAt = data.expiresAt;
         customApiNextAllowedAt = data.nextAllowedAt;
-        console.log("[EMAIL REQUEST] Custom server-side email dispatch succeeded:", data);
       }
     } else {
       const errData: any = await res.json().catch(() => ({}));
@@ -1883,7 +1877,6 @@ export async function resendPendingEmailVerification(
   user: User,
   pendingEmail: string
 ): Promise<{ requestId: string; expiresAt: number; newEmail: string; nextAllowedAt?: number }> {
-  console.log("[EMAIL RESEND] Resending verification link for UID:", user.uid);
   const targetUser = auth.currentUser || user;
   try {
     await targetUser.getIdToken(true);
@@ -1951,7 +1944,6 @@ export async function resendPendingEmailVerification(
         resendRequestId = data.requestId;
         resendExpiresAt = data.expiresAt;
         resendNextAllowedAt = data.nextAllowedAt;
-        console.log("[EMAIL RESEND] Custom server-side resend succeeded:", data);
       }
     } else {
       const errData: any = await res.json().catch(() => ({}));
@@ -2008,7 +2000,6 @@ export async function resendPendingEmailVerification(
       requestId,
       updatedAt: now,
     });
-    console.log("[EMAIL RESEND] Superseded old link. Created new request:", { requestId, version: newReqDoc.version });
   } catch (e) {
     console.warn("[EMAIL RESEND] Error saving new request doc:", e);
   }
@@ -2037,7 +2028,6 @@ let globalCancelCounter = 0;
 
 export async function cancelPendingEmailChange(user: User, pendingEmail?: string | null): Promise<void> {
   const invocationId = `cancel_${++globalCancelCounter}_${Date.now()}`;
-  console.log(`[EMAIL CANCEL] invocation=${invocationId} uid=${user.uid} target=${pendingEmail || "none"}`);
   try {
     // Check if active request is already verified
     const activeReq = await getActiveEmailChangeRequest(user.uid);
@@ -2096,7 +2086,6 @@ export async function cancelPendingEmailChange(user: User, pendingEmail?: string
       await updateEmailHistoryStatus(user.uid, pendingEmail, "cancelled");
     }
     await logAuditEvent("Cancelled", `Email change request cancelled for ${user.email}`, user.email || "", user.uid);
-    console.log(`[EMAIL CANCEL] invocation=${invocationId} result=success`);
   } catch (e: any) {
     console.warn(`[EMAIL CANCEL] invocation=${invocationId} result=error:`, e);
     throw e;
@@ -2136,8 +2125,6 @@ export async function commitEmailChangeInFirestore(
 ): Promise<{ success: boolean; newEmail: string }> {
   const cleanNewEmail = newEmail.trim().toLowerCase();
   const cleanOldEmail = oldEmail ? oldEmail.trim().toLowerCase() : null;
-
-  console.log("[FIRESTORE SYNC] Committing email change:", { uid, cleanNewEmail, cleanOldEmail });
 
   // 1. Get current profile to preserve account UID
   const p = await getUserProfile(uid);
@@ -2232,10 +2219,7 @@ export async function checkAndSyncEmailChangeStatus(
   }
 ): Promise<EmailVerificationSyncResult> {
   const manual = Boolean(options?.manual);
-  const caller = options?.caller || "direct";
-  const invocationId = `sync_${++globalSyncCounter}_${Date.now()}`;
-  console.log(`[EMAIL SYNC READ-ONLY] invocation=${invocationId} manual=${manual} caller=${caller} target=${options?.targetPendingEmail || "none"}`);
-
+  const _caller = options?.caller || "direct";
   if (activeSyncPromise) {
     try {
       const res = await activeSyncPromise;
@@ -2316,10 +2300,6 @@ export async function checkAndSyncEmailChangeStatus(
 
       // 4. Check completed / verified: request fresh session via Custom Token
       if (activeReq && (activeReq.status === "completed" || activeReq.status === "verified")) {
-        console.log("[EMAIL SYNC READ-ONLY] Detected request completed on server. Requesting session refresh token...", {
-          requestId: activeReq.requestId,
-        });
-
         const targetVerifiedEmail = (activeReq.newEmail || savedPending || "").trim().toLowerCase();
 
         try {
@@ -2338,7 +2318,6 @@ export async function checkAndSyncEmailChangeStatus(
             });
             const data = await res.json();
             if (res.ok && data?.customToken) {
-              console.log("[EMAIL SYNC READ-ONLY] Fresh custom token received. Signing in...");
               await signInWithCustomToken(auth, data.customToken);
             }
           }
@@ -2368,7 +2347,6 @@ export async function checkAndSyncEmailChangeStatus(
       }
 
       // Still pending
-      console.log("[EMAIL SYNC READ-ONLY] Verification is still pending");
       const pendingMsg = "Verification is still pending. Please click the link in your email and try again.";
       if (manual) {
         toast.info(pendingMsg);

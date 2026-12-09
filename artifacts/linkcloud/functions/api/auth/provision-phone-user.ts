@@ -1,4 +1,4 @@
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
   getServiceAccount,
   getGoogleAccessToken,
@@ -11,16 +11,13 @@ import {
   resolveServerWebmasterUid,
 } from "../../../src/lib/webmaster-config";
 import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
+import { allocateNextSequentialUidRest } from "./_sequence";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -33,12 +30,12 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const { idToken } = body;
-  if (!idToken) {
-    return errorResponse("Missing required idToken", 400);
+  if (!idToken || typeof idToken !== "string" || idToken.split(".").length !== 3) {
+    return errorResponse("Missing or malformed idToken", 401, undefined, {}, request, env);
   }
 
   let decoded: any = {};
@@ -46,12 +43,23 @@ export async function onRequestPost(context: {
     decoded = await verifyFirebaseIdToken(idToken, env);
   } catch (err: any) {
     console.warn("[Cloudflare Auth] Phone token verification failed:", err?.message);
-    return errorResponse("Invalid or expired authentication token.", 401);
+    return errorResponse("Invalid or expired authentication token.", 401, undefined, {}, request, env);
+  }
+
+  if (!getServiceAccount(env)) {
+    return errorResponse(
+      "Authentication service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+      503,
+      undefined,
+      {},
+      request,
+      env
+    );
   }
 
   const phoneNumber = (decoded.phone_number || "").trim();
   if (!phoneNumber) {
-    return errorResponse("Phone number not verified in authentication token.", 400);
+    return errorResponse("Phone number not verified in authentication token.", 400, undefined, {}, request, env);
   }
 
   try {
@@ -142,46 +150,9 @@ export async function onRequestPost(context: {
       return errorResponse("New user registrations are currently closed by the webmaster.", 403);
     }
 
-    // Allocate sequential UID
-    const sequenceDoc = await firestoreGetDoc("counters/userSequence", env);
-    let currentNumber = typeof sequenceDoc?.currentNumber === "number" ? sequenceDoc.currentNumber : 100;
-    const prefix = sequenceDoc?.prefix || "linkcloud";
-
-    let nextNumber = currentNumber + 1;
-    let candidateUid = `${prefix}${nextNumber}`;
-
-    let existingRegistry = await firestoreGetDoc(`accountUidRegistry/${encodeURIComponent(candidateUid)}`, env);
-    while (existingRegistry) {
-      nextNumber++;
-      candidateUid = `${prefix}${nextNumber}`;
-      existingRegistry = await firestoreGetDoc(`accountUidRegistry/${encodeURIComponent(candidateUid)}`, env);
-    }
-
+    // Allocate sequential UID atomically
+    const candidateUid = await allocateNextSequentialUidRest(env);
     const nowIso = new Date().toISOString();
-
-    await firestoreSetDoc(
-      "counters/userSequence",
-      {
-        currentNumber: nextNumber,
-        prefix,
-        updatedAt: nowIso,
-        updatedBy: "system_provisioner",
-      },
-      env,
-      true
-    );
-
-    await firestoreSetDoc(
-      `accountUidRegistry/${encodeURIComponent(candidateUid)}`,
-      {
-        accountUid: candidateUid,
-        firebaseUid: candidateUid,
-        status: "active",
-        activatedAt: nowIso,
-      },
-      env,
-      false
-    );
 
     // Create Firebase Auth user
     const sa = getServiceAccount(env);
@@ -255,13 +226,19 @@ export async function onRequestPost(context: {
       role: "user",
     });
 
-    return jsonResponse({
-      success: true,
-      uid: candidateUid,
-      accountUid: candidateUid,
-      customToken,
-      isNew: true,
-    });
+    return jsonResponse(
+      {
+        success: true,
+        uid: candidateUid,
+        accountUid: candidateUid,
+        customToken,
+        isNew: true,
+      },
+      200,
+      {},
+      request,
+      env
+    );
   } catch (err: any) {
     const msg = String(err?.message || "");
     const isTransient =
@@ -275,7 +252,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Authentication service is temporarily busy. Please try again in a moment."
         : "Authentication failed. Please try again.",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

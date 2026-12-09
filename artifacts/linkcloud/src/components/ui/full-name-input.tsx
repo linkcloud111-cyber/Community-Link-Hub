@@ -35,7 +35,7 @@ export function FullNameInput({
   onBlur,
   id,
   name,
-  placeholder = "RAHUL SHARMA",
+  placeholder = "Enter your full name",
   required = false,
   disabled = false,
   maxLength = 100,

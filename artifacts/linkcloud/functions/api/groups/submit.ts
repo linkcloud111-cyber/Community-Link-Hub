@@ -31,7 +31,7 @@ import {
   verifyTurnstileToken,
 } from "../../../src/lib/group-validation";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { jsonResponse, errorResponse, corsPreflightResponse, type Env } from "../email-change/_common";
 import { getServiceAccount, verifyFirebaseIdToken } from "../email-change/_firebase-admin";
 import {
   firestoreAddDoc,
@@ -74,15 +74,11 @@ function resolveTurnstileConfig(env: Env): { siteKey: string; secretKey: string;
   };
 }
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "GET, POST, OPTIONS");
 }
 
 export async function onRequestGet(context: {
@@ -97,7 +93,9 @@ export async function onRequestGet(context: {
       turnstileSiteKey: cfg.siteKey,
     },
     200,
-    { "Cache-Control": "public, max-age=60" }
+    { "Cache-Control": "public, max-age=60" },
+    context.request,
+    context.env
   );
 }
 
@@ -115,37 +113,45 @@ export async function onRequestPost(context: {
   env: Env;
 }): Promise<Response> {
   const { request, env } = context;
+  const fail = (msg: string, status = 400, details?: any) =>
+    errorResponse(msg, status, details, {}, request, env);
+  const ok = (data: any, status = 200) =>
+    jsonResponse(data, status, {}, request, env);
 
   // Verify Bearer token FIRST when Authorization header is present (401 before 503)
   const authHeader = request.headers.get("Authorization") || "";
   let decoded: { uid: string; email?: string } | null = null;
   if (authHeader) {
     if (!authHeader.startsWith("Bearer ")) {
-      return errorResponse(
-        "Invalid or expired session. Please sign in again to submit a group.",
-        401
-      );
+      return fail("Invalid or expired session. Please sign in again to submit a group.", 401);
     }
     const idToken = authHeader.slice(7).trim();
-    if (!idToken) {
-      return errorResponse(
-        "Invalid or expired session. Please sign in again to submit a group.",
-        401
+    if (!idToken || idToken.split(".").length !== 3) {
+      return fail("Invalid or expired session. Please sign in again to submit a group.", 401);
+    }
+    if (!getServiceAccount(env)) {
+      return fail(
+        "Group submission service is temporarily unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+        503
       );
     }
     try {
       decoded = await verifyFirebaseIdToken(idToken, env);
     } catch {
-      return errorResponse(
-        "Invalid or expired session. Please sign in again to submit a group.",
-        401
-      );
+      return fail("Invalid or expired session. Please sign in again to submit a group.", 401);
     }
   }
 
   const serviceAccount = getServiceAccount(env);
   if (!serviceAccount) {
-    return errorResponse("Group submission service is temporarily unavailable.", 503);
+    return errorResponse(
+      "Group submission service is temporarily unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+      503,
+      undefined,
+      {},
+      request,
+      env
+    );
   }
 
   let body: any = {};
@@ -241,16 +247,32 @@ export async function onRequestPost(context: {
         return errorResponse("Unable to process submission with this email address.", 403);
       }
 
+      // Fail closed in public visitor mode when TURNSTILE_SECRET_KEY is not configured
       const turnstileCfg = resolveTurnstileConfig(env);
-      if (turnstileCfg.secretKey) {
-        const tsCheck = await verifyTurnstileToken({
-          secretKey: turnstileCfg.secretKey,
-          token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
-          remoteIp: clientIp,
-        });
-        if (!tsCheck.ok) {
-          return errorResponse(tsCheck.error || "Security verification failed.", 400);
-        }
+      if (!turnstileCfg.secretKey) {
+        return errorResponse(
+          "Anonymous visitor submissions are temporarily unavailable (missing TURNSTILE_SECRET_KEY).",
+          503,
+          undefined,
+          {},
+          request,
+          env
+        );
+      }
+      const tsCheck = await verifyTurnstileToken({
+        secretKey: turnstileCfg.secretKey,
+        token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
+        remoteIp: clientIp,
+      });
+      if (!tsCheck.ok) {
+        return errorResponse(
+          tsCheck.error || "Security verification failed.",
+          tsCheck.misconfigured ? 503 : 400,
+          undefined,
+          {},
+          request,
+          env
+        );
       }
 
       const nowMs = Date.now();
@@ -540,7 +562,7 @@ export async function onRequestPost(context: {
       await purgeCfSitemapEdgeCache(request.url).catch(() => {});
     }
 
-    return jsonResponse({
+    return ok({
       success: true,
       id: groupId,
       groupId,
@@ -549,6 +571,6 @@ export async function onRequestPost(context: {
     });
   } catch (err: any) {
     console.error("[Cloudflare Groups] Group submission error:", err?.message || "unexpected");
-    return handleAdminFirestoreError(err, "Failed to submit group. Please try again.");
+    return handleAdminFirestoreError(err, "Failed to submit group. Please try again.", request, env);
   }
 }

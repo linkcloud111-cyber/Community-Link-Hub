@@ -1,7 +1,7 @@
 import appletConfig from "../../../firebase-applet-config.json";
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
   getServiceAccount,
   getGoogleAccessToken,
@@ -9,15 +9,11 @@ import {
 } from "../email-change/_firebase-admin";
 import { firestoreGetDoc, firestoreRunQueryField } from "../email-change/_firestore";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 // Isolate-local sliding-window rate limiting map for Cloudflare Pages worker instances.
@@ -64,7 +60,7 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const clientIp =
@@ -73,7 +69,7 @@ export async function onRequestPost(context: {
     "edge-unknown";
 
   if (isRateLimited(ipRateLimitMap, clientIp, IP_MAX_ATTEMPTS, IP_WINDOW_MS)) {
-    return errorResponse("Too many login attempts. Please wait a minute and try again.", 429);
+    return errorResponse("Too many login attempts. Please wait a minute and try again.", 429, undefined, {}, request, env);
   }
 
   const rawMobile = typeof body.mobile === "string" ? body.mobile : typeof body.phone === "string" ? body.phone : "";
@@ -82,28 +78,46 @@ export async function onRequestPost(context: {
 
   const norm = normalizeIndianMobileNumber(rawMobile);
   if (!norm.valid) {
-    return errorResponse("Invalid mobile number. Please check and try again.", 400);
+    return errorResponse("Invalid mobile number. Please check and try again.", 400, undefined, {}, request, env);
   }
   if (!password) {
-    return errorResponse("Please enter your password.", 400);
+    return errorResponse("Please enter your password.", 400, undefined, {}, request, env);
   }
 
   const phoneRateKey = `${clientIp}:${norm.canonical}`;
   if (isRateLimited(phoneIpRateLimitMap, phoneRateKey, PHONE_MAX_ATTEMPTS, PHONE_WINDOW_MS)) {
     return errorResponse(
       "Too many failed attempts for this mobile number. Please try again in a few minutes.",
-      429
+      429,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 
   const serviceAccount = getServiceAccount(env);
   if (!serviceAccount) {
-    return errorResponse("Authentication service is temporarily unavailable.", 503);
+    return errorResponse(
+      "Authentication service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+      503,
+      undefined,
+      {},
+      request,
+      env
+    );
   }
 
   const webApiKey = env.FIREBASE_WEB_API_KEY || env.VITE_FIREBASE_API_KEY || appletConfig.apiKey;
   if (!webApiKey) {
-    return errorResponse("Authentication service is temporarily unavailable.", 503);
+    return errorResponse(
+      "Authentication service unavailable (missing FIREBASE_WEB_API_KEY / VITE_FIREBASE_API_KEY).",
+      503,
+      undefined,
+      {},
+      request,
+      env
+    );
   }
 
   try {
@@ -223,11 +237,16 @@ export async function onRequestPost(context: {
       role: isWebmaster ? "webmaster" : "user",
     });
 
-    // Privacy invariant: NEVER expose email, uid, accountUid, or phone in response
-    return jsonResponse({
-      success: true,
-      customToken,
-    });
+    return jsonResponse(
+      {
+        success: true,
+        customToken,
+      },
+      200,
+      {},
+      request,
+      env
+    );
   } catch (err: any) {
     const msg = String(err?.message || "");
     const isTransient =
@@ -241,7 +260,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Authentication service is temporarily busy. Please try again in a moment."
         : "Unable to process login request. Please try again.",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

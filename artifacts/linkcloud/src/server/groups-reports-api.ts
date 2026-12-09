@@ -21,6 +21,11 @@ import {
   MAX_VISITOR_IP_SUBMISSIONS_PER_WINDOW,
   VISITOR_EMAIL_WINDOW_MS,
   VISITOR_IP_WINDOW_MS,
+  REPORT_IP_WINDOW_MS,
+  MAX_REPORTS_PER_IP,
+  DUPLICATE_REPORT_COOLDOWN_MS,
+  SUPPORT_FORM_IP_WINDOW_MS,
+  MAX_SUPPORT_FORM_PER_IP,
   buildSubmissionDocuments,
   filterWindowTimestamps,
   getGroupLimits,
@@ -29,6 +34,8 @@ import {
   isSubmissionEmailBlocked,
   normalizePlatformKey,
   sha256Hex,
+  validateComplaintPayload,
+  validateContactPayload,
   validateFullName,
   validateInviteLink,
   validateReportPayload,
@@ -38,6 +45,7 @@ import {
 } from "../lib/group-validation.ts";
 import { invalidateNodeSeoCaches } from "./seo-endpoints.ts";
 import { isConfiguredServerWebmasterUid } from "../lib/webmaster-config.ts";
+import { buildCorsHeaders } from "../lib/cors-config.ts";
 
 function isTransientFirestoreError(err: any): boolean {
   const code = Number(err?.code);
@@ -53,12 +61,17 @@ function isTransientFirestoreError(err: any): boolean {
   );
 }
 
-function sendJson(res: ServerResponse, data: any, status = 200) {
+function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMessage) {
+  const cors = buildCorsHeaders({
+    requestOrigin: typeof req?.headers?.origin === "string" ? req.headers.origin : undefined,
+    requestUrl: req?.url,
+    env: process.env as any,
+  });
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  for (const [k, v] of Object.entries(cors)) {
+    res.setHeader(k, v);
+  }
   res.end(JSON.stringify(data));
 }
 
@@ -76,11 +89,6 @@ function parseBody(req: IncomingMessage): Promise<any> {
       }
     });
   });
-}
-
-function getBearerToken(req: IncomingMessage): string {
-  const authHeader = String(req.headers.authorization || "");
-  return authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
 }
 
 function getClientIp(req: IncomingMessage): string {
@@ -104,14 +112,11 @@ function resolveNodeTurnstileConfig(): { siteKey: string; secretKey: string; ena
 }
 
 // Process-local sliding-window rate limiting maps for Node dev server.
-// Note: Equivalent Cloudflare Pages Functions enforce isolate-local limits on edge.
 const ipReportRateMap = new Map<string, { count: number; resetAt: number }>();
 const ipVisitorRateMap = new Map<string, number[]>();
 const groupCooldownMap = new Map<string, number>();
 
-const REPORT_WINDOW_MS = 10 * 60 * 1000;
-const MAX_REPORTS_PER_IP = 10;
-const DUPLICATE_GROUP_COOLDOWN_MS = 10 * 60 * 1000;
+const REPORT_WINDOW_MS = REPORT_IP_WINDOW_MS;
 
 function checkIpRateLimit(ip: string): boolean {
   const now = Date.now();
@@ -148,7 +153,7 @@ function checkDuplicateCooldown(key: string): boolean {
   if (expiresAt && expiresAt > now) {
     return false;
   }
-  groupCooldownMap.set(key, now + DUPLICATE_GROUP_COOLDOWN_MS);
+  groupCooldownMap.set(key, now + DUPLICATE_REPORT_COOLDOWN_MS);
   if (groupCooldownMap.size > 2000) {
     for (const [k, v] of groupCooldownMap.entries()) {
       if (v <= now) groupCooldownMap.delete(k);
@@ -162,49 +167,73 @@ export async function handleGroupSubmitRequest(
   res: ServerResponse
 ): Promise<void> {
   if (req.method === "OPTIONS") {
-    sendJson(res, {}, 204);
+    sendJson(res, {}, 204, req);
     return;
   }
 
   if (req.method === "GET") {
     const cfg = resolveNodeTurnstileConfig();
-    sendJson(res, {
-      success: true,
-      turnstileEnabled: cfg.enabled,
-      turnstileSiteKey: cfg.siteKey,
-    });
+    sendJson(
+      res,
+      {
+        success: true,
+        turnstileEnabled: cfg.enabled,
+        turnstileSiteKey: cfg.siteKey,
+      },
+      200,
+      req
+    );
     return;
   }
 
   if (req.method !== "POST") {
-    sendJson(res, { success: false, error: "Method not allowed. Use GET or POST." }, 405);
+    sendJson(res, { success: false, error: "Method not allowed. Use GET or POST." }, 405, req);
     return;
   }
 
   const authHeader = String(req.headers.authorization || "");
-  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  if (authHeader && !idToken) {
-    sendJson(res, { success: false, error: "Invalid or expired session. Please sign in again to submit a group." }, 401);
-    return;
-  }
-
-  const app = getFirebaseAdminApp();
   let decoded: { uid: string; email?: string } | null = null;
-  if (idToken) {
+  const app = getFirebaseAdminApp();
+  if (authHeader) {
+    if (!authHeader.startsWith("Bearer ")) {
+      sendJson(res, { success: false, error: "Invalid or expired session. Please sign in again to submit a group." }, 401, req);
+      return;
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken || idToken.split(".").length !== 3) {
+      sendJson(res, { success: false, error: "Invalid or expired session. Please sign in again to submit a group." }, 401, req);
+      return;
+    }
     if (!app) {
-      sendJson(res, { success: false, error: "Invalid or expired session. Please sign in again to submit a group." }, 401);
+      sendJson(
+        res,
+        {
+          success: false,
+          error: "Group submission service is temporarily unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+        },
+        503,
+        req
+      );
       return;
     }
     try {
       decoded = await getAuth(app).verifyIdToken(idToken);
     } catch {
-      sendJson(res, { success: false, error: "Invalid or expired session. Please sign in again to submit a group." }, 401);
+      sendJson(res, { success: false, error: "Invalid or expired session. Please sign in again to submit a group." }, 401, req);
       return;
     }
   }
 
   if (!app) {
-    sendJson(res, { success: false, error: "Group submission service is temporarily unavailable." }, 503);
+    sendJson(
+      res,
+      {
+        success: false,
+        error: "Group submission service is temporarily unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+      },
+      503,
+      req
+    );
     return;
   }
 
@@ -212,7 +241,7 @@ export async function handleGroupSubmitRequest(
 
   const body = await parseBody(req);
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    sendJson(res, { success: false, error: "Invalid group submission payload." }, 400);
+    sendJson(res, { success: false, error: "Invalid group submission payload." }, 400, req);
     return;
   }
 
@@ -246,7 +275,7 @@ export async function handleGroupSubmitRequest(
         userData.suspended === true ||
         userData.banned === true)
     ) {
-      sendJson(res, { success: false, error: "Your account is restricted from submitting groups." }, 403);
+      sendJson(res, { success: false, error: "Your account is restricted from submitting groups." }, 403, req);
       return;
     }
 
@@ -258,11 +287,11 @@ export async function handleGroupSubmitRequest(
           siteSettings.submissionsClosedMessage.trim()
             ? siteSettings.submissionsClosedMessage.trim()
             : "Link submissions are temporarily paused by Webmaster.";
-        sendJson(res, { success: false, error: pausedMsg }, 403);
+        sendJson(res, { success: false, error: pausedMsg }, 403, req);
         return;
       }
       if (mode === "signin" && !uid) {
-        sendJson(res, { success: false, error: "Authentication required. Please sign in to submit a group." }, 401);
+        sendJson(res, { success: false, error: "Authentication required. Please sign in to submit a group." }, 401, req);
         return;
       }
     }
@@ -275,7 +304,7 @@ export async function handleGroupSubmitRequest(
 
     if (isVisitor) {
       if (hasHoneypotTripped(body)) {
-        sendJson(res, { success: false, error: "Submission could not be processed." }, 400);
+        sendJson(res, { success: false, error: "Submission could not be processed." }, 400, req);
         return;
       }
 
@@ -283,40 +312,55 @@ export async function handleGroupSubmitRequest(
         typeof body.submitterName === "string" ? body.submitterName : ""
       );
       if (!nameCheck.valid) {
-        sendJson(res, { success: false, error: nameCheck.error || "Please enter your valid full name." }, 400);
+        sendJson(res, { success: false, error: nameCheck.error || "Please enter your valid full name." }, 400, req);
         return;
       }
       visitorName = nameCheck.formatted;
 
       const emailCheck = validateVisitorEmail(body.submitterEmail);
       if (!emailCheck.valid) {
-        sendJson(res, { success: false, error: emailCheck.error || "Please enter a valid email address." }, 400);
+        sendJson(res, { success: false, error: emailCheck.error || "Please enter a valid email address." }, 400, req);
         return;
       }
       visitorEmail = emailCheck.cleanEmail;
 
       if (body.visitorConsent !== true) {
-        sendJson(res, { success: false, error: "Please agree to the LinkCloud Terms & Conditions and Privacy Policy." }, 400);
+        sendJson(res, { success: false, error: "Please agree to the LinkCloud Terms & Conditions and Privacy Policy." }, 400, req);
         return;
       }
 
       const blockedList = normalizeBlockedSubmissionEmails(siteSettings?.blockedSubmissionEmails);
       if (isSubmissionEmailBlocked(visitorEmail, blockedList)) {
-        sendJson(res, { success: false, error: "Unable to process submission with this email address." }, 403);
+        sendJson(res, { success: false, error: "Unable to process submission with this email address." }, 403, req);
         return;
       }
 
       const turnstileCfg = resolveNodeTurnstileConfig();
-      if (turnstileCfg.secretKey) {
-        const tsCheck = await verifyTurnstileToken({
-          secretKey: turnstileCfg.secretKey,
-          token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
-          remoteIp: clientIp,
-        });
-        if (!tsCheck.ok) {
-          sendJson(res, { success: false, error: tsCheck.error || "Security verification failed." }, 400);
-          return;
-        }
+      if (!turnstileCfg.secretKey) {
+        sendJson(
+          res,
+          {
+            success: false,
+            error: "Anonymous visitor submissions are temporarily unavailable (missing TURNSTILE_SECRET_KEY).",
+          },
+          503,
+          req
+        );
+        return;
+      }
+      const tsCheck = await verifyTurnstileToken({
+        secretKey: turnstileCfg.secretKey,
+        token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
+        remoteIp: clientIp,
+      });
+      if (!tsCheck.ok) {
+        sendJson(
+          res,
+          { success: false, error: tsCheck.error || "Security verification failed." },
+          tsCheck.misconfigured ? 503 : 400,
+          req
+        );
+        return;
       }
 
       const nowMs = Date.now();
@@ -324,7 +368,8 @@ export async function handleGroupSubmitRequest(
         sendJson(
           res,
           { success: false, error: "Too many submissions from your network. Please wait a few minutes and try again." },
-          429
+          429,
+          req
         );
         return;
       }
@@ -350,7 +395,8 @@ export async function handleGroupSubmitRequest(
         sendJson(
           res,
           { success: false, error: "Too many submissions from your network. Please wait a few minutes and try again." },
-          429
+          429,
+          req
         );
         return;
       }
@@ -364,7 +410,8 @@ export async function handleGroupSubmitRequest(
         sendJson(
           res,
           { success: false, error: "This email address has reached the 24-hour limit of 3 community submissions." },
-          429
+          429,
+          req
         );
         return;
       }
@@ -381,7 +428,7 @@ export async function handleGroupSubmitRequest(
 
     const validated = validateServerGroupSubmissionPayload(body, limits);
     if (!validated.valid || !validated.data) {
-      sendJson(res, { success: false, error: validated.error || "Invalid group submission payload." }, 400);
+      sendJson(res, { success: false, error: validated.error || "Invalid group submission payload." }, 400, req);
       return;
     }
 
@@ -417,13 +464,13 @@ export async function handleGroupSubmitRequest(
     ]);
 
     if (categorySnap && categorySnap.exists && isRecordDisabled(categorySnap.data())) {
-      sendJson(res, { success: false, error: "Selected category is currently disabled." }, 400);
+      sendJson(res, { success: false, error: "Selected category is currently disabled." }, 400, req);
       return;
     }
     if (!categorySnap || !categorySnap.exists) {
       const inDefaults = DEFAULT_CATEGORIES.some((c) => c.id === categoryId);
       if (!inDefaults) {
-        sendJson(res, { success: false, error: "Selected category is invalid or unavailable." }, 400);
+        sendJson(res, { success: false, error: "Selected category is invalid or unavailable." }, 400, req);
         return;
       }
     }
@@ -435,7 +482,7 @@ export async function handleGroupSubmitRequest(
         normalizePlatformKey(String(p.name || "")) === normalizePlatformKey(platform)
     );
     if (matchedPlatform && isRecordDisabled(matchedPlatform)) {
-      sendJson(res, { success: false, error: "Selected platform is currently disabled." }, 400);
+      sendJson(res, { success: false, error: "Selected platform is currently disabled." }, 400, req);
       return;
     }
     const defaultPlatform = DEFAULT_PLATFORMS.find(
@@ -447,7 +494,7 @@ export async function handleGroupSubmitRequest(
       "";
     const linkCheck = validateInviteLink(joinUrl, platform, customInvitePattern);
     if (!linkCheck.valid) {
-      sendJson(res, { success: false, error: linkCheck.error || "Invalid invite link format." }, 400);
+      sendJson(res, { success: false, error: linkCheck.error || "Invalid invite link format." }, 400, req);
       return;
     }
 
@@ -456,7 +503,7 @@ export async function handleGroupSubmitRequest(
       (c) => String(c.name || "").trim().toLowerCase() === contentType.toLowerCase()
     );
     if (matchedCt && isRecordDisabled(matchedCt)) {
-      sendJson(res, { success: false, error: "Selected content type is currently disabled." }, 400);
+      sendJson(res, { success: false, error: "Selected content type is currently disabled." }, 400, req);
       return;
     }
 
@@ -465,7 +512,7 @@ export async function handleGroupSubmitRequest(
       (l) => String(l.name || "").trim().toLowerCase() === language.toLowerCase()
     );
     if (matchedLang && isRecordDisabled(matchedLang)) {
-      sendJson(res, { success: false, error: "Selected language is currently disabled." }, 400);
+      sendJson(res, { success: false, error: "Selected language is currently disabled." }, 400, req);
       return;
     }
 
@@ -474,7 +521,7 @@ export async function handleGroupSubmitRequest(
       (s) => String(s.name || "").trim().toLowerCase() === state.toLowerCase()
     );
     if (matchedState && isRecordDisabled(matchedState)) {
-      sendJson(res, { success: false, error: "Selected state is currently disabled." }, 400);
+      sendJson(res, { success: false, error: "Selected state is currently disabled." }, 400, req);
       return;
     }
 
@@ -485,7 +532,7 @@ export async function handleGroupSubmitRequest(
         (!d.stateName || String(d.stateName).trim().toLowerCase() === state.toLowerCase())
     );
     if (matchedDistrict && isRecordDisabled(matchedDistrict)) {
-      sendJson(res, { success: false, error: "Selected district is currently disabled." }, 400);
+      sendJson(res, { success: false, error: "Selected district is currently disabled." }, 400, req);
       return;
     }
 
@@ -497,12 +544,12 @@ export async function handleGroupSubmitRequest(
         (!c.districtName || String(c.districtName).trim().toLowerCase() === district.toLowerCase())
     );
     if (matchedCity && isRecordDisabled(matchedCity)) {
-      sendJson(res, { success: false, error: "Selected city is currently disabled." }, 400);
+      sendJson(res, { success: false, error: "Selected city is currently disabled." }, 400, req);
       return;
     }
 
     if (dupSnap && !dupSnap.empty) {
-      sendJson(res, { success: false, error: "This Invite Link has already been submitted to LinkCloud." }, 409);
+      sendJson(res, { success: false, error: "This Invite Link has already been submitted to LinkCloud." }, 409, req);
       return;
     }
 
@@ -635,7 +682,7 @@ export async function handleGroupSubmitRequest(
       groupId,
       status: safeStatus,
       submitterType,
-    });
+    }, 200, req);
   } catch (err: any) {
     const isTransient = isTransientFirestoreError(err);
     console.error("[Groups API] Submit group error:", err?.message || "unexpected");
@@ -647,7 +694,8 @@ export async function handleGroupSubmitRequest(
           ? "Database service is temporarily busy. Please try again in a moment."
           : "Failed to submit group. Please try again.",
       },
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      req
     );
   }
 }
@@ -657,45 +705,43 @@ export async function handleReportSubmitRequest(
   res: ServerResponse
 ): Promise<void> {
   if (req.method === "OPTIONS") {
-    sendJson(res, {}, 204);
+    sendJson(res, {}, 204, req);
     return;
   }
   if (req.method !== "POST") {
-    sendJson(res, { success: false, error: "Method not allowed. Use POST." }, 405);
+    sendJson(res, { success: false, error: "Method not allowed. Use POST." }, 405, req);
     return;
   }
 
-  const clientIp =
-    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
-    req.socket?.remoteAddress ||
-    "local";
-
+  const clientIp = getClientIp(req);
   if (!checkIpRateLimit(clientIp)) {
-    sendJson(res, { success: false, error: "Too many reports submitted. Please try again later." }, 429);
+    sendJson(res, { success: false, error: "Too many reports submitted. Please try again later." }, 429, req);
     return;
   }
 
-  const body = await parseBody(req);
-  const groupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
-  if (!groupId || groupId.length > 128) {
-    sendJson(res, { success: false, error: "Valid groupId is required." }, 400);
-    return;
-  }
-
+  // Token-First check BEFORE checking server SA config (401 before 503)
   const authHeader = String(req.headers.authorization || "");
-  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  if (authHeader && !idToken) {
-    sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401);
-    return;
-  }
-
   const app = getFirebaseAdminApp();
   let authenticatedUid = "";
   let authenticatedName = "";
 
-  if (idToken) {
+  if (authHeader) {
+    if (!authHeader.startsWith("Bearer ")) {
+      sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401, req);
+      return;
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken || idToken.split(".").length !== 3) {
+      sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401, req);
+      return;
+    }
     if (!app) {
-      sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401);
+      sendJson(
+        res,
+        { success: false, error: "Reporting service is temporarily unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." },
+        503,
+        req
+      );
       return;
     }
     try {
@@ -707,13 +753,25 @@ export async function handleReportSubmitRequest(
         userData?.displayName || decoded.email || "Registered User"
       ).slice(0, 100);
     } catch {
-      sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401);
+      sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401, req);
       return;
     }
   }
 
   if (!app) {
-    sendJson(res, { success: false, error: "Reporting service is temporarily unavailable." }, 503);
+    sendJson(
+      res,
+      { success: false, error: "Reporting service is temporarily unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." },
+      503,
+      req
+    );
+    return;
+  }
+
+  const body = await parseBody(req);
+  const groupId = typeof body.groupId === "string" ? body.groupId.trim() : "";
+  if (!groupId || groupId.length > 128) {
+    sendJson(res, { success: false, error: "Valid groupId is required." }, 400, req);
     return;
   }
 
@@ -732,7 +790,7 @@ export async function handleReportSubmitRequest(
       validation.errors.reason ||
       validation.errors.details ||
       "Please complete all required report fields.";
-    sendJson(res, { success: false, error: firstError, fieldErrors: validation.errors }, 400);
+    sendJson(res, { success: false, error: firstError, fieldErrors: validation.errors }, 400, req);
     return;
   }
 
@@ -744,12 +802,12 @@ export async function handleReportSubmitRequest(
 
     const siteSettings = siteSnap.exists ? siteSnap.data() : null;
     if (siteSettings && siteSettings.reportSystemEnabled === false) {
-      sendJson(res, { success: false, error: "Abuse reporting is currently disabled by the webmaster." }, 403);
+      sendJson(res, { success: false, error: "Abuse reporting is currently disabled by the webmaster." }, 403, req);
       return;
     }
 
     if (!groupSnap.exists) {
-      sendJson(res, { success: false, error: "Target group was not found." }, 404);
+      sendJson(res, { success: false, error: "Target group was not found." }, 404, req);
       return;
     }
 
@@ -761,13 +819,57 @@ export async function handleReportSubmitRequest(
           success: false,
           error: "You have already reported this group recently. Please wait before submitting again.",
         },
-        429
+        429,
+        req
+      );
+      return;
+    }
+
+    // Durable Firestore rate limits across restarts / multiple instances
+    const nowMs = Date.now();
+    const [ipHash, cdHash] = await Promise.all([
+      sha256Hex(clientIp),
+      sha256Hex(cooldownKey),
+    ]);
+    const ipBucketId = `report_ip_${ipHash}`;
+    const cdBucketId = `report_cd_${cdHash}`;
+
+    const [ipLimitSnap, cdLimitSnap] = await Promise.all([
+      firestore.collection("submissionRateLimits").doc(ipBucketId).get().catch(() => null),
+      firestore.collection("submissionRateLimits").doc(cdBucketId).get().catch(() => null),
+    ]);
+
+    const recentIp = filterWindowTimestamps(
+      ipLimitSnap && ipLimitSnap.exists ? ipLimitSnap.data()?.timestamps : [],
+      REPORT_IP_WINDOW_MS,
+      nowMs
+    );
+    if (recentIp.length >= MAX_REPORTS_PER_IP) {
+      sendJson(res, { success: false, error: "Too many reports submitted. Please try again later." }, 429, req);
+      return;
+    }
+
+    const recentCd = filterWindowTimestamps(
+      cdLimitSnap && cdLimitSnap.exists ? cdLimitSnap.data()?.timestamps : [],
+      DUPLICATE_REPORT_COOLDOWN_MS,
+      nowMs
+    );
+    if (recentCd.length > 0) {
+      sendJson(
+        res,
+        {
+          success: false,
+          error: "You have already reported this group recently. Please wait before submitting again.",
+        },
+        429,
+        req
       );
       return;
     }
 
     const groupData = groupSnap.data() || {};
     const reportId = `rep_${Date.now().toString(36)}_${crypto.randomBytes(6).toString("hex")}`;
+    const nowIso = new Date(nowMs).toISOString();
 
     const batch = firestore.batch();
     batch.set(firestore.collection("reports").doc(reportId), {
@@ -783,12 +885,22 @@ export async function handleReportSubmitRequest(
     batch.update(firestore.collection("groups").doc(groupId), {
       reportCount: FieldValue.increment(1),
     });
+    batch.set(
+      firestore.collection("submissionRateLimits").doc(ipBucketId),
+      { type: "report_ip", timestamps: [...recentIp, nowIso], updatedAt: nowIso },
+      { merge: true }
+    );
+    batch.set(
+      firestore.collection("submissionRateLimits").doc(cdBucketId),
+      { type: "report_cooldown", timestamps: [nowIso], updatedAt: nowIso },
+      { merge: true }
+    );
     await batch.commit();
 
     sendJson(res, {
       success: true,
       id: reportId,
-    });
+    }, 200, req);
   } catch (err: any) {
     const isTransient = isTransientFirestoreError(err);
     console.error("[Reports API] Submit report error:", err?.message || "unexpected");
@@ -800,7 +912,291 @@ export async function handleReportSubmitRequest(
           ? "Database service is temporarily busy. Please try again in a moment."
           : "Failed to submit report. Please try again.",
       },
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      req
+    );
+  }
+}
+
+export async function handleContactSubmitRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { success: false, error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || "");
+  const app = getFirebaseAdminApp();
+  let uid = "";
+  if (authHeader) {
+    if (!authHeader.startsWith("Bearer ")) {
+      sendJson(res, { success: false, error: "Invalid authentication token." }, 401, req);
+      return;
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken || idToken.split(".").length !== 3) {
+      sendJson(res, { success: false, error: "Invalid authentication token." }, 401, req);
+      return;
+    }
+    if (!app) {
+      sendJson(
+        res,
+        { success: false, error: "Contact service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." },
+        503,
+        req
+      );
+      return;
+    }
+    try {
+      const decoded = await getAuth(app).verifyIdToken(idToken);
+      uid = decoded.uid;
+    } catch {
+      sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401, req);
+      return;
+    }
+  }
+
+  if (!app) {
+    sendJson(
+      res,
+      { success: false, error: "Contact service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." },
+      503,
+      req
+    );
+    return;
+  }
+
+  const body = await parseBody(req);
+  if (hasHoneypotTripped(body)) {
+    sendJson(res, { success: false, error: "Submission could not be processed." }, 400, req);
+    return;
+  }
+
+  const validation = validateContactPayload(body);
+  if (!validation.valid || !validation.cleanData) {
+    sendJson(res, { success: false, error: validation.error || "Invalid contact form payload." }, 400, req);
+    return;
+  }
+
+  const firestore = getFirestore(app);
+  const clientIp = getClientIp(req);
+
+  try {
+    const [siteSnap, webmasterSnap, userSnap] = await Promise.all([
+      firestore.doc("settings/site").get(),
+      uid ? firestore.collection("webmaster").doc(uid).get() : Promise.resolve(null),
+      uid ? firestore.collection("users").doc(uid).get() : Promise.resolve(null),
+    ]);
+    const siteSettings = siteSnap.exists ? siteSnap.data() : null;
+    const isWebmaster = Boolean(
+      uid &&
+        (isConfiguredServerWebmasterUid(uid, process.env) ||
+          userSnap?.data()?.role === "webmaster" ||
+          (webmasterSnap?.exists && webmasterSnap.data()?.active !== false))
+    );
+
+    if (!isWebmaster && siteSettings && siteSettings.contactFormEnabled === false) {
+      sendJson(res, { success: false, error: "Contact support form is temporarily disabled by Webmaster." }, 403, req);
+      return;
+    }
+
+    const nowMs = Date.now();
+    const ipHash = await sha256Hex(clientIp);
+    const ipBucketId = `contact_ip_${ipHash}`;
+    const ipLimitSnap = await firestore.collection("submissionRateLimits").doc(ipBucketId).get().catch(() => null);
+    const recentIp = filterWindowTimestamps(
+      ipLimitSnap && ipLimitSnap.exists ? ipLimitSnap.data()?.timestamps : [],
+      SUPPORT_FORM_IP_WINDOW_MS,
+      nowMs
+    );
+    if (recentIp.length >= MAX_SUPPORT_FORM_PER_IP) {
+      sendJson(res, { success: false, error: "Too many messages sent. Please wait before trying again." }, 429, req);
+      return;
+    }
+
+    const contactId = `cnt_${Date.now().toString(36)}_${crypto.randomBytes(6).toString("hex")}`;
+    const nowIso = new Date(nowMs).toISOString();
+    const batch = firestore.batch();
+    batch.set(firestore.collection("contacts").doc(contactId), {
+      name: validation.cleanData.name,
+      email: validation.cleanData.email,
+      phone: validation.cleanData.phone,
+      subject: validation.cleanData.subject,
+      message: validation.cleanData.message,
+      status: "unread",
+      ...(uid ? { submittedBy: uid } : {}),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    batch.set(
+      firestore.collection("submissionRateLimits").doc(ipBucketId),
+      { type: "contact_ip", timestamps: [...recentIp, nowIso], updatedAt: nowIso },
+      { merge: true }
+    );
+    await batch.commit();
+
+    sendJson(res, { success: true, id: contactId }, 200, req);
+  } catch (err: any) {
+    const isTransient = isTransientFirestoreError(err);
+    sendJson(
+      res,
+      {
+        success: false,
+        error: isTransient
+          ? "Database service is temporarily busy. Please try again shortly."
+          : "Failed to send message. Please try again.",
+      },
+      isTransient ? 503 : 500,
+      req
+    );
+  }
+}
+
+export async function handleComplaintSubmitRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { success: false, error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || "");
+  const app = getFirebaseAdminApp();
+  let uid = "";
+  if (authHeader) {
+    if (!authHeader.startsWith("Bearer ")) {
+      sendJson(res, { success: false, error: "Invalid authentication token." }, 401, req);
+      return;
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken || idToken.split(".").length !== 3) {
+      sendJson(res, { success: false, error: "Invalid authentication token." }, 401, req);
+      return;
+    }
+    if (!app) {
+      sendJson(
+        res,
+        { success: false, error: "Complaint service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." },
+        503,
+        req
+      );
+      return;
+    }
+    try {
+      const decoded = await getAuth(app).verifyIdToken(idToken);
+      uid = decoded.uid;
+    } catch {
+      sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401, req);
+      return;
+    }
+  }
+
+  if (!app) {
+    sendJson(
+      res,
+      { success: false, error: "Complaint service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." },
+      503,
+      req
+    );
+    return;
+  }
+
+  const body = await parseBody(req);
+  if (hasHoneypotTripped(body)) {
+    sendJson(res, { success: false, error: "Submission could not be processed." }, 400, req);
+    return;
+  }
+
+  const validation = validateComplaintPayload({ ...body, isSignedIn: Boolean(uid) });
+  if (!validation.valid || !validation.cleanData) {
+    sendJson(res, { success: false, error: validation.error || "Invalid grievance payload." }, 400, req);
+    return;
+  }
+
+  const firestore = getFirestore(app);
+  const clientIp = getClientIp(req);
+
+  try {
+    const [siteSnap, webmasterSnap, userSnap] = await Promise.all([
+      firestore.doc("settings/site").get(),
+      uid ? firestore.collection("webmaster").doc(uid).get() : Promise.resolve(null),
+      uid ? firestore.collection("users").doc(uid).get() : Promise.resolve(null),
+    ]);
+    const siteSettings = siteSnap.exists ? siteSnap.data() : null;
+    const isWebmaster = Boolean(
+      uid &&
+        (isConfiguredServerWebmasterUid(uid, process.env) ||
+          userSnap?.data()?.role === "webmaster" ||
+          (webmasterSnap?.exists && webmasterSnap.data()?.active !== false))
+    );
+
+    if (!isWebmaster && siteSettings && siteSettings.complaintSystemEnabled === false) {
+      sendJson(
+        res,
+        { success: false, error: "Grievance and complaint submissions are temporarily disabled by Webmaster." },
+        403,
+        req
+      );
+      return;
+    }
+
+    const nowMs = Date.now();
+    const ipHash = await sha256Hex(clientIp);
+    const ipBucketId = `complaint_ip_${ipHash}`;
+    const ipLimitSnap = await firestore.collection("submissionRateLimits").doc(ipBucketId).get().catch(() => null);
+    const recentIp = filterWindowTimestamps(
+      ipLimitSnap && ipLimitSnap.exists ? ipLimitSnap.data()?.timestamps : [],
+      SUPPORT_FORM_IP_WINDOW_MS,
+      nowMs
+    );
+    if (recentIp.length >= MAX_SUPPORT_FORM_PER_IP) {
+      sendJson(res, { success: false, error: "Too many complaints submitted. Please wait before trying again." }, 429, req);
+      return;
+    }
+
+    const complaintId = `GRV-${Date.now().toString(36).toUpperCase()}-${crypto.randomBytes(3).toString("hex").toUpperCase()}`;
+    const nowIso = new Date(nowMs).toISOString();
+    const batch = firestore.batch();
+    batch.set(firestore.collection("complaints").doc(complaintId), {
+      name: validation.cleanData.name,
+      email: validation.cleanData.email,
+      phone: validation.cleanData.phone,
+      subject: validation.cleanData.subject,
+      message: validation.cleanData.message,
+      status: "pending",
+      ...(uid ? { submittedBy: uid } : {}),
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    batch.set(
+      firestore.collection("submissionRateLimits").doc(ipBucketId),
+      { type: "complaint_ip", timestamps: [...recentIp, nowIso], updatedAt: nowIso },
+      { merge: true }
+    );
+    await batch.commit();
+
+    sendJson(res, { success: true, id: complaintId }, 200, req);
+  } catch (err: any) {
+    const isTransient = isTransientFirestoreError(err);
+    sendJson(
+      res,
+      {
+        success: false,
+        error: isTransient
+          ? "Database service is temporarily busy. Please try again shortly."
+          : "Failed to submit complaint. Please try again.",
+      },
+      isTransient ? 503 : 500,
+      req
     );
   }
 }

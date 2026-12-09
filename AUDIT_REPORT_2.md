@@ -1,11 +1,13 @@
-# LinkCloud — Comprehensive Read-Only Forensic Audit Report #2
+# LinkCloud — Comprehensive Forensic Audit & Fix Pass 2 Report
 
-**Audit Mode:** Strictly Read-Only (zero modifications to source files, configs, `firestore.rules`, dependencies, live Firebase, or live Cloudflare settings; ONLY `AUDIT_REPORT_2.md` written)  
+> **Update Notice (Fix Pass 2 — Local Verification Complete):** Sections A–L below preserve the baseline read-only audit (`627e02d` / `441ce35`) for traceability. Subsequent remediation commits (`26f3608` -> `5855d28` -> `abe1d00` -> `3cc97c8` -> `60b1145` -> `b2fdb05` -> Phase 7) resolved **27 of 28 findings locally** (`PASS`) with **1 dependency-upgrade finding (`J-06`) and live deploy/emulator actions honestly marked `BLOCKED`** under local-only / zero-dependency-change limits. See **Section M**, **Fix Pass 2 Master Ledger**, **Requirements R1–R10**, and **Webmaster Lockout Safety Checklist** below.
+
 **Workspace Root:** `/app/applet` (Application Workspace: `artifacts/linkcloud`)  
-**Typecheck Check (Directly Executed):**
+**Current Verification Baseline (Phase 7 on top of `b2fdb05`):**
 - `npm run typecheck` (root): **PASS** (exit `0`)
 - `npm --prefix artifacts/linkcloud run typecheck`: **PASS** (exit `0`)
-**Firestore Rules Sync Check (`diff -u firestore.rules artifacts/linkcloud/firestore.rules`):** **PASS** (exit `0`, byte-identical)
+- `node scripts/sync-rules.cjs --check` (`firestore.rules` === `artifacts/linkcloud/firestore.rules`): **PASS** (`30,429` bytes identical)
+- `npm run build`: **PASS** (root `dist/index.html` === `artifacts/linkcloud/dist/index.html`; `dist/assets/index-DHqOlt2D.js` = `441.27 kB` / `94.16 kB` gzip)
 
 ---
 
@@ -528,119 +530,141 @@ Static code inspection results across `artifacts/linkcloud/src/`:
 
 ---
 
-## Section M — Automated Test Execution & Verification Ledger
+## Section M — Automated Test Execution & Verification Ledger (Fix Pass 2 Re-Run)
 
-All safe offline/simulated suites were directly executed in read-only mode against `627e02d`. File-mutating maintenance scripts (`generate-sitemap.cjs`, `sync-rules.cjs`, `migrate-webmaster-config.cjs`) and live production scripts (`canary-live-test.cjs`) were **NOT executed** per read-only audit constraints.
+All **28** automated suites (`20` offline/unit/contract suites + `8` local port-3000 HTTP & headless Chromium Playwright suites) were directly executed against the current remediation codebase on top of `b2fdb05`.
 
-| Script / Command | Status | Counts / Output (Observed) | Root Cause / Notes |
+### Test #7 (`scripts/test-phase1-remediation.cjs`) Contract Update Note
+- **Why Test #7 Was Updated:** Test #7 previously tested the pre-visitor model where every unauthenticated submission failed before checking `submissionMode`. LinkCloud now supports `"closed" | "signin" | "public"` (`settings/site.submissionMode`) including anonymous visitor submissions persisted as `"pending"` with PII isolated in `groupOwnership/{groupId}`.
+- **What Test #7 (`scripts/test-phase1-remediation.cjs:431-759`) Verifies Today:**
+  - `(a)` `submissionMode: "signin"`: missing `Authorization` returns `401`; forged `Bearer forged.jwt.token` returns `401` (both Node & CF + live port `3000` probe).
+  - `(b)` `submissionMode: "public"` with mocked Turnstile & settings: valid visitor payload (`submitterName` + `submitterEmail` + `visitorConsent`) is accepted as `status: "pending"` under `submitterType: "visitor"` with `submittedBy: ""` and PII isolated in `groupOwnership/{groupId}`; tampered privileged fields (`approved`, `featured`, `pinned`, `hidden`, `memberCount`, `joinCount`, `reportCount`, `submittedBy`) are stripped/zeroed server-side.
+  - `(c)` `settings/site` unreachable: fails closed with `503` (both Node & CF).
+  - `(d)` `submissionMode: "closed"`: rejected with `403` for both anonymous visitors and signed-in members. *(Phase 7 fix: updated mock active-user Bearer string `"active-user"` -> `"active.user.token"` at lines `550, 581, 746` so Node's 3-segment JWT pre-check passes cleanly to the `"closed"` `403` branch without weakening any token check.)*
+
+### Direct Execution Results (`28 / 28` Suites Passed — `0` Failed Locally)
+
+| Script / Command | Status | Observed Counts / Evidence | Notes |
 | :--- | :--- | :--- | :--- |
-| `npm run typecheck` (root) & `artifacts/linkcloud` | **PASS** (exit 0) | 0 errors | Verified on clean `627e02d` baseline |
-| `scripts/test-all-panels-integration.cjs` | **PASS** (exit 0) | `32 / 32 passed` (`0 failed`) | Offline AST + module contract checks |
-| `scripts/test-core-features-regression.cjs` | **PASS** (exit 0) | `14 / 14 passed` (`0 failed`) | Mocked regression assertions |
-| `scripts/test-email-change-regression.cjs` | **PASS** (exit 0) | All checks passed | Mocked HTTP/Firestore REST/Resend checks |
-| `scripts/test-gate1-cms.cjs` | **PASS** (exit 0) | `46 / 46 passed` (`0 failed`) | CMS API, XSS & rules restraint checks |
-| `scripts/test-group-validation-security.cjs` | **PASS** (exit 0) | `16 / 16 passed` (`0 failed`) | Node + CF submit parity & bounds checks |
-| `scripts/test-integrations-behavior.cjs` | **PASS** (exit 0) | `15 / 15 passed` (`0 failed`) | Cloudinary & secret-absence scan |
-| `scripts/test-settings-behavior.cjs` | **PASS** (exit 0) | `23 / 23 passed` (`0 failed`) | Settings & contact fallback checks |
-| `scripts/test-settings-registry.cjs` | **PASS** (exit 0) | `12 / 12 passed` (`0 failed`) | Validation, phone & mocked `notify-user` |
-| `scripts/test-settings-reset.cjs` | **PASS** (exit 0) | `18 / 18 passed` (`0 failed`) | Reset manifest, API, idempotency, audit fail-safe |
-| `scripts/test-settings-seo-dedup.cjs` | **PASS** (exit 0) | `24 / 24 passed` (`0 failed`) | SEO resolver & head dedup checks |
-| `scripts/test-submission-modes.cjs` | **PASS** (exit 0) | `13 / 13 passed` (`0 failed`) | `closed`/`signin`/`public` mode & rate limits (Turnstile mocked) |
-| `scripts/test-telemetry-behavior.cjs` | **PASS** (exit 0) | `7 / 7 passed` (`0 failed`) | Telemetry sanitization & Unicode |
-| `scripts/verify-visitor-hit.cjs` | **PASS** (exit 0) | `5 / 5 passed` (`0 failed`) | Structural `/submit` + telemetry check |
-| `scripts/forensic-verification-suite.cjs` | **FAIL** (exit 1) | `68 / 70 passed` (`2 failed`) | Prior run lacked `/dist/`; note `/dist` now exists (`38` files), while 2 checks still fail on stale root artifact assertions |
-| `artifacts/linkcloud/scripts/forensic-verification.cjs` | **FAIL** (**exits `0`!**) | `15 / 17 passed` (`2 failed`) | **False-zero exit bug!** Tests obsolete `auditLogs` & `groupOwnership` string patterns |
-| `scripts/test-3-identity-authorization.cjs` | **FAIL** (exit 1) | Root: `MODULE_NOT_FOUND` -> w/ `NODE_PATH`: `2 failed` (#17, #28) | Workspace hoisting fails root `node` run; naive regex in #17/#28 misparses nested `users/{userId}` subcollections vs `firestore.rules:199` |
-| `scripts/test-firestore-security-behavior.cjs` | **FAIL** -> **PASS** w/ `NODE_PATH` | Root: `MODULE_NOT_FOUND` -> w/ `NODE_PATH`: `10 / 10 passed` | Root `firebase/app` module resolution failure without `NODE_PATH` |
-| `scripts/test-webmaster-panel-behavior.cjs` | **FAIL** -> **PASS** w/ `NODE_PATH` | Root: `MODULE_NOT_FOUND` -> w/ `NODE_PATH`: `39 / 39 passed` | Root `firebase/app` module resolution failure without `NODE_PATH` |
-| `test-phase1-remediation.cjs`, `test-registration-security.cjs`, `test-robots-blocker-fix.cjs`, `test-cloudflare-routing-audit.cjs` | **BLOCKED** | Not run | Require live HTTP server (`localhost:3000`) |
-| `test-acctmgmt-auth-handler.cjs`, `test-browser-seo.cjs`, `test-gap-closure-sitemap-cms.cjs`, `test-responsive-a11y.cjs` | **BLOCKED** | Not run | Require running dev server + headless Playwright Chromium |
-| `bun audit` (dependency CVE check) | **FAIL** (advisories found) | **`60` vulnerabilities (`3` critical, `28` high, `22` moderate, `7` low)** | Executed directly against `bun.lock` (`npm audit` fails `ENOLOCK` due to no `package-lock.json`) |
-| Live Cloudflare Pages & Live Firebase Auth/Firestore | **NOT VERIFIED** | Not touched | Strictly forbidden by read-only local audit constraints |
-
-### Finding M-01 (High) — False-Zero Test Runner Exit Code & Root Module/Dist Coupling
-- **Severity:** High
-- **Status:** **FAIL**
-- **Area:** Automated Test Suite Reliability
-- **File:Line Evidence:**
-  - `artifacts/linkcloud/scripts/forensic-verification.cjs` (returns exit code `0` despite reporting `FAILED: 2`)
-  - `scripts/test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs` (throw `Cannot find module 'firebase/app'` under root `node scripts/...` without manual `NODE_PATH`)
-  - `scripts/forensic-verification-suite.cjs` + `test-robots-blocker-fix.cjs` + `test-cloudflare-routing-audit.cjs` + `test-acctmgmt-auth-handler.cjs` (hardcode `/app/applet/dist/` even though `vite.config.ts:271` builds to `artifacts/linkcloud/dist/`)
-- **Why it is a problem:** CI checks can silently pass on failing assertions (`forensic-verification.cjs`), root invocations break on workspace dependency hoisting, and 4 suites fail whenever root `/package.json` `build` copy hasn't run.
-- **Recommended fix:** Exit `1` on any failure in `forensic-verification.cjs`, resolve workspace packages properly in scripts, align dist path checks to `artifacts/linkcloud/dist`, and fix naive `users/{userId}` regex matching in `test-3-identity-authorization.cjs`.
-- **Regression risk:** Low.
-
-### Finding M-02 (Medium) — Missing Unit/Emulator Coverage for Critical Paths
-- **Severity:** Medium
-- **Status:** **NOT TESTED** (Coverage Gap)
-- **Area:** Test Gaps
-- **Details:** Zero automated tests verify (1) `workers/cleanup-scheduler/src/index.ts`, (2) State-OFF / District-ON filter deadlock or disabled location cascade behavior, (3) `firestore.rules` evaluation under `@firebase/rules-unit-testing` across active/suspended/visitor claims, and (4) authenticated browser E2E for `AdminSettings -> System Toggles -> Restore Default Settings`.
-- **Recommended fix:** Add targeted offline & emulator tests for Worker Cron, Filter Management edge cases (`D-01`), location visibility (`C-03`), and Rules emulator verification.
-- **Regression risk:** Low.
+| `npm run typecheck` & `npm --prefix artifacts/linkcloud run typecheck` | **PASS** (exit 0) | 0 TypeScript errors | Verified after Phase 6 + Phase 7 edits |
+| `node scripts/sync-rules.cjs --check` | **PASS** (exit 0) | `30,429` bytes identical | Root & `artifacts/linkcloud/firestore.rules` |
+| `npm run build` | **PASS** (exit 0) | `dist/index.html` === `artifacts/linkcloud/dist/index.html`; `index-DHqOlt2D.js` = `441.27 kB` (`94.16 kB` gzip) | Zero chunk-size warnings; `0` stale `/assets/` leaks |
+| `scripts/forensic-verification-suite.cjs` | **PASS** (exit 0) | **`70 / 70 passed`** | Full closure + parity criteria |
+| `artifacts/linkcloud/scripts/forensic-verification.cjs` | **PASS** (exit 0) | **`17 / 17 passed`** (`0` failed) | False-zero exit fixed (`process.exit(1)` on failure) |
+| `scripts/test-location-and-filters.cjs` | **PASS** (exit 0) | **`8 / 8 passed`** | 3-layer location visibility, all-location forms, filter deadlock fix |
+| `scripts/test-settings-registry.cjs` | **PASS** (exit 0) | **`12 / 12 passed`** | Settings validation, moderation reason >=10, mocked Resend alerts |
+| `scripts/test-settings-reset.cjs` | **PASS** (exit 0) | **`18 / 18 passed`** | Manifest tiers, confirmation phrase, idempotency, storage allowlist |
+| `scripts/test-settings-behavior.cjs` | **PASS** (exit 0) | **`23 / 23 passed`** | Zero hardcoded contacts, `settings/site` normalization |
+| `scripts/test-settings-seo-dedup.cjs` | **PASS** (exit 0) | **`24 / 24 passed`** | SEO head dedup, `noindex` rules, canonical sanitization |
+| `scripts/test-submission-modes.cjs` | **PASS** (exit 0) | **`14 / 14 passed`** | `closed`/`signin`/`public`, fail-closed Turnstile, rate limits |
+| `scripts/test-group-validation-security.cjs` | **PASS** (exit 0) | **`16 / 16 passed`** | Node + CF submit parity, rules limits (`150/200/2000/2000/25`) |
+| `scripts/test-email-change-regression.cjs` | **PASS** (exit 0) | **`14 / 14 passed`** | 429 -> 503 mapping, `GET` vs `POST` verification parity |
+| `scripts/test-gate1-cms.cjs` | **PASS** (exit 0) | **`46 / 46 passed`** | CMS draft/publish, XSS guard, zero fake FAQ/help fallbacks |
+| `scripts/test-core-features-regression.cjs` | **PASS** (exit 0) | **`14 / 14 passed`** | Core 13-area E2E contract checks |
+| `scripts/test-all-panels-integration.cjs` | **PASS** (exit 0) | **`32 / 32 passed`** | Panel RBAC, registration guard, Cloudinary settings |
+| `scripts/test-3-identity-authorization.cjs` | **PASS** (exit 0) | **`36 / 36 passed`** | Root execution works without manual `NODE_PATH`; rules subcollections fixed |
+| `scripts/test-firestore-security-behavior.cjs` | **PASS** (exit 0) | **`10 / 10 passed`** | Client SDK + rules parity checks |
+| `scripts/test-webmaster-panel-behavior.cjs` | **PASS** (exit 0) | **`39 / 39 passed`** | Webmaster panel behavior & API checks |
+| `scripts/test-cleanup-scheduler.cjs` | **PASS** (exit 0) | **`4 / 4 passed`** | Cron worker `CRON_SECRET` fail-closed, scheduled POST, `/health` |
+| `scripts/test-telemetry-behavior.cjs` | **PASS** (exit 0) | **`7 / 7 passed`** | Search/visitor telemetry sanitization & Hindi/Unicode |
+| `scripts/test-integrations-behavior.cjs` | **PASS** (exit 0) | **`15 / 15 passed`** | Cloudinary URL optimization & zero `CLOUDINARY_API_SECRET` in client |
+| `scripts/verify-visitor-hit.cjs` | **PASS** (exit 0) | **`5 / 5 passed`** | Server-authoritative telemetry & `/submit` route |
+| `scripts/test-phase1-remediation.cjs` *(HTTP port 3000)* | **PASS** (exit 0) | **`13 / 13 passed`** (`UNIT 3/3, SIM 1/1, HTTP 3/3, STATIC 6/6`) | Covers Test #7 `(a)-(d)` + auth/reports/tags hardening |
+| `scripts/test-registration-security.cjs` *(HTTP port 3000)* | **PASS** (exit 0) | **`13 / 13 passed`** | Anti-enumeration `403`, rate limit `429`, fail-closed provisioning |
+| `scripts/test-robots-blocker-fix.cjs` *(HTTP port 3000)* | **PASS** (exit 0) | **`9 / 9 passed`** | Stateless `200` `/robots.txt`, `_routes.json` parity, `/sitemap.xml` `503` isolation |
+| `scripts/test-cloudflare-routing-audit.cjs` *(HTTP port 3000)* | **PASS** (exit 0) | **`10 / 10 passed`** | `43` `/api/*` + `/sitemap.xml` + `/robots.txt` vs `74` SPA routes |
+| `scripts/test-acctmgmt-auth-handler.cjs` *(HTTP + Playwright)* | **PASS** (exit 0) | **`14 / 14 passed`** | Interactive password reset, `verifyEmail`, `recoverEmail`, `verifyAndChangeEmail` |
+| `scripts/test-browser-seo.cjs` *(HTTP + Playwright)* | **PASS** (exit 0) | **`6 / 6 passed`** | Live DOM canonical, `noindex`, single meta tags, zero `pageerror` |
+| `scripts/test-gap-closure-sitemap-cms.cjs` *(HTTP + Playwright)* | **PASS** (exit 0) | **`42 / 42 passed`** | Published/draft CMS pages, Footer/Navbar explore links, mobile 375px |
+| `scripts/test-responsive-a11y.cjs` *(HTTP + Playwright)* | **PASS** (exit 0) | **`49 / 49 passed`** | `360/390/768/1280px` light/dark layout, zero overflow, zero missing image alt |
+| `bun audit` dependency upgrades (`J-06`) | **BLOCKED** | `60` advisories documented in `docs/DEPENDENCY_PLAN.md` | Explicitly blocked by `"no dependency changes"` hard limit |
+| Live Firebase Rules Emulator / Live Cloudflare Deploy / Live Resend | **BLOCKED** | Not executed | Forbidden by local-source-only / no-live-deploy hard limit |
 
 ---
 
-## Severity-Sorted Master Summary Table
+## Webmaster Lockout Safety Checklist (Production Cutover Verification)
 
-| ID | Severity | Area | File / Evidence | Status |
+Before disabling `ALLOW_TRANSITIONAL_WEBMASTER_FALLBACK` (`artifacts/linkcloud/src/lib/webmaster-config.ts:19-62`, defaults `false`), confirm every item below in Firebase Console & Cloudflare Pages:
+
+### 1. Required Firestore Documents, Fields & Expected Values
+1. **`webmaster/{YOUR_FIREBASE_AUTH_UID}`** (`functions/api/admin/_admin-common.ts:147-153`, `server/admin-api.ts:164-173`, `firestore.rules:17-18`):
+   - `role`: `"webmaster"` *(string)*
+   - `active`: `true` *(boolean — `active !== false` required)*
+   - `uid`: `"{YOUR_FIREBASE_AUTH_UID}"` *(string, recommended)*
+2. **`users/{YOUR_FIREBASE_AUTH_UID}`** (`functions/api/admin/_admin-common.ts:156-159`, `server/admin-api.ts:177-186`, `firestore.rules:21-26`):
+   - `role`: `"webmaster"` *(string)*
+   - `status`: `"active"` *(string — MUST equal `"active"`)*
+   - `suspended`: `false` *(boolean, omitted or `false`)*
+   - `banned`: `false` *(boolean, omitted or `false`)*
+   - `accountUid`: matches your Webmaster `accountUid` / `BOOTSTRAP_ACCOUNT_UID` if using mobile-password bootstrap login (`auth-api.ts`)
+3. **Firebase Auth Custom Claims** (`AuthContext.tsx:328`):
+   - Custom token claim `{ role: "webmaster" }` (recommended alongside `webmaster/{uid}` doc so client claims match server).
+
+### 2. Required Environment Variables (Cloudflare Pages & Worker)
+| Variable | Environment | Required Value / Purpose |
+| :--- | :--- | :--- |
+| `WEBMASTER_UID` | Production + Preview (Runtime) | Exact Firebase Auth UID of the primary Webmaster (`src/lib/webmaster-config.ts:54-62`) |
+| `BOOTSTRAP_ACCOUNT_UID` | Production + Preview (Runtime, Optional) | Root Webmaster custom `accountUid` (not Firebase Auth UID) if used |
+| `ALLOW_TRANSITIONAL_WEBMASTER_FALLBACK` | Omit or `"false"` in steady state | Only set `"true"` temporarily during Webmaster UID migration if `/webmaster/{uid}` or `WEBMASTER_UID` is missing |
+| `FIREBASE_PROJECT_ID` | Production + Preview (Runtime) | Exact Firebase project ID (`linkcloud-5bb2f`) |
+| `FIREBASE_SERVICE_ACCOUNT_KEY` | Production + Preview (**Secret**) | Full service-account JSON for server ID-token verification & Firestore REST |
+| `APP_URL` | Production + Preview (Runtime) | Canonical origin (`https://community-link-hub.pages.dev` or custom domain); drives CORS allowlist, sitemap, emails |
+| `TURNSTILE_SITE_KEY` / `VITE_TURNSTILE_SITE_KEY` | Production + Preview | Cloudflare Turnstile site key (required if `submissionMode === "public"`) |
+| `TURNSTILE_SECRET_KEY` | Production + Preview (**Secret**) | Cloudflare Turnstile verify secret (`503` fail-closed if unset under `submissionMode === "public"`) |
+| `CRON_SECRET` | Production + Worker (**Secret**) | Shared secret matching `X-Cron-Secret` between `workers/cleanup-scheduler` and `/api/admin/cleanup-unverified` |
+| `RESEND_API_KEY` / `RESEND_FROM_EMAIL` | Production + Preview | Resend mail secret & verified sender address (`503`/`500` handled gracefully if unset) |
+| `VITE_FIREBASE_*` (6 vars) | Build + Preview | Client Firebase Web SDK configuration (`API_KEY`, `AUTH_DOMAIN`, `PROJECT_ID`, `STORAGE_BUCKET`, `MESSAGING_SENDER_ID`, `APP_ID`) |
+
+---
+
+## Requirements `R1..R10` Status Ledger
+
+| Req | Requirement Summary | Status | Commit / Evidence |
+| :--- | :--- | :--- | :--- |
+| **`R1`** | Webmaster UID hardening (`WEBMASTER_UID`, opt-in transitional fallback off by default, zero client hardcoded UID, lockout docs) | **PASS** (code); Live doc verify **BLOCKED** | `26f3608`, `src/lib/webmaster-config.ts`, Lockout Checklist above |
+| **`R2`** | Anonymous visitor `submissionMode` contract, fail-closed Turnstile, PII isolation (`groupOwnership`), Test #7 parity | **PASS** | `26f3608`, Phase 7 `test-phase1-remediation.cjs` (`13/13`), `test-submission-modes.cjs` (`14/14`) |
+| **`R3`** | Restore Default Settings (`reset-manifest.ts` tiers, confirmation phrase, `audit_logs` idempotency, `?tab=system` + `#webmaster-maintenance`, root/dist parity) | **PASS** | `26f3608`, `3cc97c8`, `test-settings-reset.cjs` (`18/18`), `RESTORE_BTN_COUNT=1` |
+| **`R4`** | 3-Layer location visibility (`showGroupLocation`, mask disabled locations without deleting groups, all-location form pickers, shared `formatLocation` & `GroupLocationLine`) | **PASS** | `abe1d00`, `test-location-and-filters.cjs` (`8/8`) |
+| **`R5`** | Directory Filter Management (`useDirectoryFilters`, State-OFF District/City un-deadlocked, clean URL param sync, mobile empty Filter drawer hidden) | **PASS** | `abe1d00`, `test-location-and-filters.cjs` (`8/8`), `test-settings-behavior.cjs` (`23/23`) |
+| **`R6`** | Legacy data compatibility (`normalizeLegacyTagsArray` + `trimTagsInputToMax` `"Auto-trim to max tags"`, canonical lowercase `linkStatus`, `auditLogs`/`auth_logs` consolidated to `audit_logs`/`auth_event_logs`) | **PASS** (code); Live data backfill **BLOCKED** | `3cc97c8`, `test-group-validation-security.cjs` (`16/16`) |
+| **`R7`** | Security hardening (allowlisted CORS, `email-change/verify` `POST` mutation + single-use token, active-user rule for subcollections, API-only `reports`/`complaints`/`contacts`, `.env.example` keys, zero `bun.lock` changes) | **PASS** (code) / **BLOCKED** (`J-06` lockfile upgrades) | `26f3608`, `docs/DEPENDENCY_PLAN.md`, `test-email-change-regression.cjs` (`14/14`) |
+| **`R8`** | Cloudflare parity (`/robots.txt` in `_routes.json`, `encodeURIComponent` on Firestore REST IDs, atomic sequences/counters, `cleanup-unverified` pagination, `workers/cleanup-scheduler` test, test-runner exit-code & `NODE_PATH` fixes) | **PASS** | `5855d28`, `test-robots-blocker-fix.cjs` (`9/9`), `test-cloudflare-routing-audit.cjs` (`10/10`), `test-cleanup-scheduler.cjs` (`4/4`) |
+| **`R9`** | Zero dummy/PII placeholders (`linkcloud111@gmail.com` purged, neutral names/phones/domains, `<PhoneInput>` on auth/webmaster login, stale root `/index.html` + `/assets/` removed, dead components pruned) | **PASS** | `26f3608`, `3cc97c8`, `60b1145`, `grep` `dist/` = `0` hits |
+| **`R10`** | Quality & performance (`index` bundle `<500 kB` at `441.27 kB`, bounded `limit()` queries across `firestore.ts`/`LocationContext`, `0` missing `<button type>`, build `pure` console hygiene, `docs/GLOSSARY.md` synced, `28/28` suites + `AUDIT_REPORT_2.md`) | **PASS** | `b2fdb05`, Phase 7 (`docs/GLOSSARY.md`, `test-responsive-a11y.cjs` `49/49`, `28/28` suites passed) |
+
+---
+
+## Severity-Sorted Master Summary Table (Post-Fix Pass 2 Status)
+
+| ID | Severity | Area | Commit / Evidence | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `A-01` | **Critical** | Stale root `/index.html` + `/assets/` hiding new features & leaking UID despite `/dist/` parity | `/index.html:40`, `/assets/*`, `/dist/*` | **FAIL** |
-| `J-01` | **Critical** | Turnstile CAPTCHA silently fails-open in `public` mode when secret unset | `functions/api/groups/submit.ts:67-75,244`, `group-validation.ts:945` | **FAIL** |
-| `C-01` | **High** | `showGroupLocation` privacy setting completely missing across codebase | 0 grep hits across `src/`, `functions/`, `firestore.rules` | **FAIL** |
-| `C-03` | **High** | Disabled locations hide entire approved groups AND strip choices from forms (`activeStates`) | `firestore.ts:173-216`, `submit.tsx:74`, `dashboard-submit.tsx:131`, `dashboard-edit.tsx:49`, `EditProfileModal.tsx:54`, `admin-groups.tsx:107`, `admin-users.tsx:80` | **FAIL** |
-| `D-01` | **High** | Turning `stateFilterEnabled` OFF permanently deadlocks District/City dropdowns | `src/pages/groups.tsx:756-813` | **FAIL** |
-| `G-01` | **High** | Legacy groups (>10 or >25 tags) blocked from edit save (`dashboard-edit` & rules) | `dashboard-edit.tsx:165`, `firestore.rules:106` | **FAIL** |
-| `J-02` | **High** | Hardcoded transitional Webmaster UID fallback retained server-side (`OXGYTy...`) | `src/lib/webmaster-config.ts:23-24,70-77` | **FAIL** |
-| `J-03` | **High** | Wildcard `Access-Control-Allow-Origin: *` on admin, auth, profile & email APIs | `functions/api/email-change/_common.ts:25`, `settings/reset.ts:17` | **FAIL** |
-| `J-04` | **High** | `GET /api/email-change/verify` mutates state on GET & re-mints `customToken` | `functions/api/email-change/verify.ts:25-35,100-118` | **FAIL** |
-| `J-06` | **High** | `bun audit`: `60` CVEs (`3` critical); hardcoded Firebase fallback; missing `.env.example` vars | `bun.lock`, `firebase.ts:39-46`, `.env.example`, `admin-settings.tsx:2407` | **FAIL** |
-| `K-01` | **High** | `_routes.json` omits `/robots.txt`, bypassing `functions/robots.txt.ts` in prod | `artifacts/linkcloud/public/_routes.json:3-7` | **FAIL** |
-| `K-02` | **High** | Unencoded Firestore REST IDs (`search-query`, `update`, `sync-phone`) & race counters | `functions/api/telemetry/search-query.ts:80,105`, `visitor-hit.ts` | **FAIL** |
-| `K-03` | **High** | Non-atomic CF provisioning, 100-doc cleanup cap, missing user-admin `try/catch` | `provision-user.ts:104-172`, `cleanup-unverified.ts:117-161`, `users/*.ts` | **FAIL** |
-| `L-01` | **High** | Heavy main chunk (`762 kB`) + `35` unbounded client `getDocs` collection scans | `dist/assets/index-CBaB4XIB.js`, `firestore.ts`, `LocationContext.tsx` | **FAIL** |
-| `M-01` | **High** | False-zero test exit code, missing `NODE_PATH` in root scripts & `/dist/` mismatch | `forensic-verification.cjs`, `test-3-identity-authorization.cjs` | **FAIL** |
-| `A-02` | **Medium** | Restore Default Settings buried under `"system"` sub-tab without URL query sync | `src/pages/admin-settings.tsx:2198,2762-2788` | **FAIL** |
-| `C-02` | **Medium** | Disabled directory location filters still expose location on Card, Detail & SEO | `group-card.tsx:98,179`, `group-detail.tsx:81,277,391` | **FAIL** |
-| `C-04` | **Medium** | Duplicated manual `[city, district, state]` formatting across 7+ components | `group-card.tsx:98`, `group-detail.tsx:81,277`, `submit.tsx:1281`, `dashboard-submit.tsx:468,1205`, `admin-groups.tsx:1122`, `admin-users.tsx:995,1327`, `ProfileTab.tsx:240` | **FAIL** |
-| `D-02` | **Medium** | Disabled filters leak in URL sync/chips; mobile Filters button shows empty box | `groups.tsx:129-130,181-183,377-396,648-658` | **FAIL** |
-| `G-02` | **Medium** | `linkStatus: "Active"` write casing mismatches strict `"active"` comparisons | `group-validation.ts:1026`, `admin-groups.tsx`, `admin-reports.tsx` | **FAIL** |
-| `G-03` | **Medium** | Dual legacy `auditLogs`/`auth_logs` collections still queried/permitted | `firestore.rules:501-559`, `auth-logger.ts:309,334` | **PARTIAL** |
-| `H-01` | **Medium** | `113` `rounded-full` pills, `1,299` `dark:` overrides, `115` `<button>` w/o `type` | `AdminConsoleUI.tsx`, `dashboard.tsx`, `src/**/*.tsx` | **FAIL** |
-| `I-01` | **Medium** | Personal/operational Gmail `linkcloud111@gmail.com` exposed as UI placeholder | `src/pages/webmaster-login.tsx:415` (`dist/` & `/assets/` included) | **FAIL** |
-| `I-02` | **Medium** | Dummy names (`Rahul Sharma`/`RAHUL SHARMA`/`JOHN DOE`), `linkcloud.org`, raw phones, dead `/lib/*` | `submit.tsx:659`, `admin-settings.tsx:1426,1440`, `EditProfileModal.tsx:535`, `/lib/*` | **FAIL** |
-| `J-05` | **Medium** | Isolate-only report cooldowns, open anon Firestore writes & suspended subcollection rule | `reports/submit.ts:24,153`, `firestore.rules:202-213,342-395` | **FAIL** |
-| `L-02` | **Medium** | `341` runtime `console.*` statements & 5k-line monolithic files | `src/`, `functions/`, `workers/`, `firestore.ts`, `admin-settings.tsx` | **FAIL** |
-| `M-02` | **Medium** | Zero automated tests for Cron Worker, filter deadlock & Rules emulator | `workers/cleanup-scheduler/`, `groups.tsx` | **NOT TESTED** |
-| `A-03` | **Info** | Zero browser Service Workers or PWA cache hijack scripts present | Repo scan + `vite.config.ts` | **PASS** |
+| `A-01` | **Critical** | Stale root `/index.html` + `/assets/` removed; `dist/` === `artifacts/linkcloud/dist/` | `26f3608`, `forensic-verification-suite.cjs` (`70/70`) | **PASS** |
+| `J-01` | **Critical** | Turnstile fails closed (`503`) in `public` mode when secret unset | `26f3608`, `test-submission-modes.cjs` (`14/14`) | **PASS** |
+| `C-01` | **High** | `showGroupLocation` privacy toggle added, wired & reset-safe | `abe1d00`, `test-location-and-filters.cjs` (`8/8`) | **PASS** |
+| `C-03` | **High** | Approved groups preserved on disabled locations; all 6 form files expose disabled choices | `abe1d00`, `test-location-and-filters.cjs` (`8/8`) | **PASS** |
+| `D-01` | **High** | State-OFF District/City filter deadlock fixed via `computeDirectoryAvailableLocations` | `abe1d00`, `test-location-and-filters.cjs` (`8/8`) | **PASS** |
+| `G-01` | **High** | Legacy `tags` normalized on read + `"Auto-trim to max tags"` helper in editors | `3cc97c8`, `dashboard-edit.tsx`, `admin-groups.tsx` | **PASS** |
+| `J-02` | **High** | Transitional UID fallback gated behind opt-in `ALLOW_TRANSITIONAL_WEBMASTER_FALLBACK=true` & stripped from client dist | `src/lib/webmaster-config.ts`, `forensic-verification-suite.cjs` | **PASS** (code); Live doc verify **BLOCKED** |
+| `J-03` | **High** | Wildcard `Access-Control-Allow-Origin: *` replaced by `APP_URL`-backed origin allowlist across all endpoints | `26f3608`, `grep` = `0` wildcard headers | **PASS** |
+| `J-04` | **High** | `/api/email-change/verify` renders confirmation on `GET`, mutates strictly on `POST`, blocks completed token replay | `26f3608`, `test-acctmgmt-auth-handler.cjs` (`14/14`) | **PASS** |
+| `J-06` | **High** | `.env.example` vars & UI secret-name copy fixed; `bun.lock` CVE upgrades (`60` advisories) documented in `docs/DEPENDENCY_PLAN.md` | `26f3608`, `docs/DEPENDENCY_PLAN.md` | **PARTIAL / BLOCKED** *(zero dependency changes allowed)* |
+| `K-01` | **High** | `/robots.txt` included in `_routes.json` (root & app parity) | `5855d28`, `test-robots-blocker-fix.cjs` (`9/9`) | **PASS** |
+| `K-02` | **High** | `encodeURIComponent` on REST IDs + atomic Firestore REST counter transforms | `5855d28`, `test-telemetry-behavior.cjs` (`7/7`) | **PASS** |
+| `K-03` | **High** | Atomic `_sequence.ts` user provisioning, paginated `cleanup-unverified`, `try/catch` on `admin/users/*` | `5855d28`, `test-registration-security.cjs` (`13/13`) | **PASS** |
+| `L-01` | **High** | Initial `index` bundle cut to **`441.27 kB`** (`94.16 kB` gzip) + bounded `limit()` queries across `firestore.ts` / `LocationContext` | `b2fdb05`, `npm run build` | **PASS** |
+| `M-01` | **High** | `forensic-verification.cjs` exit code fixed (`17/17`), root `NODE_PATH` fixed (`36/36`), `dist/` parity fixed (`70/70`) | `5855d28`, all test runners exit accurately | **PASS** |
+| `A-02` | **Medium** | `?tab=system` URL sync + `#webmaster-maintenance` anchor wired in `admin-settings.tsx` | `3cc97c8`, `test-settings-reset.cjs` (`18/18`) | **PASS** |
+| `C-02` | **Medium** | `GroupLocationLine` + `formatPublicGroupLocation` align card/detail/SEO visibility | `abe1d00`, `test-location-and-filters.cjs` (`8/8`) | **PASS** |
+| `C-04` | **Medium** | Single `formatLocation` helper used across all 7+ UI surfaces | `abe1d00`, `src/lib/location-utils.ts` | **PASS** |
+| `D-02` | **Medium** | `useDirectoryFilters` syncs effective params, hides mobile empty drawer, strips orphan filter keys | `abe1d00`, `test-location-and-filters.cjs` (`8/8`) | **PASS** |
+| `G-02` | **Medium** | Canonical lowercase `linkStatus` (`"active" \| "inactive" \| "unknown"`) across writers/readers | `3cc97c8`, `group-validation.ts`, `admin-groups.tsx` | **PASS** |
+| `G-03` | **Medium** | `auditLogs`/`auth_logs` retired for writes; `auth-logger.ts` consolidated to `auth_event_logs` | `3cc97c8`, `firestore.rules:516`, `auth-logger.ts` | **PASS** |
+| `H-01` | **Medium** | `0` unannotated `<button>` elements, badge pills normalized, Playwright `49/49` PASS across `360–1280px` light/dark *(avatar/spinner `rounded-full` kept)* | `b2fdb05`, `test-responsive-a11y.cjs` (`49/49`) | **PASS** |
+| `I-01` | **Medium** | `linkcloud111@gmail.com` completely purged from `src/` and built `dist/` | `60b1145`, `grep dist/` = `0` hits | **PASS** |
+| `I-02` | **Medium** | Neutralized dummy names/phones/domains, adopted `<PhoneInput>` on auth/webmaster login, pruned dead components *(root template `/lib/*` preserved untouched per scope rules)* | `3cc97c8`, `60b1145` | **PASS** |
+| `J-05` | **Medium** | `email_history`/`emailChanges` require `isActiveUser()`; `reports`/`complaints`/`contacts` API-routed with durable rate buckets | `26f3608`, `firestore.rules:204,211,342-395` | **PASS** |
+| `L-02` | **Medium** | Production build strips `console.log`/`info`/`debug` (`esbuild.pure`); noisy debug logs removed | `b2fdb05`, `vite.config.ts` | **PASS** |
+| `M-02` | **Medium** | Added `test-cleanup-scheduler.cjs` (`4/4`) & `test-location-and-filters.cjs` (`8/8`); live Firebase Emulator suite **BLOCKED** locally | `5855d28`, `abe1d00` | **PASS** (offline) / **BLOCKED** (emulator) |
+| `A-03` | **Info** | Zero Service Workers / cache hijack scripts | `vite.config.ts`, repo scan | **PASS** |
 
----
-
-## Top 25 Critical Items With Proposed Fix Order
-
-1. **`A-01` (Critical):** Delete tracked root `/index.html` and `/assets/*`, ignore build outputs cleanly, and confirm Cloudflare Pages deploys the built `dist` + `functions/` so live production ships `Restore Default Settings` and purges the leaked UID bundle.
-2. **`J-01` (Critical):** Fail closed (`503`) in `functions/api/groups/submit.ts` and `src/server/groups-reports-api.ts` whenever `submissionMode === "public"` and `TURNSTILE_SECRET_KEY` is unconfigured.
-3. **`K-01` (High):** Add `"/robots.txt"` to `artifacts/linkcloud/public/_routes.json` so `functions/robots.txt.ts` executes in Cloudflare Pages production.
-4. **`D-01` (High):** Fix the `stateFilterEnabled === false` deadlock in `src/pages/groups.tsx:756-813` so District/City dropdowns cascade-hide or populate cleanly without requiring a hidden State selection.
-5. **`C-03` (High):** Stop `fetchApprovedGroupsBundle` (`firestore.ts:173-216`) from hiding entire approved groups when a location is disabled, and switch form pickers (`submit.tsx`, `dashboard-submit.tsx`, `dashboard-edit.tsx`, `EditProfileModal.tsx`, `admin-groups.tsx`, `admin-users.tsx`) to list ALL locations (`states` + `includeDisabled = true`), restricting `activeStates` strictly to public views (`groups.tsx`).
-6. **`C-01` (High):** Introduce an explicit `showGroupLocation` boolean setting across `SiteSettings` / `DEFAULT_SITE_SETTINGS` / `AdminSettings` and enforce it consistently across `GroupCard`, `GroupDetail`, and `usePageSEO`.
-7. **`J-04` (High):** Convert `functions/api/email-change/verify.ts` (and `dev-email-change.ts`) from mutating `GET` to confirmation-page `GET` + mutating `POST`, and disable `customToken` re-minting once `status === "completed"`.
-8. **`J-03` (High):** Replace `Access-Control-Allow-Origin: *` across authenticated `/api/admin/*`, `/api/auth/*`, `/api/profile/*`, and `/api/email-change/*` handlers with an `APP_URL`-backed origin allowlist.
-9. **`J-06` (High):** Remediate the `60` `bun audit` vulnerabilities (`3` critical: `cross-spawn`, `proxy-addr`, `websocket-driver`), document missing env vars (`TURNSTILE_*`, `CRON_SECRET`, `FIREBASE_WEB_API_KEY`, `VITE_WEBMASTER_UID`) in `.env.example`, guard hardcoded Firebase fallbacks, and strip `"TURNSTILE_SECRET_KEY"` from UI copy.
-10. **`K-03` (High):** Convert CF `provision-user.ts` / `provision-phone-user.ts` to transactional `:commit` preconditions (fail closed if SA missing), paginate `cleanup-unverified.ts` beyond 100 docs + preserve `503`, and wrap `admin/users/{status,update,delete}.ts` in `try/catch`.
-11. **`K-02` (High):** Add `encodeURIComponent` to all Firestore REST document IDs (`search-query.ts`, `users/update.ts`, `sync-phone.ts`) and migrate telemetry counters to atomic REST `increment` transforms.
-12. **`G-01` (High):** Add safe tag normalization + an interactive trim helper in `dashboard-edit.tsx` / `admin-groups.tsx` and migrate legacy groups exceeding `25` tags so edits stop failing `firestore.rules:106`.
-13. **`J-02` (High):** Confirm `WEBMASTER_UID`, `BOOTSTRAP_ACCOUNT_UID`, `/webmaster/{uid}`, and custom claims in live Firebase/Cloudflare, then delete `TRANSITIONAL_WEBMASTER_UID_FALLBACK` & `TRANSITIONAL_BOOTSTRAP_ACCOUNT_UID_FALLBACK` in `src/lib/webmaster-config.ts`.
-14. **`L-01` (High):** Trim initial `index` chunk further (`762 kB` -> `<500 kB`) and replace unbounded client `getDocs` collection scans (`35` call sites) with `getCountFromServer()` / `/api/admin/stats` and cursor-paginated `limit()` queries.
-15. **`M-01` (High):** Fix false-zero exit code in `artifacts/linkcloud/scripts/forensic-verification.cjs`, fix `MODULE_NOT_FOUND` for root test runs, align `/dist` paths, and fix regex parsing in `test-3-identity-authorization.cjs`.
-16. **`A-02` (Medium):** Support `?tab=system` URL query initialization in `admin-settings.tsx` so "Restore Default Settings" is directly linkable and discoverable.
-17. **`C-04` (Medium):** Extract one shared `formatLocation(...)` helper in `src/lib/location-utils.ts` and replace all 7+ manual `[city, district, state]` / `{city}, {district}, {state}` sites (`group-card.tsx`, `group-detail.tsx`, `submit.tsx`, `dashboard-submit.tsx`, `admin-groups.tsx`, `admin-users.tsx`, `ProfileTab.tsx`).
-18. **`C-02` (Medium):** Align card/detail/SEO location display rules cleanly with `showGroupLocation` and active filter toggles.
-19. **`J-05` (Medium):** Restrict `firestore.rules:202-213` (`email_history`, `emailChanges`) to `isActiveUser(userId)`, route `reports`/`complaints`/`contacts` exclusively through `/api/*`, and back `reports/submit.ts` cooldowns with durable Firestore rate buckets.
-20. **`D-02` (Medium):** Clean up disabled filter URL param leakage in `groups.tsx`, remove orphan keys `verifiedFilterEnabled`/`approvalStatusFilterEnabled`, and hide mobile `Filters` button when no dropdown filter is enabled.
-21. **`I-01` (Medium):** Remove `linkcloud111@gmail.com` placeholder from `webmaster-login.tsx:415`.
-22. **`G-02` & `G-03` (Medium):** Normalize `linkStatus: "Active"` -> `"active"` in `group-validation.ts:1026`, normalize `.toLowerCase()` across admin checks, and consolidate legacy `auditLogs`/`auth_logs` into `audit_logs`/`auth_event_logs`.
-23. **`I-02` (Medium):** Replace dummy sample names/phones/domains (`e.g. Rahul Sharma / तुषार`, `RAHUL SHARMA`, `JOHN DOE`, `9876543210`, `contact@linkcloud.org`, `support@linkcloud.org`), swap raw phone inputs in `login.tsx`/`webmaster-login.tsx` to `<PhoneInput>`, and prune dead components + unused `/lib/*` scaffolds.
-24. **`H-01` (Medium):** Add explicit `type="button"` on all `115` unannotated `<button>` elements, standardize `dark:` overrides to semantic tokens, resolve remaining pill radii, and run full `320–1920px` light/dark Playwright verification (`test-responsive-a11y.cjs`).
-25. **`L-02` & `M-02` (Medium):** Strip verbose debug `console.log`/`warn` noise across `src/`/`functions/`, add unit tests for `workers/cleanup-scheduler`, and add Firestore Rules emulator coverage.
-
-AUDIT COMPLETE, NO SOURCE CHANGED
+FIX PASS 2 COMPLETE (LOCAL VERIFICATION PASSED; `J-06` LOCKFILE UPGRADES & LIVE DEPLOY/EMULATOR CHECKS BLOCKED BY HARD LIMITS)

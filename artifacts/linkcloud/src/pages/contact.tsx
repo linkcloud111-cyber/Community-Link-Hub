@@ -154,8 +154,8 @@ export default function ContactPage() {
       setSubmitted(true);
       setSubject("");
       setMessage("");
-    } catch {
-      toast.error("Failed to send message. Please try again.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to send message. Please try again.");
     } finally {
       setSubmitting(false);
     }
@@ -166,7 +166,7 @@ export default function ContactPage() {
       <PageBreadcrumb items={[{ label: "Contact Webmaster" }]} />
 
       <div className="text-center space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
           Support &amp; Inquiries
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Contact Webmaster</h1>
@@ -327,6 +327,7 @@ export default function ContactPage() {
                 Thank you for reaching out. The webmaster team will review your message and respond via email as soon as possible.
               </p>
               <button
+                type="button"
                 onClick={() => setSubmitted(false)}
                 className="px-6 py-2.5 bg-primary text-primary-foreground font-semibold text-sm rounded-xl hover:bg-primary/90 transition"
               >
@@ -377,7 +378,7 @@ export default function ContactPage() {
                     maxLength={150}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="name@example.com"
+                    placeholder="Enter your email address"
                     className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-primary outline-none transition"
                   />
                 </div>
@@ -393,7 +394,7 @@ export default function ContactPage() {
                     value={phone}
                     onChange={(val) => setPhone(val)}
                     required={false}
-                    placeholder="9876543210"
+                    placeholder="Enter 10-digit mobile number"
                   />
                 </div>
 

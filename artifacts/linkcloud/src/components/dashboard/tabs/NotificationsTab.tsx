@@ -66,6 +66,7 @@ export function NotificationsTab({
 
         {unreadCount > 0 && (
           <button
+            type="button"
             onClick={onMarkAllRead}
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/50 border border-purple-200 dark:border-purple-800 transition self-start sm:self-auto"
           >
@@ -137,6 +138,7 @@ export function NotificationsTab({
               {/* Actions */}
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 <button
+                  type="button"
                   onClick={(e) => {
                     e.stopPropagation();
                     onDeleteNotification(notif.id);

@@ -1,17 +1,11 @@
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
-import { firestoreGetDoc } from "../email-change/_firestore";
-import { getServiceAccount } from "../email-change/_common";
-import { getGoogleAccessToken } from "../email-change/_firebase-admin";
+import { corsPreflightResponse, jsonResponse, errorResponse, getServiceAccount, type Env } from "../email-change/_common";
+import { firestoreUpsertWithIncrement } from "../email-change/_firestore";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS", "Content-Type");
 }
 
 // Isolate-local sliding-window rate limiting map for Cloudflare Pages worker instances.
@@ -43,13 +37,13 @@ export async function onRequestPost(context: {
   const clientIp = request.headers.get("cf-connecting-ip") || "edge-unknown";
 
   if (!checkSearchRateLimit(clientIp, 40, 60000)) {
-    return errorResponse("Too many search requests. Please slow down.", 429);
+    return errorResponse("Too many search requests. Please slow down.", 429, undefined, {}, request, env);
   }
 
   // Request size limit guard
   const contentLength = Number(request.headers.get("content-length") || "0");
   if (contentLength > 2048) {
-    return errorResponse("Payload too large", 413);
+    return errorResponse("Payload too large", 413, undefined, {}, request, env);
   }
 
   try {
@@ -57,69 +51,52 @@ export async function onRequestPost(context: {
     const rawKeyword = typeof body?.keyword === "string" ? body.keyword.trim() : "";
 
     if (rawKeyword.length < 2 || rawKeyword.length > 60) {
-      return errorResponse("Invalid keyword length", 400);
+      return errorResponse("Invalid keyword length", 400, undefined, {}, request, env);
     }
 
     if (/[<>{}[\]\\"'`;]/.test(rawKeyword)) {
-      return errorResponse("Keyword contains invalid characters", 400);
+      return errorResponse("Keyword contains invalid characters", 400, undefined, {}, request, env);
     }
 
     // Strip remaining unsafe characters, allow Unicode letters/marks (Hindi/Indic scripts), numbers, spaces, hyphens, underscores
     const cleanKeyword = rawKeyword.toLowerCase().normalize("NFC").replace(/[^\p{L}\p{M}\p{N}\s\-_]/gu, "").trim().slice(0, 60);
     if (cleanKeyword.length < 2) {
-      return errorResponse("Keyword contains only invalid characters", 400);
+      return errorResponse("Keyword contains only invalid characters", 400, undefined, {}, request, env);
     }
 
     const serviceAccount = getServiceAccount(env);
     if (!serviceAccount) {
-      return jsonResponse({ success: true, mode: "unconfigured" });
+      return jsonResponse({ success: true, mode: "unconfigured" }, 200, {}, request, env);
     }
 
-    const token = await getGoogleAccessToken(serviceAccount);
-    const projectId = serviceAccount.project_id || env.FIREBASE_PROJECT_ID || "linkcloud-5bb2f";
-    const docPath = `projects/${projectId}/databases/(default)/documents/search_logs/${cleanKeyword}`;
-
-    const existing = await firestoreGetDoc(`search_logs/${cleanKeyword}`, env);
-    const currentCount = typeof existing?.count === "number" ? existing.count : 0;
-    const newCount = currentCount + 1;
-
-    const fields: Record<string, any> = {
-      keyword: { stringValue: cleanKeyword },
-      count: { integerValue: newCount.toString() },
-      updatedAt: { timestampValue: new Date().toISOString() },
+    const encodedKeywordId = encodeURIComponent(cleanKeyword);
+    const metaFields: Record<string, string> = {
+      keyword: cleanKeyword,
     };
 
     if (typeof body?.category === "string" && body.category.trim().length > 0) {
-      fields.category = { stringValue: body.category.trim().slice(0, 50) };
+      metaFields.category = body.category.trim().slice(0, 50);
     }
     if (typeof body?.platform === "string" && body.platform.trim().length > 0) {
-      fields.platform = { stringValue: body.platform.trim().slice(0, 50) };
+      metaFields.platform = body.platform.trim().slice(0, 50);
     }
     if (typeof body?.language === "string" && body.language.trim().length > 0) {
-      fields.language = { stringValue: body.language.trim().slice(0, 50) };
+      metaFields.language = body.language.trim().slice(0, 50);
     }
     if (typeof body?.location === "string" && body.location.trim().length > 0) {
-      fields.location = { stringValue: body.location.trim().slice(0, 50) };
+      metaFields.location = body.location.trim().slice(0, 50);
     }
 
-    const maskParams = Object.keys(fields).map((k) => `updateMask.fieldPaths=${k}`).join("&");
-    const updateUrl = `https://firestore.googleapis.com/v1/${docPath}?${maskParams}`;
+    await firestoreUpsertWithIncrement(
+      `search_logs/${encodedKeywordId}`,
+      metaFields,
+      "count",
+      "updatedAt",
+      env,
+      1
+    );
 
-    const updateRes = await fetch(updateUrl, {
-      method: "PATCH",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ fields }),
-    });
-
-    if (!updateRes.ok) {
-      const errText = await updateRes.text().catch(() => "");
-      throw new Error(`Firestore search_logs PATCH (${updateRes.status}): ${errText}`);
-    }
-
-    return jsonResponse({ success: true });
+    return jsonResponse({ success: true }, 200, {}, request, env);
   } catch (err: any) {
     const msg = String(err?.message || "");
     const isTransient =
@@ -131,7 +108,11 @@ export async function onRequestPost(context: {
       msg.includes("(503)");
     return errorResponse(
       isTransient ? "Telemetry service temporarily busy" : err?.message || "Failed to record search telemetry",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

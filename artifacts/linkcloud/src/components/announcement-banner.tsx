@@ -310,7 +310,7 @@ export default function AnnouncementBanner({
         {/* Left: Type Badge & Navigation (if multiple) */}
         <div className="flex items-center gap-2 flex-shrink-0">
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-bold tracking-wide uppercase border shadow-sm ${theme.badgeBg}`}
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-md text-xs font-bold tracking-wide uppercase border shadow-sm ${theme.badgeBg}`}
           >
             <IconComponent className={`w-3.5 h-3.5 flex-shrink-0 ${prefersReducedMotion ? "" : "animate-pulse"}`} />
             <span className="hidden xs:inline">{theme.label}</span>

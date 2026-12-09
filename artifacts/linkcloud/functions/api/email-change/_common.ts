@@ -1,3 +1,5 @@
+import { buildCorsHeaders } from "../../../src/lib/cors-config";
+
 export interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
@@ -15,16 +17,46 @@ export interface Env {
   TURNSTILE_SITE_KEY?: string;
   VITE_TURNSTILE_SITE_KEY?: string;
   TURNSTILE_SECRET_KEY?: string;
+  WEBMASTER_UID?: string;
+  BOOTSTRAP_ACCOUNT_UID?: string;
+  ALLOW_TRANSITIONAL_WEBMASTER_FALLBACK?: string;
 }
 
-export function jsonResponse(data: any, status = 200, extraHeaders: Record<string, string> = {}): Response {
+export function corsPreflightResponse(
+  request?: Request,
+  env?: Env,
+  methods = "GET, POST, OPTIONS",
+  allowHeaders = "Content-Type, Authorization"
+): Response {
+  return new Response(null, {
+    status: 204,
+    headers: buildCorsHeaders({
+      requestOrigin: request?.headers?.get("Origin"),
+      requestUrl: request?.url,
+      env,
+      methods,
+      allowHeaders,
+    }),
+  });
+}
+
+export function jsonResponse(
+  data: any,
+  status = 200,
+  extraHeaders: Record<string, string> = {},
+  request?: Request,
+  env?: Env
+): Response {
+  const cors = buildCorsHeaders({
+    requestOrigin: request?.headers?.get("Origin"),
+    requestUrl: request?.url,
+    env,
+  });
   return new Response(JSON.stringify(data), {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
+      ...cors,
       ...extraHeaders,
     },
   });
@@ -34,7 +66,9 @@ export function errorResponse(
   error: string,
   status = 400,
   details?: any,
-  extraHeaders: Record<string, string> = {}
+  extraHeaders: Record<string, string> = {},
+  request?: Request,
+  env?: Env
 ): Response {
   const body: Record<string, any> = { success: false, error };
   if (details) {
@@ -44,7 +78,7 @@ export function errorResponse(
       body.details = details;
     }
   }
-  return jsonResponse(body, status, extraHeaders);
+  return jsonResponse(body, status, extraHeaders, request, env);
 }
 
 export function generateSecureToken(): string {

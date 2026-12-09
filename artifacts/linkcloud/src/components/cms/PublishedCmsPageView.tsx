@@ -83,7 +83,7 @@ export default function PublishedCmsPageView({
       <div className="max-w-3xl mx-auto space-y-6 pb-20">
         <div className="space-y-3">
           <span
-            className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${badgeClass}`}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold uppercase tracking-wider ${badgeClass}`}
           >
             <FileText className="w-3.5 h-3.5" /> {badgeLabel}
           </span>
@@ -146,7 +146,7 @@ export default function PublishedCmsPageView({
     <div className="max-w-4xl mx-auto space-y-8 pb-20">
       <div className="space-y-3">
         <span
-          className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-semibold uppercase tracking-wider ${badgeClass}`}
+          className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-md text-xs font-semibold uppercase tracking-wider ${badgeClass}`}
         >
           {badgeLabel}
         </span>

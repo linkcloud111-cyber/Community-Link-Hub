@@ -227,9 +227,9 @@ async function runTests() {
                 contents: `
                   exports.getAuth = () => ({
                     verifyIdToken: async (t) => {
-                      if (t === "active-user") return { uid: "u_active", email: "user@example.com" };
-                      if (t === "suspended-user") return { uid: "u_susp", email: "susp@example.com" };
-                      if (t === "webmaster-tok") return { uid: "wm_uid", email: "wm@example.com" };
+                      if (t === "active.user.tok") return { uid: "u_active", email: "user@example.com" };
+                      if (t === "suspended.user.tok") return { uid: "u_susp", email: "susp@example.com" };
+                      if (t === "webmaster.wm.tok") return { uid: "wm_uid", email: "wm@example.com" };
                       throw new Error("bad token");
                     }
                   });
@@ -270,9 +270,9 @@ async function runTests() {
                 contents: `
                   exports.getServiceAccount = () => ({ project_id: "linkcloud-5bb2f" });
                   exports.verifyFirebaseIdToken = async (t) => {
-                    if (t === "active-user") return { uid: "u_active", email: "user@example.com" };
-                    if (t === "suspended-user") return { uid: "u_susp", email: "susp@example.com" };
-                    if (t === "webmaster-tok") return { uid: "wm_uid", email: "wm@example.com" };
+                    if (t === "active.user.tok") return { uid: "u_active", email: "user@example.com" };
+                    if (t === "suspended.user.tok") return { uid: "u_susp", email: "susp@example.com" };
+                    if (t === "webmaster.wm.tok") return { uid: "wm_uid", email: "wm@example.com" };
                     throw new Error("bad token");
                   };
                 `,
@@ -445,7 +445,7 @@ async function runTests() {
     const closedUserRes = await cfApi.onRequestPost({
       request: new Request("https://example.com/api/groups/submit", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer active-user" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer active.user.tok" },
         body: JSON.stringify(basePayload()),
       }),
       env: {},
@@ -455,7 +455,7 @@ async function runTests() {
     const closedWmReq = createNodeReq(
       "POST",
       "/api/groups/submit",
-      { authorization: "Bearer webmaster-tok" },
+      { authorization: "Bearer webmaster.wm.tok" },
       basePayload({ status: "approved" })
     );
     const closedWmRes = createNodeRes();
@@ -480,7 +480,7 @@ async function runTests() {
     const suspRes = await cfApi.onRequestPost({
       request: new Request("https://example.com/api/groups/submit", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer suspended-user" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer suspended.user.tok" },
         body: JSON.stringify(basePayload()),
       }),
       env: {},
@@ -489,7 +489,7 @@ async function runTests() {
     const activeRes = await cfApi.onRequestPost({
       request: new Request("https://example.com/api/groups/submit", {
         method: "POST",
-        headers: { "Content-Type": "application/json", Authorization: "Bearer active-user" },
+        headers: { "Content-Type": "application/json", Authorization: "Bearer active.user.tok" },
         body: JSON.stringify(basePayload()),
       }),
       env: {},
@@ -502,15 +502,57 @@ async function runTests() {
       "3c. submissionMode='signin' rejects visitor (401) & suspended user (403), accepts active user (200)"
     );
 
-    // 3d. submissionMode="public" validation guards: honeypot, consent, blocked email/domain, disabled category/lang, invitePattern
+    // 3d. Fail-closed Turnstile when TURNSTILE_SECRET_KEY missing + validation guards when configured
     siteSettings.submissionMode = "public";
+    delete process.env.TURNSTILE_SECRET_KEY;
+
     const visBase = (extra = {}) =>
       basePayload({
         submitterName: "तुषार शर्मा",
         submitterEmail: "tushar.sharma@example.com",
         visitorConsent: true,
+        turnstileToken: "valid_ts_tok",
         ...extra,
       });
+
+    const nodeUnconfReq = createNodeReq("POST", "/api/groups/submit", {}, visBase(), "203.0.113.9");
+    const nodeUnconfRes = createNodeRes();
+    await nodeApi.handleGroupSubmitRequest(nodeUnconfReq, nodeUnconfRes);
+
+    const cfUnconfRes = await cfApi.onRequestPost({
+      request: new Request("https://example.com/api/groups/submit", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.9" },
+        body: JSON.stringify(visBase()),
+      }),
+      env: {},
+    });
+
+    check(
+      nodeUnconfRes.read().status === 503 && cfUnconfRes.status === 503,
+      "3d-0. Public visitor mode fails closed (503) in both Node and Cloudflare when TURNSTILE_SECRET_KEY is missing"
+    );
+
+    process.env.TURNSTILE_SECRET_KEY = "secret_test_key";
+    let turnstileShouldPass = true;
+    globalThis.fetch = async (url) => {
+      if (String(url).includes("challenges.cloudflare.com/turnstile/siteverify")) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({ success: turnstileShouldPass }),
+        };
+      }
+      if (String(url).includes("api.resend.com/emails")) {
+        return {
+          ok: true,
+          status: 200,
+          text: async () => JSON.stringify({ id: "resend_msg_99" }),
+          json: async () => ({ id: "resend_msg_99" }),
+        };
+      }
+      return origFetch(url);
+    };
 
     const hpReq = createNodeReq("POST", "/api/groups/submit", {}, visBase({ website: "https://bot.spam" }), "203.0.113.10");
     const hpRes = createNodeRes();
@@ -522,7 +564,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.11" },
         body: JSON.stringify(visBase({ visitorConsent: false })),
       }),
-      env: {},
+      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
 
     const blockedExactReq = createNodeReq("POST", "/api/groups/submit", {}, visBase({ submitterEmail: "Banned@Spam.com" }), "203.0.113.12");
@@ -535,7 +577,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.13" },
         body: JSON.stringify(visBase({ submitterEmail: "abc@throwaway.org" })),
       }),
-      env: {},
+      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
 
     const disabledCatReq = createNodeReq("POST", "/api/groups/submit", {}, visBase({ categoryId: "disabled-cat" }), "203.0.113.14");
@@ -549,7 +591,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.15" },
         body: JSON.stringify(visBase({ language: "Hindi" })),
       }),
-      env: {},
+      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
     disabledLanguageName = "";
 
@@ -571,23 +613,13 @@ async function runTests() {
     );
 
     // 3e. Turnstile enforcement when secret key is configured (mocked fetch)
-    let turnstileShouldPass = false;
-    globalThis.fetch = async (url) => {
-      if (String(url).includes("challenges.cloudflare.com/turnstile/siteverify")) {
-        return {
-          ok: true,
-          status: 200,
-          json: async () => ({ success: turnstileShouldPass }),
-        };
-      }
-      return origFetch(url);
-    };
+    turnstileShouldPass = false;
 
     const tsMissingRes = await cfApi.onRequestPost({
       request: new Request("https://example.com/api/groups/submit", {
         method: "POST",
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.17" },
-        body: JSON.stringify(visBase()),
+        body: JSON.stringify(visBase({ turnstileToken: "" })),
       }),
       env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
@@ -647,17 +679,6 @@ async function runTests() {
 
     // Now test mocked Resend email delivery on second visitor submission
     process.env.RESEND_API_KEY = "re_mock_123";
-    globalThis.fetch = async (url) => {
-      if (String(url).includes("api.resend.com/emails")) {
-        return {
-          ok: true,
-          status: 200,
-          text: async () => JSON.stringify({ id: "resend_msg_99" }),
-          json: async () => ({ id: "resend_msg_99" }),
-        };
-      }
-      return origFetch(url);
-    };
 
     const visResendReq = createNodeReq(
       "POST",
@@ -722,10 +743,12 @@ async function runTests() {
           headers: { "Content-Type": "application/json", "CF-Connecting-IP": burstIp },
           body: JSON.stringify(visBase({ submitterEmail: `ipburst_${i}@example.com` })),
         }),
-        env: {},
+        env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
       });
       ipStatuses.push(iRes.status);
     }
+
+    delete process.env.TURNSTILE_SECRET_KEY;
 
     check(
       emailStatuses.slice(0, 3).every((s) => s === 200) &&

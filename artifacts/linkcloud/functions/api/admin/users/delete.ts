@@ -1,18 +1,14 @@
-import { jsonResponse, errorResponse, type Env } from "../../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../../email-change/_common";
 import { getServiceAccount, getGoogleAccessToken } from "../../email-change/_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc, firestoreDeleteDoc, firestoreListCollection } from "../../email-change/_firestore";
-import { requireWebmasterAuth } from "../_admin-common";
+import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -48,77 +44,79 @@ export async function onRequestPost(context: {
     return errorResponse("Self-Protection: You cannot delete your active Webmaster account.", 403);
   }
 
-  const targetWebmasterDoc = await firestoreGetDoc(`webmaster/${targetUid}`, env);
-  const targetUserDoc = await firestoreGetDoc(`users/${targetUid}`, env);
+  const encodedTargetUid = encodeURIComponent(targetUid);
+  try {
+    const targetWebmasterDoc = await firestoreGetDoc(`webmaster/${encodedTargetUid}`, env);
+    const targetUserDoc = await firestoreGetDoc(`users/${encodedTargetUid}`, env);
 
-  const isTargetWebmaster = Boolean(
-    (targetWebmasterDoc && (targetWebmasterDoc.role === "webmaster" || targetWebmasterDoc.active === true)) ||
-    (targetUserDoc && targetUserDoc.role === "webmaster")
-  );
+    const isTargetWebmaster = Boolean(
+      (targetWebmasterDoc && (targetWebmasterDoc.role === "webmaster" || targetWebmasterDoc.active === true)) ||
+      (targetUserDoc && targetUserDoc.role === "webmaster")
+    );
 
-  if (isTargetWebmaster) {
-    // Last-Webmaster safeguard check
-    const activeWebmasters = await firestoreListCollection("webmaster", env, 50);
-    const activeCount = activeWebmasters.filter(
-      (doc) => doc.active !== false && (doc.role === "webmaster" || !doc.role)
-    ).length;
+    if (isTargetWebmaster) {
+      // Last-Webmaster safeguard check
+      const activeWebmasters = await firestoreListCollection("webmaster", env, 50);
+      const activeCount = activeWebmasters.filter(
+        (doc) => doc.active !== false && (doc.role === "webmaster" || !doc.role)
+      ).length;
 
-    if (activeCount <= 1) {
-      return errorResponse("Forbidden: Cannot delete the last remaining active Webmaster account in the system.", 403);
+      if (activeCount <= 1) {
+        return errorResponse("Forbidden: Cannot delete the last remaining active Webmaster account in the system.", 403);
+      }
+
+      return errorResponse("Security Protection: Webmaster accounts cannot be deleted through the user management API.", 403);
     }
 
-    return errorResponse("Security Protection: Webmaster accounts cannot be deleted through the user management API.", 403);
-  }
+    const nowIso = new Date().toISOString();
+    const userData = await firestoreGetDoc(`users/${encodedTargetUid}`, env);
 
-  const nowIso = new Date().toISOString();
-  const userData = await firestoreGetDoc(`users/${targetUid}`, env);
+    const targetEmail = userData?.email || "";
+    const targetPhone = userData?.phone || "";
+    const targetAccountUid = userData?.accountUid || targetUid;
 
-  const targetEmail = userData?.email || "";
-  const targetPhone = userData?.phone || "";
-  const targetAccountUid = userData?.accountUid || targetUid;
-
-  // 1. Delete from Firebase Auth if service account is available
-  const sa = getServiceAccount(env);
-  let authDeleted = false;
-  if (sa) {
-    try {
-      const accessToken = await getGoogleAccessToken(sa);
-      await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ localId: targetUid }),
-      });
-      authDeleted = true;
-    } catch (e: any) {
-      console.warn("[Cloudflare Admin] Auth delete warning:", e.message);
+    // 1. Delete from Firebase Auth if service account is available
+    const sa = getServiceAccount(env);
+    let authDeleted = false;
+    if (sa) {
+      try {
+        const accessToken = await getGoogleAccessToken(sa);
+        await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({ localId: targetUid }),
+        });
+        authDeleted = true;
+      } catch (e: any) {
+        console.warn("[Cloudflare Admin] Auth delete warning:", e.message);
+      }
     }
-  }
 
-  // 2. Write tombstone to /deletedAccounts
-  await firestoreSetDoc(
-    `deletedAccounts/${targetUid}`,
-    {
-      uid: targetUid,
-      accountUid: targetAccountUid,
-      email: targetEmail,
-      phone: targetPhone,
-      deletedAt: nowIso,
-      deletedBy: callerEmail,
-      deletedByUid: callerUid,
-      reason,
-    },
-    env,
-    false
-  );
+    // 2. Write tombstone to /deletedAccounts
+    await firestoreSetDoc(
+      `deletedAccounts/${encodedTargetUid}`,
+      {
+        uid: targetUid,
+        accountUid: targetAccountUid,
+        email: targetEmail,
+        phone: targetPhone,
+        deletedAt: nowIso,
+        deletedBy: callerEmail,
+        deletedByUid: callerUid,
+        reason,
+      },
+      env,
+      false
+    );
 
-  // 3. Remove user document and indexes
-  await firestoreDeleteDoc(`users/${targetUid}`, env);
-  if (targetEmail) {
-    await firestoreDeleteDoc(`emailIndex/${targetEmail.toLowerCase()}`, env);
-  }
+    // 3. Remove user document and indexes
+    await firestoreDeleteDoc(`users/${encodedTargetUid}`, env);
+    if (targetEmail) {
+      await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(targetEmail.toLowerCase())}`, env);
+    }
   if (targetPhone) {
     const digits = targetPhone.replace(/\D/g, "").slice(-10);
     const phoneKeys = Array.from(
@@ -153,10 +151,19 @@ export async function onRequestPost(context: {
     false
   );
 
-  return jsonResponse({
-    success: true,
-    uid: targetUid,
-    authDeleted,
-    timestamp: nowIso,
-  });
+    return jsonResponse(
+      {
+        success: true,
+        uid: targetUid,
+        authDeleted,
+        timestamp: nowIso,
+      },
+      200,
+      {},
+      request,
+      env
+    );
+  } catch (err: any) {
+    return handleAdminFirestoreError(err, "Failed to delete user.", request, env);
+  }
 }

@@ -1,23 +1,19 @@
-import { jsonResponse, type Env } from "./email-change/_common";
+import { corsPreflightResponse, jsonResponse, type Env } from "./email-change/_common";
 import { firestoreListCollection } from "./email-change/_firestore";
 import { handleAdminFirestoreError } from "./admin/_admin-common";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "GET, OPTIONS", "Content-Type");
 }
 
 export async function onRequestGet(context: {
   request: Request;
   env: Env;
 }): Promise<Response> {
-  const { env } = context;
+  const { request, env } = context;
 
   try {
     const all = await firestoreListCollection("announcements", env, 100);
@@ -45,12 +41,18 @@ export async function onRequestGet(context: {
       return String(a.id).localeCompare(String(b.id));
     });
 
-    return jsonResponse({
-      success: true,
-      announcements: active,
-      timestamp: new Date().toISOString(),
-    });
+    return jsonResponse(
+      {
+        success: true,
+        announcements: active,
+        timestamp: new Date().toISOString(),
+      },
+      200,
+      {},
+      request,
+      env
+    );
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to load announcements");
+    return handleAdminFirestoreError(err, "Failed to load announcements", request, env);
   }
 }

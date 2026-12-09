@@ -153,6 +153,7 @@ export function QuickActionsAndAlerts({
 
             return (
               <button
+                type="button"
                 key={act.id}
                 id={`quick-act-${act.id}`}
                 onClick={act.action}
@@ -243,6 +244,7 @@ export function QuickActionsAndAlerts({
         <div className="pt-3 mt-3 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
           <span className="text-slate-400">Need help or assistance?</span>
           <button
+            type="button"
             onClick={() => onNavigate("help")}
             className="font-bold text-purple-600 dark:text-purple-400 hover:underline"
           >

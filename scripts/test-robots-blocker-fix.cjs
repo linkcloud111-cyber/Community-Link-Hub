@@ -326,8 +326,8 @@ async function runTests() {
         Array.isArray(appRoutes.include) &&
         appRoutes.include.includes("/api/*") &&
         appRoutes.include.includes("/sitemap.xml") &&
+        appRoutes.include.includes("/robots.txt") &&
         !appRoutes.include.includes("/*") &&
-        !appRoutes.include.includes("/robots.txt") &&
         JSON.stringify(appRoutes) === JSON.stringify(rootRoutes);
 
       const distPresent =
@@ -354,7 +354,7 @@ async function runTests() {
 
       check(
         routesValid,
-        "9. Cloudflare _routes.json routes ONLY /api/* and /sitemap.xml to Functions so /robots.txt serves statically without auth/middleware interception"
+        "9. Cloudflare _routes.json routes /api/*, /sitemap.xml, and /robots.txt to stateless Functions cleanly"
       );
       check(
         distPresent && httpStaticOk,

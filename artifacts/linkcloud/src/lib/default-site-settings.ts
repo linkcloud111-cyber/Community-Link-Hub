@@ -138,6 +138,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   searchEnabled: true,
   publicDirectoryEnabled: true,
   profileEditingEnabled: true,
+  showGroupLocation: true,
 
   // Filter Settings (active directory filters only)
   filterSettings: { ...DEFAULT_FILTER_SETTINGS },
@@ -377,6 +378,7 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
     publicDirectoryEnabled,
     contactFormEnabled,
     complaintSystemEnabled,
+    showGroupLocation: input.showGroupLocation !== false,
     groupNameMaxLength: clampNum(input.groupNameMaxLength, 100, 30, 150),
     groupTaglineMaxLength: clampNum(input.groupTaglineMaxLength, 120, 30, 200),
     groupDescriptionMaxLength: clampNum(input.groupDescriptionMaxLength, 500, 100, 2000),

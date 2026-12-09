@@ -18,6 +18,7 @@ import {
 } from "@/lib/group-validation";
 import { uploadToCloudinary } from "@/lib/cloudinary";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
+import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { toast } from "sonner";
 import {
@@ -71,7 +72,7 @@ export default function Submit() {
     loading: loadingCats,
   } = useTaxonomy();
 
-  const { activeStates, getDistrictsForState, getCitiesForDistrict } = useLocation();
+  const { states, getDistrictsForState, getCitiesForDistrict } = useLocation();
 
   const [submitting, setSubmitting] = useState(false);
   const [logoUploading, setLogoUploading] = useState(false);
@@ -110,8 +111,8 @@ export default function Submit() {
     joinUrl: "",
   });
 
-  const districts = form.state ? getDistrictsForState(form.state) : [];
-  const cities = form.state ? getCitiesForDistrict(form.state, form.district) : [];
+  const districts = form.state ? getDistrictsForState(form.state, true) : [];
+  const cities = form.state ? getCitiesForDistrict(form.state, form.district, true) : [];
   const activePlatform = platforms.find(
     (p) =>
       p.name.toLowerCase() === (form.platform || "").toLowerCase() ||
@@ -456,6 +457,7 @@ export default function Submit() {
               Browse Communities
             </Link>
             <button
+              type="button"
               onClick={() => {
                 setSubmitted(false);
                 setTermsAccepted(false);
@@ -656,7 +658,7 @@ export default function Submit() {
                     required
                     value={submitterName}
                     onChange={setSubmitterName}
-                    placeholder="e.g. Rahul Sharma / तुषार"
+                    placeholder="Enter your full name"
                     showSuccessCheck
                   />
                 </div>
@@ -668,7 +670,7 @@ export default function Submit() {
                     maxLength={150}
                     value={submitterEmail}
                     onChange={(e) => setSubmitterEmail(e.target.value)}
-                    placeholder="name@example.com"
+                    placeholder="Enter your email address"
                     autoComplete="email"
                     className={inputClass}
                   />
@@ -912,7 +914,7 @@ export default function Submit() {
                   value={form.logoUrl}
                   onChange={(e) => update("logoUrl", e.target.value)}
                   className={inputClass}
-                  placeholder="https://example.com/logo.png"
+                  placeholder="https://yourdomain.com/logo.png"
                 />
                 <label className="px-4 py-3 bg-primary text-primary-foreground text-xs font-bold rounded-xl cursor-pointer hover:bg-primary/90 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap flex-shrink-0">
                   {logoUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
@@ -965,9 +967,9 @@ export default function Submit() {
                 className={`${inputClass} cursor-pointer`}
               >
                 <option value="">Select State</option>
-                {activeStates.map((s) => (
+                {states.map((s) => (
                   <option key={s.id} value={s.name}>
-                    {s.name}
+                    {isLocationOptionDisabled(s) ? `${s.name} (Disabled)` : s.name}
                   </option>
                 ))}
               </select>
@@ -986,7 +988,7 @@ export default function Submit() {
                 <option value="">{form.state ? "Select District" : "Select State First"}</option>
                 {districts.map((d) => (
                   <option key={d.id} value={d.name}>
-                    {d.name}
+                    {isLocationOptionDisabled(d) ? `${d.name} (Disabled)` : d.name}
                   </option>
                 ))}
               </select>
@@ -1005,7 +1007,7 @@ export default function Submit() {
                   <option value="">Select City</option>
                   {cities.map((c) => (
                     <option key={c.id} value={c.name}>
-                      {c.name}
+                      {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
                     </option>
                   ))}
                   {form.city && !cities.some((c) => c.name === form.city) && (
@@ -1221,6 +1223,7 @@ export default function Submit() {
         <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-in fade-in">
           <div className="bg-card border border-border rounded-3xl max-w-xl w-full p-6 sm:p-8 space-y-6 shadow-2xl relative my-8">
             <button
+              type="button"
               onClick={() => setPreviewOpen(false)}
               className="absolute top-5 right-5 p-2 text-muted-foreground hover:text-foreground rounded-full bg-muted/50"
             >
@@ -1278,7 +1281,12 @@ export default function Submit() {
               <div className="grid grid-cols-2 gap-2 text-xs">
                 <div className="p-2.5 bg-muted/20 rounded-xl">
                   <span className="text-muted-foreground block text-[10px] uppercase font-bold">Location</span>
-                  <span className="font-bold text-foreground">{form.city}, {form.district}, {form.state}</span>
+                  <span className="font-bold text-foreground">
+                    {formatLocation(
+                      { city: form.city, district: form.district, state: form.state },
+                      { fallback: "All India" }
+                    )}
+                  </span>
                 </div>
 
                 <div className="p-2.5 bg-muted/20 rounded-xl">

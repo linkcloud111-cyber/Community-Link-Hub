@@ -465,6 +465,7 @@ export interface SiteSettings {
   searchEnabled?: boolean;
   publicDirectoryEnabled?: boolean;
   profileEditingEnabled?: boolean;
+  showGroupLocation: boolean;
 
   // Cloudinary
   cloudinarySettings?: {

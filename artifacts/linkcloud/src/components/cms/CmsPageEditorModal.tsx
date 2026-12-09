@@ -340,7 +340,7 @@ export default function CmsPageEditorModal({
                 {overview.route}
               </span>
               <span
-                className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full border ${
+                className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-md border ${
                   overview.hasPublished
                     ? "bg-emerald-500/10 text-emerald-500 border-emerald-500/30"
                     : "bg-amber-500/10 text-amber-500 border-amber-500/30"
@@ -349,7 +349,7 @@ export default function CmsPageEditorModal({
                 {overview.hasPublished ? "Published Live" : "Draft Only"}
               </span>
               {overview.isLegalPage && (
-                <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-full bg-rose-500/10 text-rose-500 border border-rose-500/30">
+                <span className="text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-md bg-rose-500/10 text-rose-500 border border-rose-500/30">
                   Legal Page — Owner Approval Required
                 </span>
               )}
@@ -1023,7 +1023,7 @@ export default function CmsPageEditorModal({
               >
                 <div className="space-y-2 border-b border-border pb-4">
                   {form.subtitle && (
-                    <span className="inline-block px-3 py-1 rounded-full bg-primary/10 text-primary text-[10px] font-bold uppercase tracking-wider">
+                    <span className="inline-block px-3 py-1 rounded-md bg-primary/10 text-primary text-[10px] font-bold uppercase tracking-wider">
                       {form.subtitle}
                     </span>
                   )}
@@ -1061,7 +1061,7 @@ export default function CmsPageEditorModal({
                       >
                         <div className="flex items-center justify-between gap-2">
                           <div className="flex items-center gap-2">
-                            <span className="px-2 py-0.5 rounded-full bg-primary/15 text-primary text-[10px] font-extrabold">
+                            <span className="px-2 py-0.5 rounded-md bg-primary/15 text-primary text-[10px] font-extrabold">
                               v{ver.version}
                             </span>
                             <span className="text-xs font-bold uppercase text-foreground">

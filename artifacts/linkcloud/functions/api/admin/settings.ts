@@ -1,18 +1,14 @@
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
 import { validateAdminSettingsPayload } from "../../../src/lib/settings-validation";
 import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "GET, POST, PUT, OPTIONS");
 }
 
 export async function onRequestGet(context: {
@@ -32,9 +28,9 @@ export async function onRequestGet(context: {
       success: true,
       settings: settings || null,
       timestamp: new Date().toISOString(),
-    });
+    }, 200, {}, request, env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to load settings");
+    return handleAdminFirestoreError(err, "Failed to load settings", request, env);
   }
 }
 
@@ -67,12 +63,12 @@ async function handleUpdateSettings(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const validation = validateAdminSettingsPayload(body);
   if (!validation.valid || !validation.sanitized) {
-    return errorResponse(validation.error || "Invalid settings payload", 400);
+    return errorResponse(validation.error || "Invalid settings payload", 400, undefined, {}, request, env);
   }
 
   try {
@@ -114,8 +110,8 @@ async function handleUpdateSettings(context: {
       success: true,
       message: "Webmaster settings saved successfully.",
       updatedAt: nowIso,
-    });
+    }, 200, {}, request, env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to save settings");
+    return handleAdminFirestoreError(err, "Failed to save settings", request, env);
   }
 }

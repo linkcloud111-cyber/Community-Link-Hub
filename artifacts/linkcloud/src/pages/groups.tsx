@@ -1,13 +1,10 @@
 import { useState, useEffect, useMemo } from "react";
 import { Link, useSearch } from "wouter";
-import { useTaxonomy } from "@/contexts/TaxonomyContext";
-import { useLocation } from "@/contexts/LocationContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import {
-  getApprovedGroups,
-} from "@/lib/firestore";
-import type { Group, FilterSettings } from "@/lib/types";
+import { useDirectoryFilters } from "@/hooks/useDirectoryFilters";
+import { getApprovedGroups } from "@/lib/firestore";
+import type { Group } from "@/lib/types";
 import GroupCard from "@/components/group-card";
 import SkeletonCard from "@/components/skeleton-card";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -30,184 +27,73 @@ import {
   ChevronDown,
 } from "lucide-react";
 
-const SORT_OPTIONS: { value: "latest" | "popular" | "most_viewed" | "most_joined" | "featured" | "a-z" | "z-a" | "oldest"; label: string }[] = [
-  { value: "latest", label: "Latest" },
-  { value: "popular", label: "Most Popular" },
-  { value: "most_viewed", label: "Most Viewed" },
-  { value: "featured", label: "Featured First" },
-  { value: "a-z", label: "Name (A–Z)" },
-  { value: "z-a", label: "Name (Z–A)" },
-  { value: "oldest", label: "Oldest First" },
-];
-
 const PAGE_SIZE = 12;
 
 export default function GroupsPage() {
   const searchString = useSearch();
-  const queryParams = useMemo(() => new URLSearchParams(searchString), [searchString]);
-
-  const {
-    activeCategories: categories,
-    activePlatforms: platforms,
-    activeContentTypes: contentTypes,
-    activeLanguages: languages,
-  } = useTaxonomy();
-
-  const { activeStates, getDistrictsForState, getCitiesForDistrict } = useLocation();
-
-  const parseLinkStatus = (val: string | null): "all" | "active" | "inactive" =>
-    val === "active" || val === "inactive" ? val : "all";
-
-  type SortValue = "latest" | "popular" | "most_viewed" | "most_joined" | "featured" | "a-z" | "z-a" | "oldest";
-  const VALID_SORTS: SortValue[] = ["latest", "popular", "most_viewed", "most_joined", "featured", "a-z", "z-a", "oldest"];
-  const parseSort = (val: string | null): SortValue =>
-    val && VALID_SORTS.includes(val as SortValue) ? (val as SortValue) : "latest";
-
-  type TabValue = "all" | "featured" | "popular" | "latest";
-  const parseTab = (val: string | null, isFeat: boolean, sortVal: SortValue): TabValue => {
-    if (val === "all" || val === "featured" || val === "popular" || val === "latest") return val;
-    if (isFeat) return "featured";
-    if (sortVal === "popular" || sortVal === "most_joined") return "popular";
-    return "all";
-  };
-
-  const initialFeatured = queryParams.get("featured") === "true";
-  const initialSort = parseSort(queryParams.get("sort"));
-  const initialTab = parseTab(queryParams.get("tab"), initialFeatured, initialSort);
-
-  const [search, setSearch] = useState(queryParams.get("q") || "");
-  const [platform, setPlatform] = useState<string>(queryParams.get("platform") || "All");
-  const [categoryId, setCategoryId] = useState(queryParams.get("category") || "");
-  const [contentType, setContentType] = useState(queryParams.get("type") || "All");
-  const [language, setLanguage] = useState(queryParams.get("lang") || "All");
-  const [state, setState] = useState(queryParams.get("state") || "");
-  const [district, setDistrict] = useState(queryParams.get("district") || "");
-  const [city, setCity] = useState(queryParams.get("city") || "");
-  const [linkStatus, setLinkStatus] = useState<"all" | "active" | "inactive">(parseLinkStatus(queryParams.get("status")));
-  const [featuredOnly, setFeaturedOnly] = useState(initialFeatured);
-  const [sortBy, setSortBy] = useState<SortValue>(initialSort);
-
-  // Quick section view filter tabs: 'all', 'featured', 'popular', 'latest'
-  const [viewTab, setViewTab] = useState<TabValue>(initialTab);
-
-  // Sync state when external navigation changes the URL search params
-  useEffect(() => {
-    const qFeatured = queryParams.get("featured") === "true";
-    const qSort = parseSort(queryParams.get("sort"));
-    const qTab = parseTab(queryParams.get("tab"), qFeatured, qSort);
-    setSearch(queryParams.get("q") || "");
-    setPlatform(queryParams.get("platform") || "All");
-    setCategoryId(queryParams.get("category") || "");
-    setContentType(queryParams.get("type") || "All");
-    setLanguage(queryParams.get("lang") || "All");
-    setState(queryParams.get("state") || "");
-    setDistrict(queryParams.get("district") || "");
-    setCity(queryParams.get("city") || "");
-    setLinkStatus(parseLinkStatus(queryParams.get("status")));
-    setFeaturedOnly(qFeatured);
-    setSortBy(qSort);
-    setViewTab(qTab);
-  }, [queryParams]);
-
   const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
   const [allApprovedGroups, setAllApprovedGroups] = useState<Group[]>([]);
-
-  const filterSettings: FilterSettings = useMemo(() => {
-    return settings?.filterSettings || {
-      categoryFilterEnabled: true,
-      platformFilterEnabled: true,
-      contentTypeFilterEnabled: true,
-      languageFilterEnabled: true,
-      stateFilterEnabled: true,
-      districtFilterEnabled: true,
-      cityFilterEnabled: true,
-      linkStatusFilterEnabled: true,
-      featuredFilterEnabled: true,
-      popularFilterEnabled: true,
-      newestFilterEnabled: true,
-      verifiedFilterEnabled: true,
-      approvalStatusFilterEnabled: true,
-    };
-  }, [settings?.filterSettings]);
-
   const [loading, setLoading] = useState(true);
   const [showFiltersMobile, setShowFiltersMobile] = useState(false);
   const [searchFocused, setSearchFocused] = useState(false);
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
 
-  const availableDistricts = state ? getDistrictsForState(state) : [];
-  const availableCities = state ? getCitiesForDistrict(state, district) : [];
+  const {
+    categories,
+    platforms,
+    contentTypes,
+    languages,
+    activeStates,
+    filterSettings,
+    isFeaturedEnabled,
+    hasAnyDropdownFilter,
+    search,
+    setSearch,
+    platform,
+    setPlatform,
+    categoryId,
+    setCategoryId,
+    contentType,
+    setContentType,
+    language,
+    setLanguage,
+    state,
+    setState,
+    district,
+    setDistrict,
+    city,
+    setCity,
+    linkStatus,
+    setLinkStatus,
+    setSortBy,
+    viewTab,
+    setViewTab,
+    availableSortOptions,
+    effectiveViewTab,
+    effectiveDropdownSort,
+    effectivePlatform,
+    effectiveCategory,
+    effectiveContentType,
+    effectiveLanguage,
+    effectiveState,
+    effectiveDistrict,
+    effectiveCity,
+    effectiveLinkStatus,
+    effectiveSearch,
+    effectiveFeaturedOnly,
+    availableDistricts,
+    availableCities,
+    districtDisabled,
+    cityDisabled,
+    matchedCategory,
+    selectedCategoryName,
+    activeCount,
+    clearFilters: resetFilterState,
+  } = useDirectoryFilters(searchString);
 
-  // Central Filter Management Enforcement
-  const isPlatformEnabled = filterSettings.platformFilterEnabled !== false;
-  const isCategoryEnabled = filterSettings.categoryFilterEnabled !== false;
-  const isContentTypeEnabled = filterSettings.contentTypeFilterEnabled !== false;
-  const isLanguageEnabled = filterSettings.languageFilterEnabled !== false;
   const isStateEnabled = filterSettings.stateFilterEnabled !== false;
-  const isDistrictEnabled = filterSettings.districtFilterEnabled !== false;
-  const isCityEnabled = filterSettings.cityFilterEnabled !== false;
-  const isLinkStatusEnabled = filterSettings.linkStatusFilterEnabled !== false;
-  const isFeaturedEnabled = filterSettings.featuredFilterEnabled !== false;
-  const isPopularEnabled = filterSettings.popularFilterEnabled !== false;
-  const isNewestEnabled = filterSettings.newestFilterEnabled !== false;
-
-  const availableSortOptions = useMemo(() => {
-    return SORT_OPTIONS.filter((opt) => {
-      if (opt.value === "featured" && !isFeaturedEnabled) return false;
-      if ((opt.value === "popular" || opt.value === "most_joined") && !isPopularEnabled) return false;
-      if (opt.value === "latest" && !isNewestEnabled) return false;
-      return true;
-    });
-  }, [isFeaturedEnabled, isPopularEnabled, isNewestEnabled]);
-
-  const effectiveViewTab: TabValue = useMemo(() => {
-    if (viewTab === "featured" && !isFeaturedEnabled) return "all";
-    if (viewTab === "popular" && !isPopularEnabled) return "all";
-    if (viewTab === "latest" && !isNewestEnabled) return "all";
-    return viewTab;
-  }, [viewTab, isFeaturedEnabled, isPopularEnabled, isNewestEnabled]);
-
-  const effectiveDropdownSort: SortValue = useMemo(() => {
-    const isAllowed = availableSortOptions.some((o) => o.value === sortBy);
-    if (isAllowed) return sortBy;
-    return availableSortOptions[0]?.value || "most_viewed";
-  }, [availableSortOptions, sortBy]);
-
-  const effectivePlatform = isPlatformEnabled && platform !== "All" ? platform : undefined;
-  const effectiveCategory = isCategoryEnabled && categoryId ? categoryId : undefined;
-  const effectiveContentType = isContentTypeEnabled && contentType !== "All" ? contentType : undefined;
-  const effectiveLanguage = isLanguageEnabled && language !== "All" ? language : undefined;
-  const effectiveState = isStateEnabled && state ? state : undefined;
-  const effectiveDistrict = isDistrictEnabled && district ? district : undefined;
-  const effectiveCity = isCityEnabled && city ? city : undefined;
-  const effectiveLinkStatus = isLinkStatusEnabled && linkStatus !== "all" ? linkStatus : undefined;
-  const isSearchEnabled = settings?.searchEnabled !== false;
-  const effectiveSearch = isSearchEnabled && search ? search : undefined;
-
-  // Resolve matched category & human-readable category name for active filter chip + canonical slug
-  const matchedCategory = useMemo(() => {
-    if (!effectiveCategory) return null;
-    const target = effectiveCategory.trim().toLowerCase();
-    return (
-      categories.find((c) => c.id.toLowerCase() === target) ||
-      categories.find((c) => c.slug?.toLowerCase() === target) ||
-      categories.find((c) => c.name.toLowerCase() === target) ||
-      null
-    );
-  }, [effectiveCategory, categories]);
-
-  const selectedCategoryName = useMemo(() => {
-    if (!effectiveCategory) return "";
-    if (matchedCategory) return matchedCategory.name;
-
-    // Fallback formatting if taxonomy is loading or raw string
-    return effectiveCategory
-      .replace(/[-_]+/g, " ")
-      .split(" ")
-      .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-      .join(" ");
-  }, [effectiveCategory, matchedCategory]);
+  const featuredOnly = effectiveFeaturedOnly;
 
   const isPureCategoryPage = Boolean(
     effectiveCategory &&
@@ -357,78 +243,20 @@ export default function GroupsPage() {
       clearTimeout(timer);
     };
   }, [
-    search,
-    platform,
-    categoryId,
-    contentType,
-    language,
-    state,
-    district,
-    city,
-    linkStatus,
+    effectiveSearch,
+    effectivePlatform,
+    effectiveCategory,
+    effectiveContentType,
+    effectiveLanguage,
+    effectiveState,
+    effectiveDistrict,
+    effectiveCity,
+    effectiveLinkStatus,
     featuredOnly,
+    isFeaturedEnabled,
     effectiveDropdownSort,
     effectiveViewTab,
-    filterSettings,
-    isSearchEnabled,
   ]);
-
-  // Synchronize URL query parameters with filter state
-  useEffect(() => {
-    const params = new URLSearchParams();
-    if (isSearchEnabled && search.trim()) params.set("q", search.trim());
-    if (platform && platform !== "All") params.set("platform", platform);
-    if (categoryId) params.set("category", categoryId);
-    if (contentType && contentType !== "All") params.set("type", contentType);
-    if (language && language !== "All") params.set("lang", language);
-    if (state) params.set("state", state);
-    if (district) params.set("district", district);
-    if (city) params.set("city", city);
-    if (linkStatus && linkStatus !== "all") params.set("status", linkStatus);
-    if (featuredOnly) params.set("featured", "true");
-    if (viewTab && viewTab !== "all") params.set("tab", viewTab);
-    if (sortBy && sortBy !== "latest") params.set("sort", sortBy);
-
-    const newQuery = params.toString();
-    const targetUrl = newQuery ? `/groups?${newQuery}` : "/groups";
-    if (window.location.pathname + window.location.search !== targetUrl) {
-      window.history.replaceState(null, "", targetUrl);
-    }
-  }, [
-    search,
-    platform,
-    categoryId,
-    contentType,
-    language,
-    state,
-    district,
-    city,
-    linkStatus,
-    featuredOnly,
-    viewTab,
-    sortBy,
-    isSearchEnabled,
-  ]);
-
-  // Handle browser Back / Forward navigation popstate
-  useEffect(() => {
-    const handlePopState = () => {
-      const p = new URLSearchParams(window.location.search);
-      setSearch(p.get("q") || "");
-      setPlatform(p.get("platform") || "All");
-      setCategoryId(p.get("category") || "");
-      setContentType(p.get("type") || "All");
-      setLanguage(p.get("lang") || "All");
-      setState(p.get("state") || "");
-      setDistrict(p.get("district") || "");
-      setCity(p.get("city") || "");
-      setLinkStatus((p.get("status") as any) || "all");
-      setViewTab((p.get("tab") as any) || "all");
-      setSortBy((p.get("sort") as any) || "latest");
-    };
-    window.addEventListener("popstate", handlePopState);
-    return () => window.removeEventListener("popstate", handlePopState);
-  }, []);
 
   // Realtime Search Suggestions
   const searchSuggestions = useMemo(() => {
@@ -446,34 +274,9 @@ export default function GroupsPage() {
   }, [search, allApprovedGroups]);
 
   const clearFilters = () => {
-    setSearch("");
-    setPlatform("All");
-    setCategoryId("");
-    setContentType("All");
-    setLanguage("All");
-    setState("");
-    setDistrict("");
-    setCity("");
-    setLinkStatus("all");
-    setFeaturedOnly(false);
-    setSortBy("latest");
-    setViewTab("all");
+    resetFilterState();
     setVisibleCount(PAGE_SIZE);
   };
-
-  const activeCount = [
-    !!effectivePlatform,
-    !!effectiveCategory,
-    !!effectiveContentType,
-    !!effectiveLanguage,
-    !!effectiveState,
-    !!effectiveDistrict,
-    !!effectiveCity,
-    !!effectiveLinkStatus,
-    featuredOnly && isFeaturedEnabled,
-    !!effectiveSearch,
-    effectiveViewTab !== "all",
-  ].filter(Boolean).length;
 
   const visibleGroups = allApprovedGroups.slice(0, visibleCount);
   const hasMore = visibleCount < allApprovedGroups.length;
@@ -628,7 +431,7 @@ export default function GroupsPage() {
             </div>
           )}
 
-          <div className="grid grid-cols-2 gap-3 md:flex md:items-center shrink-0">
+          <div className={`grid ${hasAnyDropdownFilter ? "grid-cols-2" : "grid-cols-1"} gap-3 md:flex md:items-center shrink-0`}>
             <div className="relative w-full md:w-48">
               <select
                 value={effectiveDropdownSort}
@@ -645,17 +448,19 @@ export default function GroupsPage() {
               <ArrowUpDown className="w-4 h-4 absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground pointer-events-none" />
             </div>
 
-            <button
-              type="button"
-              onClick={() => setShowFiltersMobile(!showFiltersMobile)}
-              aria-expanded={showFiltersMobile}
-              className="md:hidden w-full h-11 px-3.5 bg-secondary text-secondary-foreground rounded-xl text-sm font-semibold border border-border flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Filter className="w-4 h-4 shrink-0" />
-              <span className="truncate">
-                Filters{activeCount > 0 ? ` (${activeCount})` : ""}
-              </span>
-            </button>
+            {hasAnyDropdownFilter && (
+              <button
+                type="button"
+                onClick={() => setShowFiltersMobile(!showFiltersMobile)}
+                aria-expanded={showFiltersMobile}
+                className="md:hidden w-full h-11 px-3.5 bg-secondary text-secondary-foreground rounded-xl text-sm font-semibold border border-border flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Filter className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  Filters{activeCount > 0 ? ` (${activeCount})` : ""}
+                </span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -696,6 +501,7 @@ export default function GroupsPage() {
         )}
 
         {/* Detailed Filters Dropdowns */}
+        {hasAnyDropdownFilter && (
         <div
           className={`grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 pt-3 border-t border-border/60 ${
             showFiltersMobile ? "block" : "hidden md:grid"
@@ -753,7 +559,7 @@ export default function GroupsPage() {
           )}
 
           {/* State */}
-          {filterSettings.stateFilterEnabled !== false && (
+          {isStateEnabled && (
             <select
               aria-label="Filter by State"
               value={state}
@@ -782,10 +588,10 @@ export default function GroupsPage() {
                 setDistrict(e.target.value);
                 setCity("");
               }}
-              disabled={!state}
+              disabled={districtDisabled}
               className="px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-medium focus:ring-2 focus:ring-primary outline-none cursor-pointer disabled:opacity-50"
             >
-              <option value="">{state ? "All Districts" : "Select State First"}</option>
+              <option value="">{districtDisabled ? "Select State First" : "All Districts"}</option>
               {availableDistricts.map((d) => (
                 <option key={d.id} value={d.name}>
                   {d.name}
@@ -800,10 +606,10 @@ export default function GroupsPage() {
               aria-label="Filter by City"
               value={city}
               onChange={(e) => setCity(e.target.value)}
-              disabled={!state}
+              disabled={cityDisabled}
               className="px-3 py-2.5 bg-background border border-border rounded-xl text-xs font-medium focus:ring-2 focus:ring-primary outline-none cursor-pointer disabled:opacity-50"
             >
-              <option value="">{state ? "All Cities" : "Select State First"}</option>
+              <option value="">{cityDisabled ? "Select State First" : "All Cities"}</option>
               {availableCities.map((c) => (
                 <option key={c.id} value={c.name}>
                   {c.name}
@@ -826,6 +632,7 @@ export default function GroupsPage() {
             </select>
           )}
         </div>
+        )}
 
         {/* Active Filter Chips */}
         {activeCount > 0 && (
@@ -1029,8 +836,9 @@ export default function GroupsPage() {
           {hasMore && (
             <div className="flex justify-center pt-4">
               <button
+                type="button"
                 onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
-                className="px-8 py-3 bg-card hover:bg-muted text-foreground border border-border rounded-2xl text-sm font-bold shadow-sm transition-all flex items-center gap-2"
+                className="px-8 py-3 bg-card hover:bg-muted text-foreground border border-border rounded-2xl text-sm font-bold shadow-sm transition-all flex items-center gap-2 cursor-pointer"
               >
                 Load More Communities ({allApprovedGroups.length - visibleCount} remaining)
                 <ChevronDown className="w-4 h-4" />

@@ -22,6 +22,7 @@ import {
   recordFailedLoginAttempt,
   clearFailedLoginAttempts,
 } from "@/lib/utils";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { toast } from "sonner";
 import {
   Cloud,
@@ -54,6 +55,7 @@ function getSafeRedirectTarget(): string {
 
 export default function Login() {
   const [identifier, setIdentifier] = useState("");
+  const [loginInputMethod, setLoginInputMethod] = useState<"email" | "mobile">("email");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(true);
@@ -141,7 +143,9 @@ export default function Login() {
   const cleanNumber = identifier.replace(/[\s\-\+\(\)]/g, "");
   const isMobile =
     (!emailLoginEnabled && mobileOtpLoginEnabled) ||
-    (!identifier.includes("@") && (/^\d+$/.test(cleanNumber) || identifier.trim().startsWith("+91")));
+    (mobileOtpLoginEnabled &&
+      (loginInputMethod === "mobile" ||
+        (!identifier.includes("@") && (/^\d+$/.test(cleanNumber) || identifier.trim().startsWith("+91")))));
   const isEmail = !isMobile;
 
   // Validation calculations
@@ -523,71 +527,122 @@ export default function Login() {
 
             {(emailLoginEnabled || mobileOtpLoginEnabled) && (
             <>
-            {/* Input label & type indicator */}
+            {/* Input label & mode switcher */}
             <div className="space-y-1.5">
-              <div className="flex justify-between items-center px-1">
+              <div className="flex flex-wrap justify-between items-center gap-2 px-1">
                 <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
-                  {emailLoginEnabled && mobileOtpLoginEnabled
+                  {(!emailLoginEnabled && mobileOtpLoginEnabled) || loginInputMethod === "mobile"
+                    ? "Mobile Number (+91)"
+                    : emailLoginEnabled && mobileOtpLoginEnabled
                     ? "Email Address or Mobile Number"
-                    : emailLoginEnabled
-                    ? "Gmail Address"
-                    : "Mobile Number"}
+                    : "Gmail Address"}
                 </label>
-                {identifier.length > 0 && (
-                  <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full bg-primary/10 text-primary">
-                    {isMobile ? "Mobile Detected" : "Gmail Mode"}
-                  </span>
+                {emailLoginEnabled && mobileOtpLoginEnabled && !otpSent && (
+                  <div className="inline-flex items-center rounded-md border border-border bg-muted/40 p-0.5 text-[11px] font-semibold">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginInputMethod("email");
+                        setIdentifier("");
+                        setCustomEmailError(null);
+                        setIdentifierTouched(false);
+                      }}
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded transition ${
+                        !isMobile
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Gmail
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginInputMethod("mobile");
+                        setIdentifier("");
+                        setCustomEmailError(null);
+                        setIdentifierTouched(false);
+                      }}
+                      className={`min-h-[36px] px-2.5 py-1.5 rounded transition ${
+                        isMobile
+                          ? "bg-background text-foreground shadow-sm"
+                          : "text-muted-foreground hover:text-foreground"
+                      }`}
+                    >
+                      Mobile (+91)
+                    </button>
+                  </div>
                 )}
               </div>
 
-              <div className="relative">
-                {isMobile ? (
-                  <Phone className="absolute left-3.5 top-3.5 w-5 h-5 text-blue-500" />
-                ) : (
-                  <Mail className="absolute left-3.5 top-3.5 w-5 h-5 text-primary" />
-                )}
-                <input
-                  type="text"
-                  required
+              {(!emailLoginEnabled && mobileOtpLoginEnabled) || (mobileOtpLoginEnabled && loginInputMethod === "mobile") ? (
+                <PhoneInput
+                  id="login-mobile-input"
                   value={identifier}
                   disabled={otpSent || loading}
                   onBlur={() => setIdentifierTouched(true)}
-                  onChange={(e) => {
-                    setIdentifier(e.target.value);
+                  onChange={(_, meta) => {
+                    setIdentifier(meta.raw10);
                     setCustomEmailError(null);
                     setCustomPasswordError(null);
                     setOtpSent(false);
                     setConfirmationResult(null);
                     setIdentifierTouched(true);
                   }}
-                  className={`w-full pl-11 pr-10 py-3 bg-background/50 border rounded-xl text-sm outline-none transition-all placeholder:text-muted-foreground/60 ${
-                    identifierTouched || submitted
-                      ? identifierError
-                        ? "border-destructive focus:ring-2 focus:ring-destructive"
-                        : isIdentifierValid
-                        ? "border-emerald-500 focus:ring-2 focus:ring-emerald-500"
-                        : "border-border focus:ring-2 focus:ring-primary"
-                      : "border-border focus:ring-2 focus:ring-primary"
-                  }`}
-                  placeholder={
-                    emailLoginEnabled && mobileOtpLoginEnabled
-                      ? "name@gmail.com or 9876543210"
-                      : emailLoginEnabled
-                      ? "name@gmail.com"
-                      : "9876543210"
-                  }
+                  placeholder="Enter 10-digit mobile number"
+                  showInlineError={false}
+                  showSuccessCheck={Boolean((identifierTouched || submitted) && !identifierError && isIdentifierValid)}
+                  error={(identifierTouched || submitted) && identifierError ? identifierError : null}
                 />
+              ) : (
+                <div className="relative">
+                  {isMobile ? (
+                    <Phone className="absolute left-3.5 top-3.5 w-5 h-5 text-blue-500" />
+                  ) : (
+                    <Mail className="absolute left-3.5 top-3.5 w-5 h-5 text-primary" />
+                  )}
+                  <input
+                    type="text"
+                    required
+                    value={identifier}
+                    disabled={otpSent || loading}
+                    onBlur={() => setIdentifierTouched(true)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setIdentifier(val);
+                      setCustomEmailError(null);
+                      setCustomPasswordError(null);
+                      setOtpSent(false);
+                      setConfirmationResult(null);
+                      setIdentifierTouched(true);
+                    }}
+                    className={`w-full pl-11 pr-10 py-3 bg-background/50 border rounded-xl text-sm outline-none transition-all placeholder:text-muted-foreground/60 ${
+                      identifierTouched || submitted
+                        ? identifierError
+                          ? "border-destructive focus:ring-2 focus:ring-destructive"
+                          : isIdentifierValid
+                          ? "border-emerald-500 focus:ring-2 focus:ring-emerald-500"
+                          : "border-border focus:ring-2 focus:ring-primary"
+                        : "border-border focus:ring-2 focus:ring-primary"
+                    }`}
+                    placeholder={
+                      emailLoginEnabled && mobileOtpLoginEnabled
+                        ? "Enter your Gmail address or mobile"
+                        : "Enter your Gmail address"
+                    }
+                  />
 
-                {/* Right Status Icon */}
-                <div className="absolute right-3.5 top-3.5">
-                  {(identifierTouched || submitted) && identifierError && (
-                    <AlertCircle className="w-5 h-5 text-destructive" />
-                  )}
-                  {(identifierTouched || submitted) && !identifierError && isIdentifierValid && (
-                    <CheckCircle2 className="w-5 h-5 text-emerald-500" />
-                  )}
+                  {/* Right Status Icon */}
+                  <div className="absolute right-3.5 top-3.5">
+                    {(identifierTouched || submitted) && identifierError && (
+                      <AlertCircle className="w-5 h-5 text-destructive" />
+                    )}
+                    {(identifierTouched || submitted) && !identifierError && isIdentifierValid && (
+                      <CheckCircle2 className="w-5 h-5 text-emerald-500" />
+                    )}
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Error Helper Text */}
               {identifierError && (
@@ -875,6 +930,7 @@ export default function Login() {
         <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-card border border-border rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative animate-in fade-in zoom-in-95">
             <button
+              type="button"
               onClick={() => {
                 setForgotModalOpen(false);
                 setForgotSuccess(false);
@@ -904,6 +960,7 @@ export default function Login() {
                   Please check your email inbox and follow the instructions to create a new password.
                 </p>
                 <button
+                  type="button"
                   onClick={() => {
                     setForgotModalOpen(false);
                     setForgotSuccess(false);
@@ -980,6 +1037,7 @@ export default function Login() {
         <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4">
           <div className="bg-card border border-border rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative animate-in fade-in zoom-in-95">
             <button
+              type="button"
               onClick={() => setOauthModalOpen(false)}
               className="absolute top-4 right-4 p-2 text-muted-foreground hover:text-foreground rounded-full"
             >

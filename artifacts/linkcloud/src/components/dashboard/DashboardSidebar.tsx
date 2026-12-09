@@ -125,6 +125,7 @@ export function DashboardSidebar({
         const Icon = item.icon;
         return (
           <button
+            type="button"
             key={item.id + item.label}
             id={`${isDrawer ? "drawer" : "dash"}-nav-${item.id}`}
             onClick={() => {
@@ -148,7 +149,7 @@ export function DashboardSidebar({
             {(!isCollapsed || isDrawer) && <span className="truncate">{item.label}</span>}
             {(!isCollapsed || isDrawer) && item.badge && item.badge > 0 ? (
               <span
-                className={`ml-auto text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                className={`ml-auto text-[11px] font-bold px-2 py-0.5 rounded-md ${
                   active ? "bg-white/20 text-white" : "bg-purple-100 dark:bg-purple-900/60 text-purple-700 dark:text-purple-300"
                 }`}
               >
@@ -193,6 +194,7 @@ export function DashboardSidebar({
         {/* Toggle Collapse Button on Desktop (Only on >= 1024px) */}
         {!isDrawer && (
           <button
+            type="button"
             id="toggle-sidebar-collapse"
             onClick={onToggleCollapse}
             className="hidden lg:flex p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
@@ -206,6 +208,7 @@ export function DashboardSidebar({
         {/* Mobile Drawer Close Button */}
         {isDrawer && onCloseMobile && (
           <button
+            type="button"
             ref={closeBtnRef}
             id="close-mobile-drawer-btn"
             onClick={onCloseMobile}
@@ -259,6 +262,7 @@ export function DashboardSidebar({
         )}
 
         <button
+          type="button"
           id={`${isDrawer ? "drawer" : "sidebar"}-logout-button`}
           onClick={() => {
             if (onCloseMobile) onCloseMobile();

@@ -1,4 +1,4 @@
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
   firestoreGetDoc,
   firestoreSetDoc,
@@ -8,15 +8,11 @@ import {
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
 import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, PUT, DELETE, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "GET, POST, PUT, DELETE, OPTIONS");
 }
 
 function validateAnnouncement(body: any): { valid: boolean; error?: string; cleaned?: any } {
@@ -113,9 +109,9 @@ export async function onRequestGet(context: {
       return String(a.id).localeCompare(String(b.id));
     });
 
-    return jsonResponse({ success: true, announcements: items });
+    return jsonResponse({ success: true, announcements: items }, 200, {}, request, env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to list announcements");
+    return handleAdminFirestoreError(err, "Failed to list announcements", request, env);
   }
 }
 
@@ -132,11 +128,11 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const validation = validateAnnouncement(body);
-  if (!validation.valid) return errorResponse(validation.error!, 400);
+  if (!validation.valid) return errorResponse(validation.error!, 400, undefined, {}, request, env);
 
   try {
     const nowIso = new Date().toISOString();
@@ -173,9 +169,9 @@ export async function onRequestPost(context: {
       message: "Announcement created successfully.",
       id,
       announcement: docData,
-    });
+    }, 200, {}, request, env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to create announcement");
+    return handleAdminFirestoreError(err, "Failed to create announcement", request, env);
   }
 }
 
@@ -192,19 +188,19 @@ export async function onRequestPut(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const id = body.id;
-  if (!id) return errorResponse("Announcement ID is required", 400);
+  if (!id) return errorResponse("Announcement ID is required", 400, undefined, {}, request, env);
 
   const validation = validateAnnouncement(body);
-  if (!validation.valid) return errorResponse(validation.error!, 400);
+  if (!validation.valid) return errorResponse(validation.error!, 400, undefined, {}, request, env);
 
   try {
     const nowIso = new Date().toISOString();
     const existing = await firestoreGetDoc(`announcements/${id}`, env);
-    if (!existing) return errorResponse("Announcement not found", 404);
+    if (!existing) return errorResponse("Announcement not found", 404, undefined, {}, request, env);
 
     const updateData = {
       ...validation.cleaned!,
@@ -234,9 +230,9 @@ export async function onRequestPut(context: {
       success: true,
       message: "Announcement updated successfully.",
       announcement: { id, ...updateData },
-    });
+    }, 200, {}, request, env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to update announcement");
+    return handleAdminFirestoreError(err, "Failed to update announcement", request, env);
   }
 }
 
@@ -251,11 +247,11 @@ export async function onRequestDelete(context: {
 
   const url = new URL(request.url);
   const id = url.searchParams.get("id");
-  if (!id) return errorResponse("Announcement ID is required", 400);
+  if (!id) return errorResponse("Announcement ID is required", 400, undefined, {}, request, env);
 
   try {
     const existing = await firestoreGetDoc(`announcements/${id}`, env);
-    if (!existing) return errorResponse("Announcement not found", 404);
+    if (!existing) return errorResponse("Announcement not found", 404, undefined, {}, request, env);
 
     await firestoreDeleteDoc(`announcements/${id}`, env);
 
@@ -274,8 +270,8 @@ export async function onRequestDelete(context: {
       false
     );
 
-    return jsonResponse({ success: true, message: "Announcement deleted successfully." });
+    return jsonResponse({ success: true, message: "Announcement deleted successfully." }, 200, {}, request, env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to delete announcement");
+    return handleAdminFirestoreError(err, "Failed to delete announcement", request, env);
   }
 }

@@ -271,7 +271,7 @@ export default function Register() {
                   value={fullName}
                   onChange={setFullName}
                   onBlur={() => handleBlur("fullName")}
-                  placeholder="JOHN DOE"
+                  placeholder="Enter your full name"
                   error={fullNameError}
                   showSuccessCheck={Boolean(touched.fullName && nameVal.valid)}
                   showInlineError={false}
@@ -341,7 +341,7 @@ export default function Register() {
                         ? "border-emerald-500 focus:ring-emerald-500"
                         : "border-border focus:ring-primary"
                     }`}
-                    placeholder="username@gmail.com"
+                    placeholder="Enter your Gmail address"
                   />
                   {touched.email && emailVal.valid && (
                     <CheckCircle2 className="absolute right-3.5 top-3.5 w-5 h-5 text-emerald-500" />
@@ -378,7 +378,7 @@ export default function Register() {
                   showInlineError={false}
                   showSuccessCheck={Boolean(touched.phone && phoneVal.valid)}
                   error={phoneError}
-                  placeholder="9876543210"
+                  placeholder="Enter 10-digit mobile number"
                 />
                 {phoneError && (
                   <div className="text-xs text-destructive font-medium px-1 flex items-center justify-between gap-1.5 mt-1">

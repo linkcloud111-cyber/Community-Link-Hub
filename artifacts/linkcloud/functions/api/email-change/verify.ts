@@ -1,6 +1,7 @@
 import {
   jsonResponse,
   errorResponse,
+  corsPreflightResponse,
   hashToken,
   type Env,
 } from "./_common";
@@ -11,15 +12,11 @@ import {
   firestoreDeleteDoc,
 } from "./_firestore";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "GET, POST, OPTIONS");
 }
 
 export async function onRequestGet(context: {
@@ -27,11 +24,18 @@ export async function onRequestGet(context: {
   env: Env;
 }): Promise<Response> {
   const url = new URL(context.request.url);
-  const reqId = url.searchParams.get("reqId") || url.searchParams.get("requestId") || "";
-  const token = url.searchParams.get("token") || url.searchParams.get("oobCode") || "";
-  const uid = url.searchParams.get("uid") || "";
+  const reqId = (url.searchParams.get("reqId") || url.searchParams.get("requestId") || "").trim();
+  const token = (url.searchParams.get("token") || url.searchParams.get("oobCode") || "").trim();
+  const uid = (url.searchParams.get("uid") || "").trim();
 
-  return processVerification({ reqId, token, uid, env: context.env, isGet: true });
+  return processVerification({
+    reqId,
+    token,
+    uid,
+    env: context.env,
+    request: context.request,
+    isGet: true,
+  });
 }
 
 export async function onRequestPost(context: {
@@ -44,7 +48,7 @@ export async function onRequestPost(context: {
   const uid = (body.uid || "").trim();
   const token = (body.token || body.oobCode || "").trim();
 
-  return processVerification({ reqId, token, uid, env, isGet: false });
+  return processVerification({ reqId, token, uid, env, request, isGet: false });
 }
 
 async function processVerification({
@@ -52,28 +56,30 @@ async function processVerification({
   token,
   uid,
   env,
+  request,
   isGet = false,
 }: {
   reqId: string;
   token: string;
   uid: string;
   env: Env;
+  request?: Request;
   isGet?: boolean;
 }): Promise<Response> {
   try {
     if (!reqId || !token) {
-      return errorResponse("Missing required parameters: reqId and token are required.", 400);
+      return errorResponse("Missing required parameters: reqId and token are required.", 400, undefined, {}, request, env);
     }
 
     // 1. Fetch emailChangeRequests/{reqId}
     const reqDoc = await firestoreGetDoc(`emailChangeRequests/${reqId}`, env);
     if (!reqDoc) {
-      return errorResponse("Verification link is invalid or has already been used.", 404);
+      return errorResponse("Verification link is invalid or has already been used.", 404, undefined, {}, request, env);
     }
 
     // 2. Validate user ID match if provided
     if (uid && reqDoc.userId && uid !== reqDoc.userId) {
-      return errorResponse("This verification link does not belong to the requested account.", 403);
+      return errorResponse("This verification link does not belong to the requested account.", 403, undefined, {}, request, env);
     }
 
     const effectiveUid = reqDoc.userId;
@@ -81,40 +87,75 @@ async function processVerification({
 
     // 3. Status checks for non-pending, non-completed requests
     if (reqDoc.status === "cancelled") {
-      return errorResponse("This email change request has been cancelled.", 410, { code: "cancelled" });
+      return errorResponse("This email change request has been cancelled.", 410, { code: "cancelled" }, {}, request, env);
     }
     if (reqDoc.status === "superseded") {
       return errorResponse(
         "A newer verification email was dispatched. Please check your inbox for the latest link.",
         410,
-        { code: "superseded" }
+        { code: "superseded" },
+        {},
+        request,
+        env
       );
     }
 
     // 4. Secure Token Hash Comparison (MUST run before completed return to prevent token forgery)
     const computedHash = await hashToken(token);
     if (!reqDoc.tokenHash || computedHash !== reqDoc.tokenHash) {
-      return errorResponse("This verification token is invalid.", 403, { code: "invalid_token" });
+      return errorResponse("This verification token is invalid.", 403, { code: "invalid_token" }, {}, request, env);
     }
 
-    if (reqDoc.status === "completed" || reqDoc.status === "verified") {
-      let customToken = "";
-      try {
-        customToken = await adminCreateCustomToken(env, effectiveUid);
-      } catch (tokErr) {
-        console.warn("[COMPLETED REQ CUSTOM TOKEN NOTICE]", tokErr);
+    const alreadyCompleted = reqDoc.status === "completed" || reqDoc.status === "verified";
+    if (alreadyCompleted) {
+      return jsonResponse(
+        {
+          success: true,
+          alreadyCompleted: true,
+          verified: true,
+          completed: true,
+          uid: effectiveUid,
+          oldEmail: reqDoc.oldEmail,
+          newEmail: reqDoc.newEmail,
+          message: "Email address change has already been verified and completed.",
+        },
+        200,
+        {},
+        request,
+        env
+      );
+    }
+
+    // Read-only GET confirmation gate: never mutate Auth or Firestore on GET (scanner-safe)
+    if (isGet) {
+      if (reqDoc.status === "expired" || now > (reqDoc.expiresAt || 0)) {
+        return errorResponse(
+          "This verification link has expired. Please return to LinkCloud and request a new one.",
+          410,
+          { code: "expired" },
+          {},
+          request,
+          env
+        );
       }
-      return jsonResponse({
-        success: true,
-        alreadyCompleted: true,
-        verified: true,
-        completed: true,
-        uid: effectiveUid,
-        oldEmail: reqDoc.oldEmail,
-        newEmail: reqDoc.newEmail,
-        customToken,
-        message: "Email address change has already been verified and completed.",
-      });
+      return jsonResponse(
+        {
+          success: true,
+          readOnly: true,
+          requiresPostConfirmation: true,
+          verified: false,
+          completed: false,
+          status: reqDoc.status || "pending",
+          uid: effectiveUid,
+          oldEmail: reqDoc.oldEmail,
+          newEmail: reqDoc.newEmail,
+          message: "Verification link is valid. Submit confirmation via POST to apply the email update.",
+        },
+        200,
+        {},
+        request,
+        env
+      );
     }
 
     // 5. Server-enforced Expiration Check (5-minute TTL)

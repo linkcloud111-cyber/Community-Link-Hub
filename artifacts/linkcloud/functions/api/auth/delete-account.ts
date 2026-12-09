@@ -1,6 +1,6 @@
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
   getServiceAccount,
   getGoogleAccessToken,
@@ -13,15 +13,11 @@ import {
   firestoreRunQueryField,
 } from "../email-change/_firestore";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -32,21 +28,28 @@ export async function onRequestPost(context: {
 
   const authHeader = request.headers.get("Authorization") || "";
   const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
-  if (!idToken) {
-    return errorResponse("Authentication required.", 401);
+  if (!idToken || idToken.split(".").length !== 3) {
+    return errorResponse("Authentication required.", 401, undefined, {}, request, env);
   }
 
   let decoded: { uid: string; email?: string };
   try {
     decoded = await verifyFirebaseIdToken(idToken, env);
   } catch {
-    return errorResponse("Invalid or expired authentication token.", 401);
+    return errorResponse("Invalid or expired authentication token.", 401, undefined, {}, request, env);
   }
 
   const uid = decoded.uid;
   const serviceAccount = getServiceAccount(env);
   if (!serviceAccount) {
-    return errorResponse("Account deletion service is temporarily unavailable.", 503);
+    return errorResponse(
+      "Account deletion service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+      503,
+      undefined,
+      {},
+      request,
+      env
+    );
   }
 
   try {
@@ -57,7 +60,14 @@ export async function onRequestPost(context: {
       userDoc?.role === "webmaster" ||
       (webmasterDoc && webmasterDoc.active !== false)
     ) {
-      return errorResponse("Security Protection: Webmaster accounts cannot be self-deleted.", 403);
+      return errorResponse(
+        "Security Protection: Webmaster accounts cannot be self-deleted.",
+        403,
+        undefined,
+        {},
+        request,
+        env
+      );
     }
 
     const email = typeof userDoc?.email === "string" ? userDoc.email.trim().toLowerCase() : (decoded.email || "").trim().toLowerCase();
@@ -172,7 +182,7 @@ export async function onRequestPost(context: {
       false
     ).catch(() => {});
 
-    return jsonResponse({ success: true });
+    return jsonResponse({ success: true }, 200, {}, request, env);
   } catch (err: any) {
     const msg = String(err?.message || "");
     const isTransient =
@@ -187,7 +197,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Account deletion service is temporarily busy. Please try again in a moment."
         : "Failed to delete account. Please try again.",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

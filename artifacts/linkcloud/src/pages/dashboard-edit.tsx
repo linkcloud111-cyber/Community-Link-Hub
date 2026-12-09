@@ -10,10 +10,13 @@ import {
   getLiveTagStats,
   getGroupLimits,
   getGroupOwnerUid,
+  normalizeLegacyTagsArray,
+  trimTagsInputToMax,
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
 import { uploadToCloudinary } from "@/lib/cloudinary";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
+import { isLocationOptionDisabled } from "@/lib/location-utils";
 import type { Group } from "@/lib/types";
 import { toast } from "sonner";
 import {
@@ -46,7 +49,7 @@ export default function DashboardEdit() {
     activeLanguages: languages,
   } = useTaxonomy();
 
-  const { activeStates, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
+  const { states, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
 
   const [group, setGroup] = useState<Group | null>(null);
   const [loading, setLoading] = useState(true);
@@ -67,6 +70,7 @@ export default function DashboardEdit() {
   const [rules, setRules] = useState("");
   const [minimumAge, setMinimumAge] = useState("All Ages");
   const [tagsInput, setTagsInput] = useState("");
+  const [initialLegacyTagCount, setInitialLegacyTagCount] = useState(0);
   const [joinUrl, setJoinUrl] = useState("");
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [logoPreview, setLogoPreview] = useState<string>("");
@@ -90,7 +94,9 @@ export default function DashboardEdit() {
           setDescription(g.description || "");
           setRules(g.rules || "");
           setMinimumAge(g.minimumAge ? String(g.minimumAge) : "All Ages");
-          setTagsInput(g.tags && Array.isArray(g.tags) ? g.tags.join(", ") : "");
+          const normalizedTags = normalizeLegacyTagsArray(g.tags);
+          setInitialLegacyTagCount(normalizedTags.length);
+          setTagsInput(normalizedTags.join(", "));
           setJoinUrl(g.joinUrl);
           setLogoPreview(g.logoUrl || "");
         }
@@ -103,8 +109,8 @@ export default function DashboardEdit() {
     load();
   }, [id]);
 
-  const districts = state ? getDistrictsForState(state) : [];
-  const cities = state ? getCitiesForDistrict(state, district) : [];
+  const districts = state ? getDistrictsForState(state, true) : [];
+  const cities = state ? getCitiesForDistrict(state, district, true) : [];
   const activePlatform = platforms.find(
     (p) =>
       p.name.toLowerCase() === (platform || "").toLowerCase() ||
@@ -162,9 +168,27 @@ export default function DashboardEdit() {
       return;
     }
 
-    const tagCheck = parseAndValidateTags(tagsInput, { required: false, maxTags: groupLimits.maxTags });
+    const isWebmasterEditor = Boolean(isWebmaster || profile?.role === "webmaster");
+    const parsedRawCount = normalizeLegacyTagsArray(tagsInput).length;
+    const preserveLegacyTagsLimit =
+      initialLegacyTagCount > groupLimits.maxTags &&
+      parsedRawCount <= initialLegacyTagCount &&
+      (isWebmasterEditor || parsedRawCount <= 25);
+    const effectiveTagMax = preserveLegacyTagsLimit
+      ? isWebmasterEditor
+        ? Math.max(groupLimits.maxTags, parsedRawCount)
+        : Math.min(25, Math.max(groupLimits.maxTags, initialLegacyTagCount))
+      : groupLimits.maxTags;
+
+    const tagCheck = parseAndValidateTags(tagsInput, { required: false, maxTags: effectiveTagMax });
     if (!tagCheck.valid) {
-      toast.error(tagCheck.error || "Please enter valid tags.");
+      if (!isWebmasterEditor && parsedRawCount > 25) {
+        toast.error(
+          `This legacy group has ${parsedRawCount} tags (database max: 25). Click "Auto-trim to max tags" to save updates.`
+        );
+      } else {
+        toast.error(tagCheck.error || "Please enter valid tags.");
+      }
       return;
     }
 
@@ -470,9 +494,9 @@ export default function DashboardEdit() {
                 className={`${inputClass} cursor-pointer`}
               >
                 <option value="">Select State</option>
-                {activeStates.map((s) => (
+                {states.map((s) => (
                   <option key={s.id} value={s.name}>
-                    {s.name}
+                    {isLocationOptionDisabled(s) ? `${s.name} (Disabled)` : s.name}
                   </option>
                 ))}
               </select>
@@ -494,7 +518,7 @@ export default function DashboardEdit() {
                 <option value="">{state ? "Select District" : "Select State First"}</option>
                 {districts.map((d) => (
                   <option key={d.id} value={d.name}>
-                    {d.name}
+                    {isLocationOptionDisabled(d) ? `${d.name} (Disabled)` : d.name}
                   </option>
                 ))}
               </select>
@@ -513,7 +537,7 @@ export default function DashboardEdit() {
                   <option value="">Select City</option>
                   {cities.map((c) => (
                     <option key={c.id} value={c.name}>
-                      {c.name}
+                      {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
                     </option>
                   ))}
                   {city && !cities.some((c) => c.name === city) && (
@@ -564,17 +588,25 @@ export default function DashboardEdit() {
             <div>
               {(() => {
                 const tagStats = getLiveTagStats(tagsInput, groupLimits.maxTags);
+                const isLegacyOver =
+                  tagStats.count > groupLimits.maxTags &&
+                  initialLegacyTagCount > groupLimits.maxTags;
+                const exceedsFirestoreCap = tagStats.count > 25 && !isWebmasterRole;
+                const effectiveUiMax =
+                  isLegacyOver && !exceedsFirestoreCap
+                    ? Math.min(25, Math.max(groupLimits.maxTags, initialLegacyTagCount))
+                    : groupLimits.maxTags;
                 const tagCheck = tagsInput.trim()
-                  ? parseAndValidateTags(tagsInput, { required: false, maxTags: groupLimits.maxTags })
+                  ? parseAndValidateTags(tagsInput, { required: false, maxTags: effectiveUiMax })
                   : null;
                 return (
                   <>
-                    <div className="flex justify-between items-center mb-1.5">
+                    <div className="flex flex-wrap justify-between items-center gap-2 mb-1.5">
                       <label className={labelClass}>Tags (Optional)</label>
                       <span
                         className={`text-xs font-bold ${
                           tagStats.count > groupLimits.maxTags || (tagCheck && !tagCheck.valid)
-                            ? "text-destructive"
+                            ? "text-amber-600 dark:text-amber-400"
                             : "text-muted-foreground"
                         }`}
                       >
@@ -585,10 +617,28 @@ export default function DashboardEdit() {
                       value={tagsInput}
                       onChange={(e) => setTagsInput(e.target.value)}
                       className={`${inputClass} ${
-                        tagCheck && !tagCheck.valid ? "border-destructive focus:ring-destructive" : ""
+                        tagCheck && !tagCheck.valid && !isLegacyOver ? "border-destructive focus:ring-destructive" : ""
                       }`}
                       placeholder="jobs, electrician, whatsapp, cg, room rent"
                     />
+                    {tagStats.count > groupLimits.maxTags && (
+                      <div className="mt-2 p-2.5 rounded-lg border border-amber-500/30 bg-amber-500/10 flex flex-wrap items-center justify-between gap-2 text-xs">
+                        <span className="text-amber-800 dark:text-amber-300 font-medium">
+                          {exceedsFirestoreCap
+                            ? `Legacy listing has ${tagStats.count} tags (database rule cap is 25). Trim tags to save updates.`
+                            : `Legacy listing exceeds current limit (${tagStats.count}/${groupLimits.maxTags}). Other edits can still be saved.`}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setTagsInput(trimTagsInputToMax(tagsInput, groupLimits.maxTags))
+                          }
+                          className="px-2.5 py-1 rounded-md bg-amber-600 text-white font-semibold hover:bg-amber-700 transition shrink-0"
+                        >
+                          Auto-trim to max tags ({groupLimits.maxTags})
+                        </button>
+                      </div>
+                    )}
                     {tagCheck && !tagCheck.valid ? (
                       <p className="text-xs font-medium text-destructive mt-1 flex items-center gap-1">
                         <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {tagCheck.error}

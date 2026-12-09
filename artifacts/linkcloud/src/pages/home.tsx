@@ -225,7 +225,7 @@ export default function Home() {
             transition={{ duration: 0.35 }}
             className="w-full max-w-3xl space-y-5 z-10 px-1 sm:px-4"
           >
-            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-primary/10 text-primary text-xs sm:text-sm font-semibold tracking-wide border border-primary/20">
+            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-primary/10 text-primary text-xs sm:text-sm font-semibold tracking-wide border border-primary/20">
               <span aria-hidden="true">🇮🇳</span>
               <span>{settings?.siteTagline || "India's Public Community Directory"}</span>
             </span>

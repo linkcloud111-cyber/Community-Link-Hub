@@ -107,6 +107,7 @@ export function StatCards({ stats, onNavigate }: StatCardsProps) {
         const Icon = card.icon;
         return (
           <button
+            type="button"
             key={card.id}
             id={`stat-card-${card.id}`}
             onClick={card.action}

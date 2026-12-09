@@ -167,6 +167,7 @@ function makeProtectedFixtures() {
       searchEnabled: false,
       publicDirectoryEnabled: false,
       profileEditingEnabled: false,
+      showGroupLocation: false,
       autoApproveGroups: true,
       requireGroupLogo: true,
       maintenanceMode: true,
@@ -353,13 +354,13 @@ async function buildCloudflareResetHandler(mockState) {
                   return { valid: false, response: new Response(JSON.stringify({ error: "Missing Bearer token" }), { status: 401 }) };
                 }
                 const tok = auth.slice(7).trim();
-                if (tok === "expired_token" || tok === "invalid_token") {
+                if (tok === "expired.user.tok" || tok === "invalid.user.tok") {
                   return { valid: false, response: new Response(JSON.stringify({ error: "Invalid or expired token" }), { status: 401 }) };
                 }
-                if (tok === "member_token") {
+                if (tok === "member.user.tok") {
                   return { valid: false, response: new Response(JSON.stringify({ error: "Forbidden: Webmaster authority required" }), { status: 403 }) };
                 }
-                if (tok === "webmaster_token") {
+                if (tok === "webmaster.wm.tok") {
                   return { valid: true, uid: "wm_uid", email: "wm@linkcloud.example" };
                 }
                 return { valid: false, response: new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401 }) };
@@ -447,8 +448,8 @@ async function buildNodeResetHandler(mockState) {
                 contents: `
                   exports.getAuth = () => ({
                     verifyIdToken: async (tok) => {
-                      if (tok === "webmaster_token") return { uid: "wm_uid", email: "wm@linkcloud.example" };
-                      if (tok === "member_token") return { uid: "member_1", email: "asha@example.com" };
+                      if (tok === "webmaster.wm.tok") return { uid: "wm_uid", email: "wm@linkcloud.example" };
+                      if (tok === "member.user.tok") return { uid: "member_1", email: "asha@example.com" };
                       throw new Error("auth/id-token-expired");
                     }
                   });
@@ -645,34 +646,34 @@ async function run() {
   check(unauthCf.status === 401 && unauthNode.status === 401, "Unauthenticated request returns 401 on CF and Node");
 
   // Expired/invalid token
-  const expiredCf = await postCf(validBody(), "expired_token");
-  const expiredNode = await nodeReset({ headers: { Authorization: "Bearer expired_token" }, body: validBody() });
+  const expiredCf = await postCf(validBody(), "expired.user.tok");
+  const expiredNode = await nodeReset({ headers: { Authorization: "Bearer expired.user.tok" }, body: validBody() });
   check(expiredCf.status === 401 && expiredNode.status === 401, "Expired/invalid token returns 401 on CF and Node");
 
   // Non-webmaster member
-  const memberCf = await postCf(validBody(), "member_token");
-  const memberNode = await nodeReset({ headers: { Authorization: "Bearer member_token" }, body: validBody() });
+  const memberCf = await postCf(validBody(), "member.user.tok");
+  const memberNode = await nodeReset({ headers: { Authorization: "Bearer member.user.tok" }, body: validBody() });
   check(memberCf.status === 403 && memberNode.status === 403, "Non-webmaster user returns 403 on CF and Node");
 
   // Non-POST method on Node
-  const getMethodNode = await nodeReset({ method: "GET", headers: { Authorization: "Bearer webmaster_token" } });
+  const getMethodNode = await nodeReset({ method: "GET", headers: { Authorization: "Bearer webmaster.wm.tok" } });
   check(getMethodNode.status === 405, "GET method rejected with 405 Method Not Allowed");
 
   // Spoofed role/uid/forbidden keys
-  const spoofCf = await postCf(validBody({ role: "webmaster", uid: "wm_uid", wipeAll: true }), "webmaster_token");
+  const spoofCf = await postCf(validBody({ role: "webmaster", uid: "wm_uid", wipeAll: true }), "webmaster.wm.tok");
   check(spoofCf.status === 400, "Spoofed identity/forbidden fields rejected with 400");
 
   // Wrong confirmation phrase (case-sensitive)
-  const badPhraseCf = await postCf(validBody({ confirmationPhrase: "restore default settings" }), "webmaster_token");
+  const badPhraseCf = await postCf(validBody({ confirmationPhrase: "restore default settings" }), "webmaster.wm.tok");
   const emptyPhraseNode = await nodeReset({
-    headers: { Authorization: "Bearer webmaster_token" },
+    headers: { Authorization: "Bearer webmaster.wm.tok" },
     body: validBody({ confirmationPhrase: "" }),
   });
   check(badPhraseCf.status === 400 && emptyPhraseNode.status === 400, "Wrong or empty confirmation phrase rejected with 400");
 
   // Unknown group / Tier 3 field attempt / empty selection
-  const unknownGroupCf = await postCf(validBody({ groups: ["blockedSubmissionEmails"] }), "webmaster_token");
-  const emptySelCf = await postCf(validBody({ groups: [], includeSubmissionMode: false }), "webmaster_token");
+  const unknownGroupCf = await postCf(validBody({ groups: ["blockedSubmissionEmails"] }), "webmaster.wm.tok");
+  const emptySelCf = await postCf(validBody({ groups: [], includeSubmissionMode: false }), "webmaster.wm.tok");
   check(unknownGroupCf.status === 400 && emptySelCf.status === 400, "Unknown/Tier-3 group and empty selection rejected with 400");
 
   check(
@@ -681,7 +682,7 @@ async function run() {
   );
 
   // ─── 2. Behavior & Byte-Identical Tier-3 Preservation (Default 30-Key Reset; Opt-Ins & 46 Tier-3 UNCHANGED) ──
-  const resDefaultReset = await postCf(validBody(), "webmaster_token");
+  const resDefaultReset = await postCf(validBody(), "webmaster.wm.tok");
   const bodyDefaultReset = await resDefaultReset.json();
   const afterSite2 = mock1.store["settings/site"];
 
@@ -700,6 +701,7 @@ async function run() {
       afterSite2.filterSettings.verifiedFilterEnabled === undefined &&
       afterSite2.metaTitle === "Custom Meta Title" &&
       afterSite2.favoritesEnabled === false &&
+      afterSite2.showGroupLocation === false &&
       afterSite2.submissionMode === "public" &&
       mock1.cachePurged === 1 &&
       mock1.robotsInvalidated === 1,
@@ -784,7 +786,7 @@ async function run() {
       auditDoc.skippedKeys.includes("metaTitle") &&
       auditDoc.skippedKeys.includes("favoritesEnabled") &&
       auditDoc.skippedKeys.includes("submissionMode") &&
-      !auditStr.includes("webmaster_token") &&
+      !auditStr.includes("webmaster.wm.tok") &&
       !auditStr.includes("password"),
     "Tamper-proof audit_logs entry written with operationId, uid, counts, verificationResult, and zero secrets"
   );
@@ -792,7 +794,7 @@ async function run() {
   // ─── 3. Idempotent Replay Test (Same operationId) ─────────────────────────
   const writesBeforeReplay = mock1.ops.siteWrites;
   const auditsBeforeReplay = mock1.ops.auditWrites;
-  const replayRes = await postCf(validBody(), "webmaster_token");
+  const replayRes = await postCf(validBody(), "webmaster.wm.tok");
   const replayJson = await replayRes.json();
   check(
     replayRes.status === 200 &&
@@ -806,7 +808,7 @@ async function run() {
 
   // ─── 4. Opt-In Groups (seo_defaults + feature_toggles) + Opt-In Submission Mode via Node Handler ──
   const optInRes = await nodeReset({
-    headers: { Authorization: "Bearer webmaster_token" },
+    headers: { Authorization: "Bearer webmaster.wm.tok" },
     body: validBody({
       groups: ALL_GROUPS,
       includeSubmissionMode: true,
@@ -820,13 +822,14 @@ async function run() {
   check(
     optInRes.status === 200 &&
       optInJson.success === true &&
-      optInJson.restoredKeys.length === 48 &&
+      optInJson.restoredKeys.length === 49 &&
       mock1.store["settings/site"].metaTitle === DEFAULT_SITE_SETTINGS.metaTitle &&
       mock1.store["settings/site"].favoritesEnabled === DEFAULT_SITE_SETTINGS.favoritesEnabled &&
+      mock1.store["settings/site"].showGroupLocation === DEFAULT_SITE_SETTINGS.showGroupLocation &&
       mock1.store["settings/site"].submissionMode === "signin" &&
       alteredTier3AfterAll.length === 0 &&
       mock1.nodeSeoInvalidated === 1,
-    "Node handler with all opt-ins (seo_defaults + feature_toggles + includeSubmissionMode=true) restores 48 keys while keeping all 46 Tier 3 fields untouched"
+    "Node handler with all opt-ins (seo_defaults + feature_toggles + includeSubmissionMode=true) restores 49 keys while keeping all 46 Tier 3 fields untouched"
   );
 
   // ─── 5. Partial-Write Failure + Safe Idempotent Retry ──────────────────────
@@ -844,7 +847,7 @@ async function run() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: "Bearer webmaster_token",
+        Authorization: "Bearer webmaster.wm.tok",
       },
       body: JSON.stringify(validBody({ groups: ["identity_branding"], operationId: partialOpId })),
     }),
@@ -868,7 +871,7 @@ async function run() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: "Bearer webmaster_token",
+        Authorization: "Bearer webmaster.wm.tok",
       },
       body: JSON.stringify(validBody({ groups: ["identity_branding"], operationId: partialOpId })),
     }),
@@ -892,7 +895,7 @@ async function run() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: "Bearer webmaster_token",
+        Authorization: "Bearer webmaster.wm.tok",
       },
       body: JSON.stringify(validBody({ groups: ["hero_footer"], operationId: "op_1733530003_wfail01" })),
     }),
@@ -907,7 +910,7 @@ async function run() {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        Authorization: "Bearer webmaster_token",
+        Authorization: "Bearer webmaster.wm.tok",
       },
       body: JSON.stringify(validBody({ groups: ["hero_footer"], operationId: auditFailOpId })),
     }),

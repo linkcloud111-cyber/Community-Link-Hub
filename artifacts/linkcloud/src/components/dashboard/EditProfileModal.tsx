@@ -27,6 +27,7 @@ import {
 import { PhoneInput } from "@/components/ui/phone-input";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { uploadToCloudinary } from "@/lib/cloudinary";
+import { isLocationOptionDisabled } from "@/lib/location-utils";
 import type { UserProfile } from "@/lib/types";
 
 const makeAvatarSvg = (bg1: string, bg2: string, label: string) =>
@@ -51,7 +52,7 @@ interface EditProfileModalProps {
 }
 
 export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfileModalProps) {
-  const { activeStates, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
+  const { states, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
   const { settings } = useSiteSettings();
 
   // Form Fields
@@ -110,9 +111,9 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
 
   if (!isOpen) return null;
 
-  const currentDistricts = selectedState ? getDistrictsForState(selectedState).map((d) => d.name) : [];
+  const currentDistricts = selectedState ? getDistrictsForState(selectedState, true) : [];
   const currentCities = selectedState
-    ? getCitiesForDistrict(selectedState, selectedDistrict).map((c) => c.name)
+    ? getCitiesForDistrict(selectedState, selectedDistrict, true)
     : [];
 
   // ─── 1. Full Name Validation ──────────────────────────────────────────────
@@ -399,6 +400,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
           </div>
 
           <button
+            type="button"
             onClick={onClose}
             disabled={saving}
             aria-label="Close edit profile modal"
@@ -532,7 +534,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
                   setNameTouched(true);
                 }}
                 onBlur={() => setNameTouched(true)}
-                placeholder="RAHUL SHARMA"
+                placeholder="Enter your full name"
                 error={nameState === "invalid" ? nameErrorMessage : null}
                 showSuccessCheck={nameState === "valid"}
                 showInlineError={false}
@@ -599,7 +601,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
               error={phoneErrorMessage}
               showSuccessCheck={phoneState === "valid"}
               showInlineError={true}
-              placeholder="9876543210"
+              placeholder="Enter 10-digit mobile number"
             />
           </div>
 
@@ -629,9 +631,9 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
                   )}`}
                 >
                   <option value="">Select State</option>
-                  {activeStates.map((st) => (
+                  {states.map((st) => (
                     <option key={st.id} value={st.name}>
-                      {st.name}
+                      {isLocationOptionDisabled(st) ? `${st.name} (Disabled)` : st.name}
                     </option>
                   ))}
                 </select>
@@ -673,8 +675,8 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
                 >
                   <option value="">Select District</option>
                   {currentDistricts.map((d) => (
-                    <option key={d} value={d}>
-                      {d}
+                    <option key={d.id} value={d.name}>
+                      {isLocationOptionDisabled(d) ? `${d.name} (Disabled)` : d.name}
                     </option>
                   ))}
                 </select>
@@ -716,11 +718,11 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
                   >
                     <option value="">Select City / Town</option>
                     {currentCities.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
+                      <option key={c.id} value={c.name}>
+                        {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
                       </option>
                     ))}
-                    {city && !currentCities.includes(city) && (
+                    {city && !currentCities.some((c) => c.name === city) && (
                       <option value={city}>{city}</option>
                     )}
                   </select>

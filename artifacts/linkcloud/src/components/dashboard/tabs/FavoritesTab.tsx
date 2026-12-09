@@ -89,6 +89,7 @@ export function FavoritesTab({ favorites, onRemoveFavorite }: FavoritesTabProps)
                   </div>
 
                   <button
+                    type="button"
                     onClick={() => onRemoveFavorite(group.id)}
                     className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-pink-600 hover:bg-pink-50 dark:hover:bg-pink-950/40 transition"
                     title="Remove from favorites"

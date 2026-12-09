@@ -48,6 +48,7 @@ export function MobileTopNav({
       {/* Left: Drawer Toggle & Brand */}
       <div className="flex items-center gap-2.5 min-w-0">
         <button
+          type="button"
           id="mobile-header-drawer-toggle"
           onClick={onOpenDrawer}
           className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
@@ -109,6 +110,7 @@ export function MobileTopNav({
         </button>
 
         <button
+          type="button"
           id="mobile-header-notifs-btn"
           onClick={onNavigateNotifications}
           className="min-w-[44px] min-h-[44px] relative flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-purple-50 dark:hover:bg-purple-950/50 transition"
@@ -121,6 +123,7 @@ export function MobileTopNav({
         </button>
 
         <button
+          type="button"
           id="mobile-header-avatar-btn"
           onClick={onNavigateProfile}
           className="min-w-[44px] min-h-[44px] flex items-center justify-center"
@@ -166,6 +169,7 @@ export function MobileBottomNav({
     >
       {/* 1. Home */}
       <button
+        type="button"
         id="mobile-nav-overview"
         onClick={() => onTabChange("overview")}
         className={`min-w-[48px] min-h-[48px] flex-1 flex flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-bold transition-all relative ${
@@ -183,6 +187,7 @@ export function MobileBottomNav({
 
       {/* 2. My Groups */}
       <button
+        type="button"
         id="mobile-nav-my-groups"
         onClick={() => onTabChange("my-groups")}
         className={`min-w-[48px] min-h-[48px] flex-1 flex flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-bold transition-all relative ${
@@ -201,6 +206,7 @@ export function MobileBottomNav({
       {/* 3. Favorites */}
       {favoritesEnabled && (
         <button
+          type="button"
           id="mobile-nav-favorites"
           onClick={() => onTabChange("favorites")}
           className={`min-w-[48px] min-h-[48px] flex-1 flex flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-bold transition-all relative ${
@@ -219,6 +225,7 @@ export function MobileBottomNav({
 
       {/* 4. More */}
       <button
+        type="button"
         id="mobile-nav-more"
         onClick={() => onTabChange("more")}
         className={`min-w-[48px] min-h-[48px] flex-1 flex flex-col items-center justify-center gap-1 rounded-xl text-[11px] font-bold transition-all relative ${

@@ -201,14 +201,14 @@ service cloud.firestore {
       // Subcollection: Email Change History
       match /email_history/{historyId} {
         allow read: if isUser(userId) || isWebmaster();
-        allow create, update: if isValidId(historyId) && (isUser(userId) || isWebmaster());
+        allow create, update: if isValidId(historyId) && ((isUser(userId) && isActiveUser()) || isWebmaster());
         allow delete: if isWebmaster();
       }
 
       // Subcollection: Active Email Change Projection
       match /emailChanges/{changeId} {
         allow read: if isUser(userId) || isWebmaster();
-        allow create, update: if isValidId(changeId) && (isUser(userId) || isWebmaster());
+        allow create, update: if isValidId(changeId) && ((isUser(userId) && isActiveUser()) || isWebmaster());
         allow delete: if isWebmaster();
       }
     }
@@ -337,10 +337,13 @@ service cloud.firestore {
     }
 
     // ─── Reports Collection ───
+    // Public and member report submissions are routed exclusively via /api/reports/submit
+    // (enforcing durable rate limits & cooldowns server-side). Direct client creates restricted to Webmaster.
     match /reports/{reportId} {
       allow read: if isWebmaster();
       allow create: if isValidId(reportId) &&
-        (isWebmaster() || siteFeatureEnabled('reportSystemEnabled')) &&
+        isWebmaster() &&
+        (siteFeatureEnabled('reportSystemEnabled') || isWebmaster()) &&
         incoming().keys().hasAll(['groupId', 'reportedBy', 'reportedByName', 'reason', 'details', 'status']) &&
         incoming().groupId is string && incoming().groupId.trim().size() > 0 && incoming().groupId.size() <= 128 &&
         incoming().reportedBy is string && incoming().reportedBy.size() <= 128 &&
@@ -357,6 +360,7 @@ service cloud.firestore {
     }
 
     // ─── Complaints Collection ───
+    // Submissions routed via /api/complaints/submit (enforcing server-side IP rate limits & validation).
     match /complaints/{complaintId} {
       allow read: if isWebmaster() || (
         isSignedIn() &&
@@ -364,7 +368,8 @@ service cloud.firestore {
         existing().email == request.auth.token.email
       );
       allow create: if isValidId(complaintId) &&
-        (isWebmaster() || siteFeatureEnabled('complaintSystemEnabled')) &&
+        isWebmaster() &&
+        (siteFeatureEnabled('complaintSystemEnabled') || isWebmaster()) &&
         incoming().keys().hasAll(['name', 'email', 'subject', 'message', 'status']) &&
         incoming().keys().hasOnly(['name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
         incoming().name is string && incoming().name.trim().size() >= 2 && incoming().name.size() <= 100 &&
@@ -377,6 +382,7 @@ service cloud.firestore {
     }
 
     // ─── Contact Messages Collection ───
+    // Submissions routed via /api/contacts/submit (enforcing server-side IP rate limits & validation).
     match /contacts/{contactId} {
       allow read: if isWebmaster() || (
         isSignedIn() &&
@@ -384,7 +390,8 @@ service cloud.firestore {
         existing().email == request.auth.token.email
       );
       allow create: if isValidId(contactId) &&
-        (isWebmaster() || siteFeatureEnabled('contactFormEnabled')) &&
+        isWebmaster() &&
+        (siteFeatureEnabled('contactFormEnabled') || isWebmaster()) &&
         incoming().keys().hasAll(['name', 'email', 'subject', 'message', 'status']) &&
         incoming().keys().hasOnly(['name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt']) &&
         incoming().name is string && incoming().name.trim().size() >= 2 && incoming().name.size() <= 100 &&
@@ -506,13 +513,10 @@ service cloud.firestore {
       );
       allow update, delete: if false;
     }
+    // Legacy auditLogs collection: retired for new writes (use canonical audit_logs); read-only for historical audit review.
     match /auditLogs/{logId} {
       allow read: if isWebmaster();
-      allow create: if isValidId(logId) && (
-        isWebmaster() ||
-        (isSignedIn() && (incoming().get('actorUid', '') == request.auth.uid || incoming().get('adminUid', '') == request.auth.uid))
-      );
-      allow update, delete: if false;
+      allow create, update, delete: if false;
     }
 
     // ─── Authentication Forensic Event Logs ───
@@ -520,7 +524,7 @@ service cloud.firestore {
     // Strictly forbids storing sensitive credential fields; read restricted to Webmaster; immutable.
     match /auth_logs/{logId} {
       allow read: if isWebmaster();
-      allow create: if isValidId(logId) &&
+      allow create: if isWebmaster() && isValidId(logId) &&
         incoming().keys().hasAll(['event', 'method', 'outcome', 'failureType', 'portal', 'timestampIso']) &&
         incoming().event is string && incoming().event.size() <= 100 &&
         incoming().method is string && incoming().method.size() <= 40 &&

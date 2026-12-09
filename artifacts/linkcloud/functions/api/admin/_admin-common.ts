@@ -33,20 +33,33 @@ export function isFirestoreTransientError(err: any): boolean {
   );
 }
 
-export function handleAdminFirestoreError(err: any, fallbackMessage: string): Response {
+export function handleAdminFirestoreError(
+  err: any,
+  fallbackMessage: string,
+  request?: Request,
+  env?: Env
+): Response {
   if (isFirestoreQuotaError(err)) {
     return errorResponse(
       "Firestore daily quota exceeded. Daily quota resets tomorrow; please try again later or check your Firebase Spark/Blaze plan.",
-      503
+      503,
+      undefined,
+      {},
+      request,
+      env
     );
   }
   if (isFirestoreTransientError(err)) {
     return errorResponse(
       "Database service is temporarily unavailable. Please try again shortly.",
-      503
+      503,
+      undefined,
+      {},
+      request,
+      env
     );
   }
-  return errorResponse(err?.message || fallbackMessage, 500);
+  return errorResponse(err?.message || fallbackMessage, 500, undefined, {}, request, env);
 }
 
 export async function requireWebmasterAuth(
@@ -57,15 +70,29 @@ export async function requireWebmasterAuth(
   if (!authHeader.startsWith("Bearer ")) {
     return {
       valid: false,
-      response: errorResponse("Authentication required: Missing Bearer token.", 401),
+      response: errorResponse(
+        "Authentication required: Missing Bearer token.",
+        401,
+        undefined,
+        {},
+        request,
+        env
+      ),
     };
   }
 
   const idToken = authHeader.replace("Bearer ", "").trim();
-  if (!idToken) {
+  if (!idToken || idToken.split(".").length !== 3) {
     return {
       valid: false,
-      response: errorResponse("Authentication required: Empty Bearer token.", 401),
+      response: errorResponse(
+        "Authentication required: Empty or malformed Bearer token.",
+        401,
+        undefined,
+        {},
+        request,
+        env
+      ),
     };
   }
 
@@ -78,18 +105,40 @@ export async function requireWebmasterAuth(
   } catch (err: any) {
     const msg = String(err?.message || err || "");
     console.warn("[Admin Auth] Token verification failed:", msg);
+    if (msg.includes("Service account") || msg.includes("FIREBASE_SERVICE_ACCOUNT_KEY")) {
+      return {
+        valid: false,
+        response: errorResponse(
+          "Server auth configuration unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
+          503,
+          undefined,
+          {},
+          request,
+          env
+        ),
+      };
+    }
     if (isFirestoreQuotaError(err) || isFirestoreTransientError(err)) {
       return {
         valid: false,
         response: handleAdminFirestoreError(
           err,
-          "Authentication service temporarily unavailable."
+          "Authentication service temporarily unavailable.",
+          request,
+          env
         ),
       };
     }
     return {
       valid: false,
-      response: errorResponse("Invalid or expired authentication token.", 401),
+      response: errorResponse(
+        "Invalid or expired authentication token.",
+        401,
+        undefined,
+        {},
+        request,
+        env
+      ),
     };
   }
 
@@ -111,7 +160,14 @@ export async function requireWebmasterAuth(
 
     return {
       valid: false,
-      response: errorResponse("Forbidden: Webmaster authority required.", 403),
+      response: errorResponse(
+        "Forbidden: Webmaster authority required.",
+        403,
+        undefined,
+        {},
+        request,
+        env
+      ),
     };
   } catch (err: any) {
     console.warn("[Admin Auth] Webmaster role lookup failed:", err?.message || err);
@@ -119,7 +175,9 @@ export async function requireWebmasterAuth(
       valid: false,
       response: handleAdminFirestoreError(
         err,
-        "Database service temporarily unavailable while verifying Webmaster permissions."
+        "Database service temporarily unavailable while verifying Webmaster permissions.",
+        request,
+        env
       ),
     };
   }

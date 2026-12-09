@@ -305,11 +305,7 @@ export async function getAuthEventLogs(
         : query(colRef, orderBy("createdAt", "desc"), limit(limitCount));
     };
 
-    const [authLogsSnap, eventLogsSnap] = await Promise.all([
-      getDocs(buildQuery("auth_logs")).catch(() => null),
-      getDocs(buildQuery("auth_event_logs")).catch(() => null),
-    ]);
-
+    const eventLogsSnap = await getDocs(buildQuery("auth_event_logs")).catch(() => null);
     const combined: AuthEventLogRecord[] = [];
     const seenKeys = new Set<string>();
 
@@ -325,13 +321,18 @@ export async function getAuthEventLogs(
       }
     };
 
-    addSnapDocs(authLogsSnap);
     addSnapDocs(eventLogsSnap);
+
+    // Legacy read-only fallback for historical records stored prior to collection consolidation
+    if (combined.length < limitCount) {
+      const legacyAuthLogsSnap = await getDocs(buildQuery("auth_logs")).catch(() => null);
+      addSnapDocs(legacyAuthLogsSnap);
+    }
 
     combined.sort((a, b) => (b.timestampIso || "").localeCompare(a.timestampIso || ""));
     return combined.slice(0, limitCount);
   } catch (err) {
-    console.warn("[AUTH LOGGER] Failed to fetch auth_logs / auth_event_logs:", err);
+    console.warn("[AUTH LOGGER] Failed to fetch auth_event_logs:", err);
     return [];
   }
 }

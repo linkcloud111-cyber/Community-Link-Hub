@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
-import { collection, doc, getDocs, onSnapshot } from "firebase/firestore";
+import { collection, doc, getDocs, limit, onSnapshot, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { LocationState, LocationDistrict, LocationCity } from "@/lib/types";
 import {
@@ -28,6 +28,7 @@ interface LocationContextType {
   getCitiesForDistrict: (stateName: string, districtName?: string, includeDisabled?: boolean) => LocationCity[];
   isStateEnabled: (stateName: string) => boolean;
   isDistrictEnabled: (stateName: string, districtName: string) => boolean;
+  isCityEnabled: (stateName: string, districtName: string | undefined, cityName: string) => boolean;
   searchLocations: (query: string) => LocationSearchResult[];
 }
 
@@ -109,7 +110,7 @@ async function loadDistricts(forceRefresh = false): Promise<LocationDistrict[]> 
   }
   if (!forceRefresh && inFlightDistricts) return inFlightDistricts;
 
-  inFlightDistricts = getDocs(collection(db, "districts"))
+  inFlightDistricts = getDocs(query(collection(db, "districts"), limit(1500)))
     .then((snap) => {
       if (snap.empty) {
         sessionDistrictsCache = {
@@ -193,7 +194,7 @@ async function loadCities(forceRefresh = false): Promise<LocationCity[]> {
   }
   if (!forceRefresh && inFlightCities) return inFlightCities;
 
-  inFlightCities = getDocs(collection(db, "cities"))
+  inFlightCities = getDocs(query(collection(db, "cities"), limit(1500)))
     .then((snap) => {
       const list: LocationCity[] = snap.docs.map((d) => {
         const data = d.data();
@@ -438,6 +439,22 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     return dist ? dist.enabled !== false && dist.status !== "disabled" : true;
   };
 
+  const isCityEnabled = (stateName: string, districtName: string | undefined, cityName: string) => {
+    if (!cityName) return true;
+    const normState = (stateName || "").toLowerCase().trim();
+    const normDist = (districtName || "").toLowerCase().trim();
+    const normCity = cityName.toLowerCase().trim();
+    const matched = cities.find((c) => {
+      if (c.name.toLowerCase().trim() !== normCity) return false;
+      if (normState && c.stateName.toLowerCase().trim() !== normState) return false;
+      if (normDist && c.districtName && c.districtName.toLowerCase().trim() !== normDist) {
+        return false;
+      }
+      return true;
+    });
+    return matched ? matched.enabled !== false && matched.status !== "disabled" : true;
+  };
+
   const searchLocations = (query: string): LocationSearchResult[] => {
     const q = query.trim().toLowerCase();
     if (!q) return [];
@@ -497,6 +514,7 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         getCitiesForDistrict,
         isStateEnabled,
         isDistrictEnabled,
+        isCityEnabled,
         searchLocations,
       }}
     >

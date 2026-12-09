@@ -15,6 +15,7 @@ import type { UserProfile } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { formatIndianMobileDisplay } from "@/lib/utils";
+import { formatLocation } from "@/lib/location-utils";
 import {
   EmailVerificationTooltip,
   EmailVerificationHelperText,
@@ -68,6 +69,7 @@ export function ProfileTab({
 
         {canEditProfile ? (
           <button
+            type="button"
             onClick={onEditProfile}
             className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 transition shadow-sm self-start sm:self-auto"
           >
@@ -95,6 +97,7 @@ export function ProfileTab({
             </div>
             {canEditProfile && (
               <button
+                type="button"
                 onClick={onEditProfile}
                 className="absolute -bottom-1 -right-1 min-w-[44px] min-h-[44px] flex items-center justify-center bg-purple-600 hover:bg-purple-700 text-white rounded-xl text-xs shadow transition"
                 title="Change Avatar"
@@ -160,6 +163,7 @@ export function ProfileTab({
               <div className="flex items-center gap-1.5 flex-shrink-0">
                 {(!isEmailVerified || activePendingEmail) && (
                   <button
+                    type="button"
                     onClick={onCheckEmailStatus}
                     className="min-h-[44px] px-2 text-xs font-bold text-amber-700 dark:text-amber-300 hover:underline inline-flex items-center"
                   >
@@ -167,6 +171,7 @@ export function ProfileTab({
                   </button>
                 )}
                 <button
+                  type="button"
                   onClick={onOpenEmailModal}
                   className="min-h-[44px] px-2 text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center"
                 >
@@ -213,6 +218,7 @@ export function ProfileTab({
                 {userPhone ? formatIndianMobileDisplay(userPhone) : "No mobile number linked"}
               </span>
               <button
+                type="button"
                 onClick={onOpenPhoneModal}
                 className="min-h-[44px] px-2 text-xs font-bold text-purple-600 dark:text-purple-400 hover:underline inline-flex items-center flex-shrink-0"
               >
@@ -237,9 +243,10 @@ export function ProfileTab({
               Location (State / District / City)
             </span>
             <span className="text-sm font-semibold text-slate-900 dark:text-white">
-              {[profile?.city, profile?.district, profile?.state, "India"]
-                .filter(Boolean)
-                .join(", ") || "India"}
+              {formatLocation(
+                { city: profile?.city, district: profile?.district, state: profile?.state },
+                { includeCountry: true, countryFallback: "India", fallback: "India" }
+              )}
             </span>
           </div>
         </div>

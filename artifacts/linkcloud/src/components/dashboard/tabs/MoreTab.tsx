@@ -200,6 +200,7 @@ export function MoreTab({
 
         {canEditProfile ? (
           <button
+            type="button"
             onClick={onEditProfile}
             className="px-3.5 py-2 rounded-xl text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/60 hover:bg-purple-100 transition border border-purple-200 dark:border-purple-800 flex-shrink-0"
           >
@@ -222,6 +223,7 @@ export function MoreTab({
             const Icon = item.icon;
             return (
               <button
+                type="button"
                 key={item.id}
                 id={`more-nav-${item.id}`}
                 onClick={item.action}
@@ -267,6 +269,7 @@ export function MoreTab({
             const Icon = item.icon;
             return (
               <button
+                type="button"
                 key={item.id}
                 id={`more-nav-${item.id}`}
                 onClick={item.action}
@@ -325,6 +328,7 @@ export function MoreTab({
       {/* Sign Out Button */}
       <div className="pt-2">
         <button
+          type="button"
           id="more-tab-logout-btn"
           onClick={onLogout}
           className="w-full min-h-[48px] flex items-center justify-center gap-2 p-3.5 rounded-2xl bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-700 dark:text-rose-400 border border-rose-200 dark:border-rose-800 font-bold text-sm transition shadow-sm"

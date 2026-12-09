@@ -105,7 +105,8 @@ export default function AdminReports() {
   };
 
   const handleToggleLinkHealth = async (group: Group) => {
-    const nextStatus = group.linkStatus === "inactive" ? "active" : "inactive";
+    const nextStatus =
+      (group.linkStatus || "active").toLowerCase() === "inactive" ? "active" : "inactive";
     setUpdatingId(group.id);
     try {
       await updateGroupInviteLink(group.id, group.joinUrl, nextStatus);
@@ -200,10 +201,12 @@ export default function AdminReports() {
 
   const filteredReports = reports.filter((r) => reportFilter === "all" || r.status === reportFilter);
   const pendingReports = reports.filter((r) => r.status === "pending");
-  const totalBrokenCount = groups.filter((g) => g.linkStatus === "inactive").length;
+  const totalBrokenCount = groups.filter(
+    (g) => (g.linkStatus || "active").toLowerCase() === "inactive"
+  ).length;
 
   const brokenGroups = groups.filter((g) => {
-    if (g.linkStatus !== "inactive") return false;
+    if ((g.linkStatus || "active").toLowerCase() !== "inactive") return false;
     if (linkSearch) {
       return (
         g.name.toLowerCase().includes(linkSearch.toLowerCase()) ||

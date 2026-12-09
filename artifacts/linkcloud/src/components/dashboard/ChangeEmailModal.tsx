@@ -797,6 +797,7 @@ export function ChangeEmailModal({
             </div>
           </div>
           <button
+            type="button"
             id="lc_change_email_close_btn"
             onClick={handleRequestClose}
             disabled={sending || resending || refreshing || cancelling}

@@ -4,15 +4,37 @@ import { getFirebaseAdminApp } from "./admin-api.ts";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 
+import { buildCorsHeaders } from "../lib/cors-config.ts";
+
 export const EMAIL_CHANGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const EMAIL_RESEND_COOLDOWN_MS = 30 * 1000; // 30 seconds
+const SESSION_REFRESH_WINDOW_MS = 10 * 60 * 1000;
+const MAX_REFRESH_PER_UID = 5;
+const nodeRefreshRateMap = new Map<string, number[]>();
 
-function sendJson(res: ServerResponse, data: any, status = 200) {
+function checkNodeRefreshLimit(key: string, now: number): boolean {
+  const cutoff = now - SESSION_REFRESH_WINDOW_MS;
+  const recent = (nodeRefreshRateMap.get(key) || []).filter((ts) => ts >= cutoff);
+  if (recent.length >= MAX_REFRESH_PER_UID) {
+    nodeRefreshRateMap.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  nodeRefreshRateMap.set(key, recent);
+  return true;
+}
+
+function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMessage) {
+  const cors = buildCorsHeaders({
+    requestOrigin: typeof req?.headers?.origin === "string" ? req.headers.origin : undefined,
+    requestUrl: req?.url,
+    methods: "GET, POST, OPTIONS",
+  });
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  for (const [k, v] of Object.entries(cors)) {
+    res.setHeader(k, v);
+  }
   res.end(JSON.stringify(data));
 }
 
@@ -70,14 +92,14 @@ export async function handleDevEmailChangeRequest(
   }
 
   const idToken = authHeader.replace("Bearer ", "").trim();
-  if (!idToken) {
-    sendJson(res, { error: "Authentication required: Empty Bearer token." }, 401);
+  if (!idToken || idToken.split(".").length !== 3) {
+    sendJson(res, { error: "Authentication failed: Invalid Bearer token." }, 401, req);
     return;
   }
 
   const app = getFirebaseAdminApp();
   if (!app) {
-    sendJson(res, { error: "Server authentication service unavailable." }, 503);
+    sendJson(res, { error: "Server authentication service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." }, 503, req);
     return;
   }
 
@@ -328,21 +350,32 @@ export async function handleDevEmailChangeVerify(
   res: ServerResponse
 ) {
   if (req.method === "OPTIONS") {
-    sendJson(res, {}, 204);
+    sendJson(res, {}, 204, req);
     return;
   }
-  if (req.method !== "POST") {
-    sendJson(res, { error: "Method not allowed. Use POST." }, 405);
+  if (req.method !== "GET" && req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use GET or POST." }, 405, req);
     return;
   }
 
-  const body = await parseBody(req);
-  const reqId = (body.reqId || body.requestId || "").trim();
-  const rawToken = (body.token || body.rawToken || "").trim();
-  const uid = (body.uid || "").trim();
+  const isGet = req.method === "GET";
+  let reqId = "";
+  let rawToken = "";
+  let uid = "";
+  if (isGet) {
+    const parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
+    reqId = (parsedUrl.searchParams.get("reqId") || parsedUrl.searchParams.get("requestId") || "").trim();
+    rawToken = (parsedUrl.searchParams.get("token") || parsedUrl.searchParams.get("oobCode") || "").trim();
+    uid = (parsedUrl.searchParams.get("uid") || "").trim();
+  } else {
+    const body = await parseBody(req);
+    reqId = (body.reqId || body.requestId || "").trim();
+    rawToken = (body.token || body.rawToken || "").trim();
+    uid = (body.uid || "").trim();
+  }
 
   if (!reqId || !rawToken) {
-    sendJson(res, { error: "Missing required parameters: reqId and token are required." }, 400);
+    sendJson(res, { error: "Missing required parameters: reqId and token are required." }, 400, req);
     return;
   }
 
@@ -351,45 +384,41 @@ export async function handleDevEmailChangeVerify(
   const now = Date.now();
 
   if (!firestore || !app) {
-    sendJson(res, { error: "Database service unavailable." }, 503);
+    sendJson(res, { error: "Database service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." }, 503, req);
     return;
   }
 
   try {
     const reqDoc = await firestore.collection("emailChangeRequests").doc(reqId).get();
     if (!reqDoc.exists) {
-      sendJson(res, { error: "Invalid or expired verification request." }, 404);
+      sendJson(res, { error: "Invalid or expired verification request." }, 404, req);
       return;
     }
 
     const reqData = reqDoc.data()!;
     if (uid && reqData.userId && uid !== reqData.userId) {
-      sendJson(res, { error: "This verification link does not belong to the requested account." }, 403);
+      sendJson(res, { error: "This verification link does not belong to the requested account." }, 403, req);
       return;
     }
 
     const reqStatus = String(reqData.status || "").toLowerCase();
     if (reqStatus === "cancelled") {
-      sendJson(res, { error: "This email change request has been cancelled.", details: { code: "cancelled" } }, 410);
+      sendJson(res, { error: "This email change request has been cancelled.", details: { code: "cancelled" } }, 410, req);
       return;
     }
     if (reqStatus === "superseded") {
-      sendJson(res, { error: "A newer verification email was dispatched.", details: { code: "superseded" } }, 410);
+      sendJson(res, { error: "A newer verification email was dispatched.", details: { code: "superseded" } }, 410, req);
       return;
     }
 
-    // Verify token hash BEFORE returning completed status or minting customToken
+    // Verify token hash BEFORE returning completed status
     const expectedHash = hashToken(rawToken);
     if (!reqData.tokenHash || reqData.tokenHash !== expectedHash) {
-      sendJson(res, { error: "Invalid verification token." }, 403);
+      sendJson(res, { error: "Invalid verification token." }, 403, req);
       return;
     }
 
     if (reqStatus === "verified" || reqStatus === "completed") {
-      let customToken = "";
-      try {
-        customToken = await getAuth(app).createCustomToken(reqData.userId);
-      } catch {}
       sendJson(res, {
         success: true,
         alreadyCompleted: true,
@@ -398,15 +427,34 @@ export async function handleDevEmailChangeVerify(
         uid: reqData.userId,
         oldEmail: reqData.oldEmail,
         newEmail: reqData.newEmail,
-        customToken,
         message: "Email change already completed.",
-      });
+      }, 200, req);
+      return;
+    }
+
+    if (isGet) {
+      if (reqStatus === "expired" || reqData.expiresAt < now) {
+        sendJson(res, { error: "This verification link has expired. Please request a new one.", details: { code: "expired" } }, 410, req);
+        return;
+      }
+      sendJson(res, {
+        success: true,
+        readOnly: true,
+        requiresPostConfirmation: true,
+        verified: false,
+        completed: false,
+        status: reqData.status || "pending",
+        uid: reqData.userId,
+        oldEmail: reqData.oldEmail,
+        newEmail: reqData.newEmail,
+        message: "Verification link is valid. Confirm via POST to apply the email change.",
+      }, 200, req);
       return;
     }
 
     if (reqStatus === "expired" || reqData.expiresAt < now) {
       await reqDoc.ref.update({ status: "expired", updatedAt: now });
-      sendJson(res, { error: "This verification link has expired. Please request a new one.", details: { code: "expired" } }, 410);
+      sendJson(res, { error: "This verification link has expired. Please request a new one.", details: { code: "expired" } }, 410, req);
       return;
     }
 
@@ -560,14 +608,14 @@ export async function handleDevEmailChangeSessionRefresh(
     return;
   }
   const idToken = authHeader.slice("Bearer ".length).trim();
-  if (!idToken) {
-    sendJson(res, { error: "Authentication required: Empty Bearer token." }, 401);
+  if (!idToken || idToken.split(".").length !== 3) {
+    sendJson(res, { error: "Authentication failed: Invalid Bearer token." }, 401, req);
     return;
   }
 
   const app = getFirebaseAdminApp();
   if (!app) {
-    sendJson(res, { error: "Authentication service is temporarily unavailable." }, 503);
+    sendJson(res, { error: "Authentication service is temporarily unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY)." }, 503, req);
     return;
   }
 
@@ -576,7 +624,7 @@ export async function handleDevEmailChangeSessionRefresh(
     const decoded = await getAuth(app).verifyIdToken(idToken);
     decodedUid = decoded.uid;
   } catch (authErr: any) {
-    sendJson(res, { error: `Authentication failed: ${authErr.message}` }, 401);
+    sendJson(res, { error: `Authentication failed: ${authErr.message}` }, 401, req);
     return;
   }
 
@@ -585,11 +633,11 @@ export async function handleDevEmailChangeSessionRefresh(
   const reqId = (body.reqId || body.requestId || "").trim();
 
   if (!uid) {
-    sendJson(res, { error: "Missing required parameter: uid." }, 400);
+    sendJson(res, { error: "Missing required parameter: uid." }, 400, req);
     return;
   }
   if (decodedUid !== uid) {
-    sendJson(res, { error: "Forbidden: Authenticated user does not match requested uid." }, 403);
+    sendJson(res, { error: "Forbidden: Authenticated user does not match requested uid." }, 403, req);
     return;
   }
 
@@ -598,6 +646,11 @@ export async function handleDevEmailChangeSessionRefresh(
     let isCompleted = false;
     let newEmail = "";
     const now = Date.now();
+    if (!checkNodeRefreshLimit(`uid:${uid}`, now)) {
+      res.setHeader("Retry-After", "60");
+      sendJson(res, { error: "Too many session refresh requests. Please wait a few minutes before retrying." }, 429, req);
+      return;
+    }
     const MAX_REFRESH_WINDOW_MS = 24 * 60 * 60 * 1000;
 
     if (reqId) {

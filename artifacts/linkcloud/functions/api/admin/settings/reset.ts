@@ -1,4 +1,4 @@
-import { jsonResponse, errorResponse, type Env } from "../../email-change/_common";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../../email-change/_common";
 import { firestoreGetDoc, firestoreSetDoc } from "../../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 import {
@@ -10,15 +10,11 @@ import {
 } from "../../../../src/lib/reset-manifest";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
-export async function onRequestOptions(): Promise<Response> {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": "POST, OPTIONS",
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export async function onRequestOptions(context?: {
+  request?: Request;
+  env?: Env;
+}): Promise<Response> {
+  return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
 export async function onRequestPost(context: {
@@ -36,12 +32,12 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload.", 400);
+    return errorResponse("Invalid JSON payload.", 400, undefined, {}, request, env);
   }
 
   const validation = validateResetRequestPayload(body);
   if (!validation.valid || !validation.data) {
-    return errorResponse(validation.error || "Invalid settings reset payload.", 400);
+    return errorResponse(validation.error || "Invalid settings reset payload.", 400, undefined, {}, request, env);
   }
 
   const { groups, includeSubmissionMode, operationId } = validation.data;
@@ -72,14 +68,14 @@ export async function onRequestPost(context: {
         },
         updatedAt: existingOp.timestamp || existingOp.createdAt,
         message: "Settings restore already completed for this operation.",
-      });
+      }, 200, {}, request, env);
     }
 
     // 2. Build strict allowlisted field-level patch
     const plan = buildResetExecutionPlan(validation.data);
     for (const key of Object.keys(plan.patch)) {
       if (!isAllowlistedResetField(key) || isProtectedTier3Field(key)) {
-        return errorResponse(`Security guard: Field '${key}' is not allowlisted for reset.`, 500);
+        return errorResponse(`Security guard: Field '${key}' is not allowlisted for reset.`, 500, undefined, {}, request, env);
       }
     }
 
@@ -123,7 +119,7 @@ export async function onRequestPost(context: {
       } catch {
         // Primary error response below already reports failure
       }
-      return handleAdminFirestoreError(writeErr, "Failed to apply settings reset patch.");
+      return handleAdminFirestoreError(writeErr, "Failed to apply settings reset patch.", request, env);
     }
 
     // 4. Re-read settings/site and verify every targeted key equals its manifest default
@@ -190,7 +186,10 @@ export async function onRequestPost(context: {
           error:
             "Post-reset verification failed on one or more settings. You can safely retry using the same operation ID.",
         },
-        500
+        500,
+        {},
+        request,
+        env
       );
     }
 
@@ -240,7 +239,10 @@ export async function onRequestPost(context: {
           },
           error: `Settings were restored, but audit log persistence failed (${auditErr?.message || "Firestore error"}). Retry safely to record completion.`,
         },
-        500
+        500,
+        {},
+        request,
+        env
       );
     }
 
@@ -262,8 +264,8 @@ export async function onRequestPost(context: {
       },
       updatedAt: nowIso,
       message: `Restored ${verification.verifiedKeys.length} Webmaster setting(s) to default.`,
-    });
+    }, 200, {}, request, env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to restore default settings.");
+    return handleAdminFirestoreError(err, "Failed to restore default settings.", request, env);
   }
 }

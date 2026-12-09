@@ -255,6 +255,7 @@ export function VerifyPhoneModal({
             </div>
           </div>
           <button
+            type="button"
             onClick={handleClose}
             disabled={loading}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 transition"
@@ -298,7 +299,7 @@ export function VerifyPhoneModal({
                 error={phoneStatus === "invalid" ? phoneError : null}
                 showSuccessCheck={phoneStatus === "valid"}
                 showInlineError={true}
-                placeholder="9876543210"
+                placeholder="Enter 10-digit mobile number"
               />
             </div>
 
@@ -323,7 +324,7 @@ export function VerifyPhoneModal({
                 error={confirmStatus === "invalid" ? confirmError : null}
                 showSuccessCheck={confirmStatus === "valid"}
                 showInlineError={true}
-                placeholder="Confirm 9876543210"
+                placeholder="Re-enter 10-digit mobile number"
               />
             </div>
 

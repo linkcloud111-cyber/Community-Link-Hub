@@ -438,7 +438,7 @@ export function AdminTabBar({
                 {typeof item.count === "number" && item.count > 0 ? (
                   <span
                     className={cn(
-                      "absolute top-1.5 right-1.5 rounded-full min-w-4 h-4 px-1 text-[10px] font-bold inline-flex items-center justify-center tabular-nums",
+                      "absolute top-1.5 right-1.5 rounded-md min-w-4 h-4 px-1 text-[10px] font-bold inline-flex items-center justify-center tabular-nums",
                       isActive ? "bg-white/25 text-white" : inactiveBadgeClass
                     )}
                   >
@@ -479,7 +479,7 @@ export function AdminTabBar({
                 {typeof item.count === "number" && item.count > 0 ? (
                   <span
                     className={cn(
-                      "rounded-full min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center tabular-nums",
+                      "rounded-md min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center tabular-nums",
                       isActive ? "bg-white/20 text-white" : inactiveBadgeClass
                     )}
                   >
@@ -509,7 +509,7 @@ export function AdminTabBar({
               <ActiveIcon className="w-4 h-4 text-primary shrink-0" />
               <span className="truncate">{activeItem.label}</span>
               {typeof activeItem.count === "number" && activeItem.count > 0 ? (
-                <span className="rounded-full min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center bg-primary/15 text-primary tabular-nums">
+                <span className="rounded-md min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center bg-primary/15 text-primary tabular-nums">
                   {activeItem.count}
                 </span>
               ) : null}
@@ -578,7 +578,7 @@ export function AdminTabBar({
                     {typeof item.count === "number" && item.count > 0 ? (
                       <span
                         className={cn(
-                          "absolute top-1.5 right-1.5 rounded-full min-w-4 h-4 px-1 text-[10px] font-bold inline-flex items-center justify-center tabular-nums",
+                          "absolute top-1.5 right-1.5 rounded-md min-w-4 h-4 px-1 text-[10px] font-bold inline-flex items-center justify-center tabular-nums",
                           isActive ? "bg-white/25 text-white" : inactiveBadgeClass
                         )}
                       >
@@ -771,7 +771,7 @@ export function AdminSubTabs<T extends string>({
             type="button"
             onClick={() => onSelect(item.key)}
             className={cn(
-              "h-10 px-3 rounded-full text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "h-10 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               isActive
                 ? "bg-primary text-primary-foreground"
                 : "bg-muted text-muted-foreground hover:text-foreground hover:bg-muted/80"
@@ -782,7 +782,7 @@ export function AdminSubTabs<T extends string>({
             {typeof item.count === "number" ? (
               <span
                 className={cn(
-                  "rounded-full min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center tabular-nums",
+                  "rounded-md min-w-5 h-5 px-1.5 text-xs font-semibold inline-flex items-center justify-center tabular-nums",
                   isActive
                     ? "bg-white/20 text-white"
                     : "bg-background text-foreground border border-border"

@@ -144,6 +144,23 @@ type SettingsTab =
   | "auditLog"
   | "cloudinary";
 
+const VALID_SETTINGS_TABS: ReadonlySet<SettingsTab> = new Set([
+  "general",
+  "homepage",
+  "announcements",
+  "security",
+  "aboutHelp",
+  "faq",
+  "contactSocial",
+  "legal",
+  "seo",
+  "system",
+  "filters",
+  "analytics",
+  "auditLog",
+  "cloudinary",
+]);
+
 export default function AdminSettings() {
   const { user, profile } = useAuth();
   const {
@@ -155,8 +172,13 @@ export default function AdminSettings() {
   } = useSiteSettings();
   const [location] = useLocation();
 
-  const getInitialTab = (): SettingsTab => {
+  const resolveTabFromUrl = (): SettingsTab => {
     if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const queryTab = (params.get("tab") || "").trim() as SettingsTab;
+      if (VALID_SETTINGS_TABS.has(queryTab)) {
+        return queryTab;
+      }
       const p = window.location.pathname;
       if (
         p.includes("/webmaster/security") ||
@@ -168,21 +190,34 @@ export default function AdminSettings() {
     return "general";
   };
 
-  const [tab, setTab] = useState<SettingsTab>(getInitialTab);
+  const [tab, setTab] = useState<SettingsTab>(resolveTabFromUrl);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
-  // Sync tab with route location changes
-  useEffect(() => {
-    if (
-      location.includes("/webmaster/security") ||
-      location.includes("/webmaster/change-password")
-    ) {
-      setTab("security");
-    } else if (location.includes("/webmaster/announcements")) {
-      setTab("announcements");
+  const handleTabSelect = (nextTab: SettingsTab) => {
+    setTab(nextTab);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (nextTab === "general") {
+        url.searchParams.delete("tab");
+      } else {
+        url.searchParams.set("tab", nextTab);
+      }
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
     }
+  };
+
+  // Sync tab with route location & browser history changes
+  useEffect(() => {
+    setTab(resolveTabFromUrl());
   }, [location]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => setTab(resolveTabFromUrl());
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
 
   // Site Settings Draft State synced from authoritative SiteSettingsContext
   const [settings, setSettings] = useState<SiteSettings>(() => liveSettings);
@@ -998,7 +1033,7 @@ export default function AdminSettings() {
       }
     >
       {/* Wrapped Navigation Sub-Tabs */}
-      <AdminSubTabs activeKey={tab} onSelect={setTab} items={subTabItems} />
+      <AdminSubTabs activeKey={tab} onSelect={handleTabSelect} items={subTabItems} />
 
       {settingsError && (
         <AdminCard compact className="mb-4 border-rose-500/40 bg-rose-500/5 flex flex-wrap items-center justify-between gap-3">
@@ -1283,6 +1318,26 @@ export default function AdminSettings() {
                         className={ADMIN_INPUT_CLASS}
                       />
                     </AdminField>
+
+                    <div className="pt-4 border-t border-border flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <div className="space-y-0.5 min-w-0">
+                        <p className="text-xs font-semibold text-foreground">
+                          Master Toggles &amp; Maintenance Reset
+                        </p>
+                        <p className="text-xs text-muted-foreground">
+                          Jump directly to feature switches, submission modes, or factory settings recovery.
+                        </p>
+                      </div>
+                      <AdminActionButton
+                        type="button"
+                        variant="secondary"
+                        size="sm"
+                        icon={Sliders}
+                        onClick={() => handleTabSelect("system")}
+                      >
+                        Open System Toggles &amp; Maintenance
+                      </AdminActionButton>
+                    </div>
                   </AdminCard>
                 </div>
               )}
@@ -1423,7 +1478,7 @@ export default function AdminSettings() {
                                 officialContactEmail: e.target.value,
                               }))
                             }
-                            placeholder="contact@linkcloud.org (blank if unused)"
+                            placeholder="contact@yourdomain.com (blank if unused)"
                             className={ADMIN_INPUT_CLASS}
                           />
                         </AdminField>
@@ -1437,7 +1492,7 @@ export default function AdminSettings() {
                                 supportEmail: e.target.value,
                               }))
                             }
-                            placeholder="support@linkcloud.org (blank if unused)"
+                            placeholder="support@yourdomain.com (blank if unused)"
                             className={ADMIN_INPUT_CLASS}
                           />
                         </AdminField>
@@ -1454,7 +1509,7 @@ export default function AdminSettings() {
                                 supportMobile: val,
                               }))
                             }
-                            placeholder="9876543210 (blank if unused)"
+                            placeholder="Enter 10-digit number (blank if unused)"
                           />
                         </AdminField>
                         <AdminField label="WhatsApp Contact Number">
@@ -1467,7 +1522,7 @@ export default function AdminSettings() {
                                 whatsappContactNumber: val,
                               }))
                             }
-                            placeholder="9876543210 (blank if unused)"
+                            placeholder="Enter 10-digit number (blank if unused)"
                           />
                         </AdminField>
                       </div>
@@ -2287,6 +2342,12 @@ export default function AdminSettings() {
                         targetMode: SubmissionMode
                       ) => {
                         if (targetMode === activeSubmissionMode) return;
+                        if (targetMode === "public" && !turnstileConfigured) {
+                          toast.error(
+                            "Public visitor submissions require Cloudflare Turnstile CAPTCHA configuration before activation."
+                          );
+                          return;
+                        }
                         if (targetMode === "closed" || targetMode === "public") {
                           setPendingSubmissionModeConfirm(targetMode);
                           return;
@@ -2363,19 +2424,26 @@ export default function AdminSettings() {
                               {modeOptions.map((opt) => {
                                 const selected =
                                   activeSubmissionMode === opt.value;
+                                const isBlockedPublic =
+                                  opt.value === "public" &&
+                                  !turnstileConfigured &&
+                                  !selected;
                                 return (
                                   <button
                                     key={opt.value}
                                     type="button"
                                     role="radio"
                                     aria-checked={selected}
+                                    disabled={isBlockedPublic}
                                     onClick={() =>
                                       handleSelectSubmissionMode(opt.value)
                                     }
-                                    className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
-                                      selected
-                                        ? "border-primary bg-primary/10"
-                                        : "border-border bg-background hover:bg-muted/60"
+                                    className={`text-left p-3.5 rounded-xl border transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                                      isBlockedPublic
+                                        ? "border-border bg-muted/40 opacity-60 cursor-not-allowed"
+                                        : selected
+                                        ? "border-primary bg-primary/10 cursor-pointer"
+                                        : "border-border bg-background hover:bg-muted/60 cursor-pointer"
                                     }`}
                                   >
                                     <div className="flex items-center justify-between gap-2">
@@ -2389,7 +2457,9 @@ export default function AdminSettings() {
                                       )}
                                     </div>
                                     <p className="text-xs text-muted-foreground mt-1 leading-relaxed">
-                                      {opt.helper}
+                                      {isBlockedPublic
+                                        ? "Requires server CAPTCHA configuration before enabling."
+                                        : opt.helper}
                                     </p>
                                   </button>
                                 );
@@ -2401,10 +2471,10 @@ export default function AdminSettings() {
                                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                                 <div className="space-y-0.5">
                                   <p className="font-semibold">
-                                    CAPTCHA not configured
+                                    CAPTCHA verification is not configured
                                   </p>
                                   <p className="text-amber-800 dark:text-amber-300 leading-relaxed">
-                                    Cloudflare Turnstile keys (TURNSTILE_SITE_KEY / TURNSTILE_SECRET_KEY) are not configured yet. Public visitor submissions still work with honeypot, email rate limits, and disposable-email blocking, and will automatically enforce Turnstile once keys are added.
+                                    Public visitor submissions enforce Cloudflare Turnstile fail-closed server-side and stay locked until site &amp; server CAPTCHA credentials are configured in your hosting environment.
                                   </p>
                                 </div>
                               </div>
@@ -2442,7 +2512,7 @@ export default function AdminSettings() {
                                   {blockedList.length} blocked
                                 </AdminBadge>
                               }
-                              helper="Optional list (empty by default). Enter exact addresses (spam@example.com) or domains (tempmail.com) separated by comma or newline."
+                              helper="Optional list (empty by default). Enter exact addresses (user@disposable.test) or domains (tempmail.com) separated by comma or newline."
                             >
                               <div className="space-y-2.5">
                                 <div className="flex flex-col sm:flex-row gap-2">
@@ -2458,7 +2528,7 @@ export default function AdminSettings() {
                                         handleAddBlockedEntries();
                                       }
                                     }}
-                                    placeholder="e.g. tempmail.com, mailinator.com, spam@example.com"
+                                    placeholder="e.g. tempmail.com, mailinator.com, user@disposable.test"
                                     className={ADMIN_INPUT_CLASS}
                                   />
                                   <AdminActionButton
@@ -2595,6 +2665,18 @@ export default function AdminSettings() {
                           ...s,
                           profileEditingEnabled:
                             s.profileEditingEnabled === false,
+                        }));
+                      }}
+                    />
+                    <ToggleCard
+                      title="Show Group Location Publicly"
+                      description="Display city, district, and state on public community cards, detail pages, and SEO subtitles"
+                      enabled={settings.showGroupLocation !== false}
+                      onToggle={() => {
+                        setHasUnsavedDraft(true);
+                        setSettings((s) => ({
+                          ...s,
+                          showGroupLocation: s.showGroupLocation === false,
                         }));
                       }}
                     />
@@ -2760,7 +2842,7 @@ export default function AdminSettings() {
                   </div>
 
                   {/* Webmaster Maintenance — Factory Reset Settings Only */}
-                  <div className="pt-4 border-t border-border space-y-3">
+                  <div id="webmaster-maintenance" className="pt-4 border-t border-border space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 rounded-xl border border-border bg-muted/20">
                       <div className="space-y-1 min-w-0">
                         <h3 className="font-semibold text-base text-foreground flex items-center gap-2">
@@ -2806,7 +2888,7 @@ export default function AdminSettings() {
                           type="button"
                           variant="secondary"
                           size="sm"
-                          onClick={() => setTab("auditLog")}
+                          onClick={() => handleTabSelect("auditLog")}
                         >
                           View Audit Entry
                         </AdminActionButton>
@@ -2822,8 +2904,16 @@ export default function AdminSettings() {
                   <AdminCardTitle
                     icon={Filter}
                     title="Webmaster Filter Management"
-                    helper="Enable or disable public directory filters. When disabled, a filter UI is hidden across public pages (Home, Directory, Search, Groups)."
+                    helper="Enable or disable public directory filters. Disabling State, District, or City filters hides both that filter control and its public display level without blocking independent sub-filters."
                   />
+                  {settings.filterSettings?.stateFilterEnabled === false &&
+                    (settings.filterSettings?.districtFilterEnabled !== false ||
+                      settings.filterSettings?.cityFilterEnabled !== false) && (
+                      <div className="p-3 rounded-xl border border-border bg-muted/30 text-xs text-muted-foreground">
+                        <strong className="text-foreground">State Filter is OFF:</strong>{" "}
+                        District and City dropdowns remain unlocked independently in the public directory across all active locations.
+                      </div>
+                    )}
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                     <ToggleCard

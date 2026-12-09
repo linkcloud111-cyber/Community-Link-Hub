@@ -63,6 +63,7 @@ import {
   getGroupOwnerUid,
   validateFullName,
   validateVisitorEmail,
+  normalizeLegacyTagsArray,
   MIN_GROUP_DESCRIPTION_LENGTH,
 } from "./group-validation";
 import {
@@ -113,7 +114,16 @@ async function isCurrentUserWebmaster(): Promise<boolean> {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function groupFromDoc(snap: DocumentSnapshot | QueryDocumentSnapshot): Group {
-  return { id: snap.id, ...snap.data() } as Group;
+  const data = snap.data() || {};
+  const rawLinkStatus = typeof data.linkStatus === "string" ? data.linkStatus.trim().toLowerCase() : "";
+  const normalizedLinkStatus: "active" | "inactive" =
+    rawLinkStatus === "inactive" ? "inactive" : "active";
+  return {
+    id: snap.id,
+    ...data,
+    tags: normalizeLegacyTagsArray(data.tags),
+    linkStatus: normalizedLinkStatus,
+  } as Group;
 }
 
 /**
@@ -165,55 +175,14 @@ async function fetchApprovedGroupsBundle(forceRefresh = false): Promise<{ data: 
   const run = (async (): Promise<{ data: Group[]; raw: Group[] }> => {
     try {
       if (!db || typeof db !== "object" || !("app" in db)) return { data: [], raw: [] };
-      const q = query(collection(db, "groups"), where("status", "==", "approved"));
+      const q = query(collection(db, "groups"), where("status", "==", "approved"), limit(500));
       const snap = await getDocs(q);
       const rawDocs = snap.docs.map(groupFromDoc);
       const docs = rawDocs.map(sanitizePublicGroup);
 
-      // Fetch disabled locations to enforce location disable logic
-      const disabledStateSet = new Set<string>();
-      const disabledDistrictSet = new Set<string>();
-      const disabledCitySet = new Set<string>();
-
-      try {
-        const [stSnap, distSnap, citySnap] = await Promise.all([
-          getDocs(collection(db, "states")),
-          getDocs(collection(db, "districts")),
-          getDocs(collection(db, "cities")),
-        ]);
-
-        stSnap.forEach((d) => {
-          const data = d.data();
-          if (data.enabled === false && data.name) {
-            disabledStateSet.add(data.name.toLowerCase());
-          }
-        });
-
-        distSnap.forEach((d) => {
-          const data = d.data();
-          if (data.enabled === false && data.name) {
-            disabledDistrictSet.add(`${data.stateName || ""}:${data.name}`.toLowerCase());
-          }
-        });
-
-        citySnap.forEach((d) => {
-          const data = d.data();
-          if (data.enabled === false && data.name) {
-            disabledCitySet.add(`${data.stateName || ""}:${data.name}`.toLowerCase());
-          }
-        });
-      } catch (e) {
-        console.warn("Error fetching disabled locations in getAllApproved:", e);
-      }
-
-      // Filter out hidden groups and groups in disabled locations
-      const publicApproved = docs.filter((g) => {
-        if (g.hidden === true) return false;
-        if (g.state && disabledStateSet.has(g.state.toLowerCase())) return false;
-        if (g.district && disabledDistrictSet.has(`${g.state || ""}:${g.district}`.toLowerCase())) return false;
-        if (g.city && disabledCitySet.has(`${g.state || ""}:${g.city}`.toLowerCase())) return false;
-        return true;
-      });
+      // Keep all approved, non-hidden groups visible in public feeds (C-03).
+      // Disabled states/districts/cities are masked on public display via LocationContext + location-utils.
+      const publicApproved = docs.filter((g) => g.hidden !== true);
 
       const sortedPublic = publicApproved.sort((a, b) => {
         const aTime = a.createdAt?.toMillis?.() ?? 0;
@@ -420,7 +389,7 @@ export async function getGroupById(id: string): Promise<Group | null> {
 export async function getPendingGroups(): Promise<Group[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const q = query(collection(db, "groups"), where("status", "==", "pending"));
+    const q = query(collection(db, "groups"), where("status", "==", "pending"), limit(500));
     const snap = await getDocs(q);
     const docs = snap.docs.map(groupFromDoc);
     return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
@@ -434,8 +403,8 @@ export async function getAllGroupsAdmin(): Promise<Group[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
     const [snap, ownSnap] = await Promise.all([
-      getDocs(collection(db, "groups")),
-      getDocs(collection(db, "groupOwnership")).catch(() => null),
+      getDocs(query(collection(db, "groups"), limit(500))),
+      getDocs(query(collection(db, "groupOwnership"), limit(500))).catch(() => null),
     ]);
 
     const ownershipMap = new Map<
@@ -1190,22 +1159,13 @@ export async function updateUserProfile(uid: string, data: Partial<UserProfile>,
 
   await setDoc(userRef, { ...sanitized, updatedAt: serverTimestamp() }, { merge: true });
 
-  console.log("[WEBMASTER USERS]", {
-    Action: "EDIT_USER_PROFILE",
-    UID: uid,
-    FirestoreDocumentId: userRef.id,
-    CurrentWebmaster: adminEmail,
-    Authorized: true,
-    UpdatedFields: sanitized,
-    Result: "SUCCESS",
-  });
   await logAuditEvent("User Profile Updated", `Webmaster edited profile details for user ${uid}`, adminEmail, adminUid);
 }
 
 export async function getAllUsers(): Promise<UserProfile[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "users"));
+    const snap = await getDocs(query(collection(db, "users"), limit(500)));
     const docs = snap.docs.map((d) => {
       const data = d.data();
       const rawStatus = data.status || data.accountStatus;
@@ -1269,15 +1229,6 @@ export async function updateUserRole(uid: string, role: UserRole, adminEmail = S
   }
 
   await setDoc(userRef, { role, updatedAt: serverTimestamp() }, { merge: true });
-  console.log("[WEBMASTER USERS]", {
-    Action: "UPDATE_ROLE",
-    UID: uid,
-    FirestoreDocumentId: userRef.id,
-    CurrentWebmaster: adminEmail,
-    Authorized: true,
-    Role: role,
-    Result: "SUCCESS",
-  });
   await logAuditEvent("User Role Changed", `Changed user ${uid} role to ${role}`, adminEmail, adminUid);
 }
 
@@ -1562,18 +1513,6 @@ export async function updateUserStatus(
         suspendedUntil,
       });
     }
-
-    console.log("[WEBMASTER USERS]", {
-      Action: actionName,
-      UID: uid,
-      FirestoreDocumentId: userRef.id,
-      CurrentWebmaster: adminEmail,
-      Authorized: true,
-      NewStatus: status,
-      Active: payload.active,
-      FirebaseAuthResult: authResult?.authUpdated ? "SUCCESS" : "SYNCED",
-      Result: "SUCCESS",
-    });
   } catch (err: any) {
     console.error("[WEBMASTER USERS]", {
       Action: actionName,
@@ -1614,15 +1553,6 @@ export async function toggleUserEmailVerified(uid: string, verified: boolean, ad
     updatedAt: serverTimestamp(),
   }, { merge: true });
 
-  console.log("[WEBMASTER USERS]", {
-    Action: "TOGGLE_EMAIL_VERIFIED",
-    UID: uid,
-    FirestoreDocumentId: userRef.id,
-    CurrentWebmaster: adminEmail,
-    Authorized: true,
-    EmailVerified: verified,
-    Result: "SUCCESS",
-  });
   await logAuditEvent("User Email Verified Toggled", `${verified ? "Marked verified" : "Marked unverified"} for user ${uid}`, adminEmail, adminUid);
 }
 
@@ -1649,15 +1579,6 @@ export async function toggleUserPhoneVerified(uid: string, verified: boolean, ad
     updatedAt: serverTimestamp(),
   }, { merge: true });
 
-  console.log("[WEBMASTER USERS]", {
-    Action: "TOGGLE_PHONE_VERIFIED",
-    UID: uid,
-    FirestoreDocumentId: userRef.id,
-    CurrentWebmaster: adminEmail,
-    Authorized: true,
-    PhoneVerified: verified,
-    Result: "SUCCESS",
-  });
   await logAuditEvent("User Phone Verified Toggled", `${verified ? "Marked verified" : "Marked unverified"} for user ${uid}`, adminEmail, adminUid);
 }
 
@@ -1709,14 +1630,6 @@ export async function recordDeletedAccountTombstone(data: {
     };
 
     await setDoc(tombstoneRef, tombstoneData, { merge: true });
-
-    console.log("[WEBMASTER AUTH ADMIN]", {
-      Action: "RECORD_DELETED_TOMBSTONE",
-      UID: data.uid,
-      AccountUID: accountUid,
-      DeletedBy: data.deletedByEmail,
-      Result: "SUCCESS",
-    });
   } catch (err) {
     console.warn("Failed to record deletedAccounts tombstone:", err);
   }
@@ -1954,18 +1867,7 @@ export async function performPermanentUserDeletion(params: {
     }
 
     // 10. Call backend API to permanently purge Firebase Authentication user account
-    const authDelResult = await syncAuthDeleteBackend(targetUid, adminEmail, adminUid);
-
-    console.log("[WEBMASTER USERS]", {
-      Action: "PERMANENT_USER_DELETION",
-      UID: targetUid,
-      AccountUID: accountUid,
-      CurrentWebmaster: adminEmail,
-      Authorized: true,
-      FirebaseAuthDeleted: authDelResult?.authDeleted ? "SUCCESS" : "SYNCED",
-      TombstoneRecorded: true,
-      Result: "SUCCESS",
-    });
+    await syncAuthDeleteBackend(targetUid, adminEmail, adminUid);
 
     await logAuditEvent("User Account Permanently Deleted", `Permanently deleted user ${targetUid} (${accountUid || "no-acc-uid"})`, adminEmail, adminUid);
 
@@ -2233,7 +2135,7 @@ export async function cancelDeletionRequest(uid: string): Promise<void> {
 export async function getDeletionRequests(): Promise<DeletionRequest[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "deletionRequests"));
+    const snap = await getDocs(query(collection(db, "deletionRequests"), limit(250)));
     const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as DeletionRequest));
     return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
   } catch (err) {
@@ -2350,18 +2252,6 @@ export async function rejectDeletionRequest(
       );
     } catch {}
 
-    console.log("[WEBMASTER USERS]", {
-      Action: "REJECT_DELETION",
-      RequestId: requestId,
-      UID: uid,
-      FirestoreDocumentId: userDocRef.id,
-      CurrentWebmaster: adminEmail,
-      Authorized: true,
-      Reason: cleanReason,
-      CooldownUntil: cooldownDate.toISOString(),
-      Result: "SUCCESS",
-    });
-
     await logAuditEvent("Account Deletion Request Rejected", `Rejected deletion request ${requestId} for user ${uid}. Reason: ${cleanReason}`, adminEmail, adminUid);
     void sendAdminTransactionalEmail({
       event: "deletion_rejected",
@@ -2395,7 +2285,7 @@ export function slugify(text: string): string {
 export async function getCategories(onlyActive = false): Promise<Category[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "categories"));
+    const snap = await getDocs(query(collection(db, "categories"), limit(500)));
     let list: Category[] = snap.docs.map((d) => {
       const data = d.data();
       return {
@@ -2541,7 +2431,7 @@ export async function createReport(
 }
 
 export async function getReports(): Promise<Report[]> {
-  const snap = await getDocs(collection(db, "reports"));
+  const snap = await getDocs(query(collection(db, "reports"), limit(250)));
   const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Report));
   return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
 }
@@ -2561,20 +2451,35 @@ export async function deleteReport(id: string): Promise<void> {
 export async function createContactMessage(
   data: Omit<ContactMessage, "id" | "createdAt" | "status">
 ): Promise<void> {
-  const siteSettings = await getSiteSettings().catch(() => null);
-  if (siteSettings?.contactFormEnabled === false && !(await isCurrentUserWebmaster())) {
-    throw new Error("Contact support form is temporarily disabled by Webmaster.");
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (auth?.currentUser) {
+    const idToken = await auth.currentUser.getIdToken().catch(() => "");
+    if (idToken) {
+      headers["Authorization"] = `Bearer ${idToken}`;
+    }
   }
-  await addDoc(collection(db, "contacts"), {
-    ...data,
-    status: "unread",
-    createdAt: serverTimestamp(),
+  const res = await fetch("/api/contacts/submit", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      name: data.name,
+      email: data.email,
+      phone: data.phone || "",
+      subject: data.subject,
+      message: data.message,
+    }),
   });
+  const resData: any = await res.json().catch(() => ({}));
+  if (!res.ok || !resData?.success) {
+    const err: any = new Error(resData?.error || "Failed to send message. Please try again.");
+    err.status = res.status;
+    throw err;
+  }
   invalidateAdminStatsCache();
 }
 
 export async function getContactMessages(): Promise<ContactMessage[]> {
-  const snap = await getDocs(collection(db, "contacts"));
+  const snap = await getDocs(query(collection(db, "contacts"), limit(250)));
   const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ContactMessage));
   return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
 }
@@ -2597,23 +2502,38 @@ export async function deleteContactMessage(id: string): Promise<void> {
 export async function createComplaint(
   data: Omit<Complaint, "id" | "createdAt" | "status">
 ): Promise<string> {
-  const siteSettings = await getSiteSettings().catch(() => null);
-  if (siteSettings?.complaintSystemEnabled === false && !(await isCurrentUserWebmaster())) {
-    throw new Error("Grievance and complaint submissions are temporarily disabled by Webmaster.");
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (auth?.currentUser) {
+    const idToken = await auth.currentUser.getIdToken().catch(() => "");
+    if (idToken) {
+      headers["Authorization"] = `Bearer ${idToken}`;
+    }
   }
-  const docRef = await addDoc(collection(db, "complaints"), {
-    ...data,
-    status: "pending",
-    createdAt: serverTimestamp(),
+  const res = await fetch("/api/complaints/submit", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({
+      name: data.name,
+      email: data.email,
+      phone: data.phone || "",
+      subject: data.subject,
+      message: data.message,
+    }),
   });
+  const resData: any = await res.json().catch(() => ({}));
+  if (!res.ok || !resData?.success) {
+    const err: any = new Error(resData?.error || "Failed to submit complaint. Please try again.");
+    err.status = res.status;
+    throw err;
+  }
   invalidateAdminStatsCache();
-  return docRef.id;
+  return String(resData.id || "");
 }
 
 export async function getComplaints(): Promise<Complaint[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "complaints"));
+    const snap = await getDocs(query(collection(db, "complaints"), limit(250)));
     const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Complaint));
     return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
   } catch (err) {
@@ -2981,7 +2901,7 @@ export async function updateGroupInviteLink(id: string, joinUrl: string, linkSta
 export async function getCustomPlatforms(onlyActive = false): Promise<PlatformItem[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "platforms"));
+    const snap = await getDocs(query(collection(db, "platforms"), limit(500)));
     let list: PlatformItem[] = snap.docs.map((d) => {
       const data = d.data();
       return {
@@ -3078,7 +2998,7 @@ export async function deleteCustomPlatform(id: string): Promise<void> {
 export async function getCustomContentTypes(onlyActive = false): Promise<ContentTypeItem[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "contentTypes"));
+    const snap = await getDocs(query(collection(db, "contentTypes"), limit(500)));
     let list: ContentTypeItem[] = snap.docs.map((d) => {
       const data = d.data();
       return {
@@ -3166,7 +3086,7 @@ export async function deleteCustomContentType(id: string): Promise<void> {
 export async function getCustomLanguages(onlyActive = false): Promise<LanguageItem[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "languages"));
+    const snap = await getDocs(query(collection(db, "languages"), limit(500)));
     let list: LanguageItem[] = snap.docs.map((d) => {
       const data = d.data();
       return {
@@ -3258,7 +3178,25 @@ export async function checkTaxonomyUsage(
 ): Promise<{ count: number; sampleGroups: { id: string; name: string }[] }> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return { count: 0, sampleGroups: [] };
-    const snap = await getDocs(collection(db, "groups"));
+    let snap;
+    if (type === "category") {
+      snap = await getDocs(query(collection(db, "groups"), limit(500)));
+    } else if (type === "platform") {
+      const target = (name || identifier).trim();
+      snap = target
+        ? await getDocs(query(collection(db, "groups"), where("platform", "==", target), limit(500)))
+        : await getDocs(query(collection(db, "groups"), limit(500)));
+    } else if (type === "contentType") {
+      const target = (name || identifier).trim();
+      snap = target
+        ? await getDocs(query(collection(db, "groups"), where("contentType", "==", target), limit(500)))
+        : await getDocs(query(collection(db, "groups"), limit(500)));
+    } else {
+      const target = (name || identifier).trim();
+      snap = target
+        ? await getDocs(query(collection(db, "groups"), where("language", "==", target), limit(500)))
+        : await getDocs(query(collection(db, "groups"), limit(500)));
+    }
     const searchTarget = (name || identifier).toLowerCase().trim();
     const idTarget = identifier.toLowerCase().trim();
 
@@ -3301,7 +3239,7 @@ export async function reassignTaxonomyAndDelete(
   oldName?: string
 ): Promise<void> {
   if (!db) return;
-  const snap = await getDocs(collection(db, "groups"));
+  const snap = await getDocs(query(collection(db, "groups"), limit(500)));
   const oldSearch = (oldName || oldIdentifier).toLowerCase().trim();
   const oldId = oldIdentifier.toLowerCase().trim();
 
@@ -3356,7 +3294,7 @@ export async function auditAndMigrateTaxonomies(): Promise<{ updated: number }> 
     if (!db || typeof db !== "object" || !("app" in db)) return { updated: 0 };
     let updatedCount = 0;
 
-    const platSnap = await getDocs(collection(db, "platforms"));
+    const platSnap = await getDocs(query(collection(db, "platforms"), limit(500)));
     for (const d of platSnap.docs) {
       const data = d.data();
       const name = (data.name || "").trim();
@@ -3431,12 +3369,10 @@ let seedingPromise: Promise<{ categories: number; platforms: number; contentType
 
 export async function seedDefaultTaxonomies(): Promise<{ categories: number; platforms: number; contentTypes: number; languages: number }> {
   if (seedingPromise) {
-    console.log("[SEED] Seeding already in progress, returning existing promise.");
     return seedingPromise;
   }
 
   seedingPromise = (async () => {
-    console.log("[SEED] Starting seedDefaultTaxonomies execution...");
     try {
       if (!db || typeof db !== "object" || !("app" in db)) {
         console.warn("[SEED ERROR] Firestore db is not initialized.");
@@ -3445,7 +3381,6 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
 
       const isWebmaster = await isCurrentUserWebmaster();
       if (!isWebmaster) {
-        console.log("[SEED] Current user is not a Webmaster. Skipping client-side taxonomy seeding.");
         return { categories: 0, platforms: 0, contentTypes: 0, languages: 0 };
       }
 
@@ -3485,8 +3420,7 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
         { name: "Other", icon: "Folder", themeColor: "#64748B" },
       ];
 
-      console.log("[SEED] Fetching existing 'categories' collection...");
-      const catSnap = await getDocs(collection(db, "categories"));
+      const catSnap = await getDocs(query(collection(db, "categories"), limit(500)));
       const existingCatIds = new Set(catSnap.docs.map((d) => d.id.toLowerCase()));
       const existingCatSlugs = new Set(catSnap.docs.map((d) => (d.data().slug || "").toLowerCase()));
       const existingCatNames = new Set(catSnap.docs.map((d) => (d.data().name || "").toLowerCase().trim()));
@@ -3540,8 +3474,7 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
         { name: "Slack", icon: "slack", themeColor: "#4A154B", badgeColor: "bg-[#4A154B]/10 text-[#4A154B] border-[#4A154B]/20", invitePattern: "^https?:\\/\\/(join\\.slack\\.com|app\\.slack\\.com)\\/.+", helpText: "Enter Slack Workspace link", errorText: "Invalid Slack link" },
       ];
 
-      console.log("[SEED] Fetching existing 'platforms' collection...");
-      const platSnap = await getDocs(collection(db, "platforms"));
+      const platSnap = await getDocs(query(collection(db, "platforms"), limit(500)));
       const existingPlatIds = new Set(platSnap.docs.map((d) => d.id.toLowerCase()));
       const existingPlatSlugs = new Set(platSnap.docs.map((d) => (d.data().slug || "").toLowerCase()));
       const existingPlatNames = new Set(platSnap.docs.map((d) => (d.data().name || "").toLowerCase().trim()));
@@ -3598,8 +3531,7 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
         { name: "Community Chat", icon: "Users", themeColor: "#06b6d4" },
       ];
 
-      console.log("[SEED] Fetching existing 'contentTypes' collection...");
-      const ctSnap = await getDocs(collection(db, "contentTypes"));
+      const ctSnap = await getDocs(query(collection(db, "contentTypes"), limit(500)));
       const existingCtIds = new Set(ctSnap.docs.map((d) => d.id.toLowerCase()));
       const existingCtSlugs = new Set(ctSnap.docs.map((d) => (d.data().slug || "").toLowerCase()));
       const existingCtNames = new Set(ctSnap.docs.map((d) => (d.data().name || "").toLowerCase().trim()));
@@ -3655,8 +3587,7 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
         { name: "Other", code: "other", icon: "Languages", themeColor: "#64748b" },
       ];
 
-      console.log("[SEED] Fetching existing 'languages' collection...");
-      const langSnap = await getDocs(collection(db, "languages"));
+      const langSnap = await getDocs(query(collection(db, "languages"), limit(500)));
       const existingLangIds = new Set(langSnap.docs.map((d) => d.id.toLowerCase()));
       const existingLangSlugs = new Set(langSnap.docs.map((d) => (d.data().slug || "").toLowerCase()));
       const existingLangNames = new Set(langSnap.docs.map((d) => (d.data().name || "").toLowerCase().trim()));
@@ -3693,8 +3624,6 @@ export async function seedDefaultTaxonomies(): Promise<{ categories: number; pla
         }
         langIndex++;
       }
-
-      console.log(`[SEED SUMMARY] Seeding completed: ${catsAdded} categories, ${platsAdded} platforms, ${ctsAdded} contentTypes, ${langsAdded} languages added.`);
 
       // Audit existing platforms & taxonomies to repair any corrupted records
       await auditAndMigrateTaxonomies();
@@ -3750,7 +3679,7 @@ export async function sendUserNotification(
 export async function getAllNotificationsAdmin(): Promise<Notification[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db)) return [];
-    const snap = await getDocs(collection(db, "notifications"));
+    const snap = await getDocs(query(collection(db, "notifications"), limit(250)));
     const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Notification));
     return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
   } catch {
@@ -3870,42 +3799,52 @@ async function getSessionLocationCounts(forceRefresh = false): Promise<{
 async function computeAdminStats(forceRefresh = false) {
   const [
     groupsSnap,
+    totalGroupsCountSnap,
+    pendingGroupsCountSnap,
+    approvedGroupsCountSnap,
+    rejectedGroupsCountSnap,
     usersCountSnap,
     categoriesCountSnap,
     platformsCountSnap,
     languagesCountSnap,
     statesCountSnap,
     locAggCounts,
-    reportsSnap,
-    contactsSnap,
-    complaintsSnap,
+    totalReportsCountSnap,
+    pendingReportsCountSnap,
+    unreadContactsCountSnap,
+    totalComplaintsCountSnap,
+    pendingComplaintsCountSnap,
     favoritesCountSnap,
     deletionsCountSnap,
     visitorStatsSnap,
   ] = await Promise.all([
-    getDocs(collection(db, "groups")),
+    getDocs(query(collection(db, "groups"), limit(1000))),
+    getCountFromServer(collection(db, "groups")).catch(() => null),
+    getCountFromServer(query(collection(db, "groups"), where("status", "==", "pending"))).catch(() => null),
+    getCountFromServer(query(collection(db, "groups"), where("status", "==", "approved"))).catch(() => null),
+    getCountFromServer(query(collection(db, "groups"), where("status", "==", "rejected"))).catch(() => null),
     getCountFromServer(collection(db, "users")).catch(() => null),
     getCountFromServer(collection(db, "categories")).catch(() => null),
     getCountFromServer(collection(db, "platforms")).catch(() => null),
     getCountFromServer(collection(db, "languages")).catch(() => null),
     getCountFromServer(collection(db, "states")).catch(() => null),
     getSessionLocationCounts(forceRefresh),
-    getDocs(collection(db, "reports")),
-    getDocs(collection(db, "contacts")),
-    getDocs(collection(db, "complaints")),
+    getCountFromServer(collection(db, "reports")).catch(() => null),
+    getCountFromServer(query(collection(db, "reports"), where("status", "==", "pending"))).catch(() => null),
+    getCountFromServer(query(collection(db, "contacts"), where("status", "==", "unread"))).catch(() => null),
+    getCountFromServer(collection(db, "complaints")).catch(() => null),
+    getCountFromServer(query(collection(db, "complaints"), where("status", "==", "pending"))).catch(() => null),
     getCountFromServer(collection(db, "favorites")).catch(() => null),
     getCountFromServer(query(collection(db, "deletionRequests"), where("status", "==", "pending"))).catch(() => null),
-    getDocs(collection(db, "visitor_stats")).catch(() => ({ docs: [] } as any)),
+    getDocs(query(collection(db, "visitor_stats"), limit(500))).catch(() => ({ docs: [] } as any)),
   ]);
 
   const groups = groupsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Group));
-  const reports = reportsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Report));
-  const contacts = contactsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as ContactMessage));
-  const complaints = complaintsSnap.docs.map((d) => ({ id: d.id, ...d.data() } as Complaint));
 
-  const pending = groups.filter((g) => g.status === "pending").length;
-  const approved = groups.filter((g) => g.status === "approved").length;
-  const rejected = groups.filter((g) => g.status === "rejected").length;
+  const pending = pendingGroupsCountSnap?.data()?.count ?? groups.filter((g) => g.status === "pending").length;
+  const approved = approvedGroupsCountSnap?.data()?.count ?? groups.filter((g) => g.status === "approved").length;
+  const rejected = rejectedGroupsCountSnap?.data()?.count ?? groups.filter((g) => g.status === "rejected").length;
+  const totalGroups = totalGroupsCountSnap?.data()?.count ?? groups.length;
   const featured = groups.filter((g) => g.featured).length;
   const hidden = groups.filter((g) => g.hidden).length;
   const activeLinks = groups.filter((g) => !g.linkStatus || g.linkStatus.toLowerCase() === "active").length;
@@ -3948,9 +3887,11 @@ async function computeAdminStats(forceRefresh = false) {
     .sort((a, b) => (b.joinCount || 0) - (a.joinCount || 0))
     .slice(0, 5);
 
-  const pendingReports = reports.filter((r) => r.status === "pending").length;
-  const unreadContacts = contacts.filter((c) => c.status === "unread").length;
-  const pendingComplaints = complaints.filter((c) => c.status === "pending").length;
+  const totalReports = totalReportsCountSnap?.data()?.count ?? 0;
+  const pendingReports = pendingReportsCountSnap?.data()?.count ?? 0;
+  const unreadContacts = unreadContactsCountSnap?.data()?.count ?? 0;
+  const totalComplaints = totalComplaintsCountSnap?.data()?.count ?? 0;
+  const pendingComplaints = pendingComplaintsCountSnap?.data()?.count ?? 0;
   const pendingDeletions = deletionsCountSnap?.data()?.count ?? 0;
 
   const realVisitorHits = visitorStatsSnap.docs.reduce(
@@ -3977,7 +3918,7 @@ async function computeAdminStats(forceRefresh = false) {
   return {
     totalVisitors,
     totalUsers: usersCountSnap?.data()?.count ?? 0,
-    totalGroups: groups.length,
+    totalGroups,
     pendingGroups: pending,
     approvedGroups: approved,
     rejectedGroups: rejected,
@@ -3992,9 +3933,9 @@ async function computeAdminStats(forceRefresh = false) {
     totalDistricts: locAggCounts.totalDistricts,
     totalCities: locAggCounts.totalCities,
     totalFavorites: favoritesCountSnap?.data()?.count ?? 0,
-    totalReports: reports.length,
+    totalReports,
     pendingReports,
-    totalComplaints: complaints.length,
+    totalComplaints,
     pendingComplaints,
     unreadContacts,
     pendingDeletions,
@@ -4107,10 +4048,10 @@ export async function getAnnouncements(onlyActive = false, throwOnError = false)
     const coll = collection(db, "announcements");
     let snap;
     if (onlyActive) {
-      const q = query(coll, where("enabled", "==", true));
+      const q = query(coll, where("enabled", "==", true), limit(100));
       snap = await getDocs(q);
     } else {
-      snap = await getDocs(coll);
+      snap = await getDocs(query(coll, limit(100)));
     }
 
     const now = Date.now();
@@ -4317,7 +4258,7 @@ export async function getAuditLogs(limitCount = 50): Promise<import("./types").A
     });
   } catch {
     try {
-      const snap = await getDocs(collection(db, "audit_logs"));
+      const snap = await getDocs(query(collection(db, "audit_logs"), limit(Math.max(limitCount, 200))));
       const docs = snap.docs.map((d) => {
         const data = d.data();
         return {
@@ -4409,7 +4350,7 @@ export async function createUserNotification(
 
 export async function getFAQs(): Promise<import("./types").FAQItem[]> {
   try {
-    const snap = await getDocs(collection(db, "faqs"));
+    const snap = await getDocs(query(collection(db, "faqs"), limit(200)));
     const faqs = snap.docs
       .map((d) => ({ id: d.id, ...d.data() } as import("./types").FAQItem))
       .filter((f) => f.enabled !== false && f.status !== "draft");
@@ -4424,7 +4365,7 @@ export async function getFAQs(): Promise<import("./types").FAQItem[]> {
 
 export async function getHelpArticles(): Promise<import("./types").HelpArticle[]> {
   try {
-    const snap = await getDocs(collection(db, "help_articles"));
+    const snap = await getDocs(query(collection(db, "help_articles"), limit(200)));
     const articles = snap.docs
       .map((d) => ({ id: d.id, ...d.data() } as import("./types").HelpArticle))
       .filter((a) => a.enabled !== false && a.status !== "draft");
@@ -4541,10 +4482,8 @@ export async function seedDefaultLocations(): Promise<SeedLocationsResult> {
   }
 
   locationSeedingPromise = (async () => {
-    console.log("[LOCATION SEED] Starting...");
     const isWebmaster = await isCurrentUserWebmaster();
     if (!isWebmaster) {
-      console.log("[LOCATION SEED] Current user is not a Webmaster. Skipping client-side location seeding.");
       return {
         statesAdded: 0,
         districtsAdded: 0,
@@ -4572,14 +4511,11 @@ export async function seedDefaultLocations(): Promise<SeedLocationsResult> {
     ]);
 
     try {
-      const statesSnap = await getDocs(collection(db, "states"));
+      const statesSnap = await getDocs(query(collection(db, "states"), limit(100)));
       const existingStateIds = new Set(statesSnap.docs.map((d) => d.id));
 
-      const districtsSnap = await getDocs(collection(db, "districts"));
+      const districtsSnap = await getDocs(query(collection(db, "districts"), limit(1500)));
       const existingDistrictIds = new Set(districtsSnap.docs.map((d) => d.id));
-
-      console.log(`[LOCATION SYNC] States found: ${statesSnap.size}`);
-      console.log(`[LOCATION SYNC] Districts found: ${districtsSnap.size}`);
 
       let batch = writeBatch(db);
       let count = 0;
@@ -4587,7 +4523,6 @@ export async function seedDefaultLocations(): Promise<SeedLocationsResult> {
 
       const commitBatchIfNeeded = async (force = false) => {
         if ((count >= 400 || force) && count > 0) {
-          console.log(`[LOCATION SEED] Writing batch ${batchNumber}...`);
           await batch.commit();
           batchNumber++;
           batch = writeBatch(db);
@@ -4664,17 +4599,7 @@ export async function seedDefaultLocations(): Promise<SeedLocationsResult> {
 
       if (statesAdded > 0 || districtsAdded > 0) {
         touchLocationsSyncMarker();
-      } else {
-        console.log("[LOCATION SEED] Database already synchronized. Nothing to add.");
       }
-
-      console.log(`[LOCATION SYNC] States found: ${existingStateIds.size}`);
-      console.log(`[LOCATION SYNC] Districts found: ${existingDistrictIds.size}`);
-      console.log(`[LOCATION SYNC] States added: ${statesAdded}`);
-      console.log(`[LOCATION SYNC] Districts added: ${districtsAdded}`);
-      console.log(`[LOCATION SYNC] Duplicates skipped: ${skipped}`);
-      console.log(`[LOCATION SYNC] Errors: ${errors}`);
-      console.log("[LOCATION SEED] Completed successfully.");
 
       return {
         statesAdded,
@@ -4722,7 +4647,7 @@ export async function seedDefaultLocations(): Promise<SeedLocationsResult> {
  */
 export async function getAllLocationStates(includeDisabled = false): Promise<LocationState[]> {
   try {
-    const snap = await getDocs(collection(db, "states"));
+    const snap = await getDocs(query(collection(db, "states"), limit(100)));
     if (snap.empty) {
       return includeDisabled
         ? DEFAULT_LOCATION_STATES

@@ -59,8 +59,9 @@ Every React page and component MUST read global site configuration exclusively t
 | Require Group Logo | `requireGroupLogo` | — |
 | Group Input Limits | `groupNameMaxLength`, `groupTaglineMaxLength`, `groupDescriptionMaxLength`, `groupRulesMaxLength`, `maxTagsPerGroup` | `groupMaxTags` |
 | Auth & Registration | `userRegistrationEnabled`, `googleLoginEnabled`, `emailLoginEnabled`, `mobileOtpLoginEnabled` | — |
-| Community Modules | `favoritesEnabled`, `reportSystemEnabled`, `complaintSystemEnabled`, `contactFormEnabled`, `announcementsEnabled`, `searchEnabled`, `publicDirectoryEnabled`, `profileEditingEnabled` | `enableGroupDirectory`, `enableContactPage`, `enableComplaintPage` |
-| Directory Filter Toggles (`filterSettings.*`) | `categoryFilterEnabled`, `platformFilterEnabled`, `contentTypeFilterEnabled`, `languageFilterEnabled`, `stateFilterEnabled`, `districtFilterEnabled`, `cityFilterEnabled`, `linkStatusFilterEnabled`, `featuredFilterEnabled`, `popularFilterEnabled`, `newestFilterEnabled` | — |
+| Feature / Community Modules | `favoritesEnabled`, `reportSystemEnabled`, `complaintSystemEnabled`, `contactFormEnabled`, `announcementsEnabled`, `searchEnabled`, `publicDirectoryEnabled`, `profileEditingEnabled` | `enableGroupDirectory`, `enableContactPage`, `enableComplaintPage` |
+| Group Location Privacy Switch | `showGroupLocation` (`boolean`, default `true`) | — |
+| Directory Filter Toggles (`filterSettings.*`) | `categoryFilterEnabled`, `platformFilterEnabled`, `contentTypeFilterEnabled`, `languageFilterEnabled`, `stateFilterEnabled`, `districtFilterEnabled`, `cityFilterEnabled`, `linkStatusFilterEnabled`, `featuredFilterEnabled`, `popularFilterEnabled`, `newestFilterEnabled` | `verifiedFilterEnabled`, `approvalStatusFilterEnabled` |
 | Cloudinary Media Settings (`cloudinarySettings`) | `cloudinarySettings.{enabled, cloudName, uploadPreset, apiKey, assetFolder, maxFileSizeMb, allowedFormats}` | `cloudinaryCloudName`, `cloudinaryUploadPreset` |
 
 ---
@@ -84,8 +85,8 @@ Every React page and component MUST read global site configuration exclusively t
 | Engagement | `favorites`, `notifications` | — |
 | Editorial Content | `announcements`, `cms_pages`, `cms_drafts`, `faqs`, `help_articles` | `settings/staticPages` |
 | Search Telemetry | `search_analytics` | — |
-| Admin Audit Trail | `audit_logs` | `auditLogs` |
-| Auth Security Logs | `auth_event_logs` | `auth_logs` |
+| Admin Audit Trail | `audit_logs` | `auditLogs` *(retired for writes; legacy read-only archival view only)* |
+| Auth Security Logs | `auth_event_logs` | `auth_logs` *(retired for writes; merged into `auth_event_logs`)* |
 | Transactional Mail Audit Log | `mail_logs` | — |
 | Submission Rate-Limit Buckets | `submissionRateLimits/{key}` | — |
 
@@ -101,13 +102,24 @@ Every React page and component MUST read global site configuration exclusively t
   - Public Group Phone Opt-In: `users.showPhonePublicly` (`boolean`, requires `phoneVerified === true`) -> synced to `groups.publicContactPhone` (never exposing `submittedByPhone`).
 - **Full Name (`FullNameInput`):**
   - Supports Unicode letters (`\p{L}`) and combining marks (`\p{M}`) alongside Latin ASCII uppercased (`FIRST LAST`), collapsed whitespace, trimmed, allowing only `.` and `'`.
+- **Canonical Group Link Status (`linkStatus`):**
+  - Stored / TypeScript union: lowercase `"active" | "inactive" | "unknown"` (never write capitalized `"Active"`; legacy values normalized via `.toLowerCase()`).
+- **Public Group Redaction (`sanitizePublicGroup`):**
+  - `src/lib/firestore.ts` strips private submitter metadata (`submittedByEmail`, `submittedByName`, `submittedByPhone`) from public group reads while keeping `publicContactPhone` when explicitly opted in.
+- **Legacy Tag Normalization & Trimming:**
+  - `normalizeLegacyTagsArray` and `trimTagsInputToMax` (`src/lib/group-validation.ts`, `"Auto-trim to max tags"` action in `dashboard-edit.tsx` / `admin-groups.tsx`) normalize dirty/oversized legacy `tags` arrays cleanly on read and editing.
+- **Webmaster Identity Resolution (`src/lib/webmaster-config.ts`):**
+  - Authoritative checks: `webmaster/{uid}` (`role: "webmaster"`, `active: true`), Firebase Custom Claims (`role === "webmaster"`), `users/{uid}` (`role === "webmaster"`, `status === "active"`), and server `WEBMASTER_UID` / `BOOTSTRAP_ACCOUNT_UID` env vars (`ALLOW_TRANSITIONAL_WEBMASTER_FALLBACK` is opt-in only and defaults to `false`).
 
 ---
 
-## 4. Canonical Shared UI Components & Routes
+## 4. Canonical Shared UI Components, Hooks & Routes
 
 - **Site Settings Provider & Hooks:** `SiteSettingsProvider`, `useSiteSettings`, and `useSubmissionMode` (`src/contexts/SiteSettingsContext.tsx`)
+- **Directory Filter Hook & Location Helpers:** `useDirectoryFilters` (`src/hooks/useDirectoryFilters.ts`), `formatLocation`, `formatPublicGroupLocation`, `computeDirectoryAvailableLocations`, and `isLocationOptionDisabled` (`src/lib/location-utils.ts`)
+- **Group Location Display Component:** `GroupLocationLine` (`src/components/group-location-line.tsx`) — single renderer enforcing `showGroupLocation`, directory location filter switches, and disabled-location masking; forms list all locations (`states` + `includeDisabled = true`) while public directory views use `activeStates`.
 - **Admin Shell Chrome & Tab Bar:** `AdminShell`, `AdminTabBar`, `AdminCard`, `AdminRow`, `AdminFilterPills`, `AdminField`, `AdminActionButton` (`src/components/admin/AdminConsoleUI.tsx`) — retires `src/components/admin-nav.tsx`.
+- **Admin Settings Deep-Link & Maintenance Anchor:** `/webmaster/settings?tab=general|appearance|homepage|hero-footer|contact|seo|integrations|system` + `#webmaster-maintenance`
 - **Change Email Modal:** `ChangeEmailModal` (`src/components/dashboard/ChangeEmailModal.tsx`) — retires `src/components/profile/ChangeEmailModal.tsx` and `src/services/emailChangeService.ts`.
 - **Phone Input:** `PhoneInput` (`src/components/ui/phone-input.tsx`)
 - **Full Name Input:** `FullNameInput` (`src/components/ui/full-name-input.tsx`)

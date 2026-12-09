@@ -44,8 +44,8 @@ function createFirestoreRestSimulator() {
     ["user_2", { localId: "user_2", email: "other@gmail.com", emailVerified: true }],
   ]);
   const validTokens = new Map([
-    ["tok_user_1", "user_1"],
-    ["tok_user_2", "user_2"],
+    ["tok.user.1", "user_1"],
+    ["tok.user.2", "user_2"],
   ]);
 
   function toFsFields(obj) {
@@ -282,7 +282,7 @@ async function runTests() {
       const nonGmail = await reqMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/request", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ newEmail: "user@yahoo.com" }),
         }),
         env,
@@ -290,7 +290,7 @@ async function runTests() {
       const sameEmail = await reqMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/request", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ newEmail: "olduser@gmail.com" }),
         }),
         env,
@@ -298,7 +298,7 @@ async function runTests() {
       const takenEmail = await reqMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/request", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ newEmail: "taken@gmail.com" }),
         }),
         env,
@@ -318,7 +318,7 @@ async function runTests() {
       const resFail = await reqMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/request", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ newEmail: "failmail@gmail.com" }),
         }),
         env,
@@ -338,7 +338,7 @@ async function runTests() {
       const rOk = await reqMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/request", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ newEmail: "freshuser@gmail.com" }),
         }),
         env,
@@ -353,7 +353,7 @@ async function runTests() {
       const cdRes = await resendMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/resend", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ pendingEmail: "freshuser@gmail.com" }),
         }),
         env,
@@ -369,7 +369,7 @@ async function runTests() {
       const rResend = await resendMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/resend", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ pendingEmail: "freshuser@gmail.com" }),
         }),
         env,
@@ -463,7 +463,7 @@ async function runTests() {
       const cancelCompleted = await cancelMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/cancel", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ reqId: reqId2 }),
         }),
         env,
@@ -471,7 +471,7 @@ async function runTests() {
       const cancelCrossUser = await cancelMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/cancel", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_2", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.2", "Content-Type": "application/json" },
           body: JSON.stringify({ reqId: reqId2 }),
         }),
         env,
@@ -485,7 +485,7 @@ async function runTests() {
       const refWrongUid = await refreshMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/session-refresh", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_2", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.2", "Content-Type": "application/json" },
           body: JSON.stringify({ uid: "user_1", reqId: reqId2 }),
         }),
         env,
@@ -493,7 +493,7 @@ async function runTests() {
       const refValid = await refreshMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/session-refresh", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({ uid: "user_1", reqId: reqId2 }),
         }),
         env,
@@ -544,7 +544,7 @@ async function runTests() {
       const canOk = await cancelMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/cancel", {
           method: "POST",
-          headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+          headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
           body: JSON.stringify({}),
         }),
         env,
@@ -579,7 +579,7 @@ async function runTests() {
         reqMod.onRequestPost({
           request: new Request("https://community-link-hub.pages.dev/api/email-change/request", {
             method: "POST",
-            headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+            headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
             body: JSON.stringify({ newEmail: "busy@gmail.com" }),
           }),
           env,
@@ -595,7 +595,7 @@ async function runTests() {
         resendMod.onRequestPost({
           request: new Request("https://community-link-hub.pages.dev/api/email-change/resend", {
             method: "POST",
-            headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+            headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
             body: JSON.stringify({ pendingEmail: "busy@gmail.com" }),
           }),
           env,
@@ -603,7 +603,7 @@ async function runTests() {
         cancelMod.onRequestPost({
           request: new Request("https://community-link-hub.pages.dev/api/email-change/cancel", {
             method: "POST",
-            headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+            headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
             body: JSON.stringify({}),
           }),
           env,
@@ -611,7 +611,7 @@ async function runTests() {
         refreshMod.onRequestPost({
           request: new Request("https://community-link-hub.pages.dev/api/email-change/session-refresh", {
             method: "POST",
-            headers: { Authorization: "Bearer tok_user_1", "Content-Type": "application/json" },
+            headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
             body: JSON.stringify({ uid: "user_1" }),
           }),
           env,

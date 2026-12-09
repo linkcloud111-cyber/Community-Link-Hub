@@ -13,6 +13,7 @@ import {
   type ConfirmationResult,
 } from "@/lib/auth";
 import { validateIndianMobile, validateGmailAddress } from "@/lib/utils";
+import { PhoneInput } from "@/components/ui/phone-input";
 import { toast } from "sonner";
 import {
   ShieldCheck,
@@ -412,7 +413,7 @@ export default function WebmasterLogin() {
                       setEmail(e.target.value);
                       if (errorMsg) setErrorMsg("");
                     }}
-                    placeholder="linkcloud111@gmail.com"
+                    placeholder="Enter webmaster email"
                     className="w-full h-11 sm:h-12 pl-10 pr-3.5 bg-slate-50/80 dark:bg-muted/30 border border-slate-200 dark:border-border rounded-xl text-sm focus:border-purple-600 focus:bg-white dark:focus:bg-card focus:ring-2 focus:ring-purple-600/20 transition-all placeholder:text-slate-400 disabled:opacity-50"
                   />
                 </div>
@@ -538,28 +539,18 @@ export default function WebmasterLogin() {
                     India (+91 only)
                   </span>
                 </label>
-                <div className="relative flex items-center">
-                  <div className="absolute left-3.5 flex items-center gap-1 text-slate-500 font-bold text-xs sm:text-sm select-none border-r border-slate-300 dark:border-border pr-2.5">
-                    <span>🇮🇳</span>
-                    <span>+91</span>
-                  </div>
-                  <input
-                    id="webmaster-mobile"
-                    type="tel"
-                    inputMode="numeric"
-                    autoComplete="tel-national"
-                    maxLength={10}
-                    disabled={status !== "idle" || (mobileAuthMode === "otp" && otpSent)}
-                    value={mobileNumber}
-                    onChange={(e) => {
-                      const digits = e.target.value.replace(/\D/g, "").slice(0, 10);
-                      setMobileNumber(digits);
-                      if (errorMsg) setErrorMsg("");
-                    }}
-                    placeholder="9876543210"
-                    className="w-full h-11 sm:h-12 pl-24 pr-3.5 bg-slate-50/80 dark:bg-muted/30 border border-slate-200 dark:border-border rounded-xl text-sm font-mono tracking-wider focus:border-purple-600 focus:bg-white dark:focus:bg-card focus:ring-2 focus:ring-purple-600/20 transition-all placeholder:text-slate-400 disabled:opacity-60"
-                  />
-                </div>
+                <PhoneInput
+                  id="webmaster-mobile"
+                  value={mobileNumber}
+                  disabled={status !== "idle" || (mobileAuthMode === "otp" && otpSent)}
+                  onChange={(_, meta) => {
+                    setMobileNumber(meta.raw10);
+                    if (errorMsg) setErrorMsg("");
+                  }}
+                  placeholder="Enter 10-digit mobile number"
+                  showInlineError={false}
+                  showSuccessCheck={mobileNumber.length === 10 && validateIndianMobile(mobileNumber).valid}
+                />
                 {mobileNumber.length > 0 && mobileNumber.length < 10 && (
                   <p className="text-[11px] text-amber-600 dark:text-amber-400 font-medium">
                     Enter full 10-digit mobile number ({10 - mobileNumber.length} digits remaining)

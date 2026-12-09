@@ -13,6 +13,8 @@ import type { Group } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
+import { useLocation as useAppLocation } from "@/contexts/LocationContext";
+import { formatPublicGroupLocation } from "@/lib/location-utils";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import {
   Loader2,
@@ -20,7 +22,6 @@ import {
   ExternalLink,
   Users,
   ArrowLeft,
-  MapPin,
   Hash,
   ShieldCheck,
   BadgeCheck,
@@ -40,6 +41,7 @@ import {
   Phone,
 } from "lucide-react";
 import GroupCard from "@/components/group-card";
+import { GroupLocationLine } from "@/components/group-location-line";
 import ReportModal from "@/components/report-modal";
 import { PlatformBadge, CategoryBadge, ContentTypeBadge, LanguageBadge } from "@/components/taxonomy-badge";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
@@ -54,6 +56,7 @@ export default function GroupDetail() {
   const { user, profile, isWebmaster } = useAuth();
   const { settings } = useSiteSettings();
   const { activeCategories } = useTaxonomy();
+  const { isStateEnabled, isDistrictEnabled, isCityEnabled } = useAppLocation();
 
   const [group, setGroup] = useState<Group | null>(null);
   const [related, setRelated] = useState<Group[]>([]);
@@ -75,10 +78,21 @@ export default function GroupDetail() {
     (group ? group.status !== "approved" || Boolean(group.hidden) : false);
 
   const groupUrl = group ? `${canonicalBase}/groups/${group.id}` : `${canonicalBase}/groups`;
+  const visibleSeoState = group
+    ? formatPublicGroupLocation(
+        { state: group.state },
+        settings,
+        { isStateEnabled, isDistrictEnabled, isCityEnabled }
+      )
+    : "";
 
   usePageSEO({
     title: group ? `${group.name} - Join ${group.platform}` : isMissingOrRestrictedGroup ? "Community Not Found" : "Community Group Details",
-    subtitle: group ? `${group.categoryName || "Community"} in ${group.state || "India"}` : undefined,
+    subtitle: group
+      ? visibleSeoState
+        ? `${group.categoryName || "Community"} in ${visibleSeoState}`
+        : group.categoryName || "Verified Community"
+      : undefined,
     description: group?.description ? group.description.slice(0, 160) : "Join verified Indian communities and groups on LinkCloud.",
     canonicalPath: group ? `/groups/${group.id}` : id ? `/groups/${id}` : "/groups",
     ogImage: group?.logoUrl || undefined,
@@ -274,8 +288,6 @@ export default function GroupDetail() {
   const isWebmasterUser = Boolean(isWebmaster || profile?.role === "webmaster");
   const canSeePrivateDetails = isOwner || isWebmasterUser;
 
-  const locationParts = [group.city, group.district, group.state].filter(Boolean).join(", ");
-
   const createdDateStr = group.createdAt?.toDate
     ? group.createdAt.toDate().toLocaleDateString("en-IN", {
         day: "numeric",
@@ -388,12 +400,11 @@ export default function GroupDetail() {
                   )}
                 </div>
 
-                {locationParts && (
-                  <p className="flex items-center gap-1.5 text-xs sm:text-sm text-muted-foreground pt-1">
-                    <MapPin className="w-4 h-4 flex-shrink-0 text-primary" />
-                    {locationParts}
-                  </p>
-                )}
+                <GroupLocationLine
+                  location={{ city: group.city, district: group.district, state: group.state }}
+                  className="flex items-center gap-1.5 text-xs sm:text-sm text-muted-foreground pt-1"
+                  iconClassName="w-4 h-4 flex-shrink-0 text-primary"
+                />
               </div>
             </div>
 
@@ -491,6 +502,7 @@ export default function GroupDetail() {
           <div className="bg-card border border-border/80 rounded-3xl p-6 shadow-xl lg:sticky lg:top-24 space-y-5">
             {/* Primary Action Button */}
             <button
+              type="button"
               onClick={handleJoin}
               disabled={!isLinkActive}
               className={`w-full py-4 text-base font-bold rounded-2xl transition-all shadow-lg flex items-center justify-center gap-2 ${
@@ -509,6 +521,7 @@ export default function GroupDetail() {
             {/* Secondary Action Buttons */}
             <div className="grid grid-cols-2 gap-2">
               <button
+                type="button"
                 onClick={handleCopyInviteLink}
                 className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-semibold border border-border hover:bg-muted text-foreground transition-colors"
               >
@@ -516,6 +529,7 @@ export default function GroupDetail() {
               </button>
 
               <button
+                type="button"
                 onClick={handleShare}
                 className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl text-xs font-semibold border border-border hover:bg-muted text-foreground transition-colors"
               >
@@ -525,6 +539,7 @@ export default function GroupDetail() {
 
             {settings?.favoritesEnabled !== false && (
               <button
+                type="button"
                 onClick={handleFavorite}
                 disabled={favLoading}
                 className={`w-full flex items-center justify-center gap-2 py-2.5 rounded-xl text-xs font-semibold transition-colors border cursor-pointer ${
@@ -577,6 +592,7 @@ export default function GroupDetail() {
             {/* Report Button (Open to anyone) */}
             {settings?.reportSystemEnabled !== false && (
               <button
+                type="button"
                 onClick={() => setReportOpen(true)}
                 className="w-full py-2.5 bg-muted hover:bg-destructive/10 text-muted-foreground hover:text-destructive text-xs font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 cursor-pointer"
               >

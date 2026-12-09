@@ -134,7 +134,7 @@ export default function HelpPage() {
   return (
     <div className="max-w-4xl mx-auto space-y-10 pb-20">
       <div className="text-center space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
+        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
           Help Center
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
@@ -211,7 +211,7 @@ export default function HelpPage() {
                 className="p-6 rounded-3xl bg-card border border-border/80 shadow-sm space-y-3 flex flex-col justify-between"
               >
                 <div className="space-y-2.5">
-                  <span className="inline-block text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-full bg-primary/10 text-primary">
+                  <span className="inline-block text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-md bg-primary/10 text-primary">
                     {art.category || "General"}
                   </span>
                   <h3 className="font-bold text-base text-foreground">{art.title}</h3>

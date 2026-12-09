@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "http";
 import { getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp, verifyWebmasterToken } from "./admin-api";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
+import { buildCorsHeaders } from "../lib/cors-config";
 import {
   ALL_EMAIL_EVENTS,
   buildTransactionalEmail,
@@ -12,12 +13,20 @@ import {
   type TransactionalEmailEvent,
 } from "../lib/email-templates";
 
-function sendJson(res: ServerResponse, data: any, status = 200) {
+function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMessage) {
+  const effectiveReq = req || (res as any).req;
+  const cors = buildCorsHeaders({
+    requestOrigin: typeof effectiveReq?.headers?.origin === "string" ? effectiveReq.headers.origin : undefined,
+    requestUrl: effectiveReq?.url,
+    env: process.env as any,
+    methods: "POST, OPTIONS",
+    allowHeaders: "Content-Type, Authorization",
+  });
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
-  res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "POST, OPTIONS");
-  res.setHeader("Access-Control-Allow-Headers", "Content-Type, Authorization");
+  for (const [k, v] of Object.entries(cors)) {
+    res.setHeader(k, v);
+  }
   res.end(JSON.stringify(data));
 }
 

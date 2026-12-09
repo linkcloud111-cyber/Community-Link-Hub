@@ -7,10 +7,19 @@
  * across all 16 collections in LinkCloud.
  */
 
-const { initializeApp } = require('firebase/app');
-const { getFirestore, doc, getDoc, setDoc, getDocs, collection, query, where, limit } = require('firebase/firestore');
-const fs = require('fs');
+const { createRequire } = require('module');
 const path = require('path');
+const fs = require('fs');
+const appRequire = (() => {
+  try {
+    require.resolve('firebase/app');
+    return require;
+  } catch {
+    return createRequire(path.resolve(__dirname, '../artifacts/linkcloud/package.json'));
+  }
+})();
+const { initializeApp } = appRequire('firebase/app');
+const { getFirestore, doc, getDoc, setDoc, getDocs, collection, query, where, limit } = appRequire('firebase/firestore');
 
 console.log("================================================================");
 console.log(" LINKCLOUD 3-IDENTITY COMPLETE FIRESTORE AUTHORIZATION TEST SUITE");
@@ -63,13 +72,30 @@ async function assertLiveAllowed(id, name, fn) {
 const rulesPath = path.resolve(__dirname, '../artifacts/linkcloud/firestore.rules');
 const rules = fs.readFileSync(rulesPath, 'utf8');
 
+function extractRuleBlock(source, startIdx) {
+  const lineEnd = source.indexOf('\n', startIdx);
+  const searchSliceEnd = lineEnd === -1 ? source.length : lineEnd;
+  const openIdx = source.lastIndexOf('{', searchSliceEnd);
+  if (openIdx === -1 || openIdx < startIdx) return source.slice(startIdx, startIdx + 5000);
+  let depth = 0;
+  for (let i = openIdx; i < source.length; i++) {
+    const ch = source[i];
+    if (ch === '{') depth++;
+    else if (ch === '}') {
+      depth--;
+      if (depth === 0) return source.slice(startIdx, i + 1);
+    }
+  }
+  return source.slice(startIdx);
+}
+
 function verifyRuleClause(id, name, matchPattern, requiredCondition) {
   const matchIdx = rules.indexOf(matchPattern);
   if (matchIdx === -1) {
     report(id, name, 'FAIL', `Pattern '${matchPattern}' not found in firestore.rules`);
     return;
   }
-  const block = rules.slice(matchIdx, matchIdx + 3000);
+  const block = extractRuleBlock(rules, matchIdx);
   if (block.includes(requiredCondition)) {
     report(id, name, 'PASS', `Rule condition verified: contains '${requiredCondition}'`);
   } else {

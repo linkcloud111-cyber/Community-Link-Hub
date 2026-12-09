@@ -1,4 +1,4 @@
-import { jsonResponse, type Env } from "../email-change/_common";
+import { corsPreflightResponse, jsonResponse, type Env } from "../email-change/_common";
 import {
   firestoreDeleteDoc,
   firestoreGetDoc,
@@ -28,17 +28,18 @@ export function createCloudflareCmsStorage(env: Env): CmsStorageAdapter {
   };
 }
 
-export function cfCmsOptions(methods = "GET, POST, PUT, DELETE, OPTIONS"): Response {
-  return new Response(null, {
-    status: 204,
-    headers: {
-      "Access-Control-Allow-Origin": "*",
-      "Access-Control-Allow-Methods": methods,
-      "Access-Control-Allow-Headers": "Content-Type, Authorization",
-    },
-  });
+export function cfCmsOptions(
+  methods = "GET, POST, PUT, DELETE, OPTIONS",
+  request?: Request,
+  env?: Env
+): Response {
+  return corsPreflightResponse(request, env, methods);
 }
 
-export function cfResultResponse(res: { status: number; body: any }): Response {
-  return jsonResponse(res.body, res.status);
+export function cfResultResponse(
+  res: { status: number; body: any },
+  request?: Request,
+  env?: Env
+): Response {
+  return jsonResponse(res.body, res.status, {}, request, env);
 }

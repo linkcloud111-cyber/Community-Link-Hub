@@ -136,9 +136,9 @@ export const RESET_GROUP_DEFINITIONS: readonly ResetGroupDefinition[] = [
     id: "feature_toggles",
     label: "Public & Member Feature Toggles",
     description:
-      "Favorites, Abuse Reports, Complaints, Contact Form, Announcements, Global Search, Public Directory, and Member Profile Editing.",
+      "Favorites, Abuse Reports, Complaints, Contact Form, Announcements, Global Search, Public Directory, Group Location Visibility, and Member Profile Editing.",
     warning:
-      "This changes what visitors can use right now (directory browsing, search, favorites, reports, complaints, contact form, announcements, and profile editing).",
+      "This changes what visitors can use right now (directory browsing, search, group locations, favorites, reports, complaints, contact form, announcements, and profile editing).",
     adminTabs: ["Settings & SEO -> System Toggles"],
     defaultSelected: false,
   },
@@ -600,6 +600,16 @@ export const SETTINGS_RESET_MANIFEST: readonly ResetManifestEntry[] = [
     group: "feature_toggles",
     storagePath: "settings/site",
     defaultValue: DEFAULT_SITE_SETTINGS.profileEditingEnabled,
+    validator: isBoolean,
+  },
+  {
+    key: "showGroupLocation",
+    label: "Public Group Location Display",
+    adminTab: "Settings & SEO -> System Toggles",
+    tier: "tier2_public_config",
+    group: "feature_toggles",
+    storagePath: "settings/site",
+    defaultValue: DEFAULT_SITE_SETTINGS.showGroupLocation,
     validator: isBoolean,
   },
 
