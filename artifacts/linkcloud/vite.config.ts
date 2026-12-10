@@ -9,225 +9,236 @@ function adminApiPlugin(): Plugin {
   return {
     name: 'admin-api-plugin',
     apply: 'serve',
-    async configureServer(server) {
-      const {
-        handleAdminUserStatusRequest,
-        handleAdminUserUpdateRequest,
-        handleAdminUserDeleteRequest,
-        handleAdminStatsRequest,
-        handleAdminMigrationDryRunRequest,
-        handleAdminCleanupUnverifiedRequest,
-        handleAdminSettingsGetRequest,
-        handleAdminSettingsUpdateRequest,
-        handleAdminSettingsResetRequest,
-        handleAnnouncementsGetRequest,
-        handleAdminAnnouncementsListRequest,
-        handleAdminAnnouncementCreateRequest,
-        handleAdminAnnouncementUpdateRequest,
-        handleAdminAnnouncementDeleteRequest,
-      } = await server.ssrLoadModule('/src/server/admin-api.ts');
-      const {
-        handleDevEmailChangeRequest,
-        handleDevEmailChangeResend,
-        handleDevEmailChangeVerify,
-        handleDevEmailChangeSessionRefresh,
-        handleDevEmailChangeCancel,
-      } = await server.ssrLoadModule('/src/server/dev-email-change.ts');
-      const {
-        handleAuthProvisionUser,
-        handleAuthProvisionGoogleUser,
-        handleAuthProvisionPhoneUser,
-        handleAuthCheckRegistration,
-        handleAuthMobilePasswordLogin,
-        handleAuthDeleteAccount,
-        handleProfileSyncPhoneRequest,
-      } = await server.ssrLoadModule('/src/server/auth-api.ts');
-      const {
-        handleGroupSubmitRequest,
-        handleReportSubmitRequest,
-        handleContactSubmitRequest,
-        handleComplaintSubmitRequest,
-      } = await server.ssrLoadModule('/src/server/groups-reports-api.ts');
-      const {
-        handleTelemetryVisitorHit,
-        handleTelemetrySearchQuery,
-      } = await server.ssrLoadModule('/src/server/telemetry-api.ts');
-      const {
-        handlePublicCmsPagesGetRequest,
-        handlePublicFaqsGetRequest,
-        handlePublicHelpArticlesGetRequest,
-        handleAdminCmsPagesGetRequest,
-        handleAdminCmsDraftSaveRequest,
-        handleAdminCmsPublishRequest,
-        handleAdminCmsUnpublishRequest,
-        handleAdminCmsDeleteRequest,
-        handleAdminCmsVersionsRequest,
-        handleAdminCmsRestoreRequest,
-        handleAdminCmsSeedRequest,
-        handleAdminCmsRefreshRequest,
-        handleAdminFaqsRequest,
-        handleAdminHelpArticlesRequest,
-      } = await server.ssrLoadModule('/src/server/cms-api.ts');
-      const {
-        handleDynamicRobotsRequest,
-        handleDynamicSitemapRequest,
-      } = await server.ssrLoadModule('/src/server/seo-endpoints.ts');
-      const {
-        handleAdminNotifyUserRequest,
-      } = await server.ssrLoadModule('/src/server/notify-api.ts');
+    configureServer(server) {
+      let handlersPromise: Promise<Record<string, any>> | null = null;
+      const getHandlers = () => {
+        if (!handlersPromise) {
+          handlersPromise = Promise.all([
+            server.ssrLoadModule('/src/server/admin-api.ts'),
+            server.ssrLoadModule('/src/server/dev-email-change.ts'),
+            server.ssrLoadModule('/src/server/auth-api.ts'),
+            server.ssrLoadModule('/src/server/groups-reports-api.ts'),
+            server.ssrLoadModule('/src/server/telemetry-api.ts'),
+            server.ssrLoadModule('/src/server/cms-api.ts'),
+            server.ssrLoadModule('/src/server/seo-endpoints.ts'),
+            server.ssrLoadModule('/src/server/notify-api.ts'),
+          ]).then(([adminMod, emailMod, authMod, groupsMod, telemetryMod, cmsMod, seoMod, notifyMod]) => ({
+            handleAdminUserStatusRequest: adminMod.handleAdminUserStatusRequest,
+            handleAdminUserUpdateRequest: adminMod.handleAdminUserUpdateRequest,
+            handleAdminUserDeleteRequest: adminMod.handleAdminUserDeleteRequest,
+            handleAdminStatsRequest: adminMod.handleAdminStatsRequest,
+            handleAdminMigrationDryRunRequest: adminMod.handleAdminMigrationDryRunRequest,
+            handleAdminCleanupUnverifiedRequest: adminMod.handleAdminCleanupUnverifiedRequest,
+            handleAdminSettingsGetRequest: adminMod.handleAdminSettingsGetRequest,
+            handleAdminSettingsUpdateRequest: adminMod.handleAdminSettingsUpdateRequest,
+            handleAdminSettingsResetRequest: adminMod.handleAdminSettingsResetRequest,
+            handleAnnouncementsGetRequest: adminMod.handleAnnouncementsGetRequest,
+            handleAdminAnnouncementsListRequest: adminMod.handleAdminAnnouncementsListRequest,
+            handleAdminAnnouncementCreateRequest: adminMod.handleAdminAnnouncementCreateRequest,
+            handleAdminAnnouncementUpdateRequest: adminMod.handleAdminAnnouncementUpdateRequest,
+            handleAdminAnnouncementDeleteRequest: adminMod.handleAdminAnnouncementDeleteRequest,
+            handleDevEmailChangeRequest: emailMod.handleDevEmailChangeRequest,
+            handleDevEmailChangeResend: emailMod.handleDevEmailChangeResend,
+            handleDevEmailChangeVerify: emailMod.handleDevEmailChangeVerify,
+            handleDevEmailChangeSessionRefresh: emailMod.handleDevEmailChangeSessionRefresh,
+            handleDevEmailChangeCancel: emailMod.handleDevEmailChangeCancel,
+            handleAuthProvisionUser: authMod.handleAuthProvisionUser,
+            handleAuthProvisionGoogleUser: authMod.handleAuthProvisionGoogleUser,
+            handleAuthProvisionPhoneUser: authMod.handleAuthProvisionPhoneUser,
+            handleAuthCheckRegistration: authMod.handleAuthCheckRegistration,
+            handleAuthMobilePasswordLogin: authMod.handleAuthMobilePasswordLogin,
+            handleAuthDeleteAccount: authMod.handleAuthDeleteAccount,
+            handleProfileSyncPhoneRequest: authMod.handleProfileSyncPhoneRequest,
+            handleGroupSubmitRequest: groupsMod.handleGroupSubmitRequest,
+            handleReportSubmitRequest: groupsMod.handleReportSubmitRequest,
+            handleContactSubmitRequest: groupsMod.handleContactSubmitRequest,
+            handleComplaintSubmitRequest: groupsMod.handleComplaintSubmitRequest,
+            handleTelemetryVisitorHit: telemetryMod.handleTelemetryVisitorHit,
+            handleTelemetrySearchQuery: telemetryMod.handleTelemetrySearchQuery,
+            handlePublicCmsPagesGetRequest: cmsMod.handlePublicCmsPagesGetRequest,
+            handlePublicFaqsGetRequest: cmsMod.handlePublicFaqsGetRequest,
+            handlePublicHelpArticlesGetRequest: cmsMod.handlePublicHelpArticlesGetRequest,
+            handleAdminCmsPagesGetRequest: cmsMod.handleAdminCmsPagesGetRequest,
+            handleAdminCmsDraftSaveRequest: cmsMod.handleAdminCmsDraftSaveRequest,
+            handleAdminCmsPublishRequest: cmsMod.handleAdminCmsPublishRequest,
+            handleAdminCmsUnpublishRequest: cmsMod.handleAdminCmsUnpublishRequest,
+            handleAdminCmsDeleteRequest: cmsMod.handleAdminCmsDeleteRequest,
+            handleAdminCmsVersionsRequest: cmsMod.handleAdminCmsVersionsRequest,
+            handleAdminCmsRestoreRequest: cmsMod.handleAdminCmsRestoreRequest,
+            handleAdminCmsSeedRequest: cmsMod.handleAdminCmsSeedRequest,
+            handleAdminCmsRefreshRequest: cmsMod.handleAdminCmsRefreshRequest,
+            handleAdminFaqsRequest: cmsMod.handleAdminFaqsRequest,
+            handleAdminHelpArticlesRequest: cmsMod.handleAdminHelpArticlesRequest,
+            handleDynamicRobotsRequest: seoMod.handleDynamicRobotsRequest,
+            handleDynamicSitemapRequest: seoMod.handleDynamicSitemapRequest,
+            handleAdminNotifyUserRequest: notifyMod.handleAdminNotifyUserRequest,
+          })).catch((err) => {
+            handlersPromise = null;
+            throw err;
+          });
+        }
+        return handlersPromise;
+      };
 
       server.middlewares.use((req, res, next) => {
         const url = req.url?.split('?')[0];
-        if (url === '/robots.txt') {
-          return handleDynamicRobotsRequest(req, res);
+        if (!url || (!url.startsWith('/api/') && url !== '/robots.txt' && url !== '/sitemap.xml')) {
+          return next();
         }
-        if (url === '/sitemap.xml') {
-          return handleDynamicSitemapRequest(req, res);
-        }
-        if (url === '/api/announcements') {
-          return handleAnnouncementsGetRequest(req, res);
-        }
-        if (url === '/api/cms/pages') {
-          return handlePublicCmsPagesGetRequest(req, res);
-        }
-        if (url === '/api/faqs') {
-          return handlePublicFaqsGetRequest(req, res);
-        }
-        if (url === '/api/help-articles') {
-          return handlePublicHelpArticlesGetRequest(req, res);
-        }
-        if (url === '/api/admin/cms/pages') {
-          return handleAdminCmsPagesGetRequest(req, res);
-        }
-        if (url === '/api/admin/cms/draft') {
-          return handleAdminCmsDraftSaveRequest(req, res);
-        }
-        if (url === '/api/admin/cms/publish') {
-          return handleAdminCmsPublishRequest(req, res);
-        }
-        if (url === '/api/admin/cms/unpublish') {
-          return handleAdminCmsUnpublishRequest(req, res);
-        }
-        if (url === '/api/admin/cms/page') {
-          return handleAdminCmsDeleteRequest(req, res);
-        }
-        if (url === '/api/admin/cms/versions') {
-          return handleAdminCmsVersionsRequest(req, res);
-        }
-        if (url === '/api/admin/cms/restore') {
-          return handleAdminCmsRestoreRequest(req, res);
-        }
-        if (url === '/api/admin/cms/seed') {
-          return handleAdminCmsSeedRequest(req, res);
-        }
-        if (url === '/api/admin/cms/refresh') {
-          return handleAdminCmsRefreshRequest(req, res);
-        }
-        if (url === '/api/admin/faqs') {
-          return handleAdminFaqsRequest(req, res);
-        }
-        if (url === '/api/admin/help-articles') {
-          return handleAdminHelpArticlesRequest(req, res);
-        }
-        if (url === '/api/admin/announcements') {
-          if (req.method === 'GET') {
-            return handleAdminAnnouncementsListRequest(req, res);
-          }
-          if (req.method === 'POST') {
-            return handleAdminAnnouncementCreateRequest(req, res);
-          }
-          if (req.method === 'PUT' || req.method === 'PATCH') {
-            return handleAdminAnnouncementUpdateRequest(req, res);
-          }
-          if (req.method === 'DELETE') {
-            return handleAdminAnnouncementDeleteRequest(req, res);
-          }
-        }
-        if (url === '/api/admin/settings') {
-          if (req.method === 'GET') {
-            return handleAdminSettingsGetRequest(req, res);
-          }
-          return handleAdminSettingsUpdateRequest(req, res);
-        }
-        if (url === '/api/admin/settings/reset') {
-          return handleAdminSettingsResetRequest(req, res);
-        }
-        if (url === '/api/admin/users/status') {
-          return handleAdminUserStatusRequest(req, res);
-        }
-        if (url === '/api/admin/users/update') {
-          return handleAdminUserUpdateRequest(req, res);
-        }
-        if (url === '/api/admin/users/delete') {
-          return handleAdminUserDeleteRequest(req, res);
-        }
-        if (url === '/api/admin/notify-user') {
-          return handleAdminNotifyUserRequest(req, res);
-        }
-        if (url === '/api/profile/sync-phone') {
-          return handleProfileSyncPhoneRequest(req, res);
-        }
-        if (url === '/api/admin/stats') {
-          return handleAdminStatsRequest(req, res);
-        }
-        if (url === '/api/admin/migration/dry-run') {
-          return handleAdminMigrationDryRunRequest(req, res);
-        }
-        if (url === '/api/admin/cleanup-unverified') {
-          return handleAdminCleanupUnverifiedRequest(req, res);
-        }
-        if (url === '/api/auth/check-registration') {
-          return handleAuthCheckRegistration(req, res);
-        }
-        if (url === '/api/auth/mobile-password-login') {
-          return handleAuthMobilePasswordLogin(req, res);
-        }
-        if (url === '/api/auth/delete-account') {
-          return handleAuthDeleteAccount(req, res);
-        }
-        if (url === '/api/auth/provision-user') {
-          return handleAuthProvisionUser(req, res);
-        }
-        if (url === '/api/auth/provision-google-user') {
-          return handleAuthProvisionGoogleUser(req, res);
-        }
-        if (url === '/api/auth/provision-phone-user') {
-          return handleAuthProvisionPhoneUser(req, res);
-        }
-        if (url === '/api/groups/submit') {
-          return handleGroupSubmitRequest(req, res);
-        }
-        if (url === '/api/reports/submit') {
-          return handleReportSubmitRequest(req, res);
-        }
-        if (url === '/api/contacts/submit') {
-          return handleContactSubmitRequest(req, res);
-        }
-        if (url === '/api/complaints/submit') {
-          return handleComplaintSubmitRequest(req, res);
-        }
-        if (url === '/api/email-change/request') {
-          return handleDevEmailChangeRequest(req, res);
-        }
-        if (url === '/api/email-change/resend') {
-          return handleDevEmailChangeResend(req, res);
-        }
-        if (url === '/api/email-change/verify') {
-          return handleDevEmailChangeVerify(req, res);
-        }
-        if (url === '/api/email-change/session-refresh') {
-          return handleDevEmailChangeSessionRefresh(req, res);
-        }
-        if (url === '/api/email-change/cancel') {
-          return handleDevEmailChangeCancel(req, res);
-        }
-        if (url === '/api/telemetry/visitor-hit') {
-          return handleTelemetryVisitorHit(req, res);
-        }
-        if (url === '/api/telemetry/search-query') {
-          return handleTelemetrySearchQuery(req, res);
-        }
-        next();
+        getHandlers()
+          .then((h) => {
+            if (url === '/robots.txt') {
+              return h.handleDynamicRobotsRequest(req, res);
+            }
+            if (url === '/sitemap.xml') {
+              return h.handleDynamicSitemapRequest(req, res);
+            }
+            if (url === '/api/announcements') {
+              return h.handleAnnouncementsGetRequest(req, res);
+            }
+            if (url === '/api/cms/pages') {
+              return h.handlePublicCmsPagesGetRequest(req, res);
+            }
+            if (url === '/api/faqs') {
+              return h.handlePublicFaqsGetRequest(req, res);
+            }
+            if (url === '/api/help-articles') {
+              return h.handlePublicHelpArticlesGetRequest(req, res);
+            }
+            if (url === '/api/admin/cms/pages') {
+              return h.handleAdminCmsPagesGetRequest(req, res);
+            }
+            if (url === '/api/admin/cms/draft') {
+              return h.handleAdminCmsDraftSaveRequest(req, res);
+            }
+            if (url === '/api/admin/cms/publish') {
+              return h.handleAdminCmsPublishRequest(req, res);
+            }
+            if (url === '/api/admin/cms/unpublish') {
+              return h.handleAdminCmsUnpublishRequest(req, res);
+            }
+            if (url === '/api/admin/cms/page') {
+              return h.handleAdminCmsDeleteRequest(req, res);
+            }
+            if (url === '/api/admin/cms/versions') {
+              return h.handleAdminCmsVersionsRequest(req, res);
+            }
+            if (url === '/api/admin/cms/restore') {
+              return h.handleAdminCmsRestoreRequest(req, res);
+            }
+            if (url === '/api/admin/cms/seed') {
+              return h.handleAdminCmsSeedRequest(req, res);
+            }
+            if (url === '/api/admin/cms/refresh') {
+              return h.handleAdminCmsRefreshRequest(req, res);
+            }
+            if (url === '/api/admin/faqs') {
+              return h.handleAdminFaqsRequest(req, res);
+            }
+            if (url === '/api/admin/help-articles') {
+              return h.handleAdminHelpArticlesRequest(req, res);
+            }
+            if (url === '/api/admin/announcements') {
+              if (req.method === 'GET') {
+                return h.handleAdminAnnouncementsListRequest(req, res);
+              }
+              if (req.method === 'POST') {
+                return h.handleAdminAnnouncementCreateRequest(req, res);
+              }
+              if (req.method === 'PUT' || req.method === 'PATCH') {
+                return h.handleAdminAnnouncementUpdateRequest(req, res);
+              }
+              if (req.method === 'DELETE') {
+                return h.handleAdminAnnouncementDeleteRequest(req, res);
+              }
+            }
+            if (url === '/api/admin/settings') {
+              if (req.method === 'GET') {
+                return h.handleAdminSettingsGetRequest(req, res);
+              }
+              return h.handleAdminSettingsUpdateRequest(req, res);
+            }
+            if (url === '/api/admin/settings/reset') {
+              return h.handleAdminSettingsResetRequest(req, res);
+            }
+            if (url === '/api/admin/users/status') {
+              return h.handleAdminUserStatusRequest(req, res);
+            }
+            if (url === '/api/admin/users/update') {
+              return h.handleAdminUserUpdateRequest(req, res);
+            }
+            if (url === '/api/admin/users/delete') {
+              return h.handleAdminUserDeleteRequest(req, res);
+            }
+            if (url === '/api/admin/notify-user') {
+              return h.handleAdminNotifyUserRequest(req, res);
+            }
+            if (url === '/api/profile/sync-phone') {
+              return h.handleProfileSyncPhoneRequest(req, res);
+            }
+            if (url === '/api/admin/stats') {
+              return h.handleAdminStatsRequest(req, res);
+            }
+            if (url === '/api/admin/migration/dry-run') {
+              return h.handleAdminMigrationDryRunRequest(req, res);
+            }
+            if (url === '/api/admin/cleanup-unverified') {
+              return h.handleAdminCleanupUnverifiedRequest(req, res);
+            }
+            if (url === '/api/auth/check-registration') {
+              return h.handleAuthCheckRegistration(req, res);
+            }
+            if (url === '/api/auth/mobile-password-login') {
+              return h.handleAuthMobilePasswordLogin(req, res);
+            }
+            if (url === '/api/auth/delete-account') {
+              return h.handleAuthDeleteAccount(req, res);
+            }
+            if (url === '/api/auth/provision-user') {
+              return h.handleAuthProvisionUser(req, res);
+            }
+            if (url === '/api/auth/provision-google-user') {
+              return h.handleAuthProvisionGoogleUser(req, res);
+            }
+            if (url === '/api/auth/provision-phone-user') {
+              return h.handleAuthProvisionPhoneUser(req, res);
+            }
+            if (url === '/api/groups/submit') {
+              return h.handleGroupSubmitRequest(req, res);
+            }
+            if (url === '/api/reports/submit') {
+              return h.handleReportSubmitRequest(req, res);
+            }
+            if (url === '/api/contacts/submit') {
+              return h.handleContactSubmitRequest(req, res);
+            }
+            if (url === '/api/complaints/submit') {
+              return h.handleComplaintSubmitRequest(req, res);
+            }
+            if (url === '/api/email-change/request') {
+              return h.handleDevEmailChangeRequest(req, res);
+            }
+            if (url === '/api/email-change/resend') {
+              return h.handleDevEmailChangeResend(req, res);
+            }
+            if (url === '/api/email-change/verify') {
+              return h.handleDevEmailChangeVerify(req, res);
+            }
+            if (url === '/api/email-change/session-refresh') {
+              return h.handleDevEmailChangeSessionRefresh(req, res);
+            }
+            if (url === '/api/email-change/cancel') {
+              return h.handleDevEmailChangeCancel(req, res);
+            }
+            if (url === '/api/telemetry/visitor-hit') {
+              return h.handleTelemetryVisitorHit(req, res);
+            }
+            if (url === '/api/telemetry/search-query') {
+              return h.handleTelemetrySearchQuery(req, res);
+            }
+            return next();
+          })
+          .catch(next);
       });
     },
   };

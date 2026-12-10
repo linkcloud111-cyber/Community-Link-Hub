@@ -8,6 +8,7 @@
 - `npm --prefix artifacts/linkcloud run typecheck`: **PASS** (exit `0`)
 - `node scripts/sync-rules.cjs --check` (`firestore.rules` === `artifacts/linkcloud/firestore.rules`): **PASS** (`30,429` bytes identical)
 - `npm run build`: **PASS** (root `dist/index.html` === `artifacts/linkcloud/dist/index.html`; `dist/assets/index-DHqOlt2D.js` = `441.27 kB` / `94.16 kB` gzip)
+- Managed Dev Server (`vite.config.ts` `adminApiPlugin` non-blocking SSR handler load): **PASS** (`/` `200`, `/api/announcements` `200`, `/robots.txt` `200` on port `3000`)
 
 ---
 
