@@ -30,6 +30,27 @@ function pemToArrayBuffer(pem: string): Uint8Array {
   return bytes;
 }
 
+const FIREBASE_ADMIN_FETCH_TIMEOUT_MS = 5000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = FIREBASE_ADMIN_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      throw new Error(`Firebase Admin request timed out after ${timeoutMs}ms: ${url}`);
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function getGoogleAccessToken(serviceAccount: any): Promise<string> {
   const now = Math.floor(Date.now() / 1000);
   if (cachedAccessToken && cachedAccessToken.expiresAt > now + 60) {
@@ -67,7 +88,7 @@ export async function getGoogleAccessToken(serviceAccount: any): Promise<string>
   const signature = base64UrlEncode(new Uint8Array(signatureBuffer));
   const signedJwt = `${unsignedToken}.${signature}`;
 
-  const tokenRes = await fetch("https://oauth2.googleapis.com/token", {
+  const tokenRes = await fetchWithTimeout("https://oauth2.googleapis.com/token", {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: new URLSearchParams({
@@ -108,7 +129,7 @@ async function getGoogleSecureTokenJwks(): Promise<any[]> {
     return cachedSecureTokenJwks.keys;
   }
 
-  const res = await fetch(
+  const res = await fetchWithTimeout(
     "https://www.googleapis.com/service_accounts/v1/jwk/securetoken@system.gserviceaccount.com"
   );
   if (!res.ok) {
@@ -142,7 +163,7 @@ export async function verifyFirebaseIdToken(
   const serviceAccount = getServiceAccount(env);
   if (serviceAccount) {
     const accessToken = await getGoogleAccessToken(serviceAccount);
-    const res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup", {
+    const res = await fetchWithTimeout("https://identitytoolkit.googleapis.com/v1/accounts:lookup", {
       method: "POST",
       headers: {
         Authorization: `Bearer ${accessToken}`,
@@ -262,7 +283,7 @@ export async function adminUpdateUserEmail(
   }
 
   const accessToken = await getGoogleAccessToken(serviceAccount);
-  const res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
+  const res = await fetchWithTimeout("https://identitytoolkit.googleapis.com/v1/accounts:update", {
     method: "POST",
     headers: {
       Authorization: `Bearer ${accessToken}`,

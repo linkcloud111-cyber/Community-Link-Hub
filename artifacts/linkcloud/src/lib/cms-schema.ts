@@ -1181,6 +1181,149 @@ export function buildDefaultStarterHelpArticles(): Array<{
   ];
 }
 
+export function buildSeoGuideHelpDrafts(): Array<{
+  id: string;
+  title: string;
+  category: string;
+  content: string;
+  steps: string[];
+  enabled: boolean;
+  sortOrder: number;
+  status: "draft";
+}> {
+  return [
+    {
+      id: "help_seo_guide_1",
+      title: "How to Check a Public WhatsApp or Telegram Invite Link Before Joining",
+      category: "Safety & Verification",
+      content:
+        "LinkCloud lists user-submitted community links as an independent directory and is not affiliated with WhatsApp, Meta, Telegram, or Discord. Before opening any external invite link, review the listing category, language, posted group rules, and recent link status so you know what to expect.",
+      steps: [
+        "Open the community detail page on LinkCloud to read its description, category, tags, and posted rules.",
+        "Check that the invite URL domain matches the listed platform (for example, chat.whatsapp.com or t.me) when redirected.",
+        "Never share OTP codes, financial details, or private identification inside public messaging groups, and use the Report button if an invite link appears spammy or revoked.",
+      ],
+      enabled: true,
+      sortOrder: 6,
+      status: "draft",
+    },
+    {
+      id: "help_seo_guide_2",
+      title: "How LinkCloud Moderates Submitted Community Listings",
+      category: "Moderation Policy",
+      content:
+        "Every newly submitted listing goes through automated safety checks and moderation review workflows configured by the Webmaster. Listings that contain misleading descriptions, broken invite links, or prohibited topics are rejected, hidden, or marked inactive.",
+      steps: [
+        "Verify that the group name, description, and rules clearly represent a genuine community topic.",
+        "Ensure the selected category, platform, language, and Indian location match the actual community scope.",
+        "Confirm the external invite URL is active and complies with platform rules before submitting for review.",
+      ],
+      enabled: true,
+      sortOrder: 7,
+      status: "draft",
+    },
+    {
+      id: "help_seo_guide_3",
+      title: "Browsing State and District Community Directories Across India",
+      category: "Location Discovery",
+      content:
+        "LinkCloud organizes approved communities by Indian state and district alongside topic categories and messaging platforms. Location hubs only become search-indexable once sufficient approved active communities exist for that region.",
+      steps: [
+        "Open the /groups directory and select a State or District filter to narrow regional communities.",
+        "Visit active category or state hub pages when linked from a community detail page or footer.",
+        "Switch filters or clear query selections anytime to explore national Pan-India listings.",
+      ],
+      enabled: true,
+      sortOrder: 8,
+      status: "draft",
+    },
+    {
+      id: "help_seo_guide_4",
+      title: "Hindi & Hinglish Guide: सुरक्षित तरीके से पब्लिक कम्युनिटी ग्रुप कैसे खोजें और जॉइन करें",
+      category: "Hindi / Hinglish Guides",
+      content:
+        "LinkCloud एक स्वतंत्र (non-affiliated) पब्लिक कम्युनिटी डायरेक्टरी है और यह WhatsApp, Meta, Telegram, Discord या Google से संबद्ध नहीं है। किसी भी बाहरी ग्रुप को जॉइन करने से पहले ग्रुप विवरण, नियम, भाषा और लिंक स्टेटस जरूर जांचें।",
+      steps: [
+        "/groups पेज पर जाकर अपनी पसंद की कैटेगरी, प्लेटफॉर्म (जैसे WhatsApp या Telegram) या राज्य चुनें।",
+        "ग्रुप कार्ड खोलकर उसके नियम, भाषा और विवरण ध्यान से पढ़ें।",
+        "यदि कोई इनवाइट लिंक टूटा हुआ या संदिग्ध लगे, तो तुरंत Report बटन या /complaint पेज का उपयोग करें।",
+      ],
+      enabled: true,
+      sortOrder: 9,
+      status: "draft",
+    },
+    {
+      id: "help_seo_guide_5",
+      title: "Organizer Checklist: Preparing an Accurate Community Listing for Submission",
+      category: "Submissions",
+      content:
+        "Clear, factual listing details help visitors decide whether your public group matches their interests and help moderators approve eligible communities faster without back-and-forth edits.",
+      steps: [
+        "Write a concise, descriptive group title without ALL-CAPS spam or misleading claims.",
+        "Specify realistic group rules, language (Hindi, English, Hinglish, or regional), and relevant topic tags.",
+        "Keep your external invite link active and update or remove the listing via /dashboard if the group closes.",
+      ],
+      enabled: true,
+      sortOrder: 10,
+      status: "draft",
+    },
+  ];
+}
+
+export function buildSeoBilingualFaqDrafts(): Array<{
+  id: string;
+  question: string;
+  answer: string;
+  category: string;
+  sortOrder: number;
+  enabled: boolean;
+  status: "draft";
+}> {
+  return [
+    {
+      id: "faq_seo_bilingual_1",
+      question: "Is LinkCloud affiliated with WhatsApp, Meta, Telegram, Discord, or Google?",
+      answer:
+        "No. LinkCloud is an independent community directory that indexes publicly submitted invite links. It is not affiliated with, endorsed by, or operated by WhatsApp, Meta, Telegram, Discord, Signal, or Google.",
+      category: "General & Platform",
+      sortOrder: 7,
+      enabled: true,
+      status: "draft",
+    },
+    {
+      id: "faq_seo_bilingual_2",
+      question: "How are state, district, category, and platform pages selected for indexing?",
+      answer:
+        "Only active categories, platforms, states, and districts that have enough approved active communities and valid metadata are marked indexable and listed in the sitemap. Thin or empty filter combinations remain excluded to preserve directory quality.",
+      category: "Discovery",
+      sortOrder: 8,
+      enabled: true,
+      status: "draft",
+    },
+    {
+      id: "faq_seo_bilingual_3",
+      question: "LinkCloud पर पब्लिक ग्रुप कैसे खोजें और क्या यह WhatsApp या Telegram का आधिकारिक प्लेटफॉर्म है?",
+      answer:
+        "आप /groups पेज पर कैटेगरी, प्लेटफॉर्म, भाषा या राज्य के अनुसार पब्लिक कम्युनिटी खोज सकते हैं। ध्यान दें कि LinkCloud एक स्वतंत्र डायरेक्टरी है और यह WhatsApp, Meta, Telegram, Discord या Google का आधिकारिक उत्पाद या भागीदार नहीं है।",
+      category: "Hindi / Hinglish FAQ",
+      sortOrder: 9,
+      enabled: true,
+      status: "draft",
+    },
+    {
+      id: "faq_seo_bilingual_4",
+      question: "Agar koi group invite link kaam na kare ya spam ho to complaint kaise karein?",
+      answer:
+        "Har listing page par maujood Report button ka upyog karke toota hua link ya spam flag kar sakte hain. Copyright ya gambhir shikayat ke liye /complaint portal par Grievance Reference ke saath request submit karein.",
+      category: "Hindi / Hinglish FAQ",
+      sortOrder: 10,
+      enabled: true,
+      status: "draft",
+    },
+  ];
+}
+
+
 export function normalizeQuestionKey(question: string): string {
   return sanitizeCmsText(question, 300).toLowerCase().replace(/\s+/g, " ");
 }

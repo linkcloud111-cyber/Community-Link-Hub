@@ -1,11 +1,11 @@
-import React, { useState, useEffect, useRef } from "react";
+import React, { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 import { auth, db } from "@/lib/firebase";
-import { applyActionCode, checkActionCode } from "firebase/auth";
 import { doc, updateDoc } from "firebase/firestore";
-import { resendVerificationEmail, signOut, getActiveEmailChangeRequest, handleFinalVerificationCheck } from "@/lib/auth";
+import { resendVerificationEmail, signOut } from "@/lib/auth";
 import { upsertUserProfile } from "@/lib/firestore";
+import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
 import {
   Mail,
@@ -14,26 +14,24 @@ import {
   Send,
   Loader2,
   AlertCircle,
-  CheckCircle2,
-  ArrowRight,
 } from "lucide-react";
 
 export default function VerifyEmailPage() {
-  const { user, profile, isWebmaster, refreshProfile, checkAndSyncEmailChangeStatus, loading: authLoading } = useAuth();
+  usePageSEO({
+    title: "Verify Email Address",
+    description: "Verify your LinkCloud account email address.",
+    canonicalPath: "/verify-email",
+    noIndex: true,
+    noFollow: true,
+  });
+  const { user, profile, isWebmaster, refreshProfile, loading: authLoading } = useAuth();
   const [, setLocation] = useLocation();
 
   const [resending, setResending] = useState(false);
   const [checking, setChecking] = useState(false);
   const [cooldown, setCooldown] = useState(0);
 
-  // Action code processing state (when opened via email link with ?oobCode=...)
-  const [isProcessingAction, setIsProcessingAction] = useState(false);
-  const [actionSuccess, setActionSuccess] = useState(false);
-  const [actionError, setActionError] = useState<string | null>(null);
-  const [verifiedEmailInfo, setVerifiedEmailInfo] = useState<string | null>(null);
-  const actionProcessedRef = useRef(false);
-
-  // 1. Process oobCode if present in URL
+  // 1. Unconditionally forward any action link (?oobCode=, ?token=, ?reqId=, or action mode) to /acctmgmt
   useEffect(() => {
     if (typeof window === "undefined") return;
     const urlParams = new URLSearchParams(window.location.search);
@@ -42,119 +40,28 @@ export default function VerifyEmailPage() {
     const token = urlParams.get("token");
     const reqId = urlParams.get("reqId");
 
-    if (token || reqId || mode === "verifyAndChangeEmail") {
+    if (
+      oobCode ||
+      token ||
+      reqId ||
+      mode === "verifyAndChangeEmail" ||
+      mode === "verifyEmail" ||
+      mode === "resetPassword" ||
+      mode === "recoverEmail"
+    ) {
       setLocation(`/acctmgmt${window.location.search}`);
-      return;
     }
+  }, [setLocation]);
 
-    if (!oobCode || actionProcessedRef.current) return;
-    actionProcessedRef.current = true;
-
-    if (mode === "verifyEmail") {
-      setLocation(`/acctmgmt${window.location.search}`);
-      return;
-    }
-
-    setIsProcessingAction(true);
-
-    const handleAction = async () => {
-      try {
-        // Inspect action code info if possible
-        try {
-          const info = await checkActionCode(auth, oobCode);
-          if (info.operation === "VERIFY_AND_CHANGE_EMAIL" || info.operation === "VERIFY_EMAIL") {
-            setLocation(`/acctmgmt${window.location.search}`);
-            return;
-          }
-          if (info.data?.email) {
-            setVerifiedEmailInfo(info.data.email);
-          }
-        } catch {
-          // checkActionCode might fail if code is single-use, continue to apply
-        }
-
-        // Check if there is an active request in Firestore for the currentUser
-        if (auth.currentUser) {
-          const activeReq = await getActiveEmailChangeRequest(auth.currentUser.uid);
-          const now = Date.now();
-          if (activeReq) {
-            if (activeReq.status === "cancelled") {
-              setActionError("This verification link was cancelled.");
-              setIsProcessingAction(false);
-              return;
-            }
-            if (activeReq.status === "superseded") {
-              setActionError("This is an older verification link. Please use the latest link.");
-              setIsProcessingAction(false);
-              return;
-            }
-            if (activeReq.status === "expired" || now > activeReq.expiresAt) {
-              setActionError("This verification link has expired.");
-              setIsProcessingAction(false);
-              return;
-            }
-          }
-        }
-
-        // Apply action code
-        try {
-          await applyActionCode(auth, oobCode);
-        } catch (applyErr: any) {
-          // If code was already applied or invalid, check if currentUser is already verified
-          if (auth.currentUser) {
-            await auth.currentUser.reload().catch(() => {});
-            if (auth.currentUser.emailVerified) {
-              // Successfully verified already!
-            } else {
-              throw applyErr;
-            }
-          } else {
-            throw applyErr;
-          }
-        }
-
-        // Remove oobCode from URL to prevent double execution
-        const cleanUrl = window.location.pathname;
-        window.history.replaceState({}, document.title, cleanUrl);
-
-        setActionSuccess(true);
-        setIsProcessingAction(false);
-        toast.success("Email verified successfully.");
-
-        // If user is currently logged in, refresh session
-        if (auth.currentUser) {
-          try {
-            await refreshProfile();
-          } catch {
-            // ignore reload transient notice
-          }
-        }
-      } catch (err: any) {
-        console.warn("Action code verification notice:", err);
-        setIsProcessingAction(false);
-        if (auth.currentUser?.emailVerified) {
-          setActionSuccess(true);
-          return;
-        }
-        const code = err?.code || "";
-        if (code === "auth/invalid-action-code" || code === "auth/code-expired") {
-          setActionError("This verification link is invalid or has expired. Please request a new verification link.");
-        } else {
-          setActionError(err?.message || "Failed to verify email address. Please try again.");
-        }
-      }
-    };
-
-    handleAction();
-  }, [isWebmaster, refreshProfile, setLocation]);
-
-  // 2. Redirect logic for standard verify-email view (when no action code is being processed)
+  // 2. Redirect logic for standard verify-email view (when no action params are present)
   useEffect(() => {
-    if (authLoading || isProcessingAction || actionSuccess || actionError) return;
+    if (authLoading) return;
 
     if (typeof window !== "undefined") {
       const urlParams = new URLSearchParams(window.location.search);
-      if (urlParams.get("oobCode")) return; // Don't redirect while oobCode is pending
+      if (urlParams.get("oobCode") || urlParams.get("token") || urlParams.get("reqId")) {
+        return;
+      }
     }
 
     const activeAuthUser = user || auth.currentUser;
@@ -181,7 +88,7 @@ export default function VerifyEmailPage() {
     } else if (isVerified) {
       setLocation(isWebmaster ? "/webmaster/dashboard" : "/dashboard?tab=profile");
     }
-  }, [user, profile, isWebmaster, authLoading, isProcessingAction, actionSuccess, actionError, setLocation]);
+  }, [user, profile, isWebmaster, authLoading, setLocation]);
 
   // 3. Cooldown timer effect
   useEffect(() => {
@@ -191,105 +98,6 @@ export default function VerifyEmailPage() {
     }, 1000);
     return () => clearInterval(interval);
   }, [cooldown]);
-
-  // 4. Handle Action Code Processing View
-  if (isProcessingAction) {
-    return (
-      <div className="min-h-[80vh] flex items-center justify-center p-4 sm:p-6 bg-gradient-to-b from-background via-muted/20 to-background py-12">
-        <div className="w-full max-w-lg">
-          <div className="bg-card/90 backdrop-blur-xl border border-border rounded-3xl p-6 sm:p-10 shadow-2xl relative overflow-hidden text-center">
-            <div className="inline-flex items-center justify-center w-20 h-20 rounded-3xl bg-purple-500/10 text-purple-600 mb-6 shadow-inner animate-pulse">
-              <Loader2 className="w-10 h-10 animate-spin" />
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
-              Verifying Email Address
-            </h1>
-            <p className="text-sm text-muted-foreground max-w-md mx-auto">
-              Please wait while we confirm your email verification...
-            </p>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 5. Handle Action Code Success View (when opened in new context or transitioning)
-  if (actionSuccess) {
-    return (
-      <div className="min-h-[80vh] flex items-center justify-center p-4 sm:p-6 bg-gradient-to-b from-background via-muted/20 to-background py-12">
-        <div className="w-full max-w-lg">
-          <div className="bg-card/90 backdrop-blur-xl border border-emerald-500/30 rounded-3xl p-6 sm:p-10 shadow-2xl relative overflow-hidden text-center">
-            <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-emerald-500 to-teal-500" />
-            <div className="inline-flex items-center justify-center w-20 h-20 rounded-3xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 mb-6 shadow-inner">
-              <CheckCircle2 className="w-10 h-10" />
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
-              Email Verified Successfully!
-            </h1>
-            <p className="text-sm text-muted-foreground max-w-md mx-auto mb-6">
-              {verifiedEmailInfo
-                ? `Your email address (${verifiedEmailInfo}) has been verified.`
-                : "Your email address has been verified and updated successfully."}
-            </p>
-            <div className="space-y-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (user || auth.currentUser) {
-                    setLocation(isWebmaster ? "/webmaster/dashboard" : "/dashboard?tab=profile");
-                  } else {
-                    setLocation("/login");
-                  }
-                }}
-                className="w-full py-3.5 px-6 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition shadow-lg shadow-primary/20 flex items-center justify-center gap-2"
-              >
-                <span>{user || auth.currentUser ? "Continue to Profile" : "Sign In to LinkCloud"}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
-
-  // 6. Handle Action Code Error View
-  if (actionError) {
-    return (
-      <div className="min-h-[80vh] flex items-center justify-center p-4 sm:p-6 bg-gradient-to-b from-background via-muted/20 to-background py-12">
-        <div className="w-full max-w-lg">
-          <div className="bg-card/90 backdrop-blur-xl border border-rose-500/30 rounded-3xl p-6 sm:p-10 shadow-2xl relative overflow-hidden text-center">
-            <div className="absolute top-0 left-0 w-full h-1.5 bg-gradient-to-r from-rose-500 to-red-500" />
-            <div className="inline-flex items-center justify-center w-20 h-20 rounded-3xl bg-rose-500/10 text-rose-500 mb-6 shadow-inner">
-              <AlertCircle className="w-10 h-10" />
-            </div>
-            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2 text-rose-600 dark:text-rose-400">
-              Verification Failed
-            </h1>
-            <p className="text-sm text-muted-foreground max-w-md mx-auto mb-6">
-              {actionError}
-            </p>
-            <div className="space-y-3">
-              <button
-                type="button"
-                onClick={() => {
-                  if (user || auth.currentUser) {
-                    setLocation(isWebmaster ? "/webmaster/dashboard" : "/dashboard?tab=profile");
-                  } else {
-                    setLocation("/login");
-                  }
-                }}
-                className="w-full py-3.5 px-6 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition shadow-lg shadow-primary/20 flex items-center justify-center gap-2"
-              >
-                <span>{user || auth.currentUser ? "Return to Dashboard" : "Back to Login"}</span>
-                <ArrowRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-        </div>
-      </div>
-    );
-  }
 
   if (authLoading || (!user && !auth.currentUser)) {
     return (

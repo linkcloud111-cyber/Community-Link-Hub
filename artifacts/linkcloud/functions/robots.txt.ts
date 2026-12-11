@@ -13,10 +13,9 @@ export function resetCfRobotsCacheForTests(): void {
 }
 
 /**
- * Fallback Cloudflare Pages Function handler for /robots.txt.
- * _routes.json routes /robots.txt directly to static public/robots.txt, and this handler
- * guarantees HTTP 200 text/plain with zero Firebase/Firestore or sitemap dependencies
- * even if invoked directly.
+ * Cloudflare Pages Function handler for /robots.txt (routed via _routes.json).
+ * Guarantees HTTP 200 text/plain with zero Firebase/Firestore or sitemap dependencies.
+ * Static public/robots.txt is also kept byte-synced in case static assets are served directly.
  */
 export async function handleCfRobotsRequest(
   request: Request,

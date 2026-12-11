@@ -2,10 +2,11 @@ import { useState, useEffect, useMemo } from "react";
 import { BookOpen, Search, MessageSquare, HelpCircle, Loader2, ListChecks } from "lucide-react";
 import { Link } from "wouter";
 import { fetchPublicHelpArticles, usePublishedCmsPage } from "@/lib/cms-client";
-import { usePageSEO } from "@/lib/page-meta";
+import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSubmissionMode } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
+import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import type { HelpArticle } from "@/lib/types";
 
 function formatCmsDate(iso?: string): string | null {
@@ -21,6 +22,7 @@ function formatCmsDate(iso?: string): string | null {
 
 export default function HelpPage() {
   const { mode: submissionMode } = useSubmissionMode();
+  const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
   const canSubmit = Boolean(isWebmaster || submissionMode !== "closed");
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("help");
@@ -28,6 +30,21 @@ export default function HelpPage() {
   const [articlesLoading, setArticlesLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
+
+  const canonicalBase = resolveActiveCanonicalOrigin({
+    configuredCanonicalUrl: settings?.canonicalUrl,
+    envOrigin:
+      (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
+    runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
+  });
+  const isNoIndex = disabled || !published || !page ? true : Boolean(page.seo?.noIndex);
+  const helpBreadcrumbJsonLd =
+    !isNoIndex && page
+      ? buildBreadcrumbJsonLd(canonicalBase, [
+          { name: "Home", path: "/" },
+          { name: page.title || "Help Center", path: "/help" },
+        ])
+      : undefined;
 
   usePageSEO({
     title: disabled
@@ -48,10 +65,8 @@ export default function HelpPage() {
     ogTitle: published && page ? page.seo?.ogTitle : undefined,
     ogDescription: published && page ? page.seo?.ogDescription : undefined,
     ogImage: published && page ? page.seo?.ogImage : undefined,
-    noIndex:
-      disabled || !published || !page
-        ? true
-        : Boolean(page.seo?.noIndex),
+    noIndex: isNoIndex,
+    jsonLd: helpBreadcrumbJsonLd,
   });
 
   useEffect(() => {

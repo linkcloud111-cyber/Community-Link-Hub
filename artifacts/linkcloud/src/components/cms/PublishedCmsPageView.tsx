@@ -2,7 +2,9 @@ import { Link } from "wouter";
 import { AlertCircle, ArrowLeft, FileText, Loader2, MessageSquare, ShieldAlert } from "lucide-react";
 import type { CmsPageSlug } from "@/lib/types";
 import { usePublishedCmsPage } from "@/lib/cms-client";
-import { usePageSEO } from "@/lib/page-meta";
+import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
+import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 
 interface PublishedCmsPageViewProps {
@@ -45,6 +47,20 @@ export default function PublishedCmsPageView({
   footerAction,
 }: PublishedCmsPageViewProps) {
   const { page, published, disabled, loading } = usePublishedCmsPage(slug);
+  const { settings } = useSiteSettings();
+  const canonicalBase = resolveActiveCanonicalOrigin({
+    configuredCanonicalUrl: settings?.canonicalUrl,
+    envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
+    runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
+  });
+  const isNoIndex = published && page ? Boolean(page.seo?.noIndex) : true;
+  const breadcrumbJsonLd =
+    published && page && !isNoIndex
+      ? buildBreadcrumbJsonLd(canonicalBase, [
+          { name: "Home", path: "/" },
+          { name: page.title || defaultTitle, path: canonicalPath },
+        ])
+      : undefined;
 
   usePageSEO({
     title: published && page ? page.seo?.seoTitle || page.title : defaultTitle,
@@ -59,7 +75,8 @@ export default function PublishedCmsPageView({
     ogTitle: published && page ? page.seo?.ogTitle : undefined,
     ogDescription: published && page ? page.seo?.ogDescription : undefined,
     ogImage: published && page ? page.seo?.ogImage : undefined,
-    noIndex: published && page ? Boolean(page.seo?.noIndex) : true,
+    noIndex: isNoIndex,
+    jsonLd: breadcrumbJsonLd,
   });
 
   const badgeClass =

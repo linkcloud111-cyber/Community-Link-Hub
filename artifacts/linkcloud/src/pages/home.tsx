@@ -41,11 +41,12 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { motion, AnimatePresence } from "framer-motion";
-import { usePageTitle } from "@/lib/page-meta";
+import { buildHomePageJsonLd, usePageSEO } from "@/lib/page-meta";
+import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
+import { slugifySeoSegment } from "@/lib/seo-builder";
 
 export default function Home() {
   const { isWebmaster } = useAuth();
-  usePageTitle("Discover & Join Verified Communities", "India's Public Community Directory");
   const [, setLocation] = useLocation();
   const { activeCategories: categories } = useTaxonomy();
   const siteStats = useSiteStats();
@@ -61,6 +62,28 @@ export default function Home() {
   const { settings } = useSiteSettings();
   const { mode: submissionMode } = useSubmissionMode();
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
+
+  const canonicalBase = resolveActiveCanonicalOrigin({
+    configuredCanonicalUrl: settings?.canonicalUrl,
+    envOrigin:
+      (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
+    runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
+  });
+
+  const homeJsonLd = useMemo(() => {
+    const publishedFaqs =
+      settings?.faqSectionEnabled === false
+        ? []
+        : faqs.filter((f) => f.enabled !== false && f.status !== "draft");
+    return buildHomePageJsonLd(canonicalBase, publishedFaqs);
+  }, [canonicalBase, settings?.faqSectionEnabled, faqs]);
+
+  usePageSEO({
+    title: "Discover & Join Verified Communities",
+    subtitle: "India's Public Community Directory",
+    canonicalPath: "/",
+    jsonLd: homeJsonLd,
+  });
 
   // Suggestions for autocomplete search bar
   const [suggestions, setSuggestions] = useState<Group[]>([]);
@@ -300,6 +323,10 @@ export default function Home() {
                                 <img
                                   src={g.logoUrl}
                                   alt={g.name}
+                                  width={36}
+                                  height={36}
+                                  loading="lazy"
+                                  decoding="async"
                                   className="w-9 h-9 rounded-xl object-cover border border-border flex-shrink-0"
                                 />
                               ) : (
@@ -384,6 +411,7 @@ export default function Home() {
             </div>
             <Link
               href={settings?.filterSettings?.featuredFilterEnabled !== false ? "/groups?featured=true" : "/groups"}
+              rel={settings?.filterSettings?.featuredFilterEnabled !== false ? "nofollow" : undefined}
               className="text-xs sm:text-sm font-semibold text-primary hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <span>View all</span>
@@ -423,9 +451,11 @@ export default function Home() {
             {siteStats.enabledPlatforms.map((p) => {
               const pVisual = getPlatformVisual(p.name, p.themeColor, p.icon);
               const isPlatformFilterEnabled = settings?.filterSettings?.platformFilterEnabled !== false;
-              const targetHref = isPlatformFilterEnabled
-                ? `/groups?platform=${encodeURIComponent(p.name)}`
-                : "/groups";
+              const platSlug = slugifySeoSegment((p as any).slug || p.name || p.id);
+              const targetHref =
+                isPlatformFilterEnabled && platSlug
+                  ? `/platform/${encodeURIComponent(platSlug)}`
+                  : "/groups";
 
               return (
                 <Link
@@ -471,9 +501,11 @@ export default function Home() {
             {sortedCategories.slice(0, 12).map((c) => {
               const cVisual = getCategoryVisual(c.name, c.themeColor, c.icon);
               const isCategoryFilterEnabled = settings?.filterSettings?.categoryFilterEnabled !== false;
-              const targetHref = isCategoryFilterEnabled
-                ? `/groups?category=${encodeURIComponent(c.slug || c.id)}`
-                : "/groups";
+              const catSlug = slugifySeoSegment(c.slug || c.name || c.id);
+              const targetHref =
+                isCategoryFilterEnabled && catSlug
+                  ? `/category/${encodeURIComponent(catSlug)}`
+                  : "/groups";
 
               return (
                 <Link
@@ -517,6 +549,7 @@ export default function Home() {
             </div>
             <Link
               href={settings?.filterSettings?.popularFilterEnabled !== false ? "/groups?sort=popular" : "/groups"}
+              rel={settings?.filterSettings?.popularFilterEnabled !== false ? "nofollow" : undefined}
               className="text-xs sm:text-sm font-semibold text-primary hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <span>View all</span>
@@ -549,6 +582,7 @@ export default function Home() {
             </div>
             <Link
               href={settings?.filterSettings?.newestFilterEnabled !== false ? "/groups?sort=latest" : "/groups"}
+              rel={settings?.filterSettings?.newestFilterEnabled !== false ? "nofollow" : undefined}
               className="text-xs sm:text-sm font-semibold text-primary hover:underline inline-flex items-center gap-1 whitespace-nowrap shrink-0"
             >
               <span>View all</span>

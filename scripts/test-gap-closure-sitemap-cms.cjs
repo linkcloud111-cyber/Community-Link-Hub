@@ -194,13 +194,60 @@ function makeFixtureStorage(overrides = {}) {
       status: "approved",
       hidden: false,
       linkStatus: "active",
+      platform: "WhatsApp",
       categoryId: "tech",
       categoryName: "Technology",
       state: "Maharashtra",
-      district: "Mumbai",
+      district: "Mumbai City",
       city: "Mumbai",
       featured: true,
       updatedAt: "2026-10-10T00:00:00.000Z",
+    },
+    {
+      id: "grp_valid_2",
+      status: "approved",
+      hidden: false,
+      linkStatus: "active",
+      platform: "WhatsApp",
+      categoryId: "tech",
+      categoryName: "Technology",
+      state: "Maharashtra",
+      district: "Mumbai City",
+      updatedAt: "2026-10-11T00:00:00.000Z",
+    },
+    {
+      id: "grp_valid_3",
+      status: "approved",
+      hidden: false,
+      linkStatus: "active",
+      platform: "WhatsApp",
+      categoryId: "tech",
+      categoryName: "Technology",
+      state: "Maharashtra",
+      district: "Mumbai City",
+      updatedAt: "2026-10-12T00:00:00.000Z",
+    },
+    {
+      id: "grp_thin_1",
+      status: "approved",
+      hidden: false,
+      linkStatus: "active",
+      platform: "Telegram",
+      categoryId: "thin",
+      categoryName: "Thin Category",
+      state: "Karnataka",
+      district: "Bengaluru Urban",
+    },
+    {
+      id: "grp_thin_2",
+      status: "approved",
+      hidden: false,
+      linkStatus: "active",
+      platform: "Telegram",
+      categoryId: "thin",
+      categoryName: "Thin Category",
+      state: "Karnataka",
+      district: "Bengaluru Urban",
     },
     {
       id: "grp_hidden_1",
@@ -241,6 +288,7 @@ function makeFixtureStorage(overrides = {}) {
 
   const defaultCategories = [
     { id: "tech", slug: "technology", name: "Technology", enabled: true, status: "active" },
+    { id: "thin", slug: "thin-category", name: "Thin Category", enabled: true, status: "active" },
     { id: "emptycat", slug: "empty-category", name: "Empty Category", enabled: true, status: "active" },
     { id: "discat", slug: "disabled-category", name: "Disabled Category", enabled: false },
   ];
@@ -329,13 +377,10 @@ async function runTests() {
     const cfSitemap = require(tmpCfSitemap);
     const cfRobots = require(tmpCfRobots);
 
-    // ── PART 1: SITEMAP & ROBOTS 429 / PARTIAL FAILURE / CACHING / ELIGIBILITY ──
+    // ── PART 1: SITEMAP & ROBOTS 429 / GRACEFUL DEGRADATION / STALE-IF-ERROR / ELIGIBILITY ──
     for (const [label, failOpts] of [
       ["settings 429", { failSettings: true }],
-      ["cms_pages 429", { failCmsPages: true }],
       ["groups 429", { failGroups: true }],
-      ["locations 429", { failLocations: true }],
-      ["categories 429", { failCategories: true }],
     ]) {
       nodeSeo.resetNodeSeoCachesForTests();
       cfSitemap.resetCfSitemapCacheForTests();
@@ -358,13 +403,119 @@ async function runTests() {
           !nodeRes.body.includes("<urlset") &&
           cfResp.status === 503 &&
           cfResp.headers.get("retry-after") === "300",
-        `Sitemap Partial Failure (${label}): Both Node & CF return HTTP 503 + Retry-After: 300 (never incomplete 200 XML)`
+        `Sitemap Core Failure (${label}, no cache): Both Node & CF return HTTP 503 + Retry-After: 300`
       );
       if (failOpts.failGroups) {
         check(
           nodeMock.counts.categories === 0 && cfMock.counts.categories === 0,
           `Sitemap 429 Short-Circuit: When groups fail with 429, categories reads are skipped cleanly`
         );
+      }
+    }
+
+    // Optional stage failures (cms_pages, locations, categories) MUST degrade gracefully to HTTP 200 XML + short Cache-Control
+    for (const [label, failOpts, mustContain, mustOmit] of [
+      [
+        "cms_pages 403/429",
+        { failCmsPages: true },
+        "/groups/grp_valid_1",
+        "/about",
+      ],
+      [
+        "categories 429",
+        { failCategories: true },
+        "/groups/grp_valid_1",
+        "?category=",
+      ],
+      [
+        "locations 429",
+        { failLocations: true },
+        "/about",
+        null,
+      ],
+    ]) {
+      nodeSeo.resetNodeSeoCachesForTests();
+      cfSitemap.resetCfSitemapCacheForTests();
+
+      const nodeMock = makeFixtureStorage(failOpts);
+      const { req, res, readResult } = createMockReqRes("GET", "/sitemap.xml");
+      await nodeSeo.handleDynamicSitemapRequest(req, res, nodeMock.storage);
+      const nodeRes = readResult();
+
+      const cfMock = makeFixtureStorage(failOpts);
+      const cfResp = await cfSitemap.handleCfSitemapRequest(
+        new Request("https://community-link-hub.pages.dev/sitemap.xml"),
+        {},
+        cfMock.storage
+      );
+      const cfBody = await cfResp.text();
+
+      check(
+        nodeRes.status === 200 &&
+          String(nodeRes.headers["cache-control"] || "").includes("max-age=60") &&
+          nodeRes.body.includes("<urlset") &&
+          nodeRes.body.includes(mustContain) &&
+          (!mustOmit || !nodeRes.body.includes(mustOmit)) &&
+          cfResp.status === 200 &&
+          String(cfResp.headers.get("cache-control") || "").includes("max-age=60") &&
+          cfBody.includes(mustContain) &&
+          (!mustOmit || !cfBody.includes(mustOmit)),
+        `Sitemap Graceful Degradation (${label}): Returns HTTP 200 XML without failed optional URLs & short cache header`
+      );
+    }
+
+    // CF Cache API stale-if-error across cold isolate when core Firestore fails
+    {
+      nodeSeo.resetNodeSeoCachesForTests();
+      cfSitemap.resetCfSitemapCacheForTests();
+      const mockCacheMap = new Map();
+      const prevCaches = globalThis.caches;
+      globalThis.caches = {
+        default: {
+          async match(req) {
+            const key = typeof req === "string" ? req : req.url;
+            const entry = mockCacheMap.get(key);
+            return entry ? entry.clone() : undefined;
+          },
+          async put(req, res) {
+            const key = typeof req === "string" ? req : req.url;
+            mockCacheMap.set(key, res.clone());
+          },
+          async delete(req) {
+            const key = typeof req === "string" ? req : req.url;
+            return mockCacheMap.delete(key);
+          },
+        },
+      };
+      try {
+        // Warm healthy cache -> writes fresh + __cache/sitemap-last-good.xml
+        const warmResp = await cfSitemap.handleCfSitemapRequest(
+          new Request("https://community-link-hub.pages.dev/sitemap.xml"),
+          {},
+          makeFixtureStorage().storage
+        );
+        assert.strictEqual(warmResp.status, 200);
+
+        // Simulate fresh edge cache expiry (delete fresh key only) + cold isolate clear
+        mockCacheMap.delete("https://community-link-hub.pages.dev/sitemap.xml");
+        cfSitemap.resetCfSitemapCacheForTests();
+
+        // Now core groups query fails -> must serve last good XML from Cache API stale backup!
+        const staleResp = await cfSitemap.handleCfSitemapRequest(
+          new Request("https://community-link-hub.pages.dev/sitemap.xml"),
+          {},
+          makeFixtureStorage({ failGroups: true }).storage
+        );
+        const staleXml = await staleResp.text();
+        check(
+          staleResp.status === 200 &&
+            staleResp.headers.get("x-sitemap-cache") === "stale-if-error" &&
+            staleXml.includes("/groups/grp_valid_1"),
+          "CF Sitemap Cache API Stale-If-Error: Cold isolate serves last known good XML on core outage instead of 503"
+        );
+      } finally {
+        globalThis.caches = prevCaches;
+        cfSitemap.resetCfSitemapCacheForTests();
       }
     }
 
@@ -387,18 +538,20 @@ async function runTests() {
         nr.status === 200 &&
           String(nr.headers["content-type"] || "").startsWith("text/plain") &&
           nr.body.includes("Allow: /") &&
+          nr.body.includes("Disallow: /submit") &&
           nr.body.includes("Sitemap: https://community-link-hub.pages.dev/sitemap.xml") &&
           failFixtureNode.counts.settings === 0 &&
           cr.status === 200 &&
           String(cr.headers.get("content-type") || "").startsWith("text/plain") &&
           crBody.includes("Allow: /") &&
+          crBody.includes("Disallow: /submit") &&
           crBody.includes("Sitemap: https://community-link-hub.pages.dev/sitemap.xml") &&
           failFixtureCf.counts.settings === 0,
-        "Robots Zero-Firestore Immunity: Both Node & CF return HTTP 200 text/plain with zero Firestore calls under 429 simulation"
+        "Robots Zero-Firestore Immunity: Both Node & CF return HTTP 200 text/plain with Disallow: /submit and zero Firestore calls under 429 simulation"
       );
     }
 
-    // Genuinely empty Firestore collections -> HTTP 200 OK XML
+    // Genuinely empty Firestore collections -> HTTP 200 OK XML & real lastmod omission on static routes
     nodeSeo.resetNodeSeoCachesForTests();
     cfSitemap.resetCfSitemapCacheForTests();
     {
@@ -418,8 +571,9 @@ async function runTests() {
       check(
         cfResp.status === 200 &&
           xml.includes("<loc>https://community-link-hub.pages.dev/</loc>") &&
-          xml.includes("<loc>https://community-link-hub.pages.dev/groups</loc>"),
-        "Sitemap Empty DB vs 429: Genuinely empty collections return valid HTTP 200 XML"
+          xml.includes("<loc>https://community-link-hub.pages.dev/groups</loc>") &&
+          !xml.includes("<lastmod>"),
+        "Sitemap Empty DB vs 429 & Real Lastmod: Empty DB returns 200 XML and omits synthetic lastmod on static routes"
       );
     }
 
@@ -465,13 +619,20 @@ async function runTests() {
           !xml.includes("grp_inactive_1") &&
           !xml.includes("grp_pending_1") &&
           !xml.includes("grp_disabled_loc_1") &&
-          xml.includes("/groups?category=technology") &&
+          xml.includes("<loc>https://community-link-hub.pages.dev/category/technology</loc>") &&
+          xml.includes("<loc>https://community-link-hub.pages.dev/platform/whatsapp</loc>") &&
+          xml.includes("<loc>https://community-link-hub.pages.dev/state/maharashtra</loc>") &&
+          xml.includes("<loc>https://community-link-hub.pages.dev/district/mumbai-city</loc>") &&
+          !xml.includes("/groups?category=") &&
+          !xml.includes("/category/thin-category") &&
+          !xml.includes("/platform/telegram") &&
+          !xml.includes("/state/karnataka") &&
           !xml.includes("empty-category") &&
           !xml.includes("disabled-category") &&
           !xml.includes("platform=") &&
           !xml.includes("/webmaster") &&
           !xml.includes("/dashboard"),
-        "Sitemap Directory Filter: Includes active approved groups & non-empty categories; excludes hidden/inactive/pending/disabled-location groups & empty/disabled categories"
+        "Sitemap Directory Filter: Includes clean /category|/platform|/state|/district routes (>=3 groups) and excludes <3 thin, hidden/inactive/pending/disabled-location, and parameterized URLs"
       );
 
       // Node stale-on-error fallback test
@@ -782,6 +943,18 @@ async function runTests() {
       let exploreListMode = "all_published";
 
       const ctx = await browser.newContext();
+      await ctx.route(/googleapis\.com|firebaseio\.com|gstatic\.com\/firebase/i, async (route) => {
+        const u = route.request().url();
+        if (u.includes("firestore.googleapis.com")) {
+          await route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({}),
+          });
+          return;
+        }
+        await route.abort();
+      });
       const page = await ctx.newPage();
       page.on("pageerror", (e) => pageErrors.push(e.message));
 

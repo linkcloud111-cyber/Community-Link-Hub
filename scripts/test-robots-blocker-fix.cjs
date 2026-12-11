@@ -324,10 +324,12 @@ async function runTests() {
       const routesValid =
         appRoutes.version === 1 &&
         Array.isArray(appRoutes.include) &&
-        appRoutes.include.includes("/api/*") &&
-        appRoutes.include.includes("/sitemap.xml") &&
-        appRoutes.include.includes("/robots.txt") &&
-        !appRoutes.include.includes("/*") &&
+        Array.isArray(appRoutes.exclude) &&
+        appRoutes.include.includes("/*") &&
+        appRoutes.exclude.includes("/assets/*") &&
+        !appRoutes.exclude.includes("/api/*") &&
+        !appRoutes.exclude.includes("/sitemap.xml") &&
+        !appRoutes.exclude.includes("/robots.txt") &&
         JSON.stringify(appRoutes) === JSON.stringify(rootRoutes);
 
       const distPresent =

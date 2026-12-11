@@ -574,6 +574,14 @@ async function runTests() {
 
         let accountsUpdateCalls = 0;
 
+        // Intercept Firebase Firestore & SecureToken calls so zero live Firebase traffic occurs
+        await page.route("**/firestore.googleapis.com/**", (route) =>
+          route.fulfill({ status: 200, contentType: "application/json", body: "{}" })
+        );
+        await page.route("**/securetoken.googleapis.com/**", (route) =>
+          route.fulfill({ status: 200, contentType: "application/json", body: "{}" })
+        );
+
         // Intercept Firebase Identity Toolkit calls cleanly so no external network calls occur
         await page.route("**/identitytoolkit.googleapis.com/**", async (route) => {
           const url = route.request().url();
@@ -818,6 +826,78 @@ async function runTests() {
             ecApplyBeforeClick,
             ecApplyAfterClick,
             ecSuccessH1,
+            pageErrors,
+          })
+        );
+
+        // Check #15 (PARTB-01 & PARTB-02):
+        // (A) /verify-email?oobCode=... (NO &mode=!) forwards unconditionally to /acctmgmt without mount applyActionCode
+        // (B) /acctmgmt enforces <meta name="referrer" content="no-referrer"> and scrubs oobCode/token/reqId/apiKey from URL
+        accountsUpdateCalls = 0;
+        await page.goto(`${baseUrl}/verify-email?oobCode=GOOD_VERIFY_OOB&apiKey=FAKE_KEY`, {
+          waitUntil: "domcontentloaded",
+        });
+        await page.waitForFunction(() => window.location.pathname === "/acctmgmt", { timeout: 10000 });
+        await page.waitForSelector("#lc_acctmgmt_confirm_verify");
+        const partBSnap1 = await page.evaluate(() => ({
+          pathname: window.location.pathname,
+          search: window.location.search,
+          referrerMeta: document.querySelector('meta[name="referrer"]')?.getAttribute("content") || "",
+        }));
+        const beforeClickOnForwarded = accountsUpdateCalls;
+        await page.click("#lc_acctmgmt_confirm_verify button");
+        await page.waitForSelector("#lc_acctmgmt_success");
+        const forwardedSuccessH1 = await page.textContent("h1");
+        const afterClickOnForwarded = accountsUpdateCalls;
+
+        await page.route("**/api/email-change/verify**", (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: "application/json",
+            body: JSON.stringify({
+              success: true,
+              readOnly: true,
+              requiresPostConfirmation: true,
+              verified: false,
+              completed: false,
+              status: "pending",
+              oldEmail: "old.s7@gmail.com",
+              newEmail: "new.s7@gmail.com",
+            }),
+          })
+        );
+        await page.goto(
+          `${baseUrl}/acctmgmt?mode=verifyAndChangeEmail&reqId=req_s7&token=tok_secret_s7&apiKey=k_s7`,
+          { waitUntil: "domcontentloaded" }
+        );
+        await page.waitForSelector("#lc_acctmgmt_confirm_email_change");
+        const partBSnap2 = await page.evaluate(() => ({
+          pathname: window.location.pathname,
+          search: window.location.search,
+          referrerMeta: document.querySelector('meta[name="referrer"]')?.getAttribute("content") || "",
+        }));
+
+        check(
+          partBSnap1.pathname === "/acctmgmt" &&
+            !partBSnap1.search.includes("oobCode") &&
+            !partBSnap1.search.includes("apiKey") &&
+            partBSnap1.referrerMeta === "no-referrer" &&
+            beforeClickOnForwarded === 0 &&
+            afterClickOnForwarded === 1 &&
+            (forwardedSuccessH1 || "").includes("Verified") &&
+            partBSnap2.pathname === "/acctmgmt" &&
+            !partBSnap2.search.includes("token") &&
+            !partBSnap2.search.includes("reqId") &&
+            !partBSnap2.search.includes("apiKey") &&
+            partBSnap2.referrerMeta === "no-referrer" &&
+            pageErrors.length === 0,
+          "15. PARTB-01 & PARTB-02: /verify-email?oobCode= forwards unconditionally without mount applyActionCode, enforces no-referrer & scrubs tokens while confirmation succeeds",
+          JSON.stringify({
+            partBSnap1,
+            beforeClickOnForwarded,
+            afterClickOnForwarded,
+            forwardedSuccessH1,
+            partBSnap2,
             pageErrors,
           })
         );

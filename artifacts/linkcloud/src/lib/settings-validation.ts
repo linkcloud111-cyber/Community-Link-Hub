@@ -241,10 +241,11 @@ export function resolveCanonicalUrl(
   fallbackPath: string
 ): string {
   const cleanBase = normalizeHttpBaseUrl(canonicalBase, OFFICIAL_CANONICAL_ORIGIN);
-  const cleanFallbackPath =
+  const rawFallback =
     fallbackPath && fallbackPath.startsWith("/") && !fallbackPath.startsWith("//")
       ? fallbackPath.split("?")[0].split("#")[0] || "/"
       : "/";
+  const cleanFallbackPath = rawFallback.length > 1 ? rawFallback.replace(/\/+$/, "") : "/";
 
   const rawPage = (pageCanonical || "").trim();
   if (rawPage && !hasDisallowedUrlScheme(rawPage)) {
@@ -253,8 +254,8 @@ export function resolveCanonicalUrl(
         const parsed = new URL(rawPage);
         if (parsed.protocol === "http:" || parsed.protocol === "https:") {
           if (isUnverifiedLegacyDomain(parsed.hostname) && !isUnverifiedLegacyDomain(cleanBase)) {
-            const pathWithSearch = `${parsed.pathname === "/" ? "" : parsed.pathname}${parsed.search}`;
-            return `${cleanBase}${pathWithSearch || ""}`;
+            const pathPart = parsed.pathname === "/" ? "/" : parsed.pathname.replace(/\/+$/, "");
+            return `${cleanBase}${pathPart}${parsed.search}`;
           }
           return parsed.toString();
         }
@@ -263,11 +264,12 @@ export function resolveCanonicalUrl(
       }
     } else if (rawPage.startsWith("/") && !rawPage.startsWith("//")) {
       const cleanRel = rawPage.split("#")[0] || "/";
-      return `${cleanBase}${cleanRel === "/" ? "" : cleanRel}`;
+      const normalizedRel = cleanRel === "/" ? "/" : cleanRel.replace(/\/+$/, "");
+      return `${cleanBase}${normalizedRel}`;
     }
   }
 
-  return `${cleanBase}${cleanFallbackPath === "/" ? "" : cleanFallbackPath}`;
+  return `${cleanBase}${cleanFallbackPath === "/" ? "/" : cleanFallbackPath}`;
 }
 
 export function resolveSeoImageUrl(rawImage: string | undefined, canonicalBase: string): string {

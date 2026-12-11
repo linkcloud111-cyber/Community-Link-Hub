@@ -10,7 +10,9 @@ import SkeletonCard from "@/components/skeleton-card";
 import { PlatformIcon } from "@/components/platform-icon";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { EmptyState } from "@/components/empty-state";
-import { usePageSEO } from "@/lib/page-meta";
+import { buildCollectionPageJsonLd, usePageSEO } from "@/lib/page-meta";
+import { slugifySeoSegment } from "@/lib/seo-builder";
+import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { formatIndianNumber } from "@/lib/format";
 import {
   Search,
@@ -127,22 +129,24 @@ export default function GroupsPage() {
     isPureCategoryPage && categories.length > 0 && !matchedCategory
   );
   const isEmptyAfterLoad = !loading && allApprovedGroups.length === 0;
+  const hasAnyUrlFilter = Boolean(
+    effectiveSearch ||
+      effectiveCategory ||
+      effectivePlatform ||
+      effectiveContentType ||
+      effectiveLanguage ||
+      effectiveState ||
+      effectiveDistrict ||
+      effectiveCity ||
+      effectiveLinkStatus ||
+      featuredOnly ||
+      effectiveViewTab !== "all"
+  );
   const shouldNoIndex = Boolean(
     settings?.publicDirectoryEnabled === false ||
-      effectiveSearch ||
+      hasAnyUrlFilter ||
       isEmptyAfterLoad ||
-      isUnknownCategory ||
-      (!isPureCategoryPage &&
-        (effectiveCategory ||
-          effectivePlatform ||
-          effectiveContentType ||
-          effectiveLanguage ||
-          effectiveState ||
-          effectiveDistrict ||
-          effectiveCity ||
-          effectiveLinkStatus ||
-          featuredOnly ||
-          effectiveViewTab !== "all"))
+      isUnknownCategory
   );
 
   const seoTitle = effectiveSearch
@@ -161,14 +165,45 @@ export default function GroupsPage() {
     ? `Browse verified Indian ${effectivePlatform} groups and active community invite links on LinkCloud.`
     : "Explore active Indian WhatsApp groups, Telegram channels, Discord servers, and regional communities. Moderated daily.";
 
-  const canonicalCategoryKey = matchedCategory
-    ? matchedCategory.slug || matchedCategory.id
-    : effectiveCategory;
+  const canonicalCategoryKey = slugifySeoSegment(
+    matchedCategory?.slug || matchedCategory?.name || matchedCategory?.id || effectiveCategory || ""
+  );
+  const matchedPlatformForSeo = platforms.find(
+    (p) =>
+      p.id.toLowerCase() === (effectivePlatform || "").toLowerCase() ||
+      (p.slug || "").toLowerCase() === (effectivePlatform || "").toLowerCase() ||
+      p.name.toLowerCase() === (effectivePlatform || "").toLowerCase()
+  );
+  const canonicalPlatformKey = slugifySeoSegment(
+    matchedPlatformForSeo?.slug || matchedPlatformForSeo?.name || effectivePlatform || ""
+  );
 
   const seoCanonicalPath =
-    isPureCategoryPage && !isEmptyAfterLoad && !isUnknownCategory && canonicalCategoryKey
-      ? `/groups?category=${encodeURIComponent(canonicalCategoryKey)}`
+    isPureCategoryPage && !isUnknownCategory && canonicalCategoryKey && filterSettings.categoryFilterEnabled !== false
+      ? `/category/${encodeURIComponent(canonicalCategoryKey)}`
+      : isPurePlatformPage && canonicalPlatformKey && filterSettings.platformFilterEnabled !== false
+      ? `/platform/${encodeURIComponent(canonicalPlatformKey)}`
       : "/groups";
+
+  const canonicalBase = resolveActiveCanonicalOrigin({
+    configuredCanonicalUrl: settings?.canonicalUrl,
+    envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
+    runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
+  });
+
+  const directoryJsonLd = !shouldNoIndex
+    ? buildCollectionPageJsonLd({
+        canonicalBase,
+        pagePath: "/groups",
+        pageName: seoTitle,
+        description: seoDescription,
+        breadcrumbs: [
+          { name: "Home", path: "/" },
+          { name: "Communities", path: "/groups" },
+        ],
+        items: allApprovedGroups,
+      })
+    : undefined;
 
   usePageSEO({
     title: seoTitle,
@@ -185,6 +220,7 @@ export default function GroupsPage() {
       Boolean(effectiveSearch) ||
       isEmptyAfterLoad ||
       isUnknownCategory,
+    jsonLd: directoryJsonLd,
   });
 
   // Fetch groups when main filters change

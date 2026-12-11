@@ -18,7 +18,8 @@ import {
 import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
-import { usePageSEO } from "@/lib/page-meta";
+import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
+import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import {
   formatIndianMobileDisplay,
   normalizeIndianPhoneOnRead,
@@ -37,11 +38,25 @@ import {
 export default function ContactPage() {
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  const canonicalBase = resolveActiveCanonicalOrigin({
+    configuredCanonicalUrl: settings?.canonicalUrl,
+    envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
+    runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
+  });
+  const isNoIndex = settings?.contactFormEnabled === false;
   usePageSEO({
     title: "Contact Webmaster",
     subtitle: "Support & Inquiries",
+    description:
+      "Contact the LinkCloud Webmaster team for directory support, community listing inquiries, or assistance.",
     canonicalPath: "/contact",
-    noIndex: settings?.contactFormEnabled === false,
+    noIndex: isNoIndex,
+    jsonLd: !isNoIndex
+      ? buildBreadcrumbJsonLd(canonicalBase, [
+          { name: "Home", path: "/" },
+          { name: "Contact Webmaster", path: "/contact" },
+        ])
+      : undefined,
   });
 
   const [name, setName] = useState("");

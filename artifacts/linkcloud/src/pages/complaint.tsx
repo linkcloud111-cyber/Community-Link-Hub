@@ -19,7 +19,8 @@ import {
 import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
-import { usePageSEO } from "@/lib/page-meta";
+import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
+import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import {
   normalizeIndianPhoneOnRead,
   validateIndianMobile,
@@ -32,11 +33,25 @@ import { FullNameInput } from "@/components/ui/full-name-input";
 export default function ComplaintPage() {
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  const canonicalBase = resolveActiveCanonicalOrigin({
+    configuredCanonicalUrl: settings?.canonicalUrl,
+    envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
+    runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
+  });
+  const isNoIndex = settings?.complaintSystemEnabled === false;
   usePageSEO({
     title: "Submit a Grievance",
     subtitle: "Public Grievance Desk",
+    description:
+      "Submit a public grievance, broken invite alert, or policy complaint to the LinkCloud review team.",
     canonicalPath: "/complaint",
-    noIndex: settings?.complaintSystemEnabled === false,
+    noIndex: isNoIndex,
+    jsonLd: !isNoIndex
+      ? buildBreadcrumbJsonLd(canonicalBase, [
+          { name: "Home", path: "/" },
+          { name: "Submit a Grievance", path: "/complaint" },
+        ])
+      : undefined,
   });
 
   const [name, setName] = useState("");

@@ -134,6 +134,8 @@ export default function Navbar() {
                     <img
                       src={settings.logoUrl}
                       alt={settings?.headerTitle?.trim() || settings?.siteName?.trim() || "LinkCloud"}
+                      width={32}
+                      height={32}
                       className="w-full h-full object-contain p-1"
                     />
                   ) : (
@@ -228,6 +230,8 @@ export default function Navbar() {
                       <img
                         src={user.photoURL}
                         alt="Avatar"
+                        width={28}
+                        height={28}
                         className="w-7 h-7 rounded-full object-cover"
                       />
                     ) : (

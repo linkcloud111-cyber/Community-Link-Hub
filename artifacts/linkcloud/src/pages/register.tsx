@@ -12,6 +12,7 @@ import {
 } from "@/lib/utils";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
 import {
   Cloud,
@@ -37,6 +38,13 @@ function getSafeRedirectTarget(): string {
 }
 
 export default function Register() {
+  usePageSEO({
+    title: "Create Account",
+    description: "Create a free LinkCloud account to submit and manage verified community group listings.",
+    canonicalPath: "/register",
+    noIndex: true,
+    noFollow: true,
+  });
   const [fullName, setFullName] = useState("");
   const [dob, setDob] = useState("");
   const [email, setEmail] = useState("");

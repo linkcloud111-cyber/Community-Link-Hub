@@ -85,6 +85,31 @@ export default function AcctMgmtPage() {
   } | null>(null);
 
   const inspectingRef = useRef(false);
+  const hasAutoInspectedRef = useRef(false);
+  const initialSearchRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    let meta = document.head.querySelector<HTMLMetaElement>('meta[name="referrer"]');
+    const existed = Boolean(meta);
+    const previousContent = meta?.getAttribute("content") ?? null;
+    if (!meta) {
+      meta = document.createElement("meta");
+      meta.name = "referrer";
+      document.head.appendChild(meta);
+    }
+    meta.content = "no-referrer";
+    return () => {
+      if (!meta) return;
+      if (!existed) {
+        meta.remove();
+      } else if (previousContent !== null) {
+        meta.content = previousContent;
+      } else {
+        meta.removeAttribute("content");
+      }
+    };
+  }, []);
 
   const buildDeps = useCallback(
     (): ActionHandlerDeps => ({
@@ -108,7 +133,33 @@ export default function AcctMgmtPage() {
     setResetInlineError(null);
 
     try {
-      const parsed = parseAccountActionParams(window.location.search);
+      const currentSearch = window.location.search || "";
+      const hasSensitiveParamInWindow = /[?&](oobCode|token|reqId|apiKey)=/.test(currentSearch);
+      const rawSearch =
+        initialSearchRef.current !== null && !hasSensitiveParamInWindow
+          ? initialSearchRef.current
+          : currentSearch;
+      initialSearchRef.current = rawSearch;
+
+      const parsed = parseAccountActionParams(rawSearch);
+
+      // Defense-in-depth (PARTB-02): scrub single-use tokens from address bar / history after reading
+      if (currentSearch) {
+        const cleanParams = new URLSearchParams(currentSearch);
+        let modified = false;
+        for (const sensitiveKey of ["oobCode", "token", "reqId", "apiKey"]) {
+          if (cleanParams.has(sensitiveKey)) {
+            cleanParams.delete(sensitiveKey);
+            modified = true;
+          }
+        }
+        if (modified && typeof window.history?.replaceState === "function") {
+          const remaining = cleanParams.toString();
+          const cleanUrl = `${window.location.pathname}${remaining ? `?${remaining}` : ""}${window.location.hash || ""}`;
+          window.history.replaceState({}, document.title, cleanUrl);
+        }
+      }
+
       setMode(parsed.mode);
 
       const res = await inspectAccountAction(parsed, buildDeps());
@@ -136,6 +187,8 @@ export default function AcctMgmtPage() {
   }, [buildDeps]);
 
   useEffect(() => {
+    if (hasAutoInspectedRef.current) return;
+    hasAutoInspectedRef.current = true;
     runInspection();
   }, [runInspection]);
 

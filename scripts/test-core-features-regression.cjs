@@ -224,12 +224,19 @@ async function runTests() {
               return [
                 { id: "c1", slug: "tech", name: "Tech", enabled: true },
                 { id: "c2", slug: "empty", name: "Empty", enabled: true },
+                { id: "c3", slug: "thin", name: "Thin", enabled: true },
               ];
             }
             return [];
           },
           async queryApprovedGroups() {
-            return [{ id: "g1", status: "approved", hidden: false, linkStatus: "active", categoryId: "c1" }];
+            return [
+              { id: "g1", status: "approved", hidden: false, linkStatus: "active", categoryId: "c1" },
+              { id: "g2", status: "approved", hidden: false, linkStatus: "active", categoryId: "c1" },
+              { id: "g3", status: "approved", hidden: false, linkStatus: "active", categoryId: "c1" },
+              { id: "g4", status: "approved", hidden: false, linkStatus: "active", categoryId: "c3" },
+              { id: "g5", status: "approved", hidden: false, linkStatus: "active", categoryId: "c3" },
+            ];
           },
           async queryDisabledLocations() {
             return { states: [], districts: [], cities: [] };
@@ -239,9 +246,11 @@ async function runTests() {
       );
       check(
         adminCatSrc.includes("categories") &&
-          smTax.xml.includes("/groups?category=tech") &&
-          !smTax.xml.includes("/groups?category=empty"),
-        "7. Taxonomy Management: Active categories with approved groups surface; empty/disabled categories excluded cleanly"
+          smTax.xml.includes("<loc>https://community-link-hub.pages.dev/category/tech</loc>") &&
+          !smTax.xml.includes("/category/thin") &&
+          !smTax.xml.includes("/category/empty") &&
+          !smTax.xml.includes("/groups?category="),
+        "7. Taxonomy Management: Active categories with >=3 approved groups surface as clean /category/:slug URLs; thin (<3)/empty/disabled excluded"
       );
     }
 

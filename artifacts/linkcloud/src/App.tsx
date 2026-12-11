@@ -62,6 +62,7 @@ function lazyWithRetry<T extends React.ComponentType<any>>(
 
 // Primary directory & authentication routes (lazy-loaded with retry)
 const GroupsPage = lazyWithRetry(() => import('@/pages/groups'));
+const DirectoryLanding = lazyWithRetry(() => import('@/pages/directory-landing'));
 const GroupDetail = lazyWithRetry(() => import('@/pages/group-detail'));
 const Login = lazyWithRetry(() => import('@/pages/login'));
 const Register = lazyWithRetry(() => import('@/pages/register'));
@@ -149,6 +150,10 @@ class RouteErrorBoundary extends Component<
 }
 
 // Static route wrapper components to prevent component remounting loops in wouter
+const CategoryLandingPage = () => <DirectoryLanding kind="category" />;
+const PlatformLandingPage = () => <DirectoryLanding kind="platform" />;
+const StateLandingPage = () => <DirectoryLanding kind="state" />;
+const DistrictLandingPage = () => <DirectoryLanding kind="district" />;
 const ProtectedDashboard = () => <ProtectedRoute component={Dashboard} allowBoth />;
 const ProtectedDashboardSubmit = () => <ProtectedRoute component={DashboardSubmit} allowBoth />;
 const ProtectedDashboardEdit = () => <ProtectedRoute component={DashboardEdit} allowBoth />;
@@ -421,6 +426,10 @@ function Router() {
         <Switch>
           <Route path="/" component={Home} />
           <Route path="/groups" component={GroupsPage} />
+          <Route path="/category/:slug" component={CategoryLandingPage} />
+          <Route path="/platform/:slug" component={PlatformLandingPage} />
+          <Route path="/state/:slug" component={StateLandingPage} />
+          <Route path="/district/:slug" component={DistrictLandingPage} />
           <Route path="/groups/:id" component={GroupDetail} />
           <Route path="/login" component={Login} />
           <Route path="/register" component={Register} />

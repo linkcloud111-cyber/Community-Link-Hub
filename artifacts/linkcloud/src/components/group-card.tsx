@@ -115,6 +115,10 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
                   <img
                     src={group.logoUrl}
                     alt={group.name}
+                    width={56}
+                    height={56}
+                    loading="lazy"
+                    decoding="async"
                     className="w-full h-full object-cover"
                     onError={() => setImageError(true)}
                   />

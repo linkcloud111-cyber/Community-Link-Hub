@@ -1,9 +1,15 @@
 {
   "version": 1,
   "include": [
-    "/api/*",
-    "/sitemap.xml",
-    "/robots.txt"
+    "/*"
   ],
-  "exclude": []
+  "exclude": [
+    "/assets/*",
+    "/favicon.svg",
+    "/og-default.png",
+    "/health",
+    "/health.json",
+    "/_health",
+    "/__health"
+  ]
 }

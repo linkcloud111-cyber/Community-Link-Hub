@@ -171,9 +171,10 @@ async function runAudit() {
     route: functionFileToRoute(f.relPath),
   }));
 
+  const hasEdgeMiddleware = fs.existsSync(path.join(functionsDir, "_middleware.ts"));
   check(
-    routeableFns.length >= 39 && internalHelpers.length >= 6,
-    `2. Enumerated all Cloudflare Pages Functions (${routeableFns.length} routeable endpoints, ${internalHelpers.length} internal _modules)`
+    routeableFns.length >= 39 && internalHelpers.length >= 6 && hasEdgeMiddleware,
+    `2. Enumerated all Cloudflare Pages Functions (${routeableFns.length} routeable endpoints, ${internalHelpers.length} internal _modules, _middleware.ts present)`
   );
 
   // Check routing status of every Function endpoint against _routes.json
@@ -196,7 +197,7 @@ async function runAudit() {
     unexpectedNonApi.length ? `Unexpected non-API functions: ${unexpectedNonApi.map((u) => u.route).join(", ")}` : undefined
   );
 
-  // 5. Bundle EVERY single routeable Function via esbuild to guarantee zero broken imports/types/runtime exports
+  // 5. Bundle EVERY single routeable Function + _middleware.ts via esbuild to guarantee zero broken imports/types/runtime exports
   const VALID_CF_EXPORTS = [
     "onRequest",
     "onRequestGet",
@@ -210,10 +211,14 @@ async function runAudit() {
   const tmpOutDir = path.join(repoRoot, `.tmp-cf-fn-audit-${Date.now()}`);
   let bundleFailures = [];
   let missingExportFailures = [];
+  const fnEntryPoints = [...routeableFns.map((f) => f.fullPath)];
+  if (hasEdgeMiddleware) {
+    fnEntryPoints.push(path.join(functionsDir, "_middleware.ts"));
+  }
   try {
     fs.mkdirSync(tmpOutDir, { recursive: true });
     await esbuild.build({
-      entryPoints: routeableFns.map((f) => f.fullPath),
+      entryPoints: fnEntryPoints,
       outdir: tmpOutDir,
       outbase: functionsDir,
       bundle: true,
@@ -232,6 +237,15 @@ async function runAudit() {
       const hasHandler = VALID_CF_EXPORTS.some((ex) => new RegExp(`\\b${ex}\\b`).test(code));
       if (!hasHandler) missingExportFailures.push(f.relPath);
     }
+    if (hasEdgeMiddleware) {
+      const mwOut = path.join(tmpOutDir, "_middleware.js");
+      if (!fs.existsSync(mwOut)) {
+        bundleFailures.push("_middleware.ts");
+      } else {
+        const mwCode = fs.readFileSync(mwOut, "utf8");
+        if (!/\bonRequest\b/.test(mwCode)) missingExportFailures.push("_middleware.ts");
+      }
+    }
   } catch (err) {
     bundleFailures.push(err.message);
   } finally {
@@ -239,7 +253,7 @@ async function runAudit() {
   }
   check(
     bundleFailures.length === 0 && missingExportFailures.length === 0,
-    `5. All ${fnRoutes.length} Cloudflare Function endpoints bundle cleanly and export valid onRequest* handlers`,
+    `5. All ${fnRoutes.length} Cloudflare Function endpoints + _middleware.ts bundle cleanly and export valid onRequest* handlers`,
     [...bundleFailures, ...missingExportFailures].join("; ") || undefined
   );
 
@@ -278,17 +292,20 @@ async function runAudit() {
       .join(" | ") || undefined
   );
 
-  // 7. Enumerate ALL SPA routes from App.tsx and confirm NONE invoke Functions (all fall back to static/SPA)
+  // 7. Enumerate ALL SPA routes from App.tsx and confirm HTML routes invoke _middleware.ts while static assets bypass Functions
   const appTsx = fs.readFileSync(path.join(appRoot, "src/App.tsx"), "utf8");
   const spaRoutes = [...appTsx.matchAll(/<Route\s+path="([^"]+)"/g)].map((m) => m[1]);
-  const spaCollisions = spaRoutes.filter((r) => {
-    const concrete = r.replace(":id", "sample-id");
-    return shouldInvokeCfFunction(parsedRoutes, concrete);
+  const unroutedSpa = spaRoutes.filter((r) => {
+    const concrete = r.replace(":id", "sample-id").replace(":slug", "sample-slug");
+    return !shouldInvokeCfFunction(parsedRoutes, concrete);
   });
+  const staticAssetsBypass = ["/assets/index.js", "/favicon.svg", "/og-default.png", "/health.json"].every(
+    (p) => shouldInvokeCfFunction(parsedRoutes, p) === false
+  );
   check(
-    spaRoutes.length === 74 && spaCollisions.length === 0,
-    `7. All ${spaRoutes.length} SPA routes in App.tsx bypass Functions under _routes.json (zero SPA/Function collisions)`,
-    spaCollisions.length ? `Colliding SPA routes: ${spaCollisions.join(", ")}` : undefined
+    spaRoutes.length >= 74 && unroutedSpa.length === 0 && staticAssetsBypass,
+    `7. All ${spaRoutes.length} SPA routes route through _middleware.ts and static assets bypass Functions under _routes.json`,
+    unroutedSpa.length ? `Bypassed SPA routes: ${unroutedSpa.join(", ")}` : undefined
   );
 
   // 8. Build output parity, public asset copy, zero 404.html SPA conflict, zero stale sitemap or linkcloud.in

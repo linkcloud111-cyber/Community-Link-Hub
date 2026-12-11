@@ -48,6 +48,7 @@ export async function purgeCfSitemapEdgeCache(requestUrl: string): Promise<void>
     const origin = new URL(requestUrl).origin;
     await Promise.all([
       edgeCache.delete(new Request(`${origin}/sitemap.xml`, { method: "GET" })),
+      edgeCache.delete(new Request(`${origin}/__cache/sitemap-last-good.xml`, { method: "GET" })),
       edgeCache.delete(new Request(`${origin}/robots.txt`, { method: "GET" })),
     ]);
   } catch {
@@ -109,8 +110,10 @@ export async function handleCfSitemapRequest(
   const hostHeader = request.headers.get("host");
   const envOrigin = env.APP_URL || env.VITE_APP_URL || null;
   const cacheKey = `${hostHeader || ""}|${envOrigin || ""}`;
-  const edgeCache = storageOverride ? null : getEdgeCache();
-  const edgeReq = new Request(request.url, { method: "GET" });
+  const edgeCache = getEdgeCache();
+  const reqOrigin = new URL(request.url).origin;
+  const edgeReq = new Request(`${reqOrigin}/sitemap.xml`, { method: "GET" });
+  const staleEdgeReq = new Request(`${reqOrigin}/__cache/sitemap-last-good.xml`, { method: "GET" });
 
   if (edgeCache && request.method === "GET") {
     try {
@@ -124,6 +127,7 @@ export async function handleCfSitemapRequest(
   const now = Date.now();
   const cached = isolateSitemapCache.get(cacheKey);
   let result: DynamicSitemapResult;
+  let servedStaleFromEdge = false;
 
   if (cached && cached.expiresAt > now) {
     result = cached.result;
@@ -143,9 +147,39 @@ export async function handleCfSitemapRequest(
     result = await pending;
 
     if (!isCompleteValidSitemapResult(result)) {
-      if (cached && cached.staleUntil > now && isCompleteValidSitemapResult(cached.result)) {
+      if (
+        cached &&
+        cached.staleUntil > now &&
+        isCompleteValidSitemapResult(cached.result) &&
+        !cached.result.indexingDisabled
+      ) {
         result = cached.result;
-      } else {
+        servedStaleFromEdge = true;
+      } else if (edgeCache) {
+        try {
+          const staleMatch = await edgeCache.match(staleEdgeReq);
+          const staleXml = staleMatch ? await staleMatch.text() : "";
+          if (
+            staleXml.trim().startsWith("<?xml") &&
+            staleXml.includes("<urlset") &&
+            staleXml.includes("</urlset>")
+          ) {
+            result = {
+              xml: staleXml,
+              indexingDisabled: false,
+              origin: result.origin || reqOrigin,
+              urlCount: (staleXml.match(/<url>/g) || []).length,
+              queryFailed: false,
+              partialDegraded: true,
+            };
+            servedStaleFromEdge = true;
+          }
+        } catch {
+          // ignore stale cache lookup failures
+        }
+      }
+
+      if (!isCompleteValidSitemapResult(result)) {
         return new Response(
           request.method === "HEAD" ? null : "Sitemap temporarily unavailable.",
           {
@@ -158,7 +192,7 @@ export async function handleCfSitemapRequest(
           }
         );
       }
-    } else {
+    } else if (!result.partialDegraded) {
       isolateSitemapCache.set(cacheKey, {
         result,
         expiresAt: now + SEO_CACHE_TTL_MS,
@@ -181,17 +215,41 @@ export async function handleCfSitemapRequest(
     );
   }
 
+  const isDegradedOrStale = Boolean(result.partialDegraded || servedStaleFromEdge);
+  const cacheControl = isDegradedOrStale
+    ? "public, max-age=60, stale-while-revalidate=300"
+    : "public, max-age=600, stale-while-revalidate=3600";
+
+  const headers: Record<string, string> = {
+    "Content-Type": "application/xml; charset=utf-8",
+    "Cache-Control": cacheControl,
+  };
+  if (servedStaleFromEdge) {
+    headers["X-Sitemap-Cache"] = "stale-if-error";
+  } else if (result.partialDegraded && result.failedStages?.length) {
+    headers["X-Sitemap-Degraded"] = result.failedStages.join(",");
+  }
+
   const okResponse = new Response(request.method === "HEAD" ? null : result.xml, {
     status: 200,
-    headers: {
-      "Content-Type": "application/xml; charset=utf-8",
-      "Cache-Control": "public, max-age=600, stale-while-revalidate=3600",
-    },
+    headers,
   });
 
-  if (edgeCache && request.method === "GET") {
+  if (edgeCache && request.method === "GET" && !isDegradedOrStale) {
     try {
-      await edgeCache.put(edgeReq, okResponse.clone());
+      await Promise.all([
+        edgeCache.put(edgeReq, okResponse.clone()),
+        edgeCache.put(
+          staleEdgeReq,
+          new Response(result.xml, {
+            status: 200,
+            headers: {
+              "Content-Type": "application/xml; charset=utf-8",
+              "Cache-Control": "public, max-age=86400",
+            },
+          })
+        ),
+      ]);
     } catch {
       // ignore edge cache write failures
     }

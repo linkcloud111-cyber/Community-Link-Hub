@@ -14,6 +14,8 @@ import {
   buildDefaultCmsSeedTemplate,
   buildDefaultStarterFaqs,
   buildDefaultStarterHelpArticles,
+  buildSeoBilingualFaqDrafts,
+  buildSeoGuideHelpDrafts,
   CMS_PAGE_DEFAULT_NAV_VISIBLE,
   CMS_PAGE_DEFAULT_ORDER,
   CMS_PAGE_SLUGS,
@@ -1344,6 +1346,51 @@ export async function handleAdminCmsAutoSeed(
       })
     );
     starterHelpArticlesCreated = starterArticles.length;
+  }
+
+  if (!dryRun && body?.includeSeoDrafts === true) {
+    const seoFaqDrafts = buildSeoBilingualFaqDrafts();
+    await Promise.all(
+      seoFaqDrafts.map(async (faq) => {
+        const existing = await storage.getDoc(`faqs/${faq.id}`);
+        if (existing) return;
+        await storage.setDoc(
+          `faqs/${faq.id}`,
+          {
+            ...faq,
+            status: "draft",
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            createdBy: actor.uid,
+            updatedBy: actor.uid,
+          },
+          false
+        );
+        starterFaqsCreated++;
+      })
+    );
+
+    const seoGuideDrafts = buildSeoGuideHelpDrafts();
+    await Promise.all(
+      seoGuideDrafts.map(async (art) => {
+        const existing = await storage.getDoc(`help_articles/${art.id}`);
+        if (existing) return;
+        await storage.setDoc(
+          `help_articles/${art.id}`,
+          {
+            ...art,
+            status: "draft",
+            views: 0,
+            createdAt: nowIso,
+            updatedAt: nowIso,
+            createdBy: actor.uid,
+            updatedBy: actor.uid,
+          },
+          false
+        );
+        starterHelpArticlesCreated++;
+      })
+    );
   }
 
   await storage.addAuditLog({

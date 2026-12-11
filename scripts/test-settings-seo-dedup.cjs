@@ -277,7 +277,7 @@ async function run() {
     });
 
     check(
-      resHomeGlobalFallback.canonicalUrl === "https://community-link-hub.pages.dev" &&
+      resHomeGlobalFallback.canonicalUrl === "https://community-link-hub.pages.dev/" &&
         resHomeGlobalFallback.ogTitle === "Global OG Title" &&
         resHomeGlobalFallback.ogDescription === "Global OG Desc" &&
         resHomeGlobalFallback.twitterTitle === "Global Twitter Title" &&
@@ -324,6 +324,51 @@ async function run() {
       resUnsafePageCanonical.canonicalUrl === "https://community-link-hub.pages.dev/dmca" &&
         resUnsafePageCanonical.ogImage === "",
       "SEO Resolution: Rejects unsafe javascript: canonicalUrl and strips unsafe ogImage"
+    );
+
+    const normalizedDesc = pageMeta.normalizeMetaDescription(
+      "Line one\n\nLine two   with   extra spaces and a very long suffix that keeps going past one hundred and fifty five characters so it must truncate cleanly on a word boundary right here.",
+      155
+    );
+    check(
+      !normalizedDesc.includes("\n") &&
+        !/\s{2,}/.test(normalizedDesc) &&
+        normalizedDesc.length <= 155 &&
+        normalizedDesc.endsWith("…"),
+      "SEO Resolution: Collapses newlines/whitespace and truncates descriptions cleanly at word boundaries (<= 155 chars)"
+    );
+
+    const resDefaultOgAndGraph = pageMeta.resolveDocumentHeadMetadata({
+      location: "/contact",
+      settings: {
+        siteName: "LinkCloud",
+        metaDescription: "Line1\nLine2",
+        structuredDataJson: JSON.stringify({
+          "@context": "https://schema.org",
+          "@type": "WebSite",
+          name: "LinkCloud Custom",
+          url: "https://community-link-hub.pages.dev",
+        }),
+        whatsappUrl: "https://whatsapp.com/channel/test",
+      },
+      runtimeOrigin: "https://community-link-hub.pages.dev",
+      page: {
+        title: "Contact Webmaster",
+        canonicalPath: "/contact",
+      },
+    });
+    const graphNodes = Array.isArray(resDefaultOgAndGraph.globalJsonLd?.["@graph"])
+      ? resDefaultOgAndGraph.globalJsonLd["@graph"]
+      : [];
+    const orgNode = graphNodes.find((n) => n["@type"] === "Organization");
+    const webNode = graphNodes.find((n) => n["@type"] === "WebSite");
+    check(
+      resDefaultOgAndGraph.ogImage === "https://community-link-hub.pages.dev/og-default.png" &&
+        Boolean(orgNode) &&
+        Array.isArray(orgNode.sameAs) &&
+        orgNode.sameAs.includes("https://whatsapp.com/channel/test") &&
+        Boolean(webNode?.potentialAction?.target?.includes("/groups?q=")),
+      "SEO Resolution: Falls back to /og-default.png and preserves Organization + WebSite SearchAction even when structuredDataJson omits them"
     );
   } finally {
     [tmpValBundle, tmpCfBundle, tmpMetaBundle].forEach((f) => {

@@ -53,6 +53,22 @@ function parseRestFirestoreFields(fields: any): Record<string, any> {
   return result;
 }
 
+const REST_FETCH_TIMEOUT_MS = 5000;
+
+async function fetchRestWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = REST_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function runRestFieldQuery(
   base: string,
   collectionId: string,
@@ -60,7 +76,7 @@ async function runRestFieldQuery(
   value: string | boolean,
   limit = 500
 ): Promise<Array<{ id: string; [key: string]: any }>> {
-  const res = await fetch(`${base}:runQuery`, {
+  const res = await fetchRestWithTimeout(`${base}:runQuery`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -124,7 +140,7 @@ async function runRestFieldQueryPaginated(
       };
     }
 
-    const res = await fetch(`${base}:runQuery`, {
+    const res = await fetchRestWithTimeout(`${base}:runQuery`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ structuredQuery }),
@@ -167,7 +183,7 @@ function createRestFallbackStorage(projectId: string): SeoStorageAdapter {
   const base = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents`;
   return {
     async getDoc(docPath: string) {
-      const res = await fetch(`${base}/${docPath}`);
+      const res = await fetchRestWithTimeout(`${base}/${docPath}`);
       if (res.status === 404) return null;
       if (!res.ok) {
         throw new Error(`Firestore REST GET ${docPath} failed: ${res.status}`);
@@ -184,7 +200,7 @@ function createRestFallbackStorage(projectId: string): SeoStorageAdapter {
         const batch = Math.min(300, limitCount - collected.length);
         const qs = new URLSearchParams({ pageSize: String(batch) });
         if (pageToken) qs.set("pageToken", pageToken);
-        const res = await fetch(`${base}/${collectionPath}?${qs.toString()}`);
+        const res = await fetchRestWithTimeout(`${base}/${collectionPath}?${qs.toString()}`);
         if (res.status === 404) return collected;
         if (!res.ok) {
           throw new Error(`Firestore REST LIST ${collectionPath} failed: ${res.status}`);
@@ -386,9 +402,11 @@ export async function handleDynamicSitemapRequest(
     }
     result = await pending;
 
+    let usedStaleFallback = false;
     if (!isCompleteValidSitemapResult(result)) {
       if (cached && cached.staleUntil > now && isCompleteValidSitemapResult(cached.value)) {
         result = cached.value;
+        usedStaleFallback = true;
       } else {
         res.statusCode = 503;
         res.setHeader("Content-Type", "text/plain; charset=utf-8");
@@ -397,13 +415,39 @@ export async function handleDynamicSitemapRequest(
         res.end(req.method === "HEAD" ? "" : "Sitemap temporarily unavailable.");
         return;
       }
-    } else {
+    } else if (!result.partialDegraded) {
       sitemapCache.set(cacheKey, {
         value: result,
         expiresAt: now + SEO_CACHE_TTL_MS,
         staleUntil: now + SEO_STALE_MAX_AGE_MS,
       });
     }
+
+    if (result.indexingDisabled) {
+      res.statusCode = 404;
+      res.setHeader("Content-Type", "text/plain; charset=utf-8");
+      res.setHeader("X-Robots-Tag", "noindex, nofollow");
+      res.setHeader("Cache-Control", "no-store");
+      res.end(req.method === "HEAD" ? "" : "Sitemap unavailable while indexing is disabled.");
+      return;
+    }
+
+    const isShortCache = Boolean(result.partialDegraded || usedStaleFallback);
+    res.statusCode = 200;
+    res.setHeader("Content-Type", "application/xml; charset=utf-8");
+    res.setHeader(
+      "Cache-Control",
+      isShortCache
+        ? "public, max-age=60, stale-while-revalidate=300"
+        : "public, max-age=600, stale-while-revalidate=3600"
+    );
+    if (usedStaleFallback) {
+      res.setHeader("X-Sitemap-Cache", "stale-if-error");
+    } else if (result.partialDegraded && result.failedStages?.length) {
+      res.setHeader("X-Sitemap-Degraded", result.failedStages.join(","));
+    }
+    res.end(req.method === "HEAD" ? "" : result.xml);
+    return;
   }
 
   if (result.indexingDisabled) {

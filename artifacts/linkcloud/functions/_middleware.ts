@@ -1,0 +1,383 @@
+import type { Env } from "./api/email-change/_common";
+import {
+  firestoreGetDoc,
+  firestoreListCollection,
+  firestoreRunQueryField,
+} from "./api/email-change/_firestore";
+import {
+  buildEdgeSeoForRequest,
+  classifyEdgeRoute,
+  injectEdgeSeoIntoHtml,
+  shouldBypassEdgeMiddleware,
+  type EdgeSeoContextInput,
+} from "../src/lib/edge-seo";
+import type { SeoStorageAdapter } from "../src/lib/seo-builder";
+
+export interface PagesEnv extends Env {
+  ASSETS?: {
+    fetch: (input: Request | string, init?: RequestInit) => Promise<Response>;
+  };
+}
+
+export interface PagesMiddlewareContext {
+  request: Request;
+  env: PagesEnv;
+  next: () => Promise<Response>;
+}
+
+const EDGE_DATA_TTL_MS = 5 * 60 * 1000;
+
+interface TimedCacheValue<T> {
+  value: T;
+  expiresAt: number;
+}
+
+const memoryCache = new Map<string, TimedCacheValue<any>>();
+
+export function resetEdgeMiddlewareCachesForTests(): void {
+  memoryCache.clear();
+}
+
+function getEdgeCache(): any | null {
+  try {
+    return (globalThis as any)?.caches?.default || null;
+  } catch {
+    return null;
+  }
+}
+
+async function readCachedJson<T>(
+  cacheKey: string,
+  loader: () => Promise<T>,
+  useCaches: boolean,
+  ttlMs = EDGE_DATA_TTL_MS
+): Promise<T> {
+  if (!useCaches) {
+    return loader();
+  }
+
+  const now = Date.now();
+  const mem = memoryCache.get(cacheKey);
+  if (mem && mem.expiresAt > now) {
+    return mem.value as T;
+  }
+
+  const edgeCache = getEdgeCache();
+  const edgeCacheReq = edgeCache
+    ? new Request(`https://__lc-edge-cache.local/${encodeURIComponent(cacheKey)}`, {
+        method: "GET",
+      })
+    : null;
+
+  if (edgeCache && edgeCacheReq) {
+    try {
+      const hit = await edgeCache.match(edgeCacheReq);
+      if (hit && hit.ok) {
+        const parsed = (await hit.json()) as T;
+        memoryCache.set(cacheKey, { value: parsed, expiresAt: now + ttlMs });
+        return parsed;
+      }
+    } catch {
+      // ignore Edge Cache read miss
+    }
+  }
+
+  const value = await loader();
+  memoryCache.set(cacheKey, { value, expiresAt: now + ttlMs });
+
+  if (edgeCache && edgeCacheReq) {
+    try {
+      const ttlSecs = Math.max(30, Math.floor(ttlMs / 1000));
+      await edgeCache.put(
+        edgeCacheReq,
+        new Response(JSON.stringify(value), {
+          status: 200,
+          headers: {
+            "Content-Type": "application/json",
+            "Cache-Control": `public, max-age=${ttlSecs}`,
+          },
+        })
+      );
+    } catch {
+      // ignore Edge Cache write failures
+    }
+  }
+
+  return value;
+}
+
+export function createCfEdgeStorage(env: PagesEnv): SeoStorageAdapter {
+  const mergeUnique = (
+    a: Array<{ id: string; [k: string]: any }>,
+    b: Array<{ id: string; [k: string]: any }>
+  ) => {
+    const map = new Map<string, { id: string; [k: string]: any }>();
+    for (const d of [...a, ...b]) {
+      if (d?.id) map.set(d.id, d);
+    }
+    return Array.from(map.values());
+  };
+
+  return {
+    getDoc: (path) => firestoreGetDoc(path, env),
+    listCollection: (col, limit) => firestoreListCollection(col, env, limit),
+    queryApprovedGroups: () =>
+      firestoreRunQueryField("groups", "status", "EQUAL", "approved", env, 500),
+    queryDisabledLocations: async () => {
+      const [s1, s2, d1, d2, c1, c2] = await Promise.all([
+        firestoreRunQueryField("states", "enabled", "EQUAL", false, env, 200),
+        firestoreRunQueryField("states", "status", "EQUAL", "disabled", env, 200),
+        firestoreRunQueryField("districts", "enabled", "EQUAL", false, env, 500),
+        firestoreRunQueryField("districts", "status", "EQUAL", "disabled", env, 500),
+        firestoreRunQueryField("cities", "enabled", "EQUAL", false, env, 500),
+        firestoreRunQueryField("cities", "status", "EQUAL", "disabled", env, 500),
+      ]);
+      return {
+        states: mergeUnique(s1, s2),
+        districts: mergeUnique(d1, d2),
+        cities: mergeUnique(c1, c2),
+      };
+    },
+  };
+}
+
+function acceptsHtmlNavigation(request: Request): boolean {
+  const accept = (request.headers.get("Accept") || "").toLowerCase();
+  if (!accept) return true;
+  return (
+    accept.includes("text/html") ||
+    accept.includes("application/xhtml+xml") ||
+    accept.includes("*/*")
+  );
+}
+
+async function fetchBaseHtmlShell(
+  request: Request,
+  env: PagesEnv,
+  next: () => Promise<Response>
+): Promise<Response> {
+  if (env?.ASSETS && typeof env.ASSETS.fetch === "function") {
+    const indexUrl = new URL("/index.html", request.url);
+    const shellReq = new Request(indexUrl.toString(), { method: "GET" });
+    const assetRes = await env.ASSETS.fetch(shellReq);
+    if (assetRes && assetRes.ok) {
+      return assetRes;
+    }
+  }
+  return next();
+}
+
+export async function handleEdgeMiddlewareRequest(
+  request: Request,
+  env: PagesEnv,
+  next: () => Promise<Response>,
+  storageOverride?: SeoStorageAdapter
+): Promise<Response> {
+  const method = (request.method || "GET").toUpperCase();
+  if (method !== "GET" && method !== "HEAD") {
+    return next();
+  }
+
+  let parsedUrl: URL;
+  try {
+    parsedUrl = new URL(request.url);
+  } catch {
+    return next();
+  }
+
+  if (shouldBypassEdgeMiddleware(parsedUrl.pathname)) {
+    return next();
+  }
+
+  if (!acceptsHtmlNavigation(request)) {
+    return next();
+  }
+
+  let baseHtml = "";
+  let baseResponse: Response | null = null;
+  try {
+    baseResponse = await fetchBaseHtmlShell(request, env, next);
+    if (!baseResponse.ok) {
+      return baseResponse;
+    }
+    const ct = (baseResponse.headers.get("Content-Type") || "").toLowerCase();
+    if (ct && !ct.includes("text/html")) {
+      return baseResponse;
+    }
+    baseHtml = await baseResponse.text();
+    if (!baseHtml || !baseHtml.includes("</head>")) {
+      return new Response(method === "HEAD" ? null : baseHtml, {
+        status: baseResponse.status,
+        headers: baseResponse.headers,
+      });
+    }
+  } catch (shellErr: any) {
+    console.warn("[Edge SEO] Base shell fetch fail-open:", shellErr?.message || shellErr);
+    return next();
+  }
+
+  const route = classifyEdgeRoute(parsedUrl.pathname);
+  const storage = storageOverride || createCfEdgeStorage(env);
+  const useCaches = !storageOverride;
+
+  try {
+    const rawSettings = await readCachedJson<Record<string, any> | null>(
+      "settings:site",
+      async () => {
+        try {
+          return await storage.getDoc("settings/site");
+        } catch (err: any) {
+          console.warn("[Edge SEO] settings/site read degraded:", err?.message || err);
+          return null;
+        }
+      },
+      useCaches
+    );
+
+    const contextInput: EdgeSeoContextInput = {
+      requestUrl: request.url,
+      hostHeader: request.headers.get("Host"),
+      forwardedProto: request.headers.get("X-Forwarded-Proto"),
+      envOrigin: env.APP_URL || env.SITE_URL || env.VITE_APP_URL || null,
+      rawSettings,
+    };
+
+    const isDirectorySnapshotRoute =
+      route.kind === "home" ||
+      route.kind === "directory" ||
+      route.kind === "category_landing" ||
+      route.kind === "platform_landing" ||
+      route.kind === "state_landing" ||
+      route.kind === "district_landing";
+
+    if (isDirectorySnapshotRoute) {
+      const snapshot = await readCachedJson(
+        "dir:snapshot:v3",
+        async () => {
+          const [
+            categoriesRes,
+            platformsRes,
+            statesRes,
+            districtsRes,
+            groupsRes,
+            disabledLocRes,
+            faqsRes,
+          ] = await Promise.allSettled([
+            storage.listCollection("categories", 200),
+            storage.listCollection("platforms", 100),
+            storage.listCollection("states", 200),
+            storage.listCollection("districts", 1500),
+            storage.queryApprovedGroups
+              ? storage.queryApprovedGroups()
+              : storage.listCollection("groups", 500),
+            storage.queryDisabledLocations
+              ? storage.queryDisabledLocations()
+              : Promise.resolve({ states: [], districts: [], cities: [] }),
+            route.kind === "home" ? storage.listCollection("faqs", 100) : Promise.resolve([]),
+          ]);
+          return {
+            categories: categoriesRes.status === "fulfilled" ? categoriesRes.value : [],
+            platforms: platformsRes.status === "fulfilled" ? platformsRes.value : [],
+            states: statesRes.status === "fulfilled" ? statesRes.value : [],
+            districts: districtsRes.status === "fulfilled" ? districtsRes.value : [],
+            recentGroups: groupsRes.status === "fulfilled" ? groupsRes.value : [],
+            disabledLocations:
+              disabledLocRes.status === "fulfilled"
+                ? disabledLocRes.value
+                : { states: [], districts: [], cities: [] },
+            faqs: faqsRes.status === "fulfilled" ? faqsRes.value : [],
+          };
+        },
+        useCaches
+      );
+      contextInput.categories = snapshot.categories;
+      contextInput.platforms = snapshot.platforms;
+      contextInput.states = snapshot.states;
+      contextInput.districts = snapshot.districts;
+      contextInput.recentGroups = snapshot.recentGroups;
+      contextInput.disabledLocations = snapshot.disabledLocations;
+      if (route.kind === "home") {
+        contextInput.faqs = snapshot.faqs;
+      }
+    } else if (route.kind === "group_detail" && route.id) {
+      const [groupRes, disabledLocRes] = await Promise.allSettled([
+        storage.getDoc(`groups/${route.id}`),
+        readCachedJson(
+          "loc:disabled:v1",
+          async () =>
+            storage.queryDisabledLocations
+              ? storage.queryDisabledLocations()
+              : { states: [], districts: [], cities: [] },
+          useCaches
+        ),
+      ]);
+      // If group read threw an infrastructure error (not 404 null), fail open rather than false 404
+      if (groupRes.status === "rejected") {
+        console.warn("[Edge SEO] Group fetch fail-open:", groupRes.reason?.message || groupRes.reason);
+        return new Response(method === "HEAD" ? null : baseHtml, {
+          status: 200,
+          headers: {
+            "Content-Type": "text/html; charset=utf-8",
+            "Cache-Control": "no-store",
+            Vary: "Accept",
+          },
+        });
+      }
+      contextInput.group = groupRes.value;
+      contextInput.disabledLocations =
+        disabledLocRes.status === "fulfilled"
+          ? disabledLocRes.value
+          : { states: [], districts: [], cities: [] };
+    } else if (route.kind === "cms_page" && route.slug) {
+      const slug = route.slug;
+      const cmsData = await readCachedJson(
+        `cms:page:${slug}`,
+        async () => {
+          const [pageRes, faqsRes] = await Promise.allSettled([
+            storage.getDoc(`cms_pages/${slug}`),
+            slug === "faq" ? storage.listCollection("faqs", 100) : Promise.resolve([]),
+          ]);
+          return {
+            cmsPage: pageRes.status === "fulfilled" ? pageRes.value : null,
+            faqs: faqsRes.status === "fulfilled" ? faqsRes.value : [],
+          };
+        },
+        useCaches
+      );
+      contextInput.cmsPage = cmsData.cmsPage;
+      contextInput.faqs = cmsData.faqs;
+    }
+
+    const built = buildEdgeSeoForRequest(contextInput);
+    const renderedHtml = injectEdgeSeoIntoHtml(baseHtml, {
+      head: built.head,
+      fallbackHtml: built.fallbackHtml,
+      referrerPolicy: built.referrerPolicy,
+    });
+
+    const outHeaders = new Headers(baseResponse.headers);
+    outHeaders.delete("Content-Length");
+    outHeaders.delete("ETag");
+    for (const [k, v] of Object.entries(built.headers)) {
+      outHeaders.set(k, v);
+    }
+
+    return new Response(method === "HEAD" ? null : renderedHtml, {
+      status: built.status,
+      headers: outHeaders,
+    });
+  } catch (err: any) {
+    console.warn("[Edge SEO] Middleware fail-open recovery:", err?.message || err);
+    const fallbackHeaders = new Headers(baseResponse.headers);
+    fallbackHeaders.set("Content-Type", "text/html; charset=utf-8");
+    fallbackHeaders.set("Cache-Control", "no-store");
+    return new Response(method === "HEAD" ? null : baseHtml, {
+      status: 200,
+      headers: fallbackHeaders,
+    });
+  }
+}
+
+export async function onRequest(context: PagesMiddlewareContext): Promise<Response> {
+  return handleEdgeMiddlewareRequest(context.request, context.env, context.next);
+}

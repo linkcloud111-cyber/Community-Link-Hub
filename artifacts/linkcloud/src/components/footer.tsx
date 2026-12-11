@@ -24,6 +24,7 @@ import {
   getBalancedSocialGridClass,
 } from "@/lib/contact-utils";
 import { formatIndianMobileDisplay, normalizeIndianPhoneOnRead } from "@/lib/utils";
+import { slugifySeoSegment } from "@/lib/seo-builder";
 
 export default function Footer() {
   const [location] = useLocation();
@@ -100,6 +101,10 @@ export default function Footer() {
                   <img
                     src={settings.logoUrl}
                     alt={siteName}
+                    width={20}
+                    height={20}
+                    loading="lazy"
+                    decoding="async"
                     className="w-5 h-5 rounded object-contain"
                   />
                 ) : (
@@ -362,9 +367,10 @@ export default function Footer() {
             </h2>
             <ul className="space-y-2 text-sm text-muted-foreground">
               {enabledPlatforms.map((p) => {
+                const platSlug = slugifySeoSegment((p as any).slug || p.name || p.id);
                 const platformHref =
-                  settings?.filterSettings?.platformFilterEnabled !== false
-                    ? `/groups?platform=${encodeURIComponent(p.name)}`
+                  settings?.filterSettings?.platformFilterEnabled !== false && platSlug
+                    ? `/platform/${encodeURIComponent(platSlug)}`
                     : "/groups";
                 return (
                   <li key={p.id || p.name}>

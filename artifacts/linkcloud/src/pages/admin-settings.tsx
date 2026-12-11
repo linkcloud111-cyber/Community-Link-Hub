@@ -4845,6 +4845,11 @@ export default function AdminSettings() {
                 <option value="maintenance">Maintenance (Amber)</option>
                 <option value="success">Success / Highlight (Emerald)</option>
               </select>
+              {announcementForm.type === "maintenance" && settings?.maintenanceMode !== true && (
+                <p className="mt-1.5 text-xs text-amber-600 dark:text-amber-400 leading-snug">
+                  Indexing caution: A sitewide &ldquo;Maintenance&rdquo; banner shows maintenance wording on all public pages even while global Maintenance Mode is OFF. Switch to &ldquo;Announcement&rdquo; or &ldquo;Update&rdquo; when the site is live.
+                </p>
+              )}
             </AdminField>
 
             <AdminField label="Display Presentation">

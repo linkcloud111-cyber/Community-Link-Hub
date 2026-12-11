@@ -20,6 +20,7 @@ import { uploadToCloudinary } from "@/lib/cloudinary";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import { FullNameInput } from "@/components/ui/full-name-input";
+import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
 import {
   Loader2,
@@ -59,6 +60,13 @@ interface FormData {
 }
 
 export default function Submit() {
+  usePageSEO({
+    title: "Submit a Community",
+    description: "Submit a verified community invite link for moderation in the LinkCloud directory.",
+    canonicalPath: "/submit",
+    noIndex: true,
+    noFollow: true,
+  });
   const { user, profile, isWebmaster, loading: authLoading } = useAuth();
   const { settings } = useSiteSettings();
   const { mode: submissionMode, closedMessage, loading: modeLoading } = useSubmissionMode();

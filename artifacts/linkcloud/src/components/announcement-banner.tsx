@@ -297,6 +297,7 @@ export default function AnnouncementBanner({
       role="region"
       aria-label="Website Announcements"
       aria-live="polite"
+      data-nosnippet=""
       className={`relative w-full border-b transition-colors duration-300 select-none ${theme.bg} ${theme.border} ${
         previewMode === "mobile" ? "max-w-sm mx-auto rounded-xl border mt-2 overflow-hidden shadow-md" : ""
       }`}

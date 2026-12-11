@@ -23,6 +23,7 @@ import {
   clearFailedLoginAttempts,
 } from "@/lib/utils";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
 import {
   Cloud,
@@ -54,6 +55,13 @@ function getSafeRedirectTarget(): string {
 }
 
 export default function Login() {
+  usePageSEO({
+    title: "Sign In",
+    description: "Sign in to your LinkCloud account to submit and manage community group listings.",
+    canonicalPath: "/login",
+    noIndex: true,
+    noFollow: true,
+  });
   const [identifier, setIdentifier] = useState("");
   const [loginInputMethod, setLoginInputMethod] = useState<"email" | "mobile">("email");
   const [password, setPassword] = useState("");

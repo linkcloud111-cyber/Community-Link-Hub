@@ -80,6 +80,31 @@ function makeFirestoreHttpError(label: string, status: number, text: string): Er
   return err;
 }
 
+const FIRESTORE_FETCH_TIMEOUT_MS = 5000;
+
+async function fetchWithTimeout(
+  url: string,
+  init: RequestInit = {},
+  timeoutMs = FIRESTORE_FETCH_TIMEOUT_MS
+): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(url, { ...init, signal: controller.signal });
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      const timeoutErr: Error & { status?: number } = new Error(
+        `Firestore REST request timed out after ${timeoutMs}ms`
+      );
+      timeoutErr.status = 504;
+      throw timeoutErr;
+    }
+    throw err;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function firestoreGetDoc(
   path: string,
   env: Env
@@ -94,7 +119,7 @@ export async function firestoreGetDoc(
   }
 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${path}`;
-  const res = await fetch(url, { headers });
+  const res = await fetchWithTimeout(url, { headers });
   if (res.status === 404) return null;
   if (!res.ok) {
     const text = await res.text();
@@ -129,7 +154,7 @@ export async function firestoreSetDoc(
     url += `?${updateMasks.join("&")}`;
   }
 
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: "PATCH",
     headers,
     body: JSON.stringify({ fields: toFirestoreFields(data) }),
@@ -158,7 +183,7 @@ export async function firestoreAddDoc(
   }
 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionPath}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: "POST",
     headers,
     body: JSON.stringify({ fields: toFirestoreFields(data) }),
@@ -184,7 +209,7 @@ export async function firestoreDeleteDoc(path: string, env: Env): Promise<void> 
   }
 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${path}`;
-  const res = await fetch(url, { method: "DELETE", headers });
+  const res = await fetchWithTimeout(url, { method: "DELETE", headers });
   if (!res.ok && res.status !== 404) {
     const text = await res.text();
     throw makeFirestoreHttpError(`Firestore DELETE ${path}`, res.status, text);
@@ -214,7 +239,7 @@ export async function firestoreListCollection(
     if (pageToken) qs.set("pageToken", pageToken);
 
     const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${collectionPath}?${qs.toString()}`;
-    const res = await fetch(url, { headers });
+    const res = await fetchWithTimeout(url, { headers });
     if (res.status === 404) return collected;
     if (!res.ok) {
       const text = await res.text();
@@ -271,7 +296,7 @@ export async function firestoreRunQueryField(
       : { stringValue: String(value) };
 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:runQuery`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -352,7 +377,7 @@ export async function firestoreRunQueryFieldPaginated(
       };
     }
 
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: "POST",
       headers,
       body: JSON.stringify({ structuredQuery }),
@@ -402,7 +427,7 @@ export async function firestoreIncrementField(
 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:commit`;
   const fullDocName = `projects/${projectId}/databases/(default)/documents/${docPath}`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: "POST",
     headers,
     body: JSON.stringify({
@@ -442,7 +467,7 @@ export async function firestoreGetDocWithMeta(
   }
 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${path}`;
-  const res = await fetch(url, { headers });
+  const res = await fetchWithTimeout(url, { headers });
   if (res.status === 404) return { data: null, updateTime: null };
   if (!res.ok) {
     const text = await res.text();
@@ -473,7 +498,7 @@ export async function firestoreCommitWrites(
   }
 
   const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents:commit`;
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     method: "POST",
     headers,
     body: JSON.stringify({ writes }),

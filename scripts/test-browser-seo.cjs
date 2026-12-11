@@ -111,83 +111,93 @@ async function run() {
     const page = await context.newPage();
     page.on("pageerror", (err) => pageErrors.push(err.message));
 
-    await page.route("**/api/cms/pages**", async (route) => {
-      const reqUrl = new URL(route.request().url());
-      const slug = reqUrl.searchParams.get("slug");
-      if (slug === "privacy") {
-        if (!privacyPublishedMode) {
+    // Keep browser SEO checks 100% offline — intercept any external Firebase/Firestore/Auth/CDN calls
+    await page.route("**/*", async (route) => {
+      const url = route.request().url();
+      if (url.startsWith(baseUrl)) {
+        if (url.includes("/api/cms/pages")) {
+          const reqUrl = new URL(url);
+          const slug = reqUrl.searchParams.get("slug");
+          if (slug === "privacy") {
+            if (!privacyPublishedMode) {
+              await route.fulfill({
+                status: 200,
+                contentType: "application/json",
+                body: JSON.stringify({ published: false, page: null }),
+              });
+              return;
+            }
+            await route.fulfill({
+              status: 200,
+              contentType: "application/json",
+              body: JSON.stringify({
+                published: true,
+                page: {
+                  slug: "privacy",
+                  title: "Privacy Policy",
+                  subtitle: "Official Policy",
+                  description: "Published privacy overview",
+                  status: "published",
+                  publishedAt: "2026-01-01T00:00:00.000Z",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  seo: {
+                    seoTitle: "Custom Privacy Policy Meta",
+                    seoDescription: "Custom Privacy Meta Desc",
+                    canonicalUrl: "https://linkcloud.in/legal/custom-privacy",
+                    ogTitle: "Custom OG Privacy",
+                    ogDescription: "Custom OG Desc",
+                    ogImage: "https://cdn.linkcloud.in/privacy.png",
+                    noIndex: false,
+                  },
+                  blocks: [
+                    { id: "s1", type: "paragraph", title: "Overview", body: "Published privacy body." },
+                  ],
+                },
+              }),
+            });
+            return;
+          }
+
+          if (slug === "about") {
+            await route.fulfill({
+              status: 200,
+              contentType: "application/json",
+              body: JSON.stringify({
+                published: true,
+                page: {
+                  slug: "about",
+                  title: "About LinkCloud",
+                  subtitle: "Community Directory",
+                  description: "About description",
+                  status: "published",
+                  publishedAt: "2026-01-01T00:00:00.000Z",
+                  updatedAt: "2026-01-01T00:00:00.000Z",
+                  seo: {
+                    seoTitle: "About LinkCloud Directory",
+                    seoDescription: "About Meta Desc",
+                    canonicalUrl: "/about",
+                    noIndex: false,
+                  },
+                  blocks: [
+                    { id: "s1", type: "paragraph", title: "Mission", body: "Verified communities." },
+                  ],
+                },
+              }),
+            });
+            return;
+          }
+
           await route.fulfill({
-            status: 200,
+            status: 404,
             contentType: "application/json",
-            body: JSON.stringify({ published: false, page: null }),
+            body: JSON.stringify({ error: "Not found" }),
           });
           return;
         }
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            published: true,
-            page: {
-              slug: "privacy",
-              title: "Privacy Policy",
-              subtitle: "Official Policy",
-              description: "Published privacy overview",
-              status: "published",
-              publishedAt: "2026-01-01T00:00:00.000Z",
-              updatedAt: "2026-01-01T00:00:00.000Z",
-              seo: {
-                seoTitle: "Custom Privacy Policy Meta",
-                seoDescription: "Custom Privacy Meta Desc",
-                canonicalUrl: "https://linkcloud.in/legal/custom-privacy",
-                ogTitle: "Custom OG Privacy",
-                ogDescription: "Custom OG Desc",
-                ogImage: "https://cdn.linkcloud.in/privacy.png",
-                noIndex: false,
-              },
-              blocks: [
-                { id: "s1", type: "paragraph", title: "Overview", body: "Published privacy body." },
-              ],
-            },
-          }),
-        });
+        await route.continue();
         return;
       }
-
-      if (slug === "about") {
-        await route.fulfill({
-          status: 200,
-          contentType: "application/json",
-          body: JSON.stringify({
-            published: true,
-            page: {
-              slug: "about",
-              title: "About LinkCloud",
-              subtitle: "Community Directory",
-              description: "About description",
-              status: "published",
-              publishedAt: "2026-01-01T00:00:00.000Z",
-              updatedAt: "2026-01-01T00:00:00.000Z",
-              seo: {
-                seoTitle: "About LinkCloud Directory",
-                seoDescription: "About Meta Desc",
-                canonicalUrl: "/about",
-                noIndex: false,
-              },
-              blocks: [
-                { id: "s1", type: "paragraph", title: "Mission", body: "Verified communities." },
-              ],
-            },
-          }),
-        });
-        return;
-      }
-
-      await route.fulfill({
-        status: 404,
-        contentType: "application/json",
-        body: JSON.stringify({ error: "Not found" }),
-      });
+      await route.abort();
     });
 
     // 1. Homepage /

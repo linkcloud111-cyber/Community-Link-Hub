@@ -137,3 +137,24 @@ Every React page and component MUST read global site configuration exclusively t
 - **Confirmation Phrase:** `"RESTORE DEFAULT SETTINGS"`
 - **Idempotency Token:** `operationId` (`op_<timestamp>_<random>`) anchored on completion at `audit_logs/reset_<operationId>`
 - **Audit Action Labels:** `"Settings Restored"` (completed) and `"Settings Reset Failed"` (partial/failed attempt) in canonical `audit_logs`
+
+---
+
+## 6. Public SEO, Edge SSR, Taxonomy & Auth Action Concepts
+
+- **Edge SEO Middleware (`functions/_middleware.ts` + `src/lib/edge-seo.ts`):** Pure string-based Cloudflare Pages Edge SSR layer invoking `buildEdgeSeoForRequest` and `injectEdgeSeoIntoHtml` (using Edge REST reads via `FIREBASE_SERVICE_ACCOUNT_KEY` + cache snapshot `dir:snapshot:v3`). Emits per-route `<title>`, `<meta name="description">`, `<link rel="canonical">`, Open Graph/Twitter tags (`og-default.png` default), unified `<script type="application/ld+json">`, `#root` fallback HTML with single `<h1>`, and real HTTP `404` + `X-Robots-Tag: noindex, nofollow` on missing/unknown routes. Never requires `HTMLRewriter`.
+- **Canonical Production Host (`CANONICAL_DEFAULT_ORIGIN`):** `"https://community-link-hub.pages.dev"` (or a verified custom origin from `settings/site.canonicalUrl`; legacy `linkcloud.in` is banned). Root canonical always carries trailing `/` (`https://community-link-hub.pages.dev/`).
+- **Indexable Taxonomy Hubs (`DirectoryLanding` at `/category/:slug`, `/platform/:slug`, `/state/:slug`, `/district/:slug`):** Clean parameterless landing routes sharing `DirectoryLanding` (`src/pages/directory-landing.tsx`) and `MIN_INDEXABLE_GROUPS = 3`. Hubs with `>= 3` active approved groups are `index, follow` and listed in `/sitemap.xml`; hubs with `0–2` groups are `noindex, follow`; disabled or unknown hubs render not-found (`404` at edge). Legacy query routes like `/groups?category=...` canonicalize to their matching clean hub.
+- **Unified JSON-LD Schema Builders (`src/lib/seo-head-core.ts`):**
+  - `toSchemaIsoDate` — real ISO timestamp helper (returns `undefined` if missing; never synthesizes `new Date()`).
+  - `buildHomePageJsonLd` — `BreadcrumbList` + conditional `FAQPage` (shared by `home.tsx` and Edge SSR).
+  - `buildCollectionPageJsonLd` — `CollectionPage` + `ItemList` + `BreadcrumbList` (shared by `groups.tsx`, `directory-landing.tsx`, and Edge SSR).
+  - `buildGroupDetailJsonLd` — sanitized `WebPage` (`about`, `primaryImageOfPage`, real `datePublished`/`dateModified`) + 4-step `BreadcrumbList` ending at `/groups/:id` via `/category/:slug`.
+  - `buildBreadcrumbJsonLd` — shared multi-step breadcrumb builder (used across static/help/FAQ/directory/detail routes).
+- **Keyword Program & Draft-Only Content Builders (`docs/SEO_KEYWORD_MAP.md`, `src/lib/cms-schema.ts`, `src/server/cms-core.ts`):**
+  - 1:1 keyword-to-route mapping (`EN` + `Hindi/Hinglish` non-affiliated directory intents).
+  - `buildSeoGuideHelpDrafts` (5 `help_articles` drafts) and `buildSeoBilingualFaqDrafts` (4 `faqs` drafts) seeded strictly with `status: "draft"` only when `includeSeoDrafts: true` is passed to `handleAdminCmsAutoSeed`.
+- **Auth Action Handler (`AcctMgmtPage` at `/acctmgmt`, aliases `/verify-handler`, `/email-action`):**
+  - Single-entrypoint Firebase/custom email action processor enforcing `Referrer-Policy: no-referrer` + `<meta name="referrer" content="no-referrer">`, address-bar scrubbing of `oobCode`/`token`/`reqId`/`apiKey` via `history.replaceState`, and read-only inspection (`inspectAccountAction`) before explicit confirmation.
+  - `VerifyEmailPage` (`/verify-email`) forwards any `?oobCode=`, `?token=`, `?reqId=`, or action `mode` directly to `/acctmgmt` without premature `applyActionCode`.
+

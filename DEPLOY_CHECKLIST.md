@@ -44,7 +44,7 @@ In **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settings
   - `FIREBASE_WEB_API_KEY`
   - `WEBMASTER_UID`
   - `BOOTSTRAP_ACCOUNT_UID`
-  - `CLEANUP_CRON_SECRET` *(and/or `CRON_SECRET` if scheduling `cleanup-unverified`)*
+  - `CRON_SECRET` *(authenticates scheduled `cleanup-unverified` jobs; separate `CLEANUP_CRON_SECRET` is optional and not required)*
 - **Canonical Origin & Routing:**
   - `APP_URL`
   - `SITE_URL`
@@ -95,17 +95,19 @@ node scripts/sync-rules.cjs --check
 firebase deploy --only firestore:rules --project <YOUR_FIREBASE_PROJECT_ID>
 ```
 
-### 8. Deploy to Cloudflare Pages
-Trigger a fresh production build & deploy (either via connected Git push or Wrangler CLI after `npm run build`):
+### 8. Verify Preview First, Then Deploy to Cloudflare Pages
+Trigger a fresh build & preview check before promoting to production (either via connected Git push or Wrangler CLI after `npm run build`):
 ```bash
 npm run build
 npx wrangler pages deploy artifacts/linkcloud/dist --project-name=community-link-hub
 ```
-*(Verify `/robots.txt` returns `200 text/plain` and `/sitemap.xml` returns `200 application/xml`.)*
+*(Follow `docs/SEARCH_CONSOLE_CHECKLIST.md` Phase A on Preview first: verify `/robots.txt` returns `200 text/plain`, `/sitemap.xml` returns `200 application/xml`, `functions/_middleware.ts` injects canonicals/JSON-LD/real `404`s, `public/_routes.json` routes dynamic endpoints cleanly, and `/acctmgmt` returns `Referrer-Policy: no-referrer`.)*
 
-### 9. Turn `maintenanceMode` Off
+### 9. Turn `maintenanceMode` Off & Verify Live Announcements / Auth Action URL
 1. Sign in at `/webmaster/login` using the Webmaster account while `maintenanceMode` is still `true`.
 2. Navigate to **Settings & SEO -> System Toggles**, verify dashboard data loads cleanly, switch **Maintenance Mode** to **OFF**, and save.
+3. In **Broadcasts / Announcements**, confirm any temporary `"Website Under Maintenance"` banner (`SEO-06`) is deactivated once live traffic opens.
+4. In **Firebase Console -> Authentication -> Templates**, verify the Email Action URL is `https://community-link-hub.pages.dev/acctmgmt` (`PARTB-03`).
 
 ### 10. Keep `submissionMode` on `"signin"` Until Turnstile Works
 1. Leave `submissionMode` on `"signin"` initially after cutover.

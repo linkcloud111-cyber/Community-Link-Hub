@@ -631,6 +631,64 @@ export async function inspectAccountAction(
   const deps = createDefaultDeps(overrides);
   const { url: safeContinueUrl } = validateContinueUrl(params.continueUrl, deps.runtimeOrigin);
 
+  // If mode query param was omitted (e.g., forwarded from /verify-email?oobCode=...), infer safely
+  if (params.mode === "unknown" && !params.rawMode) {
+    if (params.reqId || params.token) {
+      return inspectAccountAction(
+        { ...params, mode: "verifyAndChangeEmail" },
+        overrides
+      );
+    }
+    if (params.oobCode) {
+      try {
+        const info = await deps.checkActionCodeFn(params.oobCode);
+        const op = String(info?.operation || "").toUpperCase();
+        if (op === "PASSWORD_RESET") {
+          return inspectAccountAction(
+            { ...params, mode: "resetPassword" },
+            overrides
+          );
+        }
+        if (op === "RECOVER_EMAIL") {
+          return inspectAccountAction(
+            { ...params, mode: "recoverEmail" },
+            overrides
+          );
+        }
+        if (op === "VERIFY_AND_CHANGE_EMAIL") {
+          return inspectAccountAction(
+            { ...params, mode: "verifyAndChangeEmail" },
+            overrides
+          );
+        }
+        if (op === "VERIFY_EMAIL") {
+          const currentUser = deps.getCurrentUser();
+          const targetEmail = info?.data?.email || currentUser?.email || params.email || "";
+          return {
+            screen: "confirm_verify_email",
+            mode: "verifyEmail",
+            title: "Confirm Email Verification",
+            message:
+              "Click the confirmation button below to verify your email address and activate your LinkCloud account.",
+            email: targetEmail,
+            oobCode: params.oobCode,
+            uid: params.uid || currentUser?.uid || "",
+            safeContinueUrl,
+          };
+        }
+      } catch (err) {
+        const mapped = mapActionError(err, "verifyEmail");
+        return {
+          screen: mapped.screen,
+          mode: "verifyEmail",
+          title: mapped.title,
+          message: mapped.message,
+          safeContinueUrl,
+        };
+      }
+    }
+  }
+
   // Unsupported or missing action mode
   if (params.mode === "unknown" || params.mode === "signIn") {
     return {
@@ -662,15 +720,15 @@ export async function inspectAccountAction(
 
     try {
       const email = await deps.verifyPasswordResetCodeFn(params.oobCode);
-      await deps
-        .logAuthEventFn({
+      void Promise.resolve(
+        deps.logAuthEventFn({
           event: "ACCTMGMT_RESET_CODE_VERIFIED",
           method: "password_reset",
           context: "password_reset",
           outcome: "success",
           identifier: email,
         })
-        .catch(() => {});
+      ).catch(() => {});
 
       return {
         screen: "reset_form",
@@ -682,15 +740,15 @@ export async function inspectAccountAction(
         safeContinueUrl,
       };
     } catch (err) {
-      await deps
-        .logAuthEventFn({
+      void Promise.resolve(
+        deps.logAuthEventFn({
           event: "ACCTMGMT_RESET_CODE_VERIFIED",
           method: "password_reset",
           context: "password_reset",
           outcome: "failure",
           error: err,
         })
-        .catch(() => {});
+      ).catch(() => {});
       const mapped = mapActionError(err, "resetPassword");
       return {
         screen: mapped.screen,
@@ -977,15 +1035,15 @@ export async function submitPasswordReset(
 
   try {
     await deps.confirmPasswordResetFn(oobCode, newPassword);
-    await deps
-      .logAuthEventFn({
+    void Promise.resolve(
+      deps.logAuthEventFn({
         event: "ACCTMGMT_PASSWORD_RESET_COMPLETED",
         method: "password_reset",
         context: "password_reset",
         outcome: "success",
         identifier: email || null,
       })
-      .catch(() => {});
+    ).catch(() => {});
 
     return {
       screen: "success",
@@ -997,8 +1055,8 @@ export async function submitPasswordReset(
       safeContinueUrl: continueUrl,
     };
   } catch (err) {
-    await deps
-      .logAuthEventFn({
+    void Promise.resolve(
+      deps.logAuthEventFn({
         event: "ACCTMGMT_PASSWORD_RESET_COMPLETED",
         method: "password_reset",
         context: "password_reset",
@@ -1006,7 +1064,7 @@ export async function submitPasswordReset(
         error: err,
         identifier: email || null,
       })
-      .catch(() => {});
+    ).catch(() => {});
 
     const mapped = mapActionError(err, "resetPassword");
     if (mapped.isWeakPassword) {
@@ -1068,8 +1126,8 @@ export async function confirmVerifiedEmailAction(
       await deps.refreshProfileFn().catch(() => {});
     }
 
-    await deps
-      .logAuthEventFn({
+    void Promise.resolve(
+      deps.logAuthEventFn({
         event: "ACCTMGMT_EMAIL_VERIFIED",
         method: "email_verification",
         context: "email_verification",
@@ -1077,7 +1135,7 @@ export async function confirmVerifiedEmailAction(
         uid: currentUser?.uid || inspection.uid || null,
         identifier: inspection.email || currentUser?.email || null,
       })
-      .catch(() => {});
+    ).catch(() => {});
 
     return {
       screen: "success",
@@ -1089,8 +1147,8 @@ export async function confirmVerifiedEmailAction(
       safeContinueUrl: inspection.safeContinueUrl,
     };
   } catch (err) {
-    await deps
-      .logAuthEventFn({
+    void Promise.resolve(
+      deps.logAuthEventFn({
         event: "ACCTMGMT_EMAIL_VERIFIED",
         method: "email_verification",
         context: "email_verification",
@@ -1098,7 +1156,7 @@ export async function confirmVerifiedEmailAction(
         error: err,
         uid: deps.getCurrentUser()?.uid || inspection.uid || null,
       })
-      .catch(() => {});
+    ).catch(() => {});
 
     const mapped = mapActionError(err, "verifyEmail");
     const currentUser = deps.getCurrentUser();
@@ -1171,8 +1229,8 @@ export async function confirmRecoverEmailAction(
       await deps.refreshProfileFn().catch(() => {});
     }
 
-    await deps
-      .logAuthEventFn({
+    void Promise.resolve(
+      deps.logAuthEventFn({
         event: "ACCTMGMT_EMAIL_RECOVERED",
         method: "email_change",
         context: "email_verification",
@@ -1180,7 +1238,7 @@ export async function confirmRecoverEmailAction(
         uid: currentUser?.uid || null,
         identifier: inspection.restoredEmail || null,
       })
-      .catch(() => {});
+    ).catch(() => {});
 
     return {
       screen: "success",
@@ -1193,15 +1251,15 @@ export async function confirmRecoverEmailAction(
       safeContinueUrl: inspection.safeContinueUrl,
     };
   } catch (err) {
-    await deps
-      .logAuthEventFn({
+    void Promise.resolve(
+      deps.logAuthEventFn({
         event: "ACCTMGMT_EMAIL_RECOVERED",
         method: "email_change",
         context: "email_verification",
         outcome: "failure",
         error: err,
       })
-      .catch(() => {});
+    ).catch(() => {});
 
     const mapped = mapActionError(err, "recoverEmail");
     return {

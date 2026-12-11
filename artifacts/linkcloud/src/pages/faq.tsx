@@ -2,10 +2,11 @@ import { useState, useEffect, useMemo } from "react";
 import { HelpCircle, ChevronDown, Search, MessageSquare, ArrowRight, Loader2 } from "lucide-react";
 import { Link } from "wouter";
 import { fetchPublicFaqs, usePublishedCmsPage } from "@/lib/cms-client";
-import { usePageSEO } from "@/lib/page-meta";
+import { buildBreadcrumbJsonLd, buildFaqPageJsonLd, usePageSEO } from "@/lib/page-meta";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSubmissionMode } from "@/contexts/SiteSettingsContext";
+import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
+import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import type { FAQItem } from "@/lib/types";
 
 function formatCmsDate(iso?: string): string | null {
@@ -21,6 +22,7 @@ function formatCmsDate(iso?: string): string | null {
 
 export default function FAQPage() {
   const { mode: submissionMode } = useSubmissionMode();
+  const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
   const canSubmit = Boolean(isWebmaster || submissionMode !== "closed");
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("faq");
@@ -35,6 +37,32 @@ export default function FAQPage() {
     if (!published || !page?.blocks) return [];
     return page.blocks.filter((b) => b.type !== "faq_item");
   }, [published, page]);
+
+  const canonicalBase = resolveActiveCanonicalOrigin({
+    configuredCanonicalUrl: settings?.canonicalUrl,
+    envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
+    runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
+  });
+
+  const isNoIndex = disabled || !published || !page ? true : Boolean(page.seo?.noIndex);
+  const faqJsonLd = useMemo(() => {
+    if (isNoIndex) return undefined;
+    const nodes: Record<string, any>[] = [];
+    const faqNode = buildFaqPageJsonLd(faqs);
+    if (faqNode) {
+      const { "@context": _c, ...rest } = faqNode;
+      nodes.push(rest);
+    }
+    const breadcrumbNode = buildBreadcrumbJsonLd(canonicalBase, [
+      { name: "Home", path: "/" },
+      { name: page?.title || "Frequently Asked Questions", path: "/faq" },
+    ]);
+    if (breadcrumbNode) {
+      const { "@context": _c, ...rest } = breadcrumbNode;
+      nodes.push(rest);
+    }
+    return nodes.length > 0 ? { "@context": "https://schema.org", "@graph": nodes } : undefined;
+  }, [isNoIndex, faqs, canonicalBase, page?.title]);
 
   usePageSEO({
     title: disabled
@@ -55,10 +83,8 @@ export default function FAQPage() {
     ogTitle: published && page ? page.seo?.ogTitle : undefined,
     ogDescription: published && page ? page.seo?.ogDescription : undefined,
     ogImage: published && page ? page.seo?.ogImage : undefined,
-    noIndex:
-      disabled || !published || !page
-        ? true
-        : Boolean(page.seo?.noIndex),
+    noIndex: isNoIndex,
+    jsonLd: faqJsonLd,
   });
 
   useEffect(() => {

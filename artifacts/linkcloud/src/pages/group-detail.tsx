@@ -47,7 +47,12 @@ import { PlatformBadge, CategoryBadge, ContentTypeBadge, LanguageBadge } from "@
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { motion } from "framer-motion";
 import { toast } from "sonner";
-import { usePageSEO } from "@/lib/page-meta";
+import {
+  buildGroupDetailJsonLd,
+  normalizeMetaDescription,
+  usePageSEO,
+} from "@/lib/page-meta";
+import { slugifySeoSegment } from "@/lib/seo-builder";
 import { getGroupOwnerUid } from "@/lib/group-validation";
 import { formatIndianMobileDisplay } from "@/lib/utils";
 
@@ -86,6 +91,20 @@ export default function GroupDetail() {
       )
     : "";
 
+  const matchedCategoryForSeo = activeCategories.find(
+    (c) =>
+      c.id === group?.categoryId ||
+      c.name.toLowerCase() === (group?.categoryName || "").toLowerCase()
+  );
+  const categorySlugForSeo = slugifySeoSegment(
+    matchedCategoryForSeo?.slug ||
+      matchedCategoryForSeo?.name ||
+      group?.categoryName ||
+      group?.categoryId ||
+      ""
+  );
+  const siteNameForSchema = settings?.siteName?.trim() || "LinkCloud";
+
   usePageSEO({
     title: group ? `${group.name} - Join ${group.platform}` : isMissingOrRestrictedGroup ? "Community Not Found" : "Community Group Details",
     subtitle: group
@@ -93,43 +112,31 @@ export default function GroupDetail() {
         ? `${group.categoryName || "Community"} in ${visibleSeoState}`
         : group.categoryName || "Verified Community"
       : undefined,
-    description: group?.description ? group.description.slice(0, 160) : "Join verified Indian communities and groups on LinkCloud.",
+    description: group?.description
+      ? normalizeMetaDescription(group.description, 155)
+      : "Join verified Indian communities and groups on LinkCloud.",
     canonicalPath: group ? `/groups/${group.id}` : id ? `/groups/${id}` : "/groups",
     ogImage: group?.logoUrl || undefined,
-    ogType: "article",
+    ogType: "website",
     noIndex: isUnindexableGroup,
-    jsonLd: group && !isUnindexableGroup ? {
-      "@context": "https://schema.org",
-      "@graph": [
-        {
-          "@type": "SocialMediaPosting",
-          headline: group.name,
-          description: group.description,
-          url: groupUrl,
-          mainEntityOfPage: groupUrl,
-          image: group.logoUrl || undefined,
-          dateCreated: group.createdAt?.toDate ? group.createdAt.toDate().toISOString() : undefined,
-          interactionStatistic: {
-            "@type": "InteractionCounter",
-            interactionType: "https://schema.org/FollowAction",
-            userInteractionCount: group.joinCount ?? 0,
-          },
-          publisher: {
-            "@type": "Organization",
-            name: settings?.siteName || "LinkCloud",
-            url: canonicalBase,
-          },
-        },
-        {
-          "@type": "BreadcrumbList",
-          itemListElement: [
-            { "@type": "ListItem", position: 1, name: "Home", item: `${canonicalBase}/` },
-            { "@type": "ListItem", position: 2, name: "Communities", item: `${canonicalBase}/groups` },
-            { "@type": "ListItem", position: 3, name: group.name, item: groupUrl },
-          ],
-        },
-      ],
-    } : undefined,
+    jsonLd:
+      group && !isUnindexableGroup
+        ? buildGroupDetailJsonLd({
+            canonicalBase,
+            siteName: siteNameForSchema,
+            group: {
+              id: group.id,
+              name: group.name,
+              platform: group.platform,
+              categoryName: group.categoryName,
+              categorySlug: categorySlugForSeo,
+              description: group.description,
+              logoUrl: group.logoUrl,
+              createdAt: group.createdAt,
+              updatedAt: group.updatedAt,
+            },
+          })
+        : undefined,
   });
 
   useEffect(() => {
@@ -250,7 +257,7 @@ export default function GroupDetail() {
         <div className="w-16 h-16 bg-destructive/10 rounded-2xl flex items-center justify-center text-destructive">
           <Lock className="w-8 h-8" />
         </div>
-        <h2 className="text-2xl font-bold">Access Restricted</h2>
+        <h1 className="text-2xl font-bold">Access Restricted</h1>
         <p className="text-sm text-muted-foreground">
           This community is pending review, hidden, or unavailable. Only the Webmaster and the submitter can view unapproved groups.
         </p>
@@ -270,7 +277,7 @@ export default function GroupDetail() {
         <div className="w-20 h-20 bg-muted rounded-full flex items-center justify-center">
           <ShieldAlert className="w-10 h-10 text-muted-foreground" />
         </div>
-        <h2 className="text-2xl font-bold">Community Not Found</h2>
+        <h1 className="text-2xl font-bold">Community Not Found</h1>
         <p className="text-muted-foreground">
           The requested community does not exist or has been removed.
         </p>
@@ -309,7 +316,9 @@ export default function GroupDetail() {
       c.id === group.categoryId ||
       c.name.toLowerCase() === (group.categoryName || "").toLowerCase()
   );
-  const categoryKey = matchedCategory?.slug || matchedCategory?.id || group.categoryId;
+  const categoryKey = slugifySeoSegment(
+    matchedCategory?.slug || matchedCategory?.name || group.categoryName || group.categoryId || ""
+  );
 
   return (
     <div className="max-w-5xl mx-auto space-y-6 pb-20">
@@ -317,11 +326,11 @@ export default function GroupDetail() {
       <PageBreadcrumb
         items={[
           { label: "Directory", href: "/groups" },
-          ...(group.categoryName
+          ...(group.categoryName && categoryKey
             ? [
                 {
                   label: group.categoryName,
-                  href: `/groups?category=${encodeURIComponent(categoryKey)}`,
+                  href: `/category/${encodeURIComponent(categoryKey)}`,
                 },
               ]
             : []),
@@ -345,6 +354,9 @@ export default function GroupDetail() {
                   <img
                     src={group.logoUrl}
                     alt={group.name}
+                    width={112}
+                    height={112}
+                    decoding="async"
                     className="w-full h-full object-cover"
                     onError={(e) => {
                       (e.target as HTMLImageElement).style.display = "none";
