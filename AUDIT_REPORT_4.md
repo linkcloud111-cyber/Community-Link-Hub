@@ -1,0 +1,380 @@
+# LinkCloud Forensic Audit Report 4 (`AUDIT_REPORT_4.md`)
+
+**Role:** Principal Engineer (Strictly READ-ONLY Forensic Audit)  
+**Baseline Commit:** `22844c1` (`baseline-before-audit-4`), Clean working tree except untracked `.aistudio/` and archived `docs/spec/LinkCloud_login_System.{html,md}`  
+**Canonical Origin:** `https://community-link-hub.pages.dev` (Firebase Auth Action URL: `https://community-link-hub.pages.dev/acctmgmt`)  
+**Budget & Identity Guardrails Enforced:** Cloudinary Free tier (`₹0` budget, zero paid upgrades or fallbacks); single identifier concept reusing existing `accountUid` as `"username"`.
+
+---
+
+## 1. Executive Summary & Priority Findings Table
+
+LinkCloud's core SEO refactoring (`S1–S9`), location filter consistency, CMS draft isolation, and server-side email-change REST transaction logic are present in the local repository, passing `tsc --build` cleanly (`0` errors) and passing `18/19` safe offline `.cjs` verification suites. However, the codebase exhibits **critical gaps** against the authoritative login/account specification (`docs/spec/LinkCloud_login_System.html`), **₹0 budget / security violations in media handling**, **server-isolation/CORS omissions across Cloudflare Functions**, **security rule exposures**, and a **deployment drift** where live `https://community-link-hub.pages.dev` runs an older pre-`S1–S9` build.
+
+| ID | Priority | Domain | Summary | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `MED-01` | **P0** | Media / ₹0 Budget | `uploadToCloudinary` falls back to Firebase Storage (`profiles/`); `storage.rules` absent | **FAIL** |
+| `MED-02` | **P0** | Media / ₹0 Budget | Unsigned client Cloudinary uploads with no `/api/media/sign`, no quota/credit cap, and no emergency kill switch | **FAIL** |
+| `SEC-01` | **P0** | Security / Rules | `firestore.rules` permits unauthenticated `get`/`update` on `emailChangeRequests` & unauthenticated `create` on `auth_event_logs` | **FAIL** |
+| `SEC-02` | **P0** | Security / Rules | `groups` `allow list` omits `hidden != true` check; `cms_pages` has no read rule (relies on default-deny) | **FAIL** |
+| `AUTH-01` | **P0** | Auth / Spec | Unverified mobile bypass: `EditProfileModal` + `/api/profile/sync-phone` allow saving/changing `phone` without OTP | **FAIL** |
+| `AUTH-02` | **P0** | Auth / Spec | `mobile-password-login.ts` returns generic 401 on `USER_DISABLED` before checking `suspended`/`banned` status | **FAIL** |
+| `AUTH-03` | **P0** | Auth / Identity | Login & password-login do not accept `accountUid` ("username"); no Forgot Username UI/endpoint exists | **FAIL** |
+| `DEL-01` | **P0** | Account Deletion | Client SDK `performPermanentUserDeletion` runs destructive deletes before backend `/api/admin/users/delete`; self-delete bypasses Webmaster approval workflow | **FAIL** |
+| `CORS-01` | **P0** | Cloudflare API | ~18+ CF Functions omit `(request, env)` on `errorResponse`/`jsonResponse`/`cfCmsOptions`/`cfResultResponse`, breaking preview/dev CORS | **FAIL** |
+| `AUTH-04` | **P1** | Auth / Spec | Lockouts & resend rate limits use `localStorage` / isolate `Map` instead of durable 5-fails/15m lock + 60s cooldown + 5/hr server cap | **FAIL** |
+| `AUTH-05` | **P1** | Auth / Spec | Email-change verify sends zero confirmation emails to old/new addresses; logout does not auto-cancel pending change; modal prompts instead of auto-cancelling | **FAIL** |
+| `AUTH-06` | **P1** | Auth / Validation | Gmail validation drift (underscore + length + dot-alias `gk` normalization inconsistent across `utils.ts`, `provision-user.ts`, `email-change/request.ts`, `auth-api.ts`) | **FAIL** |
+| `AUTH-07` | **P1** | Auth / Cleanup | `cleanup-unverified.ts` & `admin-api.ts` do not exempt Phone-OTP accounts, fail to skip `effectiveCreationMs === 0`, and leave `emailChanges`/`email_history` subcollections | **FAIL** |
+| `AUTH-08` | **P1** | Auth / Provision | `provision-user.ts` ignores `identitytoolkit` errors; `provision-phone-user.ts` vs `auth-api.ts` invert Auth create/delete rollback order; `dev-email-change.ts` lacks `version` CAS | **FAIL** |
+| `MAIL-01` | **P1** | Email Engine | Webmaster console lacks the 11 editable account email templates, 46-var `VARS` validator, `[TEST]` tool, 3x/30s queue/retry, and webhook delivery tracking | **FAIL** |
+| `ADMIN-01` | **P1** | Webmaster / Users | `admin-users.tsx` lacks `90d` suspension preset, automatic expiry reactivation job, and per-user recent activity view | **FAIL** |
+| `MED-03` | **P1** | Media / Orphan | No `public_id` tracking or Cloudinary `destroy` on avatar/logo replace, remove, group delete, or user delete; `submit.tsx` uploads immediately on file select | **FAIL** |
+| `LOC-01` | **P1** | Location Visibility | `edge-seo.ts` `group_detail` fallback HTML leaks `group.state` when `showGroupLocation === false` or `stateFilterEnabled === false` | **FAIL** |
+| `SEO-01` | **P1** | SEO / Deployment | Local `S1–S9` code emits clean canonical URLs & real `lastmod`, proving live `community-link-hub.pages.dev` runs a stale pre-`S1–S9` deployment | **NOT VERIFIED** |
+| `SEC-03` | **P2** | Privacy / Logs | `functions/api/email-change/verify.ts:183` logs raw `uid` + `newEmail`; `src/server/dev-email-change.ts:302` logs raw verification URL token | **FAIL** |
+| `TEST-01` | **P2** | Offline Tests | `scripts/test-email-change-regression.cjs:628-630` fails (`13 passed, 1 failed`) because `_firestore.ts:91` uses `setTimeout` for its 5s `AbortController` | **FAIL** |
+| `A11Y-01` | **P2** | UI / Playwright | Browser SEO, Playwright `acctmgmt`, and responsive/a11y suites require `dist/` build and headless Chromium; not executed in strict read-only pass | **BLOCKED** |
+| `AUTH-09` | **P3** | Spec Alignment | Authoritative `.html` leaks account existence in Forgot Password/Username, conflicting with anti-enumeration in Spec Summary & `auth.ts` | **PASS** *(code follows safer anti-enumeration)* |
+
+---
+
+## 2. Authoritative Spec Reconciliation (`.html` vs `.md` vs Coordinator Summary)
+
+Every rule and number below was verified directly against `docs/spec/LinkCloud_login_System.html` and `docs/spec/LinkCloud_login_System.md`.
+
+| Topic | `.html` (Authoritative Script) | `.md` (Text Snapshot) | Spec Summary / Codebase | Differences & Governing Rule |
+| :--- | :--- | :--- | :--- | :--- |
+| **Sign-in lockouts** | `5` wrong passwords in 15 min (`9e5`) locks account for `15` min (`u.lockUntil = now() + 9e5`) (`.html:319, 517`) | Mentions wrong password rejected (`.md:97`) | Summary: 5 wrong passwords lock for 15 min. Codebase: `localStorage` (`utils.ts:521-578`) + in-memory `Map` (25/min IP, 10/5m phone:IP, `mobile-password-login.ts:25-28`). | **Follow `.html`**: Server-backed durable 5-fail / 15-min lockout per account UID, cleared on password reset (`.html:395`) or OTP sign-in (`.html:351`). |
+| **Link & OTP TTL (`LNK`)** | `LNK = 5 * 60e3` (`5` min) for verification link, email-change link, password-reset link, login OTP, and mobile-change OTP (`.html:156, 397-400`). | Link validity `5` minutes (`.md:42`); SMS OTP valid `5` minutes (`.md:17`). | Summary: OTP "valid about 5 minutes". Codebase: email-change `5m` (`auth.ts:1580`), Firebase native links ~1h+. | **Follow `.html`**: Custom tokens & server-tracked links/OTPs use `5` min (`300s`); note Firebase Auth native `oobCode` TTL is Google-managed unless replaced by Admin-generated links. |
+| **Resend cooldown (`CD`)** | `CD = 60e3` (`60` seconds) across verification, reset, email change, mobile change, and login OTP (`.html:156, 183-184`). | Resend cooldown `60` seconds (`.md:42`). | Codebase: `30s` (`auth.ts:1343, 1581`, `email-change/{request,resend}.ts:15`) vs `60s` (`verify-email.tsx:117`, `VerifyPhoneModal.tsx:71`). | **Follow `.html`**: Unify all client timers and server cooldown gates to **60s**. |
+| **Hourly rate limit** | `rate(k)`: max `5` requests per `3600e3` (`1` hour) per user/target key (`reg:`, `rst:`, `fu:`, `chg:`, `mchg:`, `lotp:`) (`.html:170`). | Not enumerated separately. | Codebase: **0 server-side 5/hr caps** on email-change, resend, password-reset, or OTP triggers. | **Follow `.html`**: Add durable Firestore `5/hr` server limit per user/key. |
+| **OTP wrong-code lock** | `5` wrong 6-digit OTP attempts lock that pending OTP (`c.status = 'locked'`), requiring a new OTP (`.html:349, 376`). | Not detailed. | Codebase delegates login/phone-verify OTP directly to Firebase Phone Auth client SDK. | Firebase Phone Auth enforces Google attempt limits natively; mirror UI error messaging cleanly when `auth/too-many-requests` or `auth/invalid-verification-code` occurs. |
+| **Unverified cleanup** | `H4 = 4 * 3600e3` (`4` hours). Only unverified accounts are auto-removed; verified accounts are never removed (`.html:156, 173`). | `4` hour cleanup; verified accounts never removed (`.md:42, 99, 101`). | Codebase: `4h` default in `cleanup-unverified.ts`. | **Aligned** (`4` hours), but codebase has missing guards (`effectiveCreationMs === 0`, Phone-OTP exemption). |
+| **Account enumeration** | `forms.login`, `forms.forgot`, `forms.forgotUser`, `sendOtpLogin` explicitly tell caller `"No account found..."` / `"not verified yet"` (`.html:317, 325-326, 332-333, 427-428`). | Audit shows `"Forgot username: no account... nothing sent"` (`.md:105, 107`). | Spec Summary & Codebase (`auth.ts:1406-1410`, `auth-errors.ts:106`) enforce **anti-enumeration** on reset/login. | **Security difference**: Keep **anti-enumeration** in production password reset, forgot-username, and login responses rather than copying `.html`'s enumerating errors. |
+| **Suspension presets & reason length** | Presets: `24 hours, 7 days, 30 days, 90 days`; reason min `5` chars; Webmaster ban requires `policy` + checkbox; auto-unsuspend tick (`adminTick`, `.html:243, 272, 280-283`). | Shows `Active` console state. | Codebase (`admin-users.tsx:110, 1859-1871`): `24h, 3d, 7d, 30d, indefinite, custom` (no `90d` preset); reason min `10` chars (`admin/users/status.ts:49`). | Keep stricter `>= 10` char moderation reason; **add `90d` preset** and scheduled auto-reactivation in cleanup cron. |
+| **Gmail dot normalization (`gk`)** | `gk(e)` strips dots `.` in `@gmail.com` local part for lookup & banned matching (`.html:162, 307, 381`). | Uses plain Gmail display. | Codebase `utils.ts:332`, `provision-user.ts:77`, `email-change/request.ts:63` validate syntax inconsistently and do **not** canonicalize dot-aliases. | Store display `email`, and index/check dot-stripped canonical Gmail (`canonicalEmailKey`) to prevent dot-alias duplicates & ban evasion. |
+| **Email templates & retry engine** | `11` editable templates, `46` allowed `VARS`, `validateTpl` (`<=150` subj / `<=6000` body / balanced `{{}}` / required vars / no `<script`), `SAMPLE_U`/`SAMPLE_X` preview, `[TEST]` Gmail send, `3` attempts @ `30s` retry, delivery status (`.html:193-240, 257-274`). | Shows delivery logs & retry control (`.md:40, 71, 93`). | Codebase `email-templates.ts` has `14` hardcoded moderation templates, `0` Webmaster editor, `0` user lifecycle templates (`reg`, `email`, `mobile`, `reset`, `username`, `pwupd`), retry `1x` after `200ms`. | Missing entire user-lifecycle notification & Webmaster template studio (`MAIL-01`). |
+| **Profile & mobile edit** | Mobile is **read-only** in Edit Profile (`.html:520`), changed solely via Update Mobile + OTP (`.html:339-344, 372-378`). Avatar max `1 MB`. | Shows verified badge & mobile change log (`.md:31-36`). | Codebase allows unverified `phone` edit in `EditProfileModal.tsx:588-606` + `sync-phone.ts` + `auth-api.ts:1450`. Media max `2 MB` (`cloudinary.ts:5`). | Lock mobile behind verified Phone OTP (`AUTH-01`); align avatar max size or document `1 MB` vs `2 MB` deliberately. |
+| **Account deletion flow** | User requests deletion with password + confirmation -> account stays active -> Webmaster approves & verifies deletion succeeded -> sends single `del` email -> wipes snapshot (`snap=null`) (`.html:275, 291-295, 364-366`). | Test control: deletion fails test (`.md:40`). | Codebase supports BOTH Webmaster-reviewed `deletionRequests` (`admin-users.tsx`) AND direct self-delete (`/api/auth/delete-account.ts`) + destructive client fallback (`firestore.ts:2147-2271`). | Remove destructive client-SDK deletion (`DEL-01`) and clarify direct self-delete vs Webmaster-reviewed deletion policy. |
+
+---
+
+## 3. Login / Account / Email Template Spec Gap Matrix
+
+| Spec Requirement | Codebase Location | Actual Implementation | Gap / Defect | Finding ID |
+| :--- | :--- | :--- | :--- | :--- |
+| Sign in with `username`, Gmail, or `+91` mobile | `src/pages/login.tsx:150-157`, `functions/api/auth/mobile-password-login.ts:75-82` | Only accepts Gmail or Indian mobile. `accountUid` rejected/misrouted as invalid email. | Cannot sign in with `accountUid` ("username"). | `AUTH-03` |
+| Forgot Username? flow & email | `src/pages/login.tsx:86-92` | Only Forgot Password modal exists. Zero Forgot Username link, modal, or server API. | Missing `forgotUser` flow & `username` recovery email. | `AUTH-03` |
+| 5 wrong passwords -> 15 min lock | `src/lib/utils.ts:521-578`, `functions/api/auth/mobile-password-login.ts:25-48`, `src/server/auth-api.ts:878-884` | Client uses `localStorage` (`lc_failed_login_*`); server uses per-isolate `Map` (25/min IP, 10/5m phone:IP). | Not durable across devices/restarts/isolates; threshold/window differs from 5 fails / 15 min. | `AUTH-04` |
+| Clear suspended/banned message | `functions/api/auth/mobile-password-login.ts:176-206` | `signInWithPassword` runs *before* user doc status check; disabled Auth user returns `USER_DISABLED` -> generic 401! | Disabled suspended/banned accounts see "Invalid mobile number or password" instead of suspension/ban notice. | `AUTH-02` |
+| Unverified block + resend (60s, 5/hr) | `src/pages/verify-email.tsx:117`, `src/lib/auth.ts:1343,1462,1581` | `verify-email.tsx` uses `60s` UI timer, but `auth.ts` uses `30s` (`EMAIL_RESEND_COOLDOWN_MS = 30000`) & `localStorage`; no server `5/hr` cap. | Mismatched 30s vs 60s cooldown and bypassable client-only rate limits. | `AUTH-04` |
+| Sign in with Mobile OTP (5m TTL) | `src/pages/login.tsx`, `src/lib/auth.ts`, `functions/api/auth/provision-phone-user.ts` | Uses Firebase Phone Auth OTP + `/api/auth/provision-phone-user`. `VerifyPhoneModal` uses `60s` UI resend. | Missing `accountUid`/phone lookup before OTP or clean handling of unverified-email policy if email exists; server `5/hr` SMS trigger cap missing. | `AUTH-04` |
+| Edit Profile / Mobile OTP enforcement | `src/components/dashboard/EditProfileModal.tsx:588-606`, `functions/api/profile/sync-phone.ts:86-152`, `src/server/auth-api.ts:1450` | Saves unverified `phone` via REST/Admin (`phoneVerified: false`), bypassing `firestore.rules:181-196`. | Violates OTP-required mobile change spec (`AUTH-01`). | `AUTH-01` |
+| Email Change (5m TTL, 60s, 5/hr, auto-cancel, dual confirmation email) | `functions/api/email-change/{request,resend,verify,cancel}.ts`, `src/server/dev-email-change.ts`, `src/components/dashboard/ChangeEmailModal.tsx:419-424`, `src/lib/auth.ts:265-270` | Enforces 5m TTL (`300s`) and single-use `tokenHash` + `version` CAS (`_common.ts`). **Missing:** 60s cooldown (uses 30s), 5/hr limit, logout auto-cancel, silent auto-replace on close/new request (`ChangeEmailModal` prompts instead), `dev-email-change.ts` lacks `version` & routes resend to request, `verify.ts:277-288` sends **zero confirmation emails** to old or new email. | Multiple flow/security/parity defects. | `AUTH-05` `AUTH-08` |
+| Gmail validation parity | `src/lib/utils.ts:332`, `functions/api/auth/provision-user.ts:77`, `src/server/auth-api.ts:198`, `functions/api/email-change/request.ts:63-68` | `utils.ts` allows `_` + 6–30 chars + no `..`; `provision-user.ts` & `auth-api.ts` reject `_` and skip length check; `request.ts` only checks `@gmail.com` suffix; none normalize dot-aliases. | Valid/invalid emails accepted inconsistently; dot-alias bypasses duplicate & ban checks. | `AUTH-06` |
+| Unverified 4h auto-cleanup | `functions/api/admin/cleanup-unverified.ts:180,245`, `src/server/admin-api.ts:1214` | Queries unverified users past 4h. Does not skip `effectiveCreationMs === 0`, does not exempt Phone-OTP accounts without email, leaves `emailChanges`/`email_history` subcollections. | Risk of deleting Phone-OTP users or epoch-0 records + orphaned subcollections. | `AUTH-07` |
+| 11 Webmaster Email Templates + Queue/Retry | `src/lib/email-templates.ts`, `functions/api/admin/notify-user.ts`, `src/pages/admin-notifications.tsx` | 14 hardcoded moderation templates; admin page only has dispatch + `mail_logs`; retry is 1x/200ms. | Zero template editor, zero `VARS` validation, zero `[TEST]` send, zero 3x/30s queue/retry, missing 6 lifecycle templates (`reg`, `email`, `mobile`, `reset`, `username`, `pwupd`). | `MAIL-01` |
+
+---
+
+## 4. Identity Model Audit (`accountUid` Reused as `"username"`)
+
+**Owner Decision Enforced:** **ONE identifier concept** — reuse existing `accountUid` as the user's `"username"`. Do **NOT** introduce a second `username` field.
+
+### Findings
+
+1. **`ID-01` (P0 — Missing `accountUid` Sign-in & Recovery):**
+   - **Evidence:** `src/lib/types.ts:150` defines `accountUid?: string`; `functions/api/auth/_sequence.ts:21-55` atomically allocates sequential `linkcloud101+` in `counters/userSequence` and reserves `accountUidRegistry/{accountUid}` (`status`, `firebaseUid`); `src/lib/firestore.ts:1036-1058` & `AccountSecuritySection.tsx:55` generate fallback `linkcloud######`. However, `src/pages/login.tsx:150-157` classifies identifiers only into `isMobile` or `isEmail`, and `functions/api/auth/` has zero endpoint resolving `accountUid` -> UID -> email for password sign-in or username recovery.
+   - **Cause:** `accountUid` was implemented solely as a sequential display/audit ID rather than wired into sign-in and recovery lookups.
+   - **Recommended Fix:** Extend `login.tsx` identifier detector (matching `/^linkcloud[a-z0-9_]*$/i` or non-email/non-mobile string) and route to a server resolver (e.g. expanding `mobile-password-login.ts` -> `/api/auth/identifier-password-login` or adding `accountUidRegistry` lookup) plus adding a Forgot Username modal/endpoint (`/api/auth/recover-username`) backed by `username` email template & anti-enumeration response.
+   - **Regression Risk:** Low if existing `mobileIndex` and `email` login branches remain untouched and `accountUidRegistry` lookup enforces `status !== "deleted"`.
+   - **Status:** **FAIL**
+
+2. **`ID-02` (P1 — Duplicate Prevention, Legacy Backfill & Banned Tombstones):**
+   - **Evidence:**
+     - `functions/api/auth/provision-user.ts:100-115` checks `emailIndex/{email}` and `mobileIndex/{phone}`, and `check-registration.ts` checks `bannedEmails`/`bannedPhones`/`deletedAccounts`, but neither strips Gmail dots (`gk()`), and `provision-user.ts:132-135` logs and **ignores** `identitytoolkit` `accounts:signUp` failures before returning `201 Created` (`provision-user.ts:219`)!
+     - `functions/api/auth/provision-phone-user.ts:175-188` vs `src/server/auth-api.ts:704-722` invert the order of Auth vs Firestore creation/rollback.
+     - `functions/api/auth/delete-account.ts:108-136` records `accountUidRegistry/{accountUid}.status = "deleted"` and `deletedAccounts/{accountUid}`, preventing re-use of `accountUid` while clearing `emailIndex`/`mobileIndex` (`reRegistrationAllowed: true`), whereas Webmaster **ban** (`functions/api/admin/users/status.ts`) must block both dot-normalized Gmail and normalized `+91` mobile via `bannedEmails`/`bannedPhones`.
+   - **Cause:** Client-fallback ID generation + non-normalized Gmail index keys + silent `identitytoolkit` error swallow.
+   - **Recommended Fix:** Centralize `canonicalGmailKey(email)` (strip local dots on `@gmail.com`) across `emailIndex`, `bannedEmails`, `provision-user`, and `email-change/*`; fail closed if `identitytoolkit` Auth creation fails; harmonize `provision-phone-user.ts` and `auth-api.ts` rollback order; backfill missing `accountUidRegistry` docs for legacy users in a one-shot admin migration script.
+   - **Regression Risk:** Medium — requires careful handling of existing users whose `emailIndex` keys currently contain dots (check both exact lowercase and dot-stripped key on lookup during transition).
+   - **Status:** **FAIL**
+
+---
+
+## 5. Media CRUD & Cloudinary `₹0 Budget` Billing Audit
+
+**Budget Constraint:** **Strictly ₹0.** Cloudinary Free plan must remain the sole media provider. Zero paid storage, zero paid image optimization proxies, zero Firebase Storage fallback.
+
+### Current Implementation vs Findings
+
+1. **`MED-01` (P0 — Forbidden Firebase Storage Fallback & Missing `storage.rules`):**
+   - **Evidence:** `artifacts/linkcloud/src/lib/cloudinary.ts:1-2, 78-90` imports `storage` from `./firebase` and falls back to `uploadBytes(ref(storage, "profiles/..."), file)` whenever Cloudinary is disabled, unconfigured, returns non-2xx, or errors. `src/pages/admin-settings.tsx:3139` explicitly instructs Webmasters to "Leave blank or disable to route uploads through Firebase Storage". `src/lib/firebase.ts:21, 108, 123` initializes `getStorage(app)`. Meanwhile, `/storage.rules` does **not exist** (`EXISTS storage.rules: no`).
+   - **Cause:** Legacy fallback kept after adding Cloudinary.
+   - **Recommended Fix:** Delete all Firebase Storage upload fallback code in `cloudinary.ts`, remove `getStorage` initialization in `firebase.ts`, update `admin-settings.tsx:3139` copy, and fail closed with an explicit user-facing message when Cloudinary uploads are paused/unavailable.
+   - **Regression Risk:** Low — when Cloudinary is paused/misconfigured, uploads return a clear error rather than silently incurring GCP Storage costs or hitting missing `storage.rules`.
+   - **Status:** **FAIL**
+
+2. **`MED-02` (P0 — Unsigned Client Uploads, No Quota Guard, No Emergency Kill Switch):**
+   - **Evidence:** `src/lib/cloudinary.ts:60-69` uploads directly from the browser using unsigned `upload_preset` + `cloudName` (`POST https://api.cloudinary.com/v1_1/${cloudName}/image/upload`). `.env.example` & `artifacts/linkcloud/.env.example` have **no** `CLOUDINARY_API_KEY` or `CLOUDINARY_API_SECRET`. There is no `/api/media/sign` route, no `/api/admin/cloudinary-usage` proxy, no IP/user upload rate limit, no credit threshold (`70%` / `85%` / `90%`) alert, and no automatic emergency upload pause switch (`uploadsPaused` in `settings/site`).
+   - **Cause:** Quick unsigned preset integration without server governance or Cloudinary Free plan (25 monthly credits) protection.
+   - **Recommended Fix:** Move to **signed server-authorized uploads**:
+     - Store `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` in Cloudflare Pages secret bindings (never in `VITE_*` or Firestore).
+     - Add `/api/media/sign` (requires valid Firebase ID token for avatars/member groups, or verified Turnstile + IP rate-limit for visitor group submit) returning short-lived SHA-1 Cloudinary signature scoped to fixed `folder` (`linkcloud/avatars/{uid}` or `linkcloud/groups`), `max_bytes`, and `allowed_formats`, rejecting immediately if `uploadsPaused === true` or daily/hourly user upload cap exceeded.
+     - Add `/api/admin/cloudinary-usage` (Webmaster-only) calling Cloudinary Admin API `/v1_1/{cloud}/usage`, caching results for 10–15 min to conserve API calls, exposing storage/bandwidth/transformations/credits % in `admin-settings.tsx` Cloudinary tab, writing Webmaster alerts at **70% / 85%** and **auto-flipping emergency pause (`uploadsPaused: true`) at 90%**.
+   - **Regression Risk:** Medium — requires owner to configure Cloudinary API Key/Secret in Cloudflare Pages env & remove/restrict unsigned preset in Cloudinary Console.
+   - **Status:** **FAIL**
+
+3. **`MED-03` (P1 — Orphaned Cloudinary Assets on Replace / Remove / Delete / Abandon):**
+   - **Evidence:**
+     - `EditProfileModal.tsx:265-295, 474-487` (avatar upload/replace/remove), `dashboard-edit.tsx:215-223`, `dashboard-submit.tsx:250-266`, `submit.tsx:240-266`, and `admin-groups.tsx:1473-1479` store only the transformed URL string (`photoURL` / `logoUrl`) and never record Cloudinary `public_id`.
+     - `submit.tsx:240-266` uploads immediately upon `<input type="file">` `onChange` *before* form submission (leaking orphans if user cancels/abandons).
+     - `submit.tsx:919-926` also accepts raw external `logoUrl` strings.
+     - Group deletion (`src/lib/firestore.ts:795-837`) and user deletion (`delete-account.ts` / `admin/users/delete.ts`) never delete Cloudinary assets.
+   - **Cause:** Upload helper returns a `string` URL only and has no backend `destroy` endpoint.
+   - **Recommended Fix:** Persist `{ url, publicId }` (or extract & store `avatarPublicId` / `logoPublicId`), upload group logos **only on submit** (keeping local `URL.createObjectURL` preview until then, and revoking blob URLs), add `/api/media/destroy` (authenticated owner or Webmaster, verifying `publicId` ownership/prefix) called on replace/remove/group-delete/user-delete + pending staging cleanup TTL. Enforce `1 MB` cap on avatars (matching `.html:520`) and `2 MB` on group logos.
+   - **Regression Risk:** Low-Medium — existing URL-only records without `publicId` simply fall back to no-op on destroy (`res_type` derived or parsed from URL if needed).
+   - **Status:** **FAIL**
+
+### Target ₹0 Cloudinary Architecture Diagram
+
+```
+Browser (User / Admin)
+  ├─ Selects file -> local Blob preview only (no upload until Save/Submit)
+  ├─ Save/Submit -> POST /api/media/sign (Bearer token or visitor Turnstile + IP cap)
+  │                    ├─ Checks settings/site.cloudinarySettings (enabled && !uploadsPaused)
+  │                    ├─ Checks per-user/IP upload rate limit
+  │                    └─ Returns short-lived { signature, timestamp, apiKey, cloudName, folder, publicId }
+  ├─ Uploads directly Browser -> api.cloudinary.com (0 bytes proxied through CF Worker!)
+  ├─ Saves { url, publicId } to user/group doc
+  └─ On Replace / Remove / Delete -> POST /api/media/destroy (verifies ownership, calls Cloudinary destroy)
+
+Webmaster Console -> Cloudinary Tab
+  └─ GET /api/admin/cloudinary-usage (cached 15m, Webmaster auth)
+       └─ Fetches /v1_1/{cloud}/usage -> alerts at 70%/85%, auto-pauses uploadsPaused=true at 90%
+```
+
+---
+
+## 6. Location Visibility & RBAC / `firestore.rules` Isolation Audit
+
+### A. Location Visibility
+
+| Location Check | Component / Function | File & Line | Behavior | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| Public Group Card | `GroupLocationLine` | `src/components/group-location-line.tsx:22-26` | Checks `showGroupLocation`, `filterSettings` (`state`/`district`/`city`), and active location flags. | **PASS** |
+| Group Detail Client | `GroupDetailPage` | `src/pages/group-detail.tsx:86-92` | Suppresses location chips/text when `showGroupLocation === false` or location/filter disabled. | **PASS** |
+| Directory Filters & Public vs Form Exposure | `useDirectoryFilters`, `fetchApprovedGroupsBundle` | `src/hooks/useDirectoryFilters.ts`, `src/lib/firestore.ts` | Verified by `test-location-and-filters.cjs` (`8 passed, 0 failed`): public directory uses active-only locations while admin/submit forms show all. | **PASS** |
+| **Edge SSR `group_detail` Fallback HTML** | `buildEdgeSeoHtml` / `fallbackHtml` | **`src/lib/edge-seo.ts:941`** | Emits `group.state` unconditionally into SSR HTML `<p>`/meta description without checking `group.showGroupLocation === false` or `siteSettings.filterSettings.stateFilterEnabled === false`! | **FAIL (`LOC-01`)** |
+
+- **`LOC-01` (P1):**
+  - **Evidence:** `artifacts/linkcloud/src/lib/edge-seo.ts:941`.
+  - **Cause:** SSR fallback builder renders `group.state` directly without consulting `group.showGroupLocation` or `siteSettings.filterSettings`.
+  - **Recommended Fix:** Apply the exact visibility predicate used by `GroupLocationLine` inside `edge-seo.ts` (and `seo-head-core.ts` description builder if included) so hidden or disabled-location states never leak into bot-crawled initial HTML.
+  - **Regression Risk:** Low.
+
+### B. `firestore.rules` & RBAC Isolation Matrix
+
+Audited `/firestore.rules` (lines `1–649`; byte-identical across root and symlink/copy per `test-group-validation-security.cjs`):
+
+| Collection | Read Rule (`firestore.rules`) | Write Rule (`firestore.rules`) | Assessment & Finding | Status |
+| :--- | :--- | :--- | :--- | :--- |
+| `users/{uid}` | Owner or Webmaster (`:167-169`) | Restricted profile fields on owner update (`:181-196` blocks `phone` without `phoneVerified`? — server REST bypasses this!) | `sync-phone.ts` + `auth-api.ts` bypass client rule check via Service Account (`AUTH-01`). | **FAIL** |
+| `groups/{groupId}` | `allow get` checks `status == 'approved' \|\| hidden != true` (`:219`); **`allow list` checks `status == 'approved'` ONLY (`:224`)** | Approved client edits restricted; creations restricted | **`SEC-02`:** Hidden approved groups can be enumerated via client `list` query without `hidden != true` filter. | **FAIL** |
+| `cms_pages`, `cms_*` | **No rule block** -> caught by default deny (`:110-112`) | Default deny | **`SEC-02`:** Client SDK cannot read `cms_pages`; public pages work via `/api/cms/pages`, and `sitemap.xml.ts` requires Service Account REST auth (`FIREBASE_SERVICE_ACCOUNT_KEY`). Document/verify intentional backend-only access. | **PASS** *(intentional, requires SA)* |
+| `emailChangeRequests/{reqId}` | **`allow get: if true` (unauthenticated read by doc ID, `:426`)** | **`allow update` allows unauthenticated `pending -> verified/expired` (`:455-464`)** | **`SEC-01`:** Exposes `oldEmail`, `newEmail`, `userId` to anyone guessing/brute-forcing `reqId` and allows unauthenticated status tampering (`pending -> expired` DoS). All verify/request/cancel runs server-side via CF Functions! Lock to owner-read-only & `allow write: if false`. | **FAIL** |
+| `auth_event_logs/{logId}` | `isWebmaster()` (`:546`) | **`allow create: if true` (unauthenticated client create! `:547`)** vs `auth_logs` `isWebmaster()` (`:527`) | **`SEC-01`:** Any anonymous internet client can flood `auth_event_logs` (denial-of-wallet / Firestore write quota exhaustion + log spoofing). Move logging server-side and set `allow create: if isSignedIn() \|\| false`. | **FAIL** |
+| `webmaster`, `audit_logs`, `mail_logs`, `settings` | Admin collections locked to `isWebmaster()` (`settings/site` public read `get` only) | `audit_logs` & `mail_logs` immutable (`update, delete: false`) | Verified by `test-3-identity-authorization.cjs` (`36 passed`) & `test-firestore-security-behavior.cjs` (`10 passed`). | **PASS** |
+
+---
+
+## 7. SEO `S1–S9` Code Readiness vs Live Deployment Discrepancy
+
+1. **`SEO-01` (P1 — Stale Live Production Deployment vs Current Local Workspace):**
+   - **Evidence:**
+     - Local `src/lib/seo-builder.ts` (wired into `functions/sitemap.xml.ts` and `src/server/seo-endpoints.ts`) generates clean canonical URLs (`/`, `/groups`, `/category/:slug`, `/platform/:slug`, `/state/:slug`, `/district/:slug`, `/groups/:id`, published CMS pages) using `OFFICIAL_CANONICAL_ORIGIN` (`https://community-link-hub.pages.dev`), omits `< 3` group thin hubs (`MIN_INDEXABLE_GROUPS = 3`), filters `hidden`/`inactive`/disabled locations, and formats timestamps strictly via `toRealIsoDateOnly` (never synthesizing today's date).
+     - Verified offline by `test-core-features-regression.cjs` (`14 passed`), `test-structured-data.cjs` (`7 passed`), `test-settings-seo-dedup.cjs` (`26 passed`), and `test-seo-keyword-drafts.cjs` (`4 passed`).
+     - Live `https://community-link-hub.pages.dev/sitemap.xml` still serving `/groups?category=other` and today's `<lastmod>` is therefore **definitive proof** that the live Cloudflare Pages production environment is serving an **older pre-`S1–S9` deployment** (or `FIREBASE_SERVICE_ACCOUNT_KEY` / `APP_URL` / edge cache hasn't been updated & redeployed from current code).
+   - **Cause:** Code changes in `S1–S9` have not been deployed to Cloudflare Pages Production (audit mode prohibits deploying).
+   - **Recommended Fix:** Follow the 3-phase rollout in `docs/SEARCH_CONSOLE_CHECKLIST.md`:
+     1. Deploy to Cloudflare Pages **Preview** (`https://<hash>.community-link-hub.pages.dev`) with `FIREBASE_SERVICE_ACCOUNT_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `APP_URL=https://community-link-hub.pages.dev`, `VITE_APP_URL=https://community-link-hub.pages.dev` and run Phase A `curl` checks (`/sitemap.xml`, `/robots.txt`, `/`, `/groups`, `/category/*`, `/nonexistent-test-url-404`, `/acctmgmt`).
+     2. Confirm live Webmaster Console **Broadcasts** has no unintended `"Website Under Maintenance"` banner (`SEO-06`).
+     3. Promote to Production -> purge Cloudflare edge cache -> resubmit `sitemap.xml` in Google Search Console & run **Test Live URL -> Request Indexing** on `/`, `/groups`, `/help`, `/faq`, and active taxonomy hubs.
+   - **Regression Risk:** Low once preview checks confirm `HTTP 200` on `/sitemap.xml` & clean `noindex` on parameterized/thin routes.
+   - **Status:** **NOT VERIFIED** *(live site not mutated or re-tested; `test-browser-seo.cjs` & `test-edge-middleware.cjs` & `test-robots-blocker-fix.cjs` require `dist/` build)*
+
+2. **Remaining Technical SEO Defect in Current Local Code:**
+   - As noted in `LOC-01`, `src/lib/edge-seo.ts:941` emits `group.state` in SSR fallback HTML even when `showGroupLocation === false` or `stateFilterEnabled === false`. Fix this before final production deploy.
+   - Check `public/robots.txt` (`28 lines`) vs `functions/robots.txt.ts` parity (`robots.txt.ts` delegates to `buildStaticRobotsResult`, zero Firestore dependency, `200 OK` guaranteed).
+
+---
+
+## 8. Duplicates, Hardcoded Constants/TTLs & Demo/Mock Sweep
+
+### A. Duplicate & Structural Code Sweep
+- **Duplicate/Divergent Dev vs Cloudflare Implementations:**
+  - `src/server/dev-email-change.ts` vs `functions/api/email-change/{request,resend,verify,cancel,session-refresh}.ts`: `dev-email-change.ts` lacks `version` CAS, routes `resend` back to `request`, and logs raw verification link (`dev-email-change.ts:302`).
+  - `src/server/auth-api.ts` vs `functions/api/auth/{provision-user,provision-phone-user,mobile-password-login}.ts`: Password reset/sync-phone/phone-provision rollback ordering and Gmail regex rules diverge (`auth-api.ts:198` vs `provision-user.ts:77` vs `utils.ts:332`).
+  - **Root vs Applet Files:** Verified `/src`, `/functions`, and `/storage.rules` do **not** exist at workspace root — all application source and CF Functions live cleanly under `/artifacts/linkcloud/`. (`package.json` at root orchestrates workspaces `@workspace/linkcloud` and `scripts`).
+
+### B. Hardcoded Constants & TTL Inventory (Divergences Highlighted)
+
+| Constant / Limit | Actual Location & Value | Spec Value (`.html`) | Status |
+| :--- | :--- | :--- | :--- |
+| `EMAIL_CHANGE_TTL_MS` | `src/lib/auth.ts:1580` = `5 * 60 * 1000` (`5m`) | `5m` (`LNK = 5*60e3`) | **PASS** |
+| `EMAIL_RESEND_COOLDOWN_MS` | `src/lib/auth.ts:1581` = `30 * 1000` (`30s`); `functions/api/email-change/{request,resend}.ts:15` = `30s` | **`60s`** (`CD = 60e3`) | **FAIL** |
+| `PASSWORD_RESET_COOLDOWN_MS` | `src/lib/auth.ts:1343` = `30000` (`30s`) | **`60s`** (`CD = 60e3`) | **FAIL** |
+| `VerifyPhoneModal` / `verify-email.tsx` UI timer | `VerifyPhoneModal.tsx:71`, `verify-email.tsx:117` = `60s` | `60s` | **PASS** *(UI is 60s while `auth.ts` is 30s!)* |
+| Login Lockout Threshold / Window | `mobile-password-login.ts:25-28` = `25/60s IP`, `10/5m phone:IP`; `utils.ts:521-578` = `localStorage` | **5 wrong passwords -> 15m lock** per account | **FAIL** |
+| Hourly Email/OTP Rate Limit | Missing across `auth.ts`, `email-change/*`, `provision-*` | **5 / hour** (`rate(k)`, `3600e3`) | **FAIL** |
+| Unverified Account Cleanup TTL | `functions/api/admin/cleanup-unverified.ts` = `4h` | `4h` (`H4 = 4*3600e3`) | **PASS** |
+| `MAX_FILE_SIZE_BYTES` (Media) | `src/lib/cloudinary.ts:5` = `2 MB` | `1 MB` for profile avatar (`.html:520`) | **PARTIAL** *(Split: 1 MB avatar / 2 MB group logo)* |
+| `MIN_INDEXABLE_GROUPS` | `src/lib/seo-builder.ts` / `docs/SEO_KEYWORD_MAP.md:14` = `3` | — | **PASS** |
+| Client Caches | `firestore.ts:145,3705,3984` (`30s`, `45s`, `30s`); `cms-client.ts:60` (`15s`); `LocationContext.tsx:40` (`120s`); `useSiteStats.ts:27` (`60s`) | — | **PASS** |
+
+### C. Demo, Mock, Placeholder & Legacy Domain Sweep
+Targeted non-truncated greps across `artifacts/linkcloud/src/` and `artifacts/linkcloud/functions/` found:
+- **`linkcloud.in`:** 0 runtime emission leaks. Occurrences in `admin-settings.tsx:2066`, `seo-head-core.ts:348`, `settings-validation.ts:119,168-169` explicitly **reject/warn** against `linkcloud.in`. One historical seed/legacy check string exists in `cms-schema.ts:90` (migration/legacy DMCA detection string).
+- **`example.com` / `test@` / `demo` / `mock` / `TODO` / `FIXME`:**
+  - `src/lib/contact-utils.ts:24`: placeholder filter comment (`"example.com"`).
+  - `src/lib/firebase.ts:37`: key validator `!rawApiKey.includes("Dummy")`.
+  - `src/lib/webmaster-config.ts:108`: comment only.
+  - **0 active mock data, 0 `window.alert`, 0 executable `dangerouslySetInnerHTML`** (`CmsBlockRenderer.tsx:22` prohibits it; `target="_blank"` instances verified to include `rel="noopener noreferrer"` or `rel="noreferrer"`).
+  - **Important note on `src/lib/firebase.ts:48-55`:** Contains hardcoded default project credentials (`apiKey`, `projectId: "linkcloud-5bb2f"`, etc.) as fallback when `VITE_FIREBASE_*` build env vars are omitted. Ensure CI/Cloudflare build sets `VITE_FIREBASE_*` explicitly and automated tests mock Firebase config instead of hitting the fallback project.
+
+---
+
+## 9. Security & Quality Audit
+
+### A. CORS Context Omission (`CORS-01` — **P0**)
+`src/lib/cors-config.ts:121-139` falls back to `DEFAULT_PRODUCTION_ORIGIN` (`https://community-link-hub.pages.dev`) whenever `request` and `env` are omitted! Across `artifacts/linkcloud/functions/api/`, the following handlers call `cfCmsOptions(...)`, `cfResultResponse(...)`, `errorResponse(...)`, `jsonResponse(...)`, or `handleAdminFirestoreError(...)` **without** forwarding `(request, env)`, breaking CORS on Cloudflare Preview deployments (`https://<hash>.community-link-hub.pages.dev`), local Wrangler dev, or custom `APP_URL`:
+- **CMS & Public Content:** `functions/api/faqs.ts:6,15`, `functions/api/help-articles.ts:6,15`, `functions/api/cms/pages.ts:6,19`, `functions/api/admin/faqs.ts:13,20,22,33,36,44,55,58,66,82,90`, `functions/api/admin/help-articles.ts:13,20,22,33,36,44,55,58,66,82,90`, and every file in `functions/api/admin/cms/{draft,page,pages,publish,refresh,restore,seed,unpublish,versions}.ts` (via `cfCmsOptions`/`cfResultResponse`).
+- **Admin Endpoints:** `functions/api/admin/notify-user.ts:39,42,59,70,141,156,172,228,245,258`, `functions/api/admin/users/update.ts:39-292`, `functions/api/admin/users/delete.ts:32-154`, `functions/api/admin/users/status.ts:32-194`, `functions/api/admin/settings/reset.ts:53-249`, `functions/api/admin/cleanup-unverified.ts:97,117,352`.
+- **Auth & Profile:** `functions/api/auth/mobile-password-login.ts:144,172,193,196,202,205,217,220,226`, `functions/api/auth/provision-user.ts:94-242`, `functions/api/auth/provision-phone-user.ts:50-251`, `functions/api/auth/check-registration.ts:66`, `functions/api/auth/delete-account.ts:45,63,196`, `functions/api/profile/sync-phone.ts:30-172`.
+- **Submissions & Telemetry:** `functions/api/groups/submit.ts:161-441` (error branches after `body` parse fail to use `fail()` helper at line 116!), `functions/api/contacts/submit.ts:55,73,96,126,148`, `functions/api/complaints/submit.ts:55,73,96,126,148`, `functions/api/reports/submit.ts:89-236` (verify multi-line args vs error branches), `functions/api/telemetry/{search-query,visitor-hit}.ts:109/75`.
+
+### B. Open Redirects, PII/Token Logging & Mobile/A11y
+1. **Open Redirects (`PASS`):**
+   - `src/pages/login.tsx:47-55` (`getSafeRedirectTarget`) rejects non-`/` and protocol-relative `//` URLs and excludes `/login`, `/register`, `/verify-email`.
+   - `src/lib/firebase-action-handler.ts:220, 632` (`validateContinueUrl`) validates `continueUrl` against same-origin + Firebase Auth host allowlist (covered by `scripts/test-acctmgmt-auth-handler.cjs`).
+2. **PII & Secret/Token Logging (`SEC-03` — P2):**
+   - `functions/api/email-change/verify.ts:183` logs raw `${effectiveUid} -> ${newEmail}` to Cloudflare runtime logs (`verify.ts:272` logs `effectiveUid`).
+   - `src/server/dev-email-change.ts:300, 302, 323, 565` logs raw `newEmail`, `uid`, and at line `302` logs the full verification link containing the raw secret `token=...` when `ALLOW_DEV_VERIFICATION_LINK=true`. Mask email with `maskEmailAddress` and never log secret query tokens.
+   - `ALLOW_DEV_VERIFICATION_LINK` audit: read only in `src/server/dev-email-change.ts:298` (defaults `false` when undefined; documented as `false` in `.env.example:37` and `artifacts/linkcloud/.env.example:34`); production CF Functions do not read it. Safe production value is `false` (or omitted).
+3. **Mobile Responsiveness & Accessibility (`A11Y-01` — `BLOCKED`):**
+   - `artifacts/linkcloud/index.html:5` uses `<meta name="viewport" content="width=device-width, initial-scale=1.0" />` without `maximum-scale=1` / `user-scalable=no` (pinch-zoom preserved — **PASS**).
+   - Zero `<img>` tags without `alt=` attributes across `artifacts/linkcloud/src/` (**PASS**).
+   - Live headless browser viewport checks (375px mobile overflow, focus traps, touch targets via `scripts/test-responsive-a11y.cjs`) require `dist/` + Playwright Chromium and are marked **`BLOCKED`** under read-only constraints.
+
+---
+
+## 10. Verification & Test Execution Results
+
+All checks executed strictly offline in read-only mode (no `npm run build`, no `dist/` creation, no live Firebase/Cloudinary/Resend requests):
+
+| Check / Script | Result | Count / Details | Notes / Reason if Blocked |
+| :--- | :--- | :--- | :--- |
+| `git status` & `git log -n 5` | **PASS** | `22844c1 baseline-before-audit-4` | Clean baseline (+ untracked `.aistudio/`, `docs/spec/`). |
+| `npm run typecheck` (`tsc --build`) | **PASS** | `0` errors | Clean across workspace & `scripts`. |
+| `scripts/test-3-identity-authorization.cjs` | **PASS** | `36 passed, 0 failed` | Mocked rules & auth boundaries. |
+| `scripts/test-all-panels-integration.cjs` | **PASS** | `32 passed, 0 failed` | Client/settings wiring assertions. |
+| `scripts/test-cleanup-scheduler.cjs` | **PASS** | `4 passed, 0 failed` | Mocked scheduler worker & `/health`. |
+| `scripts/test-core-features-regression.cjs` | **PASS** | `14 passed, 0 failed` | Canonical origin, CMS links, admin RBAC. |
+| `scripts/test-email-change-regression.cjs` | **FAIL** | **`13 passed, 1 failed`** | Fails line `628`: `_firestore.ts:91` uses `setTimeout` for its 5s `AbortController` timeout (`!/setTimeout\|retry.../i` triggers false-positive). Also line `641` still asserts 30s cooldown. |
+| `scripts/test-firestore-security-behavior.cjs` | **PASS** | `10 passed, 0 failed` | Rules assertions against `firestore.rules`. |
+| `scripts/test-gate1-cms.cjs` | **PASS** | `46 passed, 0 failed` | CMS integrity & XSS guard. |
+| `scripts/test-group-validation-security.cjs` | **PASS** | `16 passed, 0 failed` | Group submission limits & PII isolation. |
+| `scripts/test-location-and-filters.cjs` | **PASS** | `8 passed, 0 failed` | Location visibility & filter state isolation. |
+| `scripts/test-registration-security.cjs` | **PASS** | `13 passed, 0 failed` | Registration checks & phone login priority. |
+| `scripts/test-seo-keyword-drafts.cjs` | **PASS** | `4 passed, 0 failed` | Keyword map & bilingual draft checks. |
+| `scripts/test-settings-behavior.cjs` | **PASS** | `23 passed, 0 failed` | Submission mode & zero hardcoded emails. |
+| `scripts/test-settings-registry.cjs` | **PASS** | `12 passed, 0 failed` | Mobile normalization & email template safety. |
+| `scripts/test-settings-reset.cjs` | **PASS** | `18 passed, 0 failed` | Reset audit & allowlisted storage clear. |
+| `scripts/test-settings-seo-dedup.cjs` | **PASS** | `26 passed, 0 failed` | Head meta & JSON-LD deduplication. |
+| `scripts/test-structured-data.cjs` | **PASS** | `7 passed, 0 failed` | Structured data parity across builders. |
+| `scripts/test-submission-modes.cjs` | **PASS** | `14 passed, 0 failed` | Visitor vs signin vs closed submission modes. |
+| `scripts/test-telemetry-behavior.cjs` | **PASS** | `7 passed, 0 failed` | Search telemetry sanitization & limits. |
+| `scripts/test-webmaster-panel-behavior.cjs` | **PASS** | `39 passed, 0 failed` | Webmaster route & panel guards. |
+| `scripts/test-acctmgmt-auth-handler.cjs` | **BLOCKED** | Not run | Requires `dist/` (`npm run build`) + Playwright Chromium. |
+| `scripts/test-browser-seo.cjs` | **BLOCKED** | Not run | Requires `dist/` + Playwright Chromium. |
+| `scripts/test-edge-middleware.cjs` | **BLOCKED** | Not run | Reads `artifacts/linkcloud/dist/index.html` (`dist DOES NOT EXIST`). |
+| `scripts/test-gap-closure-sitemap-cms.cjs` | **BLOCKED** | Not run | Requires `dist/` + Playwright Chromium. |
+| `scripts/test-integrations-behavior.cjs` | **BLOCKED** | Not run | Checks `artifacts/linkcloud/dist/assets`. |
+| `scripts/test-responsive-a11y.cjs` | **BLOCKED** | Not run | Requires `dist/` + Playwright Chromium. |
+| `scripts/test-robots-blocker-fix.cjs` | **BLOCKED** | Not run | Reads `dist/_routes.json` & `dist/robots.txt`. |
+| `scripts/test-cloudflare-routing-audit.cjs` / `test-phase1-remediation.cjs` / `canary-live-test.cjs` | **NOT TESTED** | Not run | Live endpoint / server harness / full-build verification outside read-only pass. |
+| Live Google Search Console, Live Cloudflare Env Vars, Live Firestore/Auth/Cloudinary | **NOT TESTED** | Not queried | Strictly prohibited in read-only audit; requires Owner verification. |
+
+---
+
+## 11. Exact Files to Change & Phased Fix Plan (`<= 5` Phases)
+
+### Phase 1: Security Rules, CORS Context, Location Leak & Cleanup Safety (`SEC-01`, `SEC-02`, `SEC-03`, `CORS-01`, `LOC-01`, `AUTH-07`)
+- **Files:**
+  - `/firestore.rules`: Lock `emailChangeRequests` read to owner (`isSignedIn() && resource.data.userId == request.auth.uid`) and writes to `false`; lock `auth_event_logs` `allow create` (stop unauthenticated client flooding); add `hidden != true` to `groups` `allow list`.
+  - `artifacts/linkcloud/functions/api/{faqs,help-articles}.ts`, `cms/pages.ts`, `admin/{_cms-cf,faqs,help-articles,notify-user,cleanup-unverified}.ts`, `admin/cms/*.ts`, `admin/users/{update,delete,status}.ts`, `admin/settings/reset.ts`, `auth/*.ts`, `profile/sync-phone.ts`, `groups/submit.ts`, `{contacts,complaints,reports}/submit.ts`, `telemetry/*.ts`: Pass `(request, env)` to all `corsPreflightResponse`, `cfCmsOptions`, `cfResultResponse`, `jsonResponse`, `errorResponse`, and `handleAdminFirestoreError` calls.
+  - `artifacts/linkcloud/src/lib/edge-seo.ts:941`: Enforce `showGroupLocation` & `filterSettings` check before emitting `group.state`.
+  - `artifacts/linkcloud/functions/api/email-change/verify.ts:183,272` & `src/server/dev-email-change.ts:300-302,323,565`: Mask emails and redact tokens from logs.
+  - `artifacts/linkcloud/functions/api/admin/cleanup-unverified.ts` & `src/server/admin-api.ts`: Skip `effectiveCreationMs === 0`, exempt Phone-OTP accounts without email, delete `emailChanges`/`email_history` subcollections, and add automatic suspension-expiry reactivation job.
+- **Verification:** Offline `test-firestore-security-behavior.cjs`, `test-3-identity-authorization.cjs`, `test-location-and-filters.cjs`, plus new mocked CF CORS header test (`Origin: https://preview.community-link-hub.pages.dev`).
+- **Rollback:** Revert Phase 1 commit; `firestore.rules` deploy is reversible via `firebase deploy --only firestore:rules`.
+
+### Phase 2: ₹0 Cloudinary Media Architecture & Zero Firebase Storage (`MED-01`, `MED-02`, `MED-03`)
+- **Files:**
+  - `artifacts/linkcloud/src/lib/cloudinary.ts`: Delete `firebase/storage` imports & fallback; call `/api/media/sign` & upload directly to Cloudinary; return `{ url, publicId }`; enforce `1 MB` avatar / `2 MB` group logo limits.
+  - `artifacts/linkcloud/src/lib/firebase.ts`: Remove `getStorage` initialization.
+  - **New CF Functions:** `functions/api/media/sign.ts`, `functions/api/media/destroy.ts`, `functions/api/admin/cloudinary-usage.ts` (and Express parity routes in `src/server/`).
+  - `artifacts/linkcloud/src/lib/{types,default-site-settings,settings-validation}.ts` & `src/pages/admin-settings.tsx`: Add `uploadsPaused`, `usageWarningThresholdPct` (`70/85`), `autoPausePct` (`90`), live usage meter, and remove Firebase Storage instructions.
+  - `EditProfileModal.tsx`, `submit.tsx`, `dashboard-submit.tsx`, `dashboard-edit.tsx`, `admin-groups.tsx`, `firestore.ts`: Upload on submit (defer `submit.tsx` upload from `onChange` to `onSubmit`), store `publicId`, destroy old asset on replace/remove/group-delete/user-delete.
+  - `.env.example` & `artifacts/linkcloud/.env.example`: Document `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` (server-only).
+- **Verification:** Mocked `fetch` tests for `/api/media/sign`, `/api/media/destroy`, `/api/admin/cloudinary-usage` (70%/85%/90% auto-pause), and blocked upload when `uploadsPaused === true` or Firebase Storage absent.
+- **Rollback:** Revert Phase 2 commit; flip `uploadsPaused` in Webmaster settings if Cloudinary quota spikes.
+
+### Phase 3: Identity (`accountUid` as `"username"`), Lockouts, Validation Parity & Account Deletion (`AUTH-01`..`AUTH-08`, `ID-01`, `ID-02`, `DEL-01`, `TEST-01`)
+- **Files:**
+  - `src/pages/login.tsx`, `src/lib/auth.ts`, `functions/api/auth/{mobile-password-login,provision-user,provision-phone-user,check-registration,delete-account}.ts`, **New:** `functions/api/auth/recover-username.ts`:
+    - Support `accountUid` sign-in via `accountUidRegistry` lookup (and `Forgot Username?` modal/API using anti-enumeration).
+    - Check `userDoc.status` (`suspended`/`banned`/`deleted`) cleanly even when Auth user is `disabled` (`USER_DISABLED`) so users receive accurate status notices (`AUTH-02`).
+    - Replace `localStorage`/isolate lockout maps with durable Firestore account lockout (`5` failed password attempts -> `15m` lock, cleared on reset/OTP login) and server `5/hr` cap + `60s` cooldown across resend/reset/OTP/email-change.
+    - Unify `canonicalGmailKey` (dot-insensitive `@gmail.com`) and strict Gmail syntax across `utils.ts`, `provision-user.ts`, `email-change/request.ts`, `auth-api.ts`; fail closed on `identitytoolkit` errors; fix `provision-phone-user.ts` vs `auth-api.ts` rollback parity.
+  - `EditProfileModal.tsx`, `functions/api/profile/sync-phone.ts`, `src/server/auth-api.ts`: Make mobile read-only in Edit Profile and require Phone OTP via `VerifyPhoneModal` before mutating `phone`/`phoneVerified`.
+  - `ChangeEmailModal.tsx`, `src/lib/auth.ts` (`logout`), `functions/api/email-change/{verify,request,resend}.ts`, `src/server/dev-email-change.ts`: Auto-cancel pending change on modal close/re-request/logout, sync `dev-email-change.ts` `version` CAS, and dispatch dual confirmation emails on verify completion.
+  - `src/lib/firestore.ts`: Remove destructive client-SDK `performPermanentUserDeletion` fallback (`DEL-01`) so deletion always executes atomically server-side (`/api/admin/users/delete` or `/api/auth/delete-account`), and align `deletionRequests` UI snapshot scrubbing (`snap=null` after email confirmation).
+  - `scripts/test-email-change-regression.cjs`: Update `_firestore.ts` guard regex to permit `AbortController` `setTimeout` while still forbidding retry/backoff loops, and update 30s -> 60s cooldown assertion.
+- **Verification:** Offline registration/login/lockout/email-change/deletion `.cjs` suites + `tsc --build`.
+- **Rollback:** Revert Phase 3 commit; existing `emailIndex` fallback checks exact key if canonical key not yet backfilled.
+
+### Phase 4: Webmaster Email Template Studio, 11 Lifecycle Notifications & Users Console (`MAIL-01`, `ADMIN-01`)
+- **Files:**
+  - `src/lib/email-templates.ts`, **New:** `functions/api/admin/email-templates.ts`, `functions/api/admin/email-queue.ts`: Implement the 11 Webmaster-editable lifecycle templates (`reg`, `email`, `mobile`, `reset`, `username`, `del`, `pwupd`, `delrej`, `susp`, `ban`, `react`), `46` `VARS` + validator (`150`/`6000`/brackets/required/<script>), `[TEST]` Gmail send, and `emailQueue` (`3` retries @ `30s` driven by cron/admin retry) + Resend webhook handler (`/api/webhooks/resend`) for delivery state (`Delivered` vs `Sent to provider`).
+  - `src/pages/admin-notifications.tsx`: Add Templates Editor/Preview tabs, Email Monitor queue stats + manual retry, and Test Email form alongside existing Broadcast & Mail Logs.
+  - `src/pages/admin-users.tsx` & `functions/api/admin/users/status.ts`: Add `90d` suspension preset and per-user Recent Activity drawer/section.
+- **Verification:** Template validator unit tests, mocked Resend 503 3x retry tests, mocked `[TEST]` Gmail-only guard.
+- **Rollback:** Revert Phase 4 commit; `email_templates` collection untouched if unused.
+
+### Phase 5: Full Local Build, Browser/SEO/A11y Verification & Documentation (`SEO-01`, `A11Y-01`)
+- Run `npm run typecheck`, `npm run build`, and ALL `dist/` + Playwright suites (`test-edge-middleware.cjs`, `test-browser-seo.cjs`, `test-responsive-a11y.cjs`, `test-acctmgmt-auth-handler.cjs`, `test-gap-closure-sitemap-cms.cjs`, `test-robots-blocker-fix.cjs`, `test-cloudflare-routing-audit.cjs`) locally against mocked Firebase config.
+- Update `/PROGRESS.md` and `/DEPLOY_CHECKLIST.md` with verified local build results.
+
+---
+
+## 12. Owner-Only Actions & Open Questions
+
+### Owner-Only Actions Required (Cannot Be Performed by Code Alone)
+1. **Cloudflare Pages Secrets & Environment Variables (Preview + Production):**
+   - Verify `FIREBASE_SERVICE_ACCOUNT_KEY`, `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `APP_URL=https://community-link-hub.pages.dev`, `VITE_APP_URL=https://community-link-hub.pages.dev`, `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `CRON_SECRET`, `ALLOW_DEV_VERIFICATION_LINK=false`.
+   - Set **server-only** Cloudinary secrets after Phase 2: `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET`.
+2. **Cloudinary Dashboard:** Disable or restrict unsigned preset uploads once Phase 2 signed `/api/media/sign` is live, and verify Free tier (25 credits/mo) billing lock (no auto-upgrade/credit-card on file).
+3. **Cloudflare Pages Deployment & SEO Cutover:** Deploy Preview -> run Phase A `curl` checklist (`docs/SEARCH_CONSOLE_CHECKLIST.md`) -> verify Webmaster Broadcasts has no unintended maintenance banner -> deploy Production -> resubmit `sitemap.xml` & request indexing in Google Search Console.
+4. **Firebase Console:** Confirm Authorized Domains include `community-link-hub.pages.dev`, Email Action URL points to `https://community-link-hub.pages.dev/acctmgmt`, and deploy updated `firestore.rules`.
+5. **Cleanup Scheduler Worker:** Confirm cron points to `/api/admin/cleanup-unverified` using `CRON_SECRET` (`CLEANUP_CRON_SECRET` is optional/redundant).
+
+### Open Decisions for Owner Before Implementation
+1. **Account Deletion Policy:** The codebase currently supports BOTH **direct self-delete** (`delete-account.ts`) AND **Webmaster-reviewed deletion requests** (`deletionRequests` in `admin-users.tsx`). `.html` specifies Webmaster-reviewed deletion requests only. Which should govern?
+2. **Direct-Submit External `logoUrl` Field:** Should `submit.tsx:919-926` keep allowing users to paste arbitrary `https://` `logoUrl` strings (no Cloudinary cost, minor external hotlink/broken-image risk) or enforce Cloudinary-only uploads?
+3. **Avatar Upload Size Limit:** Confirm keeping `1 MB` for profile avatars (`.html:520`) and `2 MB` for group logos (`cloudinary.ts:5`) to protect the Free tier 25-credit cap.
+
+---
+
+AUDIT COMPLETE, NO SOURCE CHANGED, WAITING FOR OWNER APPROVAL
