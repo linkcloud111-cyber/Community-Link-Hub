@@ -22,6 +22,8 @@ import {
   firestoreListCollection,
 } from "../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
+import { createCfMailStore } from "../_mail-store";
+import { processEmailRetryQueue } from "../../../src/lib/mail-core";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -349,6 +351,13 @@ export async function onRequestPost(context: {
     });
   }
 
+  let emailQueueProcessed: any = null;
+  try {
+    emailQueueProcessed = await processEmailRetryQueue(createCfMailStore(env), env, 25);
+  } catch (qErr: any) {
+    console.warn("[Cleanup] Email retry queue notice:", qErr?.message || qErr);
+  }
+
   return jsonResponse({
     success: true,
     message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}`,
@@ -358,6 +367,7 @@ export async function onRequestPost(context: {
     skippedVerifiedCount,
     skippedRecentCount,
     skippedProtectedCount,
+    emailQueueProcessed,
     results,
   }, 200, {}, request, env);
 }

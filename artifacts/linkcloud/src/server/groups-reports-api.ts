@@ -13,9 +13,12 @@ import {
 } from "../lib/default-site-settings.ts";
 import {
   buildTransactionalEmail,
-  maskEmailAddress,
-  sendResendEmailWithRetry,
 } from "../lib/email-templates.ts";
+import { createNodeMailStore } from "./mail-store-node.ts";
+import {
+  dispatchTurnstileAlertEmailsToWebmasters,
+  sendMail,
+} from "../lib/mail-core.ts";
 import {
   MAX_VISITOR_EMAIL_SUBMISSIONS_PER_DAY,
   MAX_VISITOR_IP_SUBMISSIONS_PER_WINDOW,
@@ -44,8 +47,84 @@ import {
   verifyTurnstileToken,
 } from "../lib/group-validation.ts";
 import { invalidateNodeSeoCaches } from "./seo-endpoints.ts";
-import { isConfiguredServerWebmasterUid } from "../lib/webmaster-config.ts";
+import { resolveServerWebmasterUid, isConfiguredServerWebmasterUid } from "../lib/webmaster-config.ts";
 import { buildCorsHeaders } from "../lib/cors-config.ts";
+
+const TURNSTILE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const FRIENDLY_VISITOR_UNAVAILABLE_MSG =
+  "Visitor quick-submit is temporarily unavailable right now. Please sign in to your account to submit your community.";
+
+async function notifyNodeWebmasterTurnstileUnavailableOnce24h(
+  firestore: ReturnType<typeof getFirestore>,
+  reason: string
+): Promise<void> {
+  try {
+    const markerRef = firestore.collection("submissionRateLimits").doc("alert_turnstile_unavailable_24h");
+    const snap = await markerRef.get().catch(() => null);
+    const nowMs = Date.now();
+    const lastMs = snap && snap.exists ? Number(snap.data()?.lastNotifiedMs || 0) : 0;
+    if (lastMs > 0 && nowMs - lastMs < TURNSTILE_ALERT_COOLDOWN_MS) {
+      return;
+    }
+    const nowIso = new Date(nowMs).toISOString();
+    await markerRef.set(
+      {
+        type: "system_alert",
+        alertKey: "turnstile_unavailable",
+        reason,
+        lastNotifiedMs: nowMs,
+        lastNotifiedAt: nowIso,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+    await firestore
+      .collection("audit_logs")
+      .add({
+        action: "system_alert_visitor_verification_unavailable",
+        actorUid: "system",
+        actorEmail: "",
+        reason,
+        createdAt: nowIso,
+      })
+      .catch(() => {});
+
+    const wmSnap = await firestore.collection("webmaster").limit(10).get().catch(() => null);
+    const targetUids = new Set<string>();
+    if (wmSnap && Array.isArray(wmSnap.docs)) {
+      for (const doc of wmSnap.docs) {
+        if (doc.data()?.active !== false) {
+          targetUids.add(doc.id);
+        }
+      }
+    }
+    const configuredUid = resolveServerWebmasterUid(process.env as any);
+    if (configuredUid) targetUids.add(configuredUid);
+    for (const wmUid of targetUids) {
+      await firestore
+        .collection("notifications")
+        .add({
+          userId: wmUid,
+          type: "system_alert",
+          title: "Visitor verification unavailable",
+          message:
+            "Public group submission blocked a visitor because Turnstile CAPTCHA verification is unavailable. Check Settings > System Toggles & Submissions.",
+          read: false,
+          createdAt: nowIso,
+        })
+        .catch(() => {});
+    }
+
+    await dispatchTurnstileAlertEmailsToWebmasters(
+      createNodeMailStore(firestore),
+      process.env as any,
+      reason,
+      targetUids
+    );
+  } catch {
+    // Non-blocking alert failure
+  }
+}
 
 function isTransientFirestoreError(err: any): boolean {
   const code = Number(err?.code);
@@ -337,11 +416,14 @@ export async function handleGroupSubmitRequest(
 
       const turnstileCfg = resolveNodeTurnstileConfig();
       if (!turnstileCfg.secretKey) {
+        await notifyNodeWebmasterTurnstileUnavailableOnce24h(firestore, "missing_secret_key");
         sendJson(
           res,
           {
             success: false,
-            error: "Anonymous visitor submissions are temporarily unavailable (missing TURNSTILE_SECRET_KEY).",
+            error: FRIENDLY_VISITOR_UNAVAILABLE_MSG,
+            code: "VISITOR_VERIFICATION_UNAVAILABLE",
+            signInUrl: "/login?redirect=%2Fsubmit",
           },
           503,
           req
@@ -354,10 +436,28 @@ export async function handleGroupSubmitRequest(
         remoteIp: clientIp,
       });
       if (!tsCheck.ok) {
+        if (tsCheck.misconfigured || tsCheck.serviceUnavailable) {
+          await notifyNodeWebmasterTurnstileUnavailableOnce24h(
+            firestore,
+            tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable"
+          );
+          sendJson(
+            res,
+            {
+              success: false,
+              error: FRIENDLY_VISITOR_UNAVAILABLE_MSG,
+              code: "VISITOR_VERIFICATION_UNAVAILABLE",
+              signInUrl: "/login?redirect=%2Fsubmit",
+            },
+            503,
+            req
+          );
+          return;
+        }
         sendJson(
           res,
-          { success: false, error: tsCheck.error || "Security verification failed." },
-          tsCheck.misconfigured ? 503 : 400,
+          { success: false, error: tsCheck.error || "Verification check did not pass. Please retry." },
+          400,
           req
         );
         return;
@@ -608,68 +708,32 @@ export async function handleGroupSubmitRequest(
     await batch.commit();
 
     if (isVisitor) {
-      const nowIso = new Date().toISOString();
       const appUrl =
         process.env.APP_URL ||
         process.env.SITE_URL ||
         process.env.VITE_APP_URL ||
         "https://community-link-hub.pages.dev";
-      const apiKey = process.env.RESEND_API_KEY;
-      let mailStatus: "sent" | "skipped" | "failed" = "skipped";
-      let mailReason = "not_configured";
-      let resendId: string | null = null;
-      let errorSummary: string | undefined;
-
-      if (apiKey && apiKey.trim()) {
-        const built = buildTransactionalEmail({
-          event: "group_submitted",
-          recipientName: visitorName,
-          groupName: validated.data.name,
-          appUrl,
-        });
-        const emailResult = await sendResendEmailWithRetry({
-          apiKey,
-          from:
-            process.env.RESEND_FROM_EMAIL ||
-            process.env.MAIL_FROM ||
-            "LinkCloud <noreply@resend.dev>",
-          to: visitorEmail,
-          subject: built.subject,
-          html: built.html,
-          text: built.text,
-          idempotencyKey: `lc-group-submitted-${groupId}`,
-        });
-        if (emailResult.sent) {
-          mailStatus = "sent";
-          mailReason = "delivered";
-          resendId = emailResult.id || null;
-        } else if (emailResult.skipped) {
-          mailStatus = "skipped";
-          mailReason = emailResult.reason || "skipped";
-        } else {
-          mailStatus = "failed";
-          mailReason = "provider_error";
-          errorSummary = emailResult.errorSummary || "Delivery failed";
-        }
-      }
-
-      await firestore
-        .collection("mail_logs")
-        .add({
-          event: "group_submitted",
-          uid: null,
-          groupId,
-          recipientMasked: maskEmailAddress(visitorEmail),
-          isForced: false,
-          actorUid: "visitor",
-          actorEmail: "",
-          status: mailStatus,
-          reason: mailReason,
-          ...(resendId ? { resendId } : {}),
-          ...(errorSummary ? { errorSummary } : {}),
-          createdAt: nowIso,
-        })
-        .catch(() => {});
+      const built = buildTransactionalEmail({
+        event: "group_submitted",
+        recipientName: visitorName,
+        groupName: validated.data.name,
+        appUrl,
+      });
+      await sendMail(createNodeMailStore(firestore), process.env as any, {
+        event: "group_submitted",
+        to: visitorEmail,
+        recipientName: visitorName,
+        groupId,
+        subject: built.subject,
+        html: built.html,
+        text: built.text,
+        uid: null,
+        actorUid: "visitor",
+        actorEmail: "",
+        isForced: false,
+        critical: false,
+        idempotencyKey: `lc-group-submitted-${groupId}`,
+      }).catch(() => {});
     }
 
     if (safeStatus === "approved") {

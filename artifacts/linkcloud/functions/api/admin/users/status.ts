@@ -29,7 +29,7 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const targetUid = (body.uid || "").trim();
@@ -41,12 +41,12 @@ export async function onRequestPost(context: {
       : null;
 
   if (!targetUid) {
-    return errorResponse("Missing or invalid 'uid' parameter", 400);
+    return errorResponse("Missing or invalid 'uid' parameter", 400, undefined, {}, request, env);
   }
 
   const shouldDisable = status === "suspended" || status === "banned";
   if (shouldDisable && rawReason.length < 10) {
-    return errorResponse("A moderation reason of at least 10 characters is required.", 400);
+    return errorResponse("A moderation reason of at least 10 characters is required.", 400, undefined, {}, request, env);
   }
 
   // Strict Webmaster Protection: Webmaster status cannot be altered via normal user management
@@ -54,7 +54,7 @@ export async function onRequestPost(context: {
     targetUid === callerUid &&
     (status === "suspended" || status === "banned" || status === "deleted" || status === "inactive")
   ) {
-    return errorResponse("Self-Protection: You cannot suspend, ban, or deactivate your active Webmaster account.", 403);
+    return errorResponse("Self-Protection: You cannot suspend, ban, or deactivate your active Webmaster account.", 403, undefined, {}, request, env);
   }
 
   const encodedTargetUid = encodeURIComponent(targetUid);
@@ -76,10 +76,10 @@ export async function onRequestPost(context: {
     ).length;
 
     if (activeCount <= 1) {
-      return errorResponse("Forbidden: Cannot deactivate or alter the status of the last remaining active Webmaster account in the system.", 403);
+      return errorResponse("Forbidden: Cannot deactivate or alter the status of the last remaining active Webmaster account in the system.", 403, undefined, {}, request, env);
     }
 
-    return errorResponse("Security Protection: You cannot alter the status of a protected Webmaster account.", 403);
+    return errorResponse("Security Protection: You cannot alter the status of a protected Webmaster account.", 403, undefined, {}, request, env);
   }
 
   const nowIso = new Date().toISOString();

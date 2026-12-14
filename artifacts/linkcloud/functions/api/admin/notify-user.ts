@@ -1,33 +1,17 @@
-import { jsonResponse, errorResponse, type Env } from "../email-change/_common";
-import { firestoreAddDoc, firestoreGetDoc, firestoreRunQueryField } from "../email-change/_firestore";
+import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { firestoreGetDoc, firestoreRunQueryField } from "../email-change/_firestore";
+import { createCfMailStore } from "../_mail-store";
 import { requireWebmasterAuth } from "./_admin-common";
 import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
 import {
   ALL_EMAIL_EVENTS,
+  EVENT_TO_MANAGED_TEMPLATE_KEY,
   buildTransactionalEmail,
   isForcedEmailEvent,
   isValidTransactionalEmailEvent,
-  maskEmailAddress,
-  sendResendEmailWithRetry,
   type TransactionalEmailEvent,
 } from "../../../src/lib/email-templates";
-
-function shouldSkipOptionalPreference(
-  event: TransactionalEmailEvent,
-  userData: Record<string, any> | null
-): string | null {
-  if (!userData || isForcedEmailEvent(event)) return null;
-  if (userData.emailAlerts === false) {
-    return "user_opted_out_email_alerts";
-  }
-  if (
-    (event === "group_approved" || event === "group_changes_requested") &&
-    userData.groupApprovalAlerts === false
-  ) {
-    return "user_opted_out_group_alerts";
-  }
-  return null;
-}
+import { sendMail } from "../../../src/lib/mail-core";
 
 export async function onRequest(context: {
   request: Request;
@@ -36,10 +20,10 @@ export async function onRequest(context: {
   const { request, env } = context;
 
   if (request.method === "OPTIONS") {
-    return jsonResponse({}, 204);
+    return corsPreflightResponse(request, env, "POST, OPTIONS");
   }
   if (request.method !== "POST") {
-    return errorResponse("Method not allowed. Use POST.", 405);
+    return errorResponse("Method not allowed. Use POST.", 405, undefined, {}, request, env);
   }
 
   const auth = await requireWebmasterAuth(request, env);
@@ -58,7 +42,11 @@ export async function onRequest(context: {
   if (!isValidTransactionalEmailEvent(rawEvent)) {
     return errorResponse(
       `Invalid event type. Supported events: ${ALL_EMAIL_EVENTS.join(", ")}`,
-      400
+      400,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 
@@ -67,10 +55,9 @@ export async function onRequest(context: {
   const explicitTo = typeof body?.to === "string" ? body.to.trim() : "";
 
   if (!uid && !explicitTo) {
-    return errorResponse("Either recipient uid or email address (to) is required.", 400);
+    return errorResponse("Either recipient uid or email address (to) is required.", 400, undefined, {}, request, env);
   }
 
-  const nowIso = new Date().toISOString();
   const actorUid = auth.uid || "webmaster";
   const actorEmail = resolveWebmasterActorEmail(auth.email);
   const isForced = isForcedEmailEvent(event);
@@ -111,156 +98,139 @@ export async function onRequest(context: {
     console.warn("[CF Mail Notify] User lookup warning:", lookupErr?.message || lookupErr);
   }
 
-  const writeMailLog = async (entry: Record<string, any>) => {
-    try {
-      await firestoreAddDoc(
-        "mail_logs",
-        {
-          event,
-          uid: uid || null,
-          recipientMasked: recipientEmail ? maskEmailAddress(recipientEmail) : "",
-          isForced,
-          actorUid,
-          actorEmail,
-          createdAt: nowIso,
-          ...entry,
-        },
-        env
-      );
-    } catch (logErr: any) {
-      console.warn("[CF Mail Notify] Failed to write /mail_logs:", logErr?.message || logErr);
-    }
-  };
-
-  const optOutReason = shouldSkipOptionalPreference(event, userData);
-  if (optOutReason) {
-    await writeMailLog({
-      status: "skipped",
-      reason: optOutReason,
-    });
-    return jsonResponse({
-      success: true,
-      sent: false,
-      skipped: true,
-      reason: optOutReason,
-      event,
-      isForced,
-    });
-  }
-
-  if (!recipientEmail || !recipientEmail.includes("@")) {
-    await writeMailLog({
-      status: "skipped",
-      reason: "no_recipient_email",
-    });
-    return jsonResponse({
-      success: true,
-      sent: false,
-      skipped: true,
-      reason: "no_recipient_email",
-      event,
-      isForced,
-    });
-  }
-
-  const apiKey = env.RESEND_API_KEY;
-  if (!apiKey || !apiKey.trim()) {
-    await writeMailLog({
-      status: "skipped",
-      reason: "not_configured",
-    });
-    return jsonResponse({
-      success: true,
-      sent: false,
-      skipped: true,
-      reason: "not_configured",
-      event,
-      isForced,
-    });
-  }
-
   const appUrl =
     env.APP_URL ||
     env.SITE_URL ||
     env.VITE_APP_URL ||
     "https://community-link-hub.pages.dev";
 
+  const managedKey = EVENT_TO_MANAGED_TEMPLATE_KEY[event];
+  const [templateOverride, siteSettings] = await Promise.all([
+    managedKey ? firestoreGetDoc(`emailTemplates/${managedKey}`, env).catch(() => null) : Promise.resolve(null),
+    firestoreGetDoc("settings/site", env).catch(() => null),
+  ]);
+
   const built = buildTransactionalEmail({
     event,
     recipientName,
+    recipientEmail,
+    recipientPhone: typeof userData?.phone === "string" ? userData.phone : undefined,
+    recipientUid: uid || (typeof userData?.uid === "string" ? userData.uid : undefined),
+    recipientAccountUid: typeof userData?.accountUid === "string" ? userData.accountUid : undefined,
     groupName: typeof body?.groupName === "string" ? body.groupName : undefined,
     reason: typeof body?.reason === "string" ? body.reason : undefined,
     suspendedUntil: typeof body?.suspendedUntil === "string" ? body.suspendedUntil : null,
+    suspensionDuration: typeof body?.suspensionDuration === "string" ? body.suspensionDuration : undefined,
+    violatedPolicy: typeof body?.violatedPolicy === "string" ? body.violatedPolicy : undefined,
+    decisionId: typeof body?.decisionId === "string" ? body.decisionId : undefined,
+    appealReference: typeof body?.appealReference === "string" ? body.appealReference : undefined,
+    requestId: typeof body?.requestId === "string" ? body.requestId : undefined,
+    requestDate: typeof body?.requestDate === "string" ? body.requestDate : undefined,
+    approvedBy: typeof body?.approvedBy === "string" ? body.approvedBy : undefined,
+    reviewedBy: typeof body?.reviewedBy === "string" ? body.reviewedBy : undefined,
+    nextSteps: typeof body?.nextSteps === "string" ? body.nextSteps : undefined,
     subject: typeof body?.subject === "string" ? body.subject : undefined,
     replyMessage: typeof body?.replyMessage === "string" ? body.replyMessage : undefined,
     announcementTitle: typeof body?.announcementTitle === "string" ? body.announcementTitle : undefined,
     announcementMessage:
       typeof body?.announcementMessage === "string" ? body.announcementMessage : undefined,
     appUrl,
+    brand: {
+      siteName: typeof siteSettings?.siteName === "string" ? siteSettings.siteName : undefined,
+      siteTagline: typeof siteSettings?.siteTagline === "string" ? siteSettings.siteTagline : undefined,
+      supportEmail:
+        (typeof siteSettings?.supportEmail === "string" && siteSettings.supportEmail.trim()) ||
+        (typeof siteSettings?.officialContactEmail === "string" && siteSettings.officialContactEmail.trim()) ||
+        undefined,
+      appUrl,
+    },
+    templateOverride: templateOverride as any,
   });
 
-  const callerKey =
-    typeof body?.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
-  const idempotencyKey =
-    callerKey ||
-    `lc-${event}-${uid || maskEmailAddress(recipientEmail)}-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 8)}`;
-
-  const result = await sendResendEmailWithRetry({
-    apiKey,
-    from:
-      env.RESEND_FROM_EMAIL ||
-      env.MAIL_FROM ||
-      "LinkCloud Security <noreply@resend.dev>",
+  const store = createCfMailStore(env);
+  const result = await sendMail(store, env, {
+    event,
     to: recipientEmail,
     subject: built.subject,
     html: built.html,
     text: built.text,
-    idempotencyKey,
+    uid: uid || null,
+    recipientName,
+    actorUid,
+    actorEmail,
+    isForced,
+    critical: isForced,
+    userData,
+    idempotencyKey: typeof body?.idempotencyKey === "string" ? body.idempotencyKey.trim() : undefined,
   });
 
   if (result.skipped) {
-    await writeMailLog({
-      status: "skipped",
-      reason: result.reason || "skipped",
-    });
-    return jsonResponse({
-      success: true,
-      sent: false,
-      skipped: true,
-      reason: result.reason || "skipped",
-      event,
-      isForced,
-    });
-  }
-
-  if (!result.sent) {
-    await writeMailLog({
-      status: "failed",
-      reason: "provider_error",
-      errorSummary: result.errorSummary || "Delivery failed",
-      statusCode: result.statusCode || 502,
-    });
-    return errorResponse(
-      result.errorSummary || "Failed to send transactional email.",
-      502,
-      { event, sent: false, skipped: false }
+    return jsonResponse(
+      {
+        success: true,
+        sent: false,
+        skipped: true,
+        status: result.status,
+        reason: result.reason || "skipped",
+        provider: result.provider,
+        mailLogId: result.mailLogId,
+        event,
+        isForced,
+      },
+      200,
+      {},
+      request,
+      env
     );
   }
 
-  await writeMailLog({
-    status: "sent",
-    reason: "delivered",
-    resendId: result.id || null,
-  });
+  if (!result.sent) {
+    if (result.queued) {
+      return jsonResponse(
+        {
+          success: true,
+          sent: false,
+          skipped: false,
+          queued: true,
+          status: result.status,
+          reason: result.reason,
+          nextRetryAt: result.nextRetryAt,
+          provider: result.provider,
+          mailLogId: result.mailLogId,
+          event,
+          isForced,
+        },
+        202,
+        {},
+        request,
+        env
+      );
+    }
+    return errorResponse(
+      result.errorSummary || "Failed to send transactional email.",
+      502,
+      { event, sent: false, skipped: false, mailLogId: result.mailLogId, provider: result.provider },
+      {},
+      request,
+      env
+    );
+  }
 
-  return jsonResponse({
-    success: true,
-    sent: true,
-    skipped: false,
-    id: result.id || null,
-    event,
-    isForced,
-  });
+  return jsonResponse(
+    {
+      success: true,
+      sent: true,
+      skipped: false,
+      status: result.status,
+      provider: result.provider,
+      mailLogId: result.mailLogId,
+      id: result.id || null,
+      event,
+      isForced,
+    },
+    200,
+    {},
+    request,
+    env
+  );
 }

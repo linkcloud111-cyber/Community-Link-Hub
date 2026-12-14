@@ -170,7 +170,10 @@ async function processVerification({
       return errorResponse(
         "This verification link has expired. Please return to LinkCloud and request a new one.",
         410,
-        { code: "expired" }
+        { code: "expired" },
+        {},
+        request,
+        env
       );
     }
 
@@ -185,7 +188,7 @@ async function processVerification({
       const msg = String(adminAuthErr?.message || "");
       console.error("[VERIFY ADMIN AUTH UPDATE ERROR]", adminAuthErr);
       if (msg.includes("EMAIL_EXISTS") || msg.includes("email-already-exists")) {
-        return errorResponse("This Gmail address is already linked to another account.", 409);
+        return errorResponse("This Gmail address is already linked to another account.", 409, undefined, {}, request, env);
       }
       const isTransient =
         msg.includes("RESOURCE_EXHAUSTED") ||
@@ -196,7 +199,11 @@ async function processVerification({
         isTransient
           ? "Verification service is temporarily busy. Please try again in a moment."
           : `Failed to update authentication email: ${msg || "Unknown error"}`,
-        isTransient ? 503 : 500
+        isTransient ? 503 : 500,
+        undefined,
+        {},
+        request,
+        env
       );
     }
 
@@ -287,16 +294,22 @@ async function processVerification({
       env
     ).catch(() => {});
 
-    return jsonResponse({
-      success: true,
-      verified: true,
-      completed: true,
-      uid: effectiveUid,
-      oldEmail,
-      newEmail,
-      customToken,
-      message: "New email address verified and updated successfully!",
-    });
+    return jsonResponse(
+      {
+        success: true,
+        verified: true,
+        completed: true,
+        uid: effectiveUid,
+        oldEmail,
+        newEmail,
+        customToken,
+        message: "New email address verified and updated successfully!",
+      },
+      200,
+      {},
+      request,
+      env
+    );
   } catch (err: any) {
     const status = Number(err?.status || 0);
     const msg = String(err?.message || "");
@@ -313,7 +326,11 @@ async function processVerification({
       isTransient
         ? "Verification service is temporarily busy. Please try again in a moment."
         : msg || "Internal server error",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

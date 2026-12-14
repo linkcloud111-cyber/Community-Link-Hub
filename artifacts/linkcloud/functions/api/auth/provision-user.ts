@@ -25,18 +25,18 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   // Enforce Webmaster userRegistrationEnabled flag server-side (strict fail-closed)
   try {
     const siteSettings = await firestoreGetDoc("settings/site", env);
     if (!siteSettings || typeof siteSettings !== "object" || siteSettings.userRegistrationEnabled !== true) {
-      return errorResponse("New user registrations are currently closed by the webmaster.", 403);
+      return errorResponse("New user registrations are currently closed by the webmaster.", 403, undefined, {}, request, env);
     }
   } catch (err) {
     console.error("[Cloudflare Auth] Failed to verify userRegistrationEnabled setting:", err);
-    return errorResponse("Unable to verify registration availability. Please try again.", 503);
+    return errorResponse("Unable to verify registration availability. Please try again.", 503, undefined, {}, request, env);
   }
 
   const sa = getServiceAccount(env);
@@ -55,12 +55,12 @@ export async function onRequestPost(context: {
 
   const nameCheck = validateFullName(typeof fullName === "string" ? fullName : "");
   if (!nameCheck.valid) {
-    return errorResponse(nameCheck.error || "Invalid Full Name.", 400);
+    return errorResponse(nameCheck.error || "Invalid Full Name.", 400, undefined, {}, request, env);
   }
   const cleanName = nameCheck.formatted;
 
   if (!dob || typeof dob !== "string") {
-    return errorResponse("Date of Birth is required.", 400);
+    return errorResponse("Date of Birth is required.", 400, undefined, {}, request, env);
   }
   const birthDate = new Date(dob);
   const today = new Date();
@@ -70,12 +70,12 @@ export async function onRequestPost(context: {
     age--;
   }
   if (isNaN(age) || age < 18) {
-    return errorResponse("You must be at least 18 years old.", 400);
+    return errorResponse("You must be at least 18 years old.", 400, undefined, {}, request, env);
   }
 
   const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
   if (!cleanEmail.endsWith("@gmail.com") || !/^[a-zA-Z0-9.]+@gmail\.com$/.test(cleanEmail)) {
-    return errorResponse("Only valid personal Gmail addresses (@gmail.com) are allowed.", 400);
+    return errorResponse("Only valid personal Gmail addresses (@gmail.com) are allowed.", 400, undefined, {}, request, env);
   }
 
   let cleanPhone = typeof phone === "string" ? phone.replace(/[\s\-\(\)]/g, "") : "";
@@ -83,15 +83,15 @@ export async function onRequestPost(context: {
     if (cleanPhone.length === 10 && /^[6-9]\d{9}$/.test(cleanPhone)) {
       cleanPhone = `+91${cleanPhone}`;
     } else {
-      return errorResponse("Enter a valid 10-digit Indian mobile number.", 400);
+      return errorResponse("Enter a valid 10-digit Indian mobile number.", 400, undefined, {}, request, env);
     }
   }
   if (!/^\+91[6-9]\d{9}$/.test(cleanPhone)) {
-    return errorResponse("Enter a valid Indian mobile number starting with 6, 7, 8, or 9.", 400);
+    return errorResponse("Enter a valid Indian mobile number starting with 6, 7, 8, or 9.", 400, undefined, {}, request, env);
   }
 
   if (!password || typeof password !== "string" || password.length < 8) {
-    return errorResponse("Password must be at least 8 characters long.", 400);
+    return errorResponse("Password must be at least 8 characters long.", 400, undefined, {}, request, env);
   }
 
   try {
@@ -101,12 +101,12 @@ export async function onRequestPost(context: {
 
     const existingEmail = await firestoreGetDoc(`emailIndex/${encodeURIComponent(cleanEmail)}`, env);
     if (existingEmail) {
-      return errorResponse(SAFE_CONFLICT_MSG, 409);
+      return errorResponse(SAFE_CONFLICT_MSG, 409, undefined, {}, request, env);
     }
 
     const existingPhone = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(cleanPhone)}`, env);
     if (existingPhone) {
-      return errorResponse(SAFE_CONFLICT_MSG, 409);
+      return errorResponse(SAFE_CONFLICT_MSG, 409, undefined, {}, request, env);
     }
 
     // 2. Atomically allocate sequential UID via Firestore preconditions

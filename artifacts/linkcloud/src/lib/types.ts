@@ -478,7 +478,21 @@ export interface SiteSettings {
     allowedFormats?: string[];
   };
 
+  // Transactional Email Provider & Free-Tier Quota Settings (F2)
+  emailProvider?: EmailProviderMode;
+  emailQuotaSettings?: EmailQuotaSettings;
+
   updatedAt?: Timestamp;
+}
+
+export type EmailProviderMode = "resend" | "mailjet" | "off";
+
+export interface EmailQuotaSettings {
+  resendDailyCap: number;
+  resendMonthlyCap: number;
+  mailjetDailyCap: number;
+  mailjetMonthlyCap: number;
+  safetyReservePercent: number;
 }
 
 export interface FAQItem {
@@ -564,20 +578,43 @@ export interface AuditLog {
   timestamp?: any;
 }
 
+export type MailLogStatus =
+  | "queued"
+  | "accepted"
+  | "delivered"
+  | "bounced"
+  | "blocked"
+  | "failed"
+  | "skipped"
+  | "skipped_quota"
+  | "sent";
+
 export interface MailLog {
   id: string;
   event: string;
   uid?: string | null;
+  groupId?: string | null;
   recipientMasked: string;
-  status: "sent" | "failed" | "skipped";
+  provider?: EmailProviderMode;
+  status: MailLogStatus;
   reason?: string;
   errorSummary?: string;
   statusCode?: number;
+  providerMessageId?: string | null;
   resendId?: string | null;
+  attempts?: number;
+  maxAttempts?: number;
+  retryable?: boolean;
+  nextRetryAt?: string | null;
+  critical?: boolean;
+  idempotencyKey?: string;
+  lastWebhookEventId?: string;
+  webhookUpdatedAt?: string;
   isForced?: boolean;
   actorUid?: string;
   actorEmail?: string;
   createdAt?: any;
+  updatedAt?: any;
 }
 
 // ─── Production CMS Types (Gate 1) ────────────────────────────────────────────

@@ -1,4 +1,26 @@
-import type { FilterSettings, SiteSettings, SubmissionMode } from "./types";
+import type {
+  EmailProviderMode,
+  EmailQuotaSettings,
+  FilterSettings,
+  SiteSettings,
+  SubmissionMode,
+} from "./types";
+
+export const DEFAULT_EMAIL_QUOTA_SETTINGS: EmailQuotaSettings = {
+  resendDailyCap: 100,
+  resendMonthlyCap: 3000,
+  mailjetDailyCap: 200,
+  mailjetMonthlyCap: 6000,
+  safetyReservePercent: 90,
+};
+
+export function resolveEmailProvider(
+  settings?: Partial<SiteSettings> | Record<string, any> | null
+): EmailProviderMode {
+  const raw = settings && typeof settings === "object" ? (settings as any).emailProvider : undefined;
+  if (raw === "resend" || raw === "mailjet" || raw === "off") return raw;
+  return "resend";
+}
 
 export const DEFAULT_FILTER_SETTINGS: FilterSettings = {
   categoryFilterEnabled: true,
@@ -153,6 +175,10 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
     maxFileSizeMb: 2,
     allowedFormats: ["jpg", "jpeg", "png", "webp"],
   },
+
+  // Transactional Email Provider & Free-Tier Quota Settings (F2)
+  emailProvider: "resend",
+  emailQuotaSettings: { ...DEFAULT_EMAIL_QUOTA_SETTINGS },
 };
 
 const RETIRED_SETTINGS_KEYS = [
@@ -394,6 +420,39 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
           : Boolean(rawCloudName && rawUploadPreset),
       cloudName: rawCloudName,
       uploadPreset: rawUploadPreset,
+    },
+    emailProvider: resolveEmailProvider(input),
+    emailQuotaSettings: {
+      resendDailyCap: clampNum(
+        input.emailQuotaSettings?.resendDailyCap,
+        DEFAULT_EMAIL_QUOTA_SETTINGS.resendDailyCap,
+        1,
+        50000
+      ),
+      resendMonthlyCap: clampNum(
+        input.emailQuotaSettings?.resendMonthlyCap,
+        DEFAULT_EMAIL_QUOTA_SETTINGS.resendMonthlyCap,
+        1,
+        500000
+      ),
+      mailjetDailyCap: clampNum(
+        input.emailQuotaSettings?.mailjetDailyCap,
+        DEFAULT_EMAIL_QUOTA_SETTINGS.mailjetDailyCap,
+        1,
+        50000
+      ),
+      mailjetMonthlyCap: clampNum(
+        input.emailQuotaSettings?.mailjetMonthlyCap,
+        DEFAULT_EMAIL_QUOTA_SETTINGS.mailjetMonthlyCap,
+        1,
+        500000
+      ),
+      safetyReservePercent: clampNum(
+        input.emailQuotaSettings?.safetyReservePercent,
+        DEFAULT_EMAIL_QUOTA_SETTINGS.safetyReservePercent,
+        50,
+        99
+      ),
     },
   };
 

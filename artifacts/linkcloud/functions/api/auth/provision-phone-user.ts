@@ -88,7 +88,7 @@ export async function onRequestPost(context: {
         userDoc?.suspended === true ||
         userDoc?.banned === true
       ) {
-        return errorResponse("Your account has been suspended or disabled. Please contact support.", 403);
+        return errorResponse("Your account has been suspended or disabled. Please contact support.", 403, undefined, {}, request, env);
       }
 
       const isWebmaster = Boolean(
@@ -99,9 +99,14 @@ export async function onRequestPost(context: {
       if (!isWebmaster) {
         const siteSettings = await firestoreGetDoc("settings/site", env);
         if (siteSettings && siteSettings.mobileOtpLoginEnabled === false) {
-          return errorResponse("Mobile OTP login is currently disabled by the webmaster.", 403, {
-            code: "AUTH_METHOD_DISABLED",
-          });
+          return errorResponse(
+            "Mobile OTP login is currently disabled by the webmaster.",
+            403,
+            { code: "AUTH_METHOD_DISABLED" },
+            {},
+            request,
+            env
+          );
         }
       }
 
@@ -109,13 +114,19 @@ export async function onRequestPost(context: {
         accountUid: existingIndex.accountUid || userDoc?.accountUid || existingUid,
         role: isWebmaster ? "webmaster" : "user",
       });
-      return jsonResponse({
-        success: true,
-        uid: existingUid,
-        accountUid: existingIndex.accountUid || existingUid,
-        customToken,
-        isNew: false,
-      });
+      return jsonResponse(
+        {
+          success: true,
+          uid: existingUid,
+          accountUid: existingIndex.accountUid || existingUid,
+          customToken,
+          isNew: false,
+        },
+        200,
+        {},
+        request,
+        env
+      );
     }
 
     // Check if phone matches canonical Webmaster (never locked out by auth toggles)
@@ -129,25 +140,36 @@ export async function onRequestPost(context: {
           accountUid: bootstrapAccountUid,
           role: "webmaster",
         });
-        return jsonResponse({
-          success: true,
-          uid: canonicalWebmasterUid,
-          accountUid: bootstrapAccountUid,
-          customToken,
-          isNew: false,
-        });
+        return jsonResponse(
+          {
+            success: true,
+            uid: canonicalWebmasterUid,
+            accountUid: bootstrapAccountUid,
+            customToken,
+            isNew: false,
+          },
+          200,
+          {},
+          request,
+          env
+        );
       }
     }
 
     // Enforce Webmaster mobileOtpLoginEnabled & userRegistrationEnabled before creating a new phone user (strict fail-closed)
     const siteSettings = await firestoreGetDoc("settings/site", env);
     if (siteSettings && siteSettings.mobileOtpLoginEnabled === false) {
-      return errorResponse("Mobile OTP login is currently disabled by the webmaster.", 403, {
-        code: "AUTH_METHOD_DISABLED",
-      });
+      return errorResponse(
+        "Mobile OTP login is currently disabled by the webmaster.",
+        403,
+        { code: "AUTH_METHOD_DISABLED" },
+        {},
+        request,
+        env
+      );
     }
     if (!siteSettings || typeof siteSettings !== "object" || siteSettings.userRegistrationEnabled !== true) {
-      return errorResponse("New user registrations are currently closed by the webmaster.", 403);
+      return errorResponse("New user registrations are currently closed by the webmaster.", 403, undefined, {}, request, env);
     }
 
     // Allocate sequential UID atomically

@@ -102,7 +102,10 @@ import {
   RefreshCw,
   MapPin,
   RotateCcw,
+  CheckCircle2,
+  XCircle,
 } from "lucide-react";
+import type { AdminReadinessReport } from "@/lib/readiness";
 import {
   RestoreDefaultSettingsDialog,
   type SettingsResetApiResponse,
@@ -231,6 +234,8 @@ export default function AdminSettings() {
   const [turnstileConfigured, setTurnstileConfigured] = useState<boolean>(() =>
     Boolean((import.meta as any)?.env?.VITE_TURNSTILE_SITE_KEY)
   );
+  const [readiness, setReadiness] = useState<AdminReadinessReport | null>(null);
+  const [readinessLoading, setReadinessLoading] = useState(false);
 
   useEffect(() => {
     if (!hasUnsavedDraft) {
@@ -239,23 +244,47 @@ export default function AdminSettings() {
   }, [liveSettings, hasUnsavedDraft]);
 
   useEffect(() => {
-    if (tab !== "system") return;
+    if (tab !== "system" && tab !== "cloudinary") return;
     let cancelled = false;
-    fetch("/api/groups/submit")
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data) => {
-        if (!cancelled && data && typeof data.turnstileEnabled === "boolean") {
+
+    const loadReadiness = async () => {
+      setReadinessLoading(true);
+      try {
+        if (user) {
+          const idToken = await user.getIdToken();
+          const res = await fetch("/api/admin/readiness", {
+            headers: { Authorization: `Bearer ${idToken}` },
+          });
+          if (res.ok) {
+            const payload = await res.json().catch(() => null);
+            if (!cancelled && payload?.readiness) {
+              setReadiness(payload.readiness);
+              setTurnstileConfigured(Boolean(payload.readiness.turnstile?.ready));
+              setReadinessLoading(false);
+              return;
+            }
+          }
+        }
+        const fallbackRes = await fetch("/api/groups/submit");
+        const fallbackData = fallbackRes.ok ? await fallbackRes.json().catch(() => null) : null;
+        if (!cancelled && fallbackData && typeof fallbackData.turnstileEnabled === "boolean") {
           setTurnstileConfigured(
-            data.turnstileEnabled ||
+            fallbackData.turnstileEnabled ||
               Boolean((import.meta as any)?.env?.VITE_TURNSTILE_SITE_KEY)
           );
         }
-      })
-      .catch(() => {});
+      } catch {
+        // Keep current state safely
+      } finally {
+        if (!cancelled) setReadinessLoading(false);
+      }
+    };
+
+    loadReadiness();
     return () => {
       cancelled = true;
     };
-  }, [tab]);
+  }, [tab, user]);
 
   // Additional Data Collections
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
@@ -2393,6 +2422,109 @@ export default function AdminSettings() {
 
                       return (
                         <div className="col-span-full space-y-4">
+                          {/* Server Readiness Checklist (booleans only) */}
+                          <AdminCard className="p-4 sm:p-5 space-y-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div>
+                                <h4 className="text-sm font-semibold text-foreground">
+                                  Environment Readiness Checklist
+                                </h4>
+                                <p className="text-xs text-muted-foreground mt-0.5">
+                                  Server binding presence checks (boolean status only — no secrets are ever returned).
+                                </p>
+                              </div>
+                              {readinessLoading && (
+                                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Checking...
+                                </span>
+                              )}
+                            </div>
+
+                            {readiness ? (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                                {[
+                                  {
+                                    label: "Turnstile CAPTCHA",
+                                    ok: readiness.turnstile.ready,
+                                    detail: readiness.turnstile.ready
+                                      ? "Site Key & Secret Key configured"
+                                      : `Missing: ${!readiness.turnstile.siteKeyConfigured ? "Site Key" : ""}${
+                                          !readiness.turnstile.siteKeyConfigured && !readiness.turnstile.secretKeyConfigured ? " & " : ""
+                                        }${!readiness.turnstile.secretKeyConfigured ? "Secret Key" : ""}`,
+                                  },
+                                  {
+                                    label: "Firebase Service Account",
+                                    ok: readiness.auth.serviceAccountConfigured,
+                                    detail: readiness.auth.serviceAccountConfigured
+                                      ? "Service account JSON valid"
+                                      : "FIREBASE_SERVICE_ACCOUNT_KEY missing",
+                                  },
+                                  {
+                                    label: "Email (Resend / Mailjet)",
+                                    ok: readiness.email.resendReady || readiness.email.mailjetReady,
+                                    detail: [
+                                      readiness.email.resendReady ? "Resend configured" : "Resend unset",
+                                      readiness.email.mailjetReady ? "Mailjet configured" : "Mailjet unset",
+                                    ].join(" · "),
+                                  },
+                                  {
+                                    label: "Sender Domain Health",
+                                    ok:
+                                      !readiness.email.resendFromIsFreeMail &&
+                                      !readiness.email.resendFromIsSandbox &&
+                                      !readiness.email.mailjetFromIsFreeMail &&
+                                      (readiness.email.resendFromConfigured || readiness.email.mailjetFromConfigured),
+                                    detail:
+                                      readiness.email.resendFromIsSandbox
+                                        ? "Resend sandbox sender (resend.dev) limits external recipients"
+                                        : readiness.email.resendFromIsFreeMail || readiness.email.mailjetFromIsFreeMail
+                                        ? "Free-mail sender domain harms deliverability"
+                                        : readiness.email.resendFromConfigured || readiness.email.mailjetFromConfigured
+                                        ? "Custom verified sender domain"
+                                        : "No custom FROM email set",
+                                  },
+                                  {
+                                    label: "Cloudinary Signing",
+                                    ok: readiness.cloudinary.signingReady,
+                                    detail: readiness.cloudinary.signingReady
+                                      ? "Cloud Name + API Key + Secret configured"
+                                      : "Signed upload credentials incomplete",
+                                  },
+                                  {
+                                    label: "Scheduled Cleanup Cron",
+                                    ok: readiness.cron.cronSecretConfigured,
+                                    detail: readiness.cron.cronSecretConfigured
+                                      ? "CRON_SECRET configured"
+                                      : "CRON_SECRET missing",
+                                  },
+                                ].map((item) => (
+                                  <div
+                                    key={item.label}
+                                    className={`rounded-xl border p-3 flex items-start gap-2.5 ${
+                                      item.ok
+                                        ? "border-emerald-500/25 bg-emerald-500/5"
+                                        : "border-amber-500/30 bg-amber-500/5"
+                                    }`}
+                                  >
+                                    {item.ok ? (
+                                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                    ) : (
+                                      <XCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                                    )}
+                                    <div className="min-w-0">
+                                      <p className="font-semibold text-foreground">{item.label}</p>
+                                      <p className="text-muted-foreground leading-relaxed mt-0.5">{item.detail}</p>
+                                    </div>
+                                  </div>
+                                ))}
+                              </div>
+                            ) : (
+                              <p className="text-xs text-muted-foreground">
+                                Readiness checks run automatically when connected to the server API.
+                              </p>
+                            )}
+                          </AdminCard>
+
                           <AdminCard className="p-4 sm:p-5 space-y-4">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
@@ -2408,13 +2540,42 @@ export default function AdminSettings() {
                                   activeSubmissionMode === "closed"
                                     ? "warning"
                                     : activeSubmissionMode === "public"
-                                    ? "success"
+                                    ? turnstileConfigured
+                                      ? "success"
+                                      : "danger"
                                     : "primary"
                                 }
                               >
                                 Active: {activeModeMeta.label}
                               </AdminBadge>
                             </div>
+
+                            {activeSubmissionMode === "public" && !turnstileConfigured && (
+                              <div
+                                role="alert"
+                                className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-rose-900 dark:text-rose-200"
+                              >
+                                <div className="flex items-start gap-2.5">
+                                  <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                                  <div className="space-y-0.5">
+                                    <p className="font-semibold">
+                                      Action needed: Public mode is saved while Turnstile CAPTCHA is unconfigured
+                                    </p>
+                                    <p className="text-rose-800 dark:text-rose-300 leading-relaxed">
+                                      Public visitor submissions fail closed cleanly and prompt visitors to sign in until Turnstile Site Key &amp; Secret Key are added, or you switch mode to Sign-in required.
+                                    </p>
+                                  </div>
+                                </div>
+                                <AdminActionButton
+                                  type="button"
+                                  size="sm"
+                                  variant="secondary"
+                                  onClick={() => handleSelectSubmissionMode("signin")}
+                                >
+                                  Switch to Sign-in required
+                                </AdminActionButton>
+                              </div>
+                            )}
 
                             <div
                               role="radiogroup"
@@ -2426,8 +2587,7 @@ export default function AdminSettings() {
                                   activeSubmissionMode === opt.value;
                                 const isBlockedPublic =
                                   opt.value === "public" &&
-                                  !turnstileConfigured &&
-                                  !selected;
+                                  !turnstileConfigured;
                                 return (
                                   <button
                                     key={opt.value}
@@ -2466,7 +2626,7 @@ export default function AdminSettings() {
                               })}
                             </div>
 
-                            {!turnstileConfigured && (
+                            {!turnstileConfigured && activeSubmissionMode !== "public" && (
                               <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs text-amber-900 dark:text-amber-200">
                                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
                                 <div className="space-y-0.5">

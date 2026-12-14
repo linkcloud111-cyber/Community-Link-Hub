@@ -488,6 +488,45 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
   delete sanitized.cloudinaryCloudName;
   delete sanitized.cloudinaryUploadPreset;
 
+  if (sanitized.emailProvider !== undefined) {
+    if (
+      sanitized.emailProvider !== "resend" &&
+      sanitized.emailProvider !== "mailjet" &&
+      sanitized.emailProvider !== "off"
+    ) {
+      return {
+        valid: false,
+        error: "Email provider must be 'resend', 'mailjet', or 'off'.",
+      };
+    }
+  }
+
+  if (sanitized.emailQuotaSettings !== undefined) {
+    if (!sanitized.emailQuotaSettings || typeof sanitized.emailQuotaSettings !== "object" || Array.isArray(sanitized.emailQuotaSettings)) {
+      return { valid: false, error: "Invalid emailQuotaSettings payload." };
+    }
+    const eq = sanitized.emailQuotaSettings as Record<string, any>;
+    const quotaRules: Array<{ key: string; label: string; min: number; max: number; fallback: number }> = [
+      { key: "resendDailyCap", label: "Resend Daily Cap", min: 1, max: 50000, fallback: 100 },
+      { key: "resendMonthlyCap", label: "Resend Monthly Cap", min: 1, max: 500000, fallback: 3000 },
+      { key: "mailjetDailyCap", label: "Mailjet Daily Cap", min: 1, max: 50000, fallback: 200 },
+      { key: "mailjetMonthlyCap", label: "Mailjet Monthly Cap", min: 1, max: 500000, fallback: 6000 },
+      { key: "safetyReservePercent", label: "Email Safety Reserve (%)", min: 50, max: 99, fallback: 90 },
+    ];
+    const cleanEq: Record<string, number> = {};
+    for (const r of quotaRules) {
+      const rawVal = eq[r.key] === undefined ? r.fallback : Number(eq[r.key]);
+      if (!Number.isFinite(rawVal) || rawVal < r.min || rawVal > r.max) {
+        return {
+          valid: false,
+          error: `${r.label} must be between ${r.min} and ${r.max}.`,
+        };
+      }
+      cleanEq[r.key] = Math.round(rawVal);
+    }
+    sanitized.emailQuotaSettings = cleanEq;
+  }
+
   // Migrate legacy theme -> websiteTheme
   if (typeof sanitized.theme === "string" && typeof sanitized.websiteTheme !== "string") {
     sanitized.websiteTheme = sanitized.theme;

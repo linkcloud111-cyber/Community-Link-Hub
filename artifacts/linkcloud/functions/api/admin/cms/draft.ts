@@ -5,8 +5,11 @@ import { handleAdminSaveCmsDraft } from "../../../../src/server/cms-core";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 import { purgeCfSitemapEdgeCache } from "../../../sitemap.xml";
 
-export async function onRequestOptions(): Promise<Response> {
-  return cfCmsOptions("PUT, POST, OPTIONS");
+export async function onRequestOptions(context: {
+  request: Request;
+  env: Env;
+}): Promise<Response> {
+  return cfCmsOptions("PUT, POST, OPTIONS", context.request, context.env);
 }
 
 async function handleSave(context: { request: Request; env: Env }): Promise<Response> {
@@ -16,7 +19,7 @@ async function handleSave(context: { request: Request; env: Env }): Promise<Resp
   try {
     body = await context.request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, context.request, context.env);
   }
   try {
     const storage = createCloudflareCmsStorage(context.env);
@@ -28,9 +31,9 @@ async function handleSave(context: { request: Request; env: Env }): Promise<Resp
     if (res.status >= 200 && res.status < 300) {
       await purgeCfSitemapEdgeCache(context.request.url);
     }
-    return cfResultResponse(res);
+    return cfResultResponse(res, context.request, context.env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to save CMS draft");
+    return handleAdminFirestoreError(err, "Failed to save CMS draft", context.request, context.env);
   }
 }
 

@@ -9,7 +9,9 @@ import {
 } from "./_common";
 import { verifyFirebaseIdToken } from "./_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc } from "./_firestore";
-import { sendEmailViaResend, buildEmailChangeTemplate } from "./_resend";
+import { createCfMailStore } from "../_mail-store";
+import { buildEmailChangeVerificationEmail } from "../../../src/lib/email-templates";
+import { sendMail } from "../../../src/lib/mail-core";
 
 const COOLDOWN_MS = 30 * 1000; // 30 seconds
 const EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
@@ -61,21 +63,21 @@ export async function onRequestPost(context: {
 
     // 2. Validate email structure & Gmail-only constraint
     if (!newEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
-      return errorResponse("Please enter a valid email address.", 400);
+      return errorResponse("Please enter a valid email address.", 400, undefined, {}, request, env);
     }
     if (!newEmail.endsWith("@gmail.com")) {
-      return errorResponse("Only personal Gmail addresses (@gmail.com) are supported.", 400);
+      return errorResponse("Only personal Gmail addresses (@gmail.com) are supported.", 400, undefined, {}, request, env);
     }
 
     const currentEmail = (decodedUser.email || body.currentEmail || "").trim().toLowerCase();
     if (currentEmail && newEmail === currentEmail) {
-      return errorResponse("New email must be different from your current email.", 400);
+      return errorResponse("New email must be different from your current email.", 400, undefined, {}, request, env);
     }
 
     // 3. Check email uniqueness in emailIndex
     const emailIndexDoc = await firestoreGetDoc(`emailIndex/${newEmail}`, env);
     if (emailIndexDoc && emailIndexDoc.uid && emailIndexDoc.uid !== uid) {
-      return errorResponse("This Gmail address is already registered to another account.", 409);
+      return errorResponse("This Gmail address is already registered to another account.", 409, undefined, {}, request, env);
     }
 
     // 4. Rate-limiting / Cooldown Check (30 seconds)
@@ -89,7 +91,9 @@ export async function onRequestPost(context: {
           `Please wait ${waitSec}s before requesting another verification email.`,
           429,
           { retryAfter: waitSec },
-          { "Retry-After": String(waitSec) }
+          { "Retry-After": String(waitSec) },
+          request,
+          env
         );
       }
       if (
@@ -142,7 +146,7 @@ export async function onRequestPost(context: {
       env
     );
 
-    // 7. Compose verification link and send email via Resend
+    // 7. Compose verification link and send email via unified mail-core
     const origin =
       env.APP_URL ||
       env.VITE_APP_URL ||
@@ -150,22 +154,30 @@ export async function onRequestPost(context: {
 
     const verificationLink = `${origin}/acctmgmt?mode=verifyAndChangeEmail&reqId=${requestId}&uid=${uid}&token=${rawToken}`;
 
-    const html = buildEmailChangeTemplate({
+    const built = buildEmailChangeVerificationEmail({
       verificationLink,
       newEmail,
       expiresInMinutes: 5,
+      appUrl: origin,
     });
 
-    try {
-      await sendEmailViaResend({
-        to: newEmail,
-        subject: "Confirm your LinkCloud email change",
-        html,
-        env,
-      });
-    } catch (emailErr: any) {
-      console.error("[EMAIL RESEND FAILED]", emailErr);
-      // Mark request and active record as cancelled safely without masking email delivery error
+    const mailResult = await sendMail(createCfMailStore(env), env, {
+      event: "email_change_verification",
+      to: newEmail,
+      subject: built.subject,
+      html: built.html,
+      text: built.text,
+      uid,
+      actorUid: uid,
+      actorEmail: currentEmail,
+      isForced: true,
+      critical: true,
+      skipQueueInsert: true,
+      maxAttempts: 1,
+      idempotencyKey: `lc-email-change-${requestId}`,
+    });
+
+    if (!mailResult.sent) {
       await Promise.allSettled([
         firestoreSetDoc(
           `emailChangeRequests/${requestId}`,
@@ -178,14 +190,34 @@ export async function onRequestPost(context: {
           env
         ),
       ]);
-      if (emailErr?.code === "not_configured" || emailErr?.name === "ResendNotConfiguredError") {
+      if (mailResult.reason === "not_configured" || mailResult.reason === "provider_off") {
         return errorResponse(
-          "Email delivery service is not configured on the server.",
+          "Email delivery service is not configured or disabled on the server.",
           503,
-          { reason: "not_configured" }
+          { reason: mailResult.reason },
+          {},
+          request,
+          env
         );
       }
-      return errorResponse(`Failed to send verification email: ${emailErr.message}`, 500);
+      if (mailResult.status === "skipped_quota") {
+        return errorResponse(
+          mailResult.errorSummary || "Email quota exhausted. Please try again later.",
+          503,
+          { reason: mailResult.reason },
+          {},
+          request,
+          env
+        );
+      }
+      return errorResponse(
+        `Failed to send verification email: ${mailResult.errorSummary || "Delivery error"}`,
+        500,
+        undefined,
+        {},
+        request,
+        env
+      );
     }
 
     await firestoreSetDoc(
@@ -201,14 +233,20 @@ export async function onRequestPost(context: {
       env
     ).catch(() => {});
 
-    return jsonResponse({
-      success: true,
-      requestId,
-      expiresAt,
-      newEmail,
-      nextAllowedAt: now + COOLDOWN_MS,
-      message: "Verification email sent. Link is valid for 5 minutes.",
-    });
+    return jsonResponse(
+      {
+        success: true,
+        requestId,
+        expiresAt,
+        newEmail,
+        nextAllowedAt: now + COOLDOWN_MS,
+        message: "Verification email sent. Link is valid for 5 minutes.",
+      },
+      200,
+      {},
+      request,
+      env
+    );
   } catch (err: any) {
     const status = Number(err?.status || 0);
     const msg = String(err?.message || "");
@@ -225,7 +263,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Email verification service is temporarily busy. Please try again in a moment."
         : msg || "Internal server error",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

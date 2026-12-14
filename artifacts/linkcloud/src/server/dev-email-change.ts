@@ -5,6 +5,9 @@ import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 
 import { buildCorsHeaders } from "../lib/cors-config.ts";
+import { buildEmailChangeVerificationEmail } from "../lib/email-templates.ts";
+import { createNodeMailStore } from "./mail-store-node.ts";
+import { sendMail } from "../lib/mail-core.ts";
 
 export const EMAIL_CHANGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
 export const EMAIL_RESEND_COOLDOWN_MS = 30 * 1000; // 30 seconds
@@ -280,7 +283,6 @@ export async function handleDevEmailChangeRequest(
     return;
   }
 
-  const resendApiKey = process.env.RESEND_API_KEY;
   const rawHost = Array.isArray(req.headers["host"]) ? req.headers["host"][0] : req.headers["host"] || "localhost:3000";
   const forwardedProto = Array.isArray(req.headers["x-forwarded-proto"])
     ? req.headers["x-forwarded-proto"][0]
@@ -297,33 +299,31 @@ export async function handleDevEmailChangeRequest(
     process.env.NODE_ENV !== "production" &&
     process.env.ALLOW_DEV_VERIFICATION_LINK === "true";
 
-  console.log(`[Dev Server] Email Change Requested for UID ${uid} -> ${newEmail}`);
-  if (allowDevLink) {
-    console.log(`[Dev Server] Dev Verification link: ${verificationLink}`);
-  }
+  const built = buildEmailChangeVerificationEmail({
+    verificationLink,
+    newEmail,
+    expiresInMinutes: 5,
+    appUrl: origin,
+  });
 
-  if (resendApiKey) {
-    try {
-      await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({
-          from:
-            process.env.RESEND_FROM_EMAIL ||
-            process.env.MAIL_FROM ||
-            "LinkCloud Security <noreply@resend.dev>",
-          to: [newEmail],
-          subject: "Confirm your LinkCloud email change",
-          html: `<p>Please click this link to confirm your email change: <a href="${verificationLink}">${verificationLink}</a>. Link is valid for 5 minutes.</p>`,
-        }),
-      });
-      console.log(`[Dev Server] Resend email dispatched to ${newEmail}`);
-    } catch (e) {
-      console.warn("[Dev Server] Resend dispatch notice:", e);
-    }
+  const mailResult = await sendMail(createNodeMailStore(firestore), process.env as any, {
+    event: "email_change_verification",
+    to: newEmail,
+    subject: built.subject,
+    html: built.html,
+    text: built.text,
+    uid,
+    actorUid: uid,
+    actorEmail: currentAuthEmail,
+    isForced: true,
+    critical: true,
+    skipQueueInsert: true,
+    maxAttempts: 1,
+    idempotencyKey: `lc-email-change-${requestId}`,
+  });
+
+  if (!mailResult.sent && !allowDevLink) {
+    console.warn(`[Dev Server] Email-change delivery note (${mailResult.reason}):`, mailResult.errorSummary);
   }
 
   sendJson(res, {

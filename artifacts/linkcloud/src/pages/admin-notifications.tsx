@@ -26,10 +26,11 @@ import {
   ADMIN_TEXTAREA_CLASS,
   ADMIN_SELECT_CLASS,
 } from "@/components/admin/AdminConsoleUI";
+import EmailTemplatesStudio from "@/components/admin/EmailTemplatesStudio";
 import { toast } from "sonner";
-import { Bell, Send, Trash2, User, Megaphone, RefreshCw, Mail } from "lucide-react";
+import { Bell, Send, Trash2, User, Megaphone, RefreshCw, Mail, FileText } from "lucide-react";
 
-type NotificationTab = "dispatch" | "mail_logs";
+type NotificationTab = "dispatch" | "mail_logs" | "templates";
 type MailLogFilter = "all" | "sent" | "skipped" | "failed";
 
 function formatMailTimestamp(raw: any): string {
@@ -187,7 +188,7 @@ export default function AdminNotifications() {
     >
       <AdminSubTabs
         activeKey={activeTab}
-        onSelect={setActiveTab}
+        onSelect={handleTabChange}
         items={[
           {
             key: "dispatch",
@@ -201,10 +202,18 @@ export default function AdminNotifications() {
             count: mailLogs.length,
             icon: Mail,
           },
+          {
+            key: "templates",
+            label: "Email Templates",
+            count: 11,
+            icon: FileText,
+          },
         ]}
       />
 
-      {activeTab === "dispatch" ? (
+      {activeTab === "templates" ? (
+        <EmailTemplatesStudio />
+      ) : activeTab === "dispatch" ? (
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             {/* Broadcast Form */}

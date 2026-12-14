@@ -9,7 +9,9 @@ import {
 } from "./_common";
 import { verifyFirebaseIdToken } from "./_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc } from "./_firestore";
-import { sendEmailViaResend, buildEmailChangeTemplate } from "./_resend";
+import { createCfMailStore } from "../_mail-store";
+import { buildEmailChangeVerificationEmail } from "../../../src/lib/email-templates";
+import { sendMail } from "../../../src/lib/mail-core";
 
 const COOLDOWN_MS = 30 * 1000; // 30 seconds
 const EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
@@ -62,7 +64,7 @@ export async function onRequestPost(context: {
     // 2. Fetch active request state from Firestore
     const activeDoc = await firestoreGetDoc(`users/${uid}/emailChanges/active`, env);
     if (!activeDoc || !activeDoc.targetEmail) {
-      return errorResponse("No active email change request found to resend.", 404);
+      return errorResponse("No active email change request found to resend.", 404, undefined, {}, request, env);
     }
 
     const targetEmail = (activeDoc.targetEmail || pendingEmail).trim().toLowerCase();
@@ -71,7 +73,11 @@ export async function onRequestPost(context: {
     if (activeDoc.status === "VERIFIED" || activeDoc.status === "COMPLETED") {
       return errorResponse(
         "Email verification has already been completed. Please click 'Refresh Verification Status' in your LinkCloud dashboard to complete the change.",
-        400
+        400,
+        undefined,
+        {},
+        request,
+        env
       );
     }
 
@@ -84,7 +90,9 @@ export async function onRequestPost(context: {
         `Please wait ${waitSec}s before requesting another verification email.`,
         429,
         { retryAfter: waitSec },
-        { "Retry-After": String(waitSec) }
+        { "Retry-After": String(waitSec) },
+        request,
+        env
       );
     }
 
@@ -134,7 +142,7 @@ export async function onRequestPost(context: {
       env
     );
 
-    // 5. Send verification email via Resend
+    // 5. Send verification email via unified mail-core
     const origin =
       env.APP_URL ||
       env.VITE_APP_URL ||
@@ -142,21 +150,30 @@ export async function onRequestPost(context: {
 
     const verificationLink = `${origin}/acctmgmt?mode=verifyAndChangeEmail&reqId=${newRequestId}&uid=${uid}&token=${rawToken}`;
 
-    const html = buildEmailChangeTemplate({
+    const built = buildEmailChangeVerificationEmail({
       verificationLink,
       newEmail: targetEmail,
       expiresInMinutes: 5,
+      appUrl: origin,
     });
 
-    try {
-      await sendEmailViaResend({
-        to: targetEmail,
-        subject: "Confirm your LinkCloud email change",
-        html,
-        env,
-      });
-    } catch (emailErr: any) {
-      console.error("[EMAIL RESEND FAILED]", emailErr);
+    const mailResult = await sendMail(createCfMailStore(env), env, {
+      event: "email_change_verification",
+      to: targetEmail,
+      subject: built.subject,
+      html: built.html,
+      text: built.text,
+      uid,
+      actorUid: uid,
+      actorEmail: decodedUser.email || "",
+      isForced: true,
+      critical: true,
+      skipQueueInsert: true,
+      maxAttempts: 1,
+      idempotencyKey: `lc-email-change-${newRequestId}`,
+    });
+
+    if (!mailResult.sent) {
       await Promise.allSettled([
         firestoreSetDoc(
           `emailChangeRequests/${newRequestId}`,
@@ -169,24 +186,50 @@ export async function onRequestPost(context: {
           env
         ),
       ]);
-      if (emailErr?.code === "not_configured" || emailErr?.name === "ResendNotConfiguredError") {
+      if (mailResult.reason === "not_configured" || mailResult.reason === "provider_off") {
         return errorResponse(
-          "Email delivery service is not configured on the server.",
+          "Email delivery service is not configured or disabled on the server.",
           503,
-          { reason: "not_configured" }
+          { reason: mailResult.reason },
+          {},
+          request,
+          env
         );
       }
-      return errorResponse(`Failed to resend verification email: ${emailErr.message}`, 500);
+      if (mailResult.status === "skipped_quota") {
+        return errorResponse(
+          mailResult.errorSummary || "Email quota exhausted. Please try again later.",
+          503,
+          { reason: mailResult.reason },
+          {},
+          request,
+          env
+        );
+      }
+      return errorResponse(
+        `Failed to resend verification email: ${mailResult.errorSummary || "Delivery error"}`,
+        500,
+        undefined,
+        {},
+        request,
+        env
+      );
     }
 
-    return jsonResponse({
-      success: true,
-      requestId: newRequestId,
-      expiresAt,
-      newEmail: targetEmail,
-      nextAllowedAt: now + COOLDOWN_MS,
-      message: "New verification email dispatched. Link is valid for 5 minutes.",
-    });
+    return jsonResponse(
+      {
+        success: true,
+        requestId: newRequestId,
+        expiresAt,
+        newEmail: targetEmail,
+        nextAllowedAt: now + COOLDOWN_MS,
+        message: "New verification email dispatched. Link is valid for 5 minutes.",
+      },
+      200,
+      {},
+      request,
+      env
+    );
   } catch (err: any) {
     const status = Number(err?.status || 0);
     const msg = String(err?.message || "");
@@ -203,7 +246,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Email verification service is temporarily busy. Please try again in a moment."
         : msg || "Internal server error",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

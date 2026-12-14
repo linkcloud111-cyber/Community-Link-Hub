@@ -683,7 +683,13 @@ export async function createGroup(
   const resData: any = await res.json().catch(() => ({}));
   const createdGroupId = resData?.groupId || resData?.id;
   if (!res.ok || !createdGroupId) {
-    throw new Error(resData?.error || "Failed to submit community listing. Please try again.");
+    const err = new Error(
+      resData?.error || "Failed to submit community listing. Please try again."
+    ) as Error & { code?: string; signInUrl?: string; status?: number };
+    if (typeof resData?.code === "string") err.code = resData.code;
+    if (typeof resData?.signInUrl === "string") err.signInUrl = resData.signInUrl;
+    err.status = res.status;
+    throw err;
   }
 
   invalidateAdminStatsCache();

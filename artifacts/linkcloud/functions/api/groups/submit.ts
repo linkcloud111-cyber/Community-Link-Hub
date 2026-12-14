@@ -8,9 +8,12 @@ import {
 } from "../../../src/lib/default-site-settings";
 import {
   buildTransactionalEmail,
-  maskEmailAddress,
-  sendResendEmailWithRetry,
 } from "../../../src/lib/email-templates";
+import { createCfMailStore } from "../_mail-store";
+import {
+  dispatchTurnstileAlertEmailsToWebmasters,
+  sendMail,
+} from "../../../src/lib/mail-core";
 import {
   MAX_VISITOR_EMAIL_SUBMISSIONS_PER_DAY,
   MAX_VISITOR_IP_SUBMISSIONS_PER_WINDOW,
@@ -30,12 +33,13 @@ import {
   validateVisitorEmail,
   verifyTurnstileToken,
 } from "../../../src/lib/group-validation";
-import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
+import { isConfiguredServerWebmasterUid, resolveServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { jsonResponse, errorResponse, corsPreflightResponse, type Env } from "../email-change/_common";
 import { getServiceAccount, verifyFirebaseIdToken } from "../email-change/_firebase-admin";
 import {
   firestoreAddDoc,
   firestoreGetDoc,
+  firestoreListCollection,
   firestoreRunQueryField,
   firestoreSetDoc,
 } from "../email-change/_firestore";
@@ -108,6 +112,84 @@ function generateDocId(prefix: string): string {
   return `${prefix}_${Date.now().toString(36)}_${hex}`;
 }
 
+const TURNSTILE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
+const FRIENDLY_VISITOR_UNAVAILABLE_MSG =
+  "Visitor quick-submit is temporarily unavailable right now. Please sign in to your account to submit your community.";
+
+async function notifyWebmasterTurnstileUnavailableOnce24h(
+  reason: string,
+  env: Env
+): Promise<void> {
+  try {
+    const markerId = "submissionRateLimits/alert_turnstile_unavailable_24h";
+    const existing = await firestoreGetDoc(markerId, env).catch(() => null);
+    const nowMs = Date.now();
+    const lastMs = Number(existing?.lastNotifiedMs || 0);
+    if (lastMs > 0 && nowMs - lastMs < TURNSTILE_ALERT_COOLDOWN_MS) {
+      return;
+    }
+    const nowIso = new Date(nowMs).toISOString();
+    await firestoreSetDoc(
+      markerId,
+      {
+        type: "system_alert",
+        alertKey: "turnstile_unavailable",
+        reason,
+        lastNotifiedMs: nowMs,
+        lastNotifiedAt: nowIso,
+        updatedAt: nowIso,
+      },
+      env,
+      true
+    );
+    await firestoreAddDoc(
+      "audit_logs",
+      {
+        action: "system_alert_visitor_verification_unavailable",
+        actorUid: "system",
+        actorEmail: "",
+        reason,
+        createdAt: nowIso,
+      },
+      env
+    ).catch(() => {});
+
+    const webmasterDocs = await firestoreListCollection("webmaster", env, 10).catch(() => []);
+    const targetUids = new Set<string>();
+    for (const wm of webmasterDocs) {
+      if (wm?.active !== false && typeof wm?.id === "string" && wm.id) {
+        targetUids.add(wm.id);
+      }
+    }
+    const configuredUid = resolveServerWebmasterUid(env as any);
+    if (configuredUid) targetUids.add(configuredUid);
+    for (const wmUid of targetUids) {
+      await firestoreAddDoc(
+        "notifications",
+        {
+          userId: wmUid,
+          type: "system_alert",
+          title: "Visitor verification unavailable",
+          message:
+            "Public group submission blocked a visitor because Turnstile CAPTCHA verification is unavailable. Check Settings > System Toggles & Submissions.",
+          read: false,
+          createdAt: nowIso,
+        },
+        env
+      ).catch(() => {});
+    }
+
+    await dispatchTurnstileAlertEmailsToWebmasters(
+      createCfMailStore(env),
+      env,
+      reason,
+      targetUids
+    );
+  } catch {
+    // Non-blocking telemetry/alert failure
+  }
+}
+
 export async function onRequestPost(context: {
   request: Request;
   env: Env;
@@ -158,11 +240,11 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload.", 400);
+    return fail("Invalid JSON payload.", 400);
   }
 
   if (!body || typeof body !== "object" || Array.isArray(body)) {
-    return errorResponse("Invalid group submission payload.", 400);
+    return fail("Invalid group submission payload.", 400);
   }
 
   const uid = decoded?.uid || "";
@@ -191,7 +273,7 @@ export async function onRequestPost(context: {
         userDoc.suspended === true ||
         userDoc.banned === true)
     ) {
-      return errorResponse("Your account is restricted from submitting groups.", 403);
+      return fail("Your account is restricted from submitting groups.", 403);
     }
 
     const mode = resolveSubmissionMode(siteSettings);
@@ -202,10 +284,10 @@ export async function onRequestPost(context: {
           siteSettings.submissionsClosedMessage.trim()
             ? siteSettings.submissionsClosedMessage.trim()
             : "Link submissions are temporarily paused by Webmaster.";
-        return errorResponse(pausedMsg, 403);
+        return fail(pausedMsg, 403);
       }
       if (mode === "signin" && !uid) {
-        return errorResponse("Authentication required. Please sign in to submit a group.", 401);
+        return fail("Authentication required. Please sign in to submit a group.", 401);
       }
     }
 
@@ -218,46 +300,40 @@ export async function onRequestPost(context: {
     if (isVisitor) {
       // Honeypot silent/neutral check
       if (hasHoneypotTripped(body)) {
-        return errorResponse("Submission could not be processed.", 400);
+        return fail("Submission could not be processed.", 400);
       }
 
       const nameCheck = validateFullName(
         typeof body.submitterName === "string" ? body.submitterName : ""
       );
       if (!nameCheck.valid) {
-        return errorResponse(nameCheck.error || "Please enter your valid full name.", 400);
+        return fail(nameCheck.error || "Please enter your valid full name.", 400);
       }
       visitorName = nameCheck.formatted;
 
       const emailCheck = validateVisitorEmail(body.submitterEmail);
       if (!emailCheck.valid) {
-        return errorResponse(emailCheck.error || "Please enter a valid email address.", 400);
+        return fail(emailCheck.error || "Please enter a valid email address.", 400);
       }
       visitorEmail = emailCheck.cleanEmail;
 
       if (body.visitorConsent !== true) {
-        return errorResponse(
-          "Please agree to the LinkCloud Terms & Conditions and Privacy Policy.",
-          400
-        );
+        return fail("Please agree to the LinkCloud Terms & Conditions and Privacy Policy.", 400);
       }
 
       const blockedList = normalizeBlockedSubmissionEmails(siteSettings?.blockedSubmissionEmails);
       if (isSubmissionEmailBlocked(visitorEmail, blockedList)) {
-        return errorResponse("Unable to process submission with this email address.", 403);
+        return fail("Unable to process submission with this email address.", 403);
       }
 
-      // Fail closed in public visitor mode when TURNSTILE_SECRET_KEY is not configured
+      // Fail closed in public visitor mode when TURNSTILE_SECRET_KEY is not configured or unavailable
       const turnstileCfg = resolveTurnstileConfig(env);
       if (!turnstileCfg.secretKey) {
-        return errorResponse(
-          "Anonymous visitor submissions are temporarily unavailable (missing TURNSTILE_SECRET_KEY).",
-          503,
-          undefined,
-          {},
-          request,
-          env
-        );
+        await notifyWebmasterTurnstileUnavailableOnce24h("missing_secret_key", env);
+        return fail(FRIENDLY_VISITOR_UNAVAILABLE_MSG, 503, {
+          code: "VISITOR_VERIFICATION_UNAVAILABLE",
+          signInUrl: "/login?redirect=%2Fsubmit",
+        });
       }
       const tsCheck = await verifyTurnstileToken({
         secretKey: turnstileCfg.secretKey,
@@ -265,19 +341,22 @@ export async function onRequestPost(context: {
         remoteIp: clientIp,
       });
       if (!tsCheck.ok) {
-        return errorResponse(
-          tsCheck.error || "Security verification failed.",
-          tsCheck.misconfigured ? 503 : 400,
-          undefined,
-          {},
-          request,
-          env
-        );
+        if (tsCheck.misconfigured || tsCheck.serviceUnavailable) {
+          await notifyWebmasterTurnstileUnavailableOnce24h(
+            tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable",
+            env
+          );
+          return fail(FRIENDLY_VISITOR_UNAVAILABLE_MSG, 503, {
+            code: "VISITOR_VERIFICATION_UNAVAILABLE",
+            signInUrl: "/login?redirect=%2Fsubmit",
+          });
+        }
+        return fail(tsCheck.error || "Verification check did not pass. Please retry.", 400);
       }
 
       const nowMs = Date.now();
       if (!checkIsolateIpBurst(clientIp, nowMs)) {
-        return errorResponse(
+        return fail(
           "Too many submissions from your network. Please wait a few minutes and try again.",
           429
         );
@@ -297,7 +376,7 @@ export async function onRequestPost(context: {
 
       const recentIp = filterWindowTimestamps(ipLimitDoc?.timestamps, VISITOR_IP_WINDOW_MS, nowMs);
       if (recentIp.length >= MAX_VISITOR_IP_SUBMISSIONS_PER_WINDOW) {
-        return errorResponse(
+        return fail(
           "Too many submissions from your network. Please wait a few minutes and try again.",
           429
         );
@@ -309,7 +388,7 @@ export async function onRequestPost(context: {
         nowMs
       );
       if (existingEmailTimestamps.length >= MAX_VISITOR_EMAIL_SUBMISSIONS_PER_DAY) {
-        return errorResponse(
+        return fail(
           "This email address has reached the 24-hour limit of 3 community submissions.",
           429
         );
@@ -332,7 +411,7 @@ export async function onRequestPost(context: {
     const limits = getGroupLimits(siteSettings);
     const validated = validateServerGroupSubmissionPayload(body, limits);
     if (!validated.valid || !validated.data) {
-      return errorResponse(validated.error || "Invalid group submission payload.", 400);
+      return fail(validated.error || "Invalid group submission payload.", 400);
     }
 
     const {
@@ -368,12 +447,12 @@ export async function onRequestPost(context: {
     ]);
 
     if (categoryDoc && isRecordDisabled(categoryDoc)) {
-      return errorResponse("Selected category is currently disabled.", 400);
+      return fail("Selected category is currently disabled.", 400);
     }
     if (!categoryDoc) {
       const inDefaults = DEFAULT_CATEGORIES.some((c) => c.id === categoryId);
       if (!inDefaults) {
-        return errorResponse("Selected category is invalid or unavailable.", 400);
+        return fail("Selected category is invalid or unavailable.", 400);
       }
     }
 
@@ -383,7 +462,7 @@ export async function onRequestPost(context: {
         normalizePlatformKey(String(p.name || "")) === normalizePlatformKey(platform)
     );
     if (matchedPlatform && isRecordDisabled(matchedPlatform)) {
-      return errorResponse("Selected platform is currently disabled.", 400);
+      return fail("Selected platform is currently disabled.", 400);
     }
     const defaultPlatform = DEFAULT_PLATFORMS.find(
       (p) => normalizePlatformKey(p.name) === normalizePlatformKey(platform)
@@ -394,28 +473,28 @@ export async function onRequestPost(context: {
       "";
     const linkCheck = validateInviteLink(joinUrl, platform, customInvitePattern);
     if (!linkCheck.valid) {
-      return errorResponse(linkCheck.error || "Invalid invite link format.", 400);
+      return fail(linkCheck.error || "Invalid invite link format.", 400);
     }
 
     const matchedCt = contentTypeDocs.find(
       (c) => String(c.name || "").trim().toLowerCase() === contentType.toLowerCase()
     );
     if (matchedCt && isRecordDisabled(matchedCt)) {
-      return errorResponse("Selected content type is currently disabled.", 400);
+      return fail("Selected content type is currently disabled.", 400);
     }
 
     const matchedLang = languageDocs.find(
       (l) => String(l.name || "").trim().toLowerCase() === language.toLowerCase()
     );
     if (matchedLang && isRecordDisabled(matchedLang)) {
-      return errorResponse("Selected language is currently disabled.", 400);
+      return fail("Selected language is currently disabled.", 400);
     }
 
     const matchedState = stateDocs.find(
       (s) => String(s.name || "").trim().toLowerCase() === state.toLowerCase()
     );
     if (matchedState && isRecordDisabled(matchedState)) {
-      return errorResponse("Selected state is currently disabled.", 400);
+      return fail("Selected state is currently disabled.", 400);
     }
 
     const matchedDistrict = districtDocs.find(
@@ -424,7 +503,7 @@ export async function onRequestPost(context: {
         (!d.stateName || String(d.stateName).trim().toLowerCase() === state.toLowerCase())
     );
     if (matchedDistrict && isRecordDisabled(matchedDistrict)) {
-      return errorResponse("Selected district is currently disabled.", 400);
+      return fail("Selected district is currently disabled.", 400);
     }
 
     const matchedCity = cityDocs.find(
@@ -434,11 +513,11 @@ export async function onRequestPost(context: {
         (!c.districtName || String(c.districtName).trim().toLowerCase() === district.toLowerCase())
     );
     if (matchedCity && isRecordDisabled(matchedCity)) {
-      return errorResponse("Selected city is currently disabled.", 400);
+      return fail("Selected city is currently disabled.", 400);
     }
 
     if (existingByUrl.length > 0) {
-      return errorResponse("This Invite Link has already been submitted to LinkCloud.", 409);
+      return fail("This Invite Link has already been submitted to LinkCloud.", 409);
     }
 
     const groupId = generateDocId("grp");
@@ -498,64 +577,30 @@ export async function onRequestPost(context: {
         true
       ).catch(() => {});
 
-      // Send acknowledgement email to visitor with graceful not_configured fallback + mail_logs
+      // Send acknowledgement email to visitor via unified mail-core (handles not_configured/off/quota/retry/mail_logs)
       const appUrl =
         env.APP_URL || env.SITE_URL || env.VITE_APP_URL || "https://community-link-hub.pages.dev";
-      const apiKey = env.RESEND_API_KEY;
-      let mailStatus: "sent" | "skipped" | "failed" = "skipped";
-      let mailReason = "not_configured";
-      let resendId: string | null = null;
-      let errorSummary: string | undefined;
-
-      if (apiKey && apiKey.trim()) {
-        const built = buildTransactionalEmail({
-          event: "group_submitted",
-          recipientName: visitorName,
-          groupName: validated.data.name,
-          appUrl,
-        });
-        const emailResult = await sendResendEmailWithRetry({
-          apiKey,
-          from:
-            env.RESEND_FROM_EMAIL || env.MAIL_FROM || "LinkCloud <noreply@resend.dev>",
-          to: visitorEmail,
-          subject: built.subject,
-          html: built.html,
-          text: built.text,
-          idempotencyKey: `lc-group-submitted-${groupId}`,
-        });
-        if (emailResult.sent) {
-          mailStatus = "sent";
-          mailReason = "delivered";
-          resendId = emailResult.id || null;
-        } else if (emailResult.skipped) {
-          mailStatus = "skipped";
-          mailReason = emailResult.reason || "skipped";
-        } else {
-          mailStatus = "failed";
-          mailReason = "provider_error";
-          errorSummary = emailResult.errorSummary || "Delivery failed";
-        }
-      }
-
-      await firestoreAddDoc(
-        "mail_logs",
-        {
-          event: "group_submitted",
-          uid: null,
-          groupId,
-          recipientMasked: maskEmailAddress(visitorEmail),
-          isForced: false,
-          actorUid: "visitor",
-          actorEmail: "",
-          status: mailStatus,
-          reason: mailReason,
-          ...(resendId ? { resendId } : {}),
-          ...(errorSummary ? { errorSummary } : {}),
-          createdAt: nowIso,
-        },
-        env
-      ).catch(() => {});
+      const built = buildTransactionalEmail({
+        event: "group_submitted",
+        recipientName: visitorName,
+        groupName: validated.data.name,
+        appUrl,
+      });
+      await sendMail(createCfMailStore(env), env, {
+        event: "group_submitted",
+        to: visitorEmail,
+        recipientName: visitorName,
+        groupId,
+        subject: built.subject,
+        html: built.html,
+        text: built.text,
+        uid: null,
+        actorUid: "visitor",
+        actorEmail: "",
+        isForced: false,
+        critical: false,
+        idempotencyKey: `lc-group-submitted-${groupId}`,
+      }).catch(() => {});
     }
 
     if (safeStatus === "approved") {

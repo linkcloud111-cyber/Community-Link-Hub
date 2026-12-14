@@ -61,11 +61,11 @@ export async function onRequestPost(context: {
       const reqDoc = await firestoreGetDoc(`emailChangeRequests/${targetReqId}`, env);
       if (reqDoc) {
         if (reqDoc.userId && reqDoc.userId !== uid) {
-          return errorResponse("Forbidden: Cannot cancel another user's email change request.", 403);
+          return errorResponse("Forbidden: Cannot cancel another user's email change request.", 403, undefined, {}, request, env);
         }
         const st = String(reqDoc.status || "").toLowerCase();
         if (st === "verified" || st === "completed") {
-          return errorResponse("Email change has already been verified and cannot be cancelled.", 400);
+          return errorResponse("Email change has already been verified and cannot be cancelled.", 400, undefined, {}, request, env);
         }
         await firestoreSetDoc(
           `emailChangeRequests/${targetReqId}`,
@@ -75,7 +75,7 @@ export async function onRequestPost(context: {
       } else if (activeDoc) {
         const activeStatus = String(activeDoc.status || "").toLowerCase();
         if (activeStatus === "verified" || activeStatus === "completed") {
-          return errorResponse("Email change has already been verified and cannot be cancelled.", 400);
+          return errorResponse("Email change has already been verified and cannot be cancelled.", 400, undefined, {}, request, env);
         }
       }
     }
@@ -109,10 +109,16 @@ export async function onRequestPost(context: {
       env
     ).catch(() => {});
 
-    return jsonResponse({
-      success: true,
-      message: "Email change request successfully cancelled.",
-    });
+    return jsonResponse(
+      {
+        success: true,
+        message: "Email change request successfully cancelled.",
+      },
+      200,
+      {},
+      request,
+      env
+    );
   } catch (err: any) {
     const status = Number(err?.status || 0);
     const msg = String(err?.message || "");
@@ -129,7 +135,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Service is temporarily busy. Please try again in a moment."
         : msg || "Internal server error",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      request,
+      env
     );
   }
 }

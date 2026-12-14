@@ -97,6 +97,9 @@ export default function Submit() {
     enabled: false,
     siteKey: String(import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim(),
   });
+  const [turnstileStatus, setTurnstileStatus] = useState<
+    "loading" | "ready" | "unavailable" | "error"
+  >("loading");
   const [turnstileToken, setTurnstileToken] = useState("");
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
@@ -162,19 +165,29 @@ export default function Submit() {
   const isVisitorFlow = submissionMode === "public" && !user;
 
   useEffect(() => {
-    if (!isVisitorFlow) return;
+    if (!isVisitorFlow) {
+      setTurnstileStatus("ready");
+      return;
+    }
     let active = true;
+    setTurnstileStatus("loading");
     fetch("/api/groups/submit")
       .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (!active || !data) return;
-        const siteKey = String(data.turnstileSiteKey || import.meta.env.VITE_TURNSTILE_SITE_KEY || "").trim();
-        setTurnstileConfig({
-          enabled: Boolean(data.turnstileEnabled && siteKey),
-          siteKey,
-        });
+        if (!active) return;
+        const siteKey = String(
+          data?.turnstileSiteKey || import.meta.env.VITE_TURNSTILE_SITE_KEY || ""
+        ).trim();
+        const enabled = Boolean(data?.turnstileEnabled && siteKey);
+        setTurnstileConfig({ enabled, siteKey });
+        setTurnstileStatus(enabled ? "ready" : "unavailable");
       })
-      .catch(() => {});
+      .catch(() => {
+        if (active) {
+          setTurnstileConfig((prev) => ({ ...prev, enabled: false }));
+          setTurnstileStatus("unavailable");
+        }
+      });
     return () => {
       active = false;
     };
@@ -198,9 +211,15 @@ export default function Submit() {
       }
       turnstileWidgetIdRef.current = ts.render(turnstileContainerRef.current, {
         sitekey: turnstileConfig.siteKey,
-        callback: (token: string) => setTurnstileToken(token || ""),
+        callback: (token: string) => {
+          setTurnstileToken(token || "");
+          setTurnstileStatus("ready");
+        },
         "expired-callback": () => setTurnstileToken(""),
-        "error-callback": () => setTurnstileToken(""),
+        "error-callback": () => {
+          setTurnstileToken("");
+          setTurnstileStatus("error");
+        },
       });
     };
 
@@ -212,12 +231,22 @@ export default function Submit() {
       );
       if (existingScript) {
         existingScript.addEventListener("load", renderWidget, { once: true });
+        existingScript.addEventListener(
+          "error",
+          () => {
+            if (!cancelled) setTurnstileStatus("error");
+          },
+          { once: true }
+        );
       } else {
         const script = document.createElement("script");
         script.src = "https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit";
         script.async = true;
         script.defer = true;
         script.onload = renderWidget;
+        script.onerror = () => {
+          if (!cancelled) setTurnstileStatus("error");
+        };
         document.head.appendChild(script);
       }
     }
@@ -310,8 +339,13 @@ export default function Submit() {
     const linkCheck = validateInviteLink(form.joinUrl, form.platform, activePlatform?.invitePattern);
     if (!linkCheck.valid) return linkCheck.error || linkHints.exampleError;
     if (!termsAccepted) return "15. Please confirm the Terms & Conditions checkbox";
-    if (!user && submissionMode === "public" && turnstileConfig.enabled && !turnstileToken) {
-      return "Please complete the security verification check.";
+    if (!user && submissionMode === "public") {
+      if (!turnstileConfig.enabled || turnstileStatus === "unavailable" || turnstileStatus === "error") {
+        return "Visitor quick-submit is temporarily paused right now. Please sign in to submit your community.";
+      }
+      if (!turnstileToken) {
+        return "Please complete the verification check before submitting.";
+      }
     }
     return null;
   };
@@ -421,7 +455,15 @@ export default function Submit() {
       setSubmitted(true);
     } catch (err: any) {
       console.error(err);
-      toast.error(err.message || "Failed to submit. Please try again.");
+      if (err?.code === "VISITOR_VERIFICATION_UNAVAILABLE" || err?.status === 503) {
+        setTurnstileStatus("unavailable");
+        setPreviewOpen(false);
+        toast.error(
+          "Visitor quick-submit is temporarily unavailable right now. Please sign in to submit your community."
+        );
+      } else {
+        toast.error(err.message || "Failed to submit. Please try again.");
+      }
       if (!user && turnstileConfig.enabled && (window as any).turnstile && turnstileWidgetIdRef.current) {
         try {
           (window as any).turnstile.reset(turnstileWidgetIdRef.current);
@@ -598,6 +640,41 @@ export default function Submit() {
           </ul>
         </div>
       </div>
+
+      {isVisitorFlow && (turnstileStatus === "unavailable" || turnstileStatus === "error") && (
+        <div
+          role="alert"
+          className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 sm:p-5 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-sm"
+        >
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="space-y-1">
+              <p className="font-semibold text-foreground">
+                Visitor quick-submit is temporarily paused
+              </p>
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                {turnstileStatus === "error"
+                  ? "We could not load the verification check on this connection. You can still submit right away by signing in."
+                  : "Guest verification is currently unavailable. Please sign in to your account to submit your community."}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <Link
+              href="/login?redirect=%2Fsubmit"
+              className="inline-flex items-center justify-center px-4 py-2.5 bg-primary text-primary-foreground text-xs font-semibold rounded-xl hover:bg-primary/90 transition whitespace-nowrap"
+            >
+              Sign in to submit
+            </Link>
+            <Link
+              href="/register?redirect=%2Fsubmit"
+              className="inline-flex items-center justify-center px-3.5 py-2.5 bg-background border border-border text-foreground text-xs font-semibold rounded-xl hover:bg-muted transition whitespace-nowrap"
+            >
+              Create Account
+            </Link>
+          </div>
+        </div>
+      )}
 
       <form onSubmit={handleOpenPreview} className="space-y-8">
         {/* Invisible honeypot field against automated spam bots */}
@@ -1176,10 +1253,32 @@ export default function Submit() {
             </label>
           </div>
 
-          {isVisitorFlow && turnstileConfig.enabled && (
+          {isVisitorFlow && turnstileConfig.enabled && turnstileStatus !== "unavailable" && (
             <div className="space-y-2 pt-1">
-              <p className="text-xs font-semibold text-foreground">Security Verification *</p>
+              <p className="text-xs font-semibold text-foreground">Verification Check *</p>
               <div ref={turnstileContainerRef} className="min-h-[65px]" />
+              {turnstileStatus === "error" && (
+                <p className="text-xs text-amber-600 dark:text-amber-400">
+                  Verification check did not load.{" "}
+                  <Link href="/login?redirect=%2Fsubmit" className="underline font-semibold text-primary">
+                    Sign in to submit
+                  </Link>
+                  .
+                </p>
+              )}
+            </div>
+          )}
+          {isVisitorFlow && (!turnstileConfig.enabled || turnstileStatus === "unavailable") && (
+            <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs flex flex-wrap items-center justify-between gap-3">
+              <span className="text-foreground">
+                Guest verification is unavailable right now. Please sign in to submit your listing.
+              </span>
+              <Link
+                href="/login?redirect=%2Fsubmit"
+                className="px-3.5 py-2 rounded-lg bg-primary text-primary-foreground font-semibold hover:bg-primary/90 transition whitespace-nowrap"
+              >
+                Sign in to submit
+              </Link>
             </div>
           )}
         </div>
@@ -1207,7 +1306,12 @@ export default function Submit() {
 
             <button
               type="submit"
-              disabled={!termsAccepted || checkingDuplicates || logoUploading}
+              disabled={
+                !termsAccepted ||
+                checkingDuplicates ||
+                logoUploading ||
+                (isVisitorFlow && (!turnstileConfig.enabled || turnstileStatus === "unavailable" || turnstileStatus === "error"))
+              }
               className="w-full sm:w-auto flex items-center justify-center gap-2 px-8 py-3.5 bg-primary text-primary-foreground font-extrabold rounded-2xl hover:bg-primary/90 transition shadow-lg shadow-primary/20 disabled:opacity-50"
             >
               {checkingDuplicates ? (

@@ -14,6 +14,9 @@ import { normalizeIndianMobileNumber, validateFullName } from "../lib/group-vali
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
 import { buildCorsHeaders } from "../lib/cors-config";
 import { invalidateNodeSeoCaches } from "./seo-endpoints";
+import { evaluateServerReadiness } from "../lib/readiness";
+import { createNodeMailStore } from "./mail-store-node";
+import { processEmailRetryQueue } from "../lib/mail-core";
 
 let adminApp: App | null = null;
 
@@ -949,6 +952,38 @@ export async function handleAdminStatsRequest(
   }
 }
 
+export async function handleAdminReadinessRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "GET") {
+    sendJson(res, { error: "Method not allowed. Use GET." }, 405, req);
+    return;
+  }
+
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+
+  res.setHeader("Cache-Control", "no-store");
+  sendJson(
+    res,
+    {
+      success: true,
+      readiness: evaluateServerReadiness(process.env),
+      timestamp: new Date().toISOString(),
+    },
+    200,
+    req
+  );
+}
+
 /**
  * Migration Dry-Run Endpoint: Scans Firestore, detects legacy UIDs, orphaned records,
  * and inconsistencies WITHOUT modifying any production data.
@@ -1292,6 +1327,17 @@ export async function handleAdminCleanupUnverifiedRequest(
       results.push({ uid, email: cleanEmail, status: "CLEANED_SUCCESSFULLY" });
     }
 
+    let emailQueueProcessed: any = null;
+    try {
+      emailQueueProcessed = await processEmailRetryQueue(
+        createNodeMailStore(firestore),
+        process.env as any,
+        25
+      );
+    } catch (qErr: any) {
+      console.warn("[Admin API] Email retry queue notice:", qErr?.message || qErr);
+    }
+
     sendJson(res, {
       success: true,
       message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}`,
@@ -1301,6 +1347,7 @@ export async function handleAdminCleanupUnverifiedRequest(
       skippedVerifiedCount,
       skippedRecentCount,
       skippedProtectedCount,
+      emailQueueProcessed,
       results,
     });
   } catch (err: any) {

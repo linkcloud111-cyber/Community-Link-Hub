@@ -48,7 +48,7 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const uid = decoded.uid;
@@ -56,13 +56,13 @@ export async function onRequestPost(context: {
   const rawPhone = typeof body.phone === "string" ? body.phone.trim() : "";
   const norm = normalizeIndianMobileNumber(rawPhone);
   if (!norm.valid) {
-    return errorResponse("Please enter a valid 10-digit Indian mobile number.", 400);
+    return errorResponse("Please enter a valid 10-digit Indian mobile number.", 400, undefined, {}, request, env);
   }
 
   try {
     const userDoc = await firestoreGetDoc(`users/${encodedUid}`, env);
     if (!userDoc) {
-      return errorResponse("User profile was not found.", 404);
+      return errorResponse("User profile was not found.", 404, undefined, {}, request, env);
     }
 
     const existingStatus = String(userDoc.status || "active").toLowerCase();
@@ -73,7 +73,7 @@ export async function onRequestPost(context: {
       userDoc.suspended === true ||
       userDoc.banned === true
     ) {
-      return errorResponse("Restricted accounts cannot modify profile contact details.", 403);
+      return errorResponse("Restricted accounts cannot modify profile contact details.", 403, undefined, {}, request, env);
     }
 
     const wmDoc = await firestoreGetDoc(`webmaster/${encodedUid}`, env);
@@ -91,7 +91,7 @@ export async function onRequestPost(context: {
     if (!tokenProvesPhone && !isWebmaster) {
       const siteSettings = await firestoreGetDoc("settings/site", env);
       if (siteSettings && siteSettings.profileEditingEnabled === false) {
-        return errorResponse("Profile editing is currently paused by the webmaster.", 403);
+        return errorResponse("Profile editing is currently paused by the webmaster.", 403, undefined, {}, request, env);
       }
     }
 
@@ -99,7 +99,7 @@ export async function onRequestPost(context: {
     for (const variation of norm.variations) {
       const existingIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(variation)}`, env);
       if (existingIdx && existingIdx.uid && String(existingIdx.uid) !== uid) {
-        return errorResponse("This mobile number is already registered with another LinkCloud account.", 409);
+        return errorResponse("This mobile number is already registered with another LinkCloud account.", 409, undefined, {}, request, env);
       }
     }
 

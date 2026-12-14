@@ -3,7 +3,17 @@ import { buildCorsHeaders } from "../../../src/lib/cors-config";
 export interface Env {
   RESEND_API_KEY?: string;
   RESEND_FROM_EMAIL?: string;
+  RESEND_WEBHOOK_SECRET?: string;
   MAIL_FROM?: string;
+  MAILJET_API_KEY?: string;
+  MAILJET_API_SECRET?: string;
+  MAILJET_FROM_EMAIL?: string;
+  MAILJET_FROM_NAME?: string;
+  MAILJET_WEBHOOK_SECRET?: string;
+  CLOUDINARY_CLOUD_NAME?: string;
+  VITE_CLOUDINARY_CLOUD_NAME?: string;
+  CLOUDINARY_API_KEY?: string;
+  CLOUDINARY_API_SECRET?: string;
   FIREBASE_SERVICE_ACCOUNT_KEY?: string;
   FIREBASE_PROJECT_ID?: string;
   VITE_FIREBASE_PROJECT_ID?: string;

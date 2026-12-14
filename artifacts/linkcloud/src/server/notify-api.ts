@@ -1,17 +1,18 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp, verifyWebmasterToken } from "./admin-api";
+import { createNodeMailStore } from "./mail-store-node";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
 import { buildCorsHeaders } from "../lib/cors-config";
 import {
   ALL_EMAIL_EVENTS,
+  EVENT_TO_MANAGED_TEMPLATE_KEY,
   buildTransactionalEmail,
   isForcedEmailEvent,
   isValidTransactionalEmailEvent,
-  maskEmailAddress,
-  sendResendEmailWithRetry,
   type TransactionalEmailEvent,
 } from "../lib/email-templates";
+import { sendMail } from "../lib/mail-core";
 
 function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMessage) {
   const effectiveReq = req || (res as any).req;
@@ -46,44 +47,27 @@ function parseBody(req: IncomingMessage): Promise<any> {
   });
 }
 
-function shouldSkipOptionalPreference(
-  event: TransactionalEmailEvent,
-  userData: Record<string, any> | null
-): string | null {
-  if (!userData || isForcedEmailEvent(event)) return null;
-  if (userData.emailAlerts === false) {
-    return "user_opted_out_email_alerts";
-  }
-  if (
-    (event === "group_approved" || event === "group_changes_requested") &&
-    userData.groupApprovalAlerts === false
-  ) {
-    return "user_opted_out_group_alerts";
-  }
-  return null;
-}
-
 /**
  * POST /api/admin/notify-user
- * Dispatches transactional notification emails via Resend with preference gating,
- * idempotency key, single 5xx retry, graceful not_configured fallback, and /mail_logs auditing.
+ * Dispatches transactional notification emails via unified mail-core (single configured provider,
+ * preference gating, atomic quota tracking, +15m retry queue, and /mail_logs auditing).
  */
 export async function handleAdminNotifyUserRequest(
   req: IncomingMessage,
   res: ServerResponse
 ) {
   if (req.method === "OPTIONS") {
-    sendJson(res, {}, 204);
+    sendJson(res, {}, 204, req);
     return;
   }
   if (req.method !== "POST") {
-    sendJson(res, { error: "Method not allowed. Use POST." }, 405);
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
     return;
   }
 
   const authResult = await verifyWebmasterToken(req);
   if (!authResult.valid) {
-    sendJson(res, { error: authResult.error || "Unauthorized" }, authResult.statusCode || 401);
+    sendJson(res, { error: authResult.error || "Unauthorized" }, authResult.statusCode || 401, req);
     return;
   }
 
@@ -95,7 +79,8 @@ export async function handleAdminNotifyUserRequest(
       {
         error: `Invalid event type. Supported events: ${ALL_EMAIL_EVENTS.join(", ")}`,
       },
-      400
+      400,
+      req
     );
     return;
   }
@@ -105,18 +90,17 @@ export async function handleAdminNotifyUserRequest(
   const explicitTo = typeof body?.to === "string" ? body.to.trim() : "";
 
   if (!uid && !explicitTo) {
-    sendJson(res, { error: "Either recipient uid or email address (to) is required." }, 400);
+    sendJson(res, { error: "Either recipient uid or email address (to) is required." }, 400, req);
     return;
   }
 
   const app = getFirebaseAdminApp();
   if (!app) {
-    sendJson(res, { error: "Database service unavailable." }, 503);
+    sendJson(res, { error: "Database service unavailable." }, 503, req);
     return;
   }
 
   const firestore = getFirestore(app);
-  const nowIso = new Date().toISOString();
   const actorUid = authResult.uid || "webmaster";
   const actorEmail = resolveWebmasterActorEmail(authResult.email);
   const isForced = isForcedEmailEvent(event);
@@ -155,138 +139,113 @@ export async function handleAdminNotifyUserRequest(
     console.warn("[Mail Notify] User lookup warning:", lookupErr?.message || lookupErr);
   }
 
-  const writeMailLog = async (entry: Record<string, any>) => {
-    try {
-      await firestore.collection("mail_logs").add({
-        event,
-        uid: uid || null,
-        recipientMasked: recipientEmail ? maskEmailAddress(recipientEmail) : "",
-        isForced,
-        actorUid,
-        actorEmail,
-        createdAt: nowIso,
-        ...entry,
-      });
-    } catch (logErr: any) {
-      console.warn("[Mail Notify] Failed to write /mail_logs:", logErr?.message || logErr);
-    }
-  };
-
-  // Check optional user preferences
-  const optOutReason = shouldSkipOptionalPreference(event, userData);
-  if (optOutReason) {
-    await writeMailLog({
-      status: "skipped",
-      reason: optOutReason,
-    });
-    sendJson(res, {
-      success: true,
-      sent: false,
-      skipped: true,
-      reason: optOutReason,
-      event,
-      isForced,
-    });
-    return;
-  }
-
-  if (!recipientEmail || !recipientEmail.includes("@")) {
-    await writeMailLog({
-      status: "skipped",
-      reason: "no_recipient_email",
-    });
-    sendJson(res, {
-      success: true,
-      sent: false,
-      skipped: true,
-      reason: "no_recipient_email",
-      event,
-      isForced,
-    });
-    return;
-  }
-
-  const apiKey = process.env.RESEND_API_KEY;
-  if (!apiKey || !apiKey.trim()) {
-    await writeMailLog({
-      status: "skipped",
-      reason: "not_configured",
-    });
-    sendJson(res, {
-      success: true,
-      sent: false,
-      skipped: true,
-      reason: "not_configured",
-      event,
-      isForced,
-    });
-    return;
-  }
-
   const appUrl =
     process.env.APP_URL ||
     process.env.SITE_URL ||
     process.env.VITE_APP_URL ||
     "https://community-link-hub.pages.dev";
 
+  const store = createNodeMailStore(firestore);
+  const managedKey = EVENT_TO_MANAGED_TEMPLATE_KEY[event];
+  const [templateOverride, siteSettings] = await Promise.all([
+    managedKey ? store.getDoc(`emailTemplates/${managedKey}`).catch(() => null) : Promise.resolve(null),
+    store.getDoc("settings/site").catch(() => null),
+  ]);
+
   const built = buildTransactionalEmail({
     event,
     recipientName,
+    recipientEmail,
+    recipientPhone: typeof userData?.phone === "string" ? userData.phone : undefined,
+    recipientUid: uid || (typeof userData?.uid === "string" ? userData.uid : undefined),
+    recipientAccountUid: typeof userData?.accountUid === "string" ? userData.accountUid : undefined,
     groupName: typeof body?.groupName === "string" ? body.groupName : undefined,
     reason: typeof body?.reason === "string" ? body.reason : undefined,
     suspendedUntil: typeof body?.suspendedUntil === "string" ? body.suspendedUntil : null,
+    suspensionDuration: typeof body?.suspensionDuration === "string" ? body.suspensionDuration : undefined,
+    violatedPolicy: typeof body?.violatedPolicy === "string" ? body.violatedPolicy : undefined,
+    decisionId: typeof body?.decisionId === "string" ? body.decisionId : undefined,
+    appealReference: typeof body?.appealReference === "string" ? body.appealReference : undefined,
+    requestId: typeof body?.requestId === "string" ? body.requestId : undefined,
+    requestDate: typeof body?.requestDate === "string" ? body.requestDate : undefined,
+    approvedBy: typeof body?.approvedBy === "string" ? body.approvedBy : undefined,
+    reviewedBy: typeof body?.reviewedBy === "string" ? body.reviewedBy : undefined,
+    nextSteps: typeof body?.nextSteps === "string" ? body.nextSteps : undefined,
     subject: typeof body?.subject === "string" ? body.subject : undefined,
     replyMessage: typeof body?.replyMessage === "string" ? body.replyMessage : undefined,
     announcementTitle: typeof body?.announcementTitle === "string" ? body.announcementTitle : undefined,
     announcementMessage:
       typeof body?.announcementMessage === "string" ? body.announcementMessage : undefined,
     appUrl,
+    brand: {
+      siteName: typeof siteSettings?.siteName === "string" ? siteSettings.siteName : undefined,
+      siteTagline: typeof siteSettings?.siteTagline === "string" ? siteSettings.siteTagline : undefined,
+      supportEmail:
+        (typeof siteSettings?.supportEmail === "string" && siteSettings.supportEmail.trim()) ||
+        (typeof siteSettings?.officialContactEmail === "string" && siteSettings.officialContactEmail.trim()) ||
+        undefined,
+      appUrl,
+    },
+    templateOverride: templateOverride as any,
   });
-
-  const callerKey =
-    typeof body?.idempotencyKey === "string" ? body.idempotencyKey.trim() : "";
-  const idempotencyKey =
-    callerKey ||
-    `lc-${event}-${uid || maskEmailAddress(recipientEmail)}-${Date.now()}-${Math.random()
-      .toString(36)
-      .slice(2, 8)}`;
-
-  const result = await sendResendEmailWithRetry({
-    apiKey,
-    from:
-      process.env.RESEND_FROM_EMAIL ||
-      process.env.MAIL_FROM ||
-      "LinkCloud Security <noreply@resend.dev>",
+  const result = await sendMail(store, process.env as any, {
+    event,
     to: recipientEmail,
     subject: built.subject,
     html: built.html,
     text: built.text,
-    idempotencyKey,
+    uid: uid || null,
+    recipientName,
+    actorUid,
+    actorEmail,
+    isForced,
+    critical: isForced,
+    userData,
+    idempotencyKey: typeof body?.idempotencyKey === "string" ? body.idempotencyKey.trim() : undefined,
   });
 
   if (result.skipped) {
-    await writeMailLog({
-      status: "skipped",
-      reason: result.reason || "skipped",
-    });
-    sendJson(res, {
-      success: true,
-      sent: false,
-      skipped: true,
-      reason: result.reason || "skipped",
-      event,
-      isForced,
-    });
+    sendJson(
+      res,
+      {
+        success: true,
+        sent: false,
+        skipped: true,
+        status: result.status,
+        reason: result.reason || "skipped",
+        provider: result.provider,
+        mailLogId: result.mailLogId,
+        event,
+        isForced,
+      },
+      200,
+      req
+    );
     return;
   }
 
   if (!result.sent) {
-    await writeMailLog({
-      status: "failed",
-      reason: "provider_error",
-      errorSummary: result.errorSummary || "Delivery failed",
-      statusCode: result.statusCode || 502,
-    });
+    if (result.queued) {
+      sendJson(
+        res,
+        {
+          success: true,
+          sent: false,
+          skipped: false,
+          queued: true,
+          status: result.status,
+          reason: result.reason,
+          nextRetryAt: result.nextRetryAt,
+          provider: result.provider,
+          mailLogId: result.mailLogId,
+          event,
+          isForced,
+        },
+        202,
+        req
+      );
+      return;
+    }
     sendJson(
       res,
       {
@@ -294,25 +253,30 @@ export async function handleAdminNotifyUserRequest(
         sent: false,
         skipped: false,
         error: result.errorSummary || "Failed to send transactional email.",
+        provider: result.provider,
+        mailLogId: result.mailLogId,
         event,
       },
-      502
+      502,
+      req
     );
     return;
   }
 
-  await writeMailLog({
-    status: "sent",
-    reason: "delivered",
-    resendId: result.id || null,
-  });
-
-  sendJson(res, {
-    success: true,
-    sent: true,
-    skipped: false,
-    id: result.id || null,
-    event,
-    isForced,
-  });
+  sendJson(
+    res,
+    {
+      success: true,
+      sent: true,
+      skipped: false,
+      status: result.status,
+      provider: result.provider,
+      mailLogId: result.mailLogId,
+      id: result.id || null,
+      event,
+      isForced,
+    },
+    200,
+    req
+  );
 }

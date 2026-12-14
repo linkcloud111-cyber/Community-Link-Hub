@@ -5,8 +5,11 @@ import { handleAdminDeleteCmsPage } from "../../../../src/server/cms-core";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 import { purgeCfSitemapEdgeCache } from "../../../sitemap.xml";
 
-export async function onRequestOptions(): Promise<Response> {
-  return cfCmsOptions("DELETE, POST, OPTIONS");
+export async function onRequestOptions(context: {
+  request: Request;
+  env: Env;
+}): Promise<Response> {
+  return cfCmsOptions("DELETE, POST, OPTIONS", context.request, context.env);
 }
 
 async function handleDelete(context: { request: Request; env: Env }): Promise<Response> {
@@ -32,9 +35,9 @@ async function handleDelete(context: { request: Request; env: Env }): Promise<Re
     if (res.status >= 200 && res.status < 300) {
       await purgeCfSitemapEdgeCache(context.request.url);
     }
-    return cfResultResponse(res);
+    return cfResultResponse(res, context.request, context.env);
   } catch (err: any) {
-    return handleAdminFirestoreError(err, "Failed to delete CMS page");
+    return handleAdminFirestoreError(err, "Failed to delete CMS page", context.request, context.env);
   }
 }
 

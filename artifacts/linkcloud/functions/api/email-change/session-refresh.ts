@@ -194,7 +194,11 @@ export async function onRequestPost(context: {
       isTransient
         ? "Session refresh service is temporarily busy. Please try again in a moment."
         : msg || "Failed to generate session refresh token.",
-      isTransient ? 503 : 500
+      isTransient ? 503 : 500,
+      undefined,
+      {},
+      context.request,
+      context.env
     );
   }
 }

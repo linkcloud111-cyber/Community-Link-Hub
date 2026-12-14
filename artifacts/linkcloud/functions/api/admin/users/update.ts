@@ -36,19 +36,19 @@ export async function onRequestPost(context: {
   try {
     body = await request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, request, env);
   }
 
   const targetUid = typeof body.uid === "string" ? body.uid.trim() : "";
   if (!targetUid) {
-    return errorResponse("Missing or invalid 'uid' parameter.", 400);
+    return errorResponse("Missing or invalid 'uid' parameter.", 400, undefined, {}, request, env);
   }
   const encodedTargetUid = encodeURIComponent(targetUid);
 
   try {
     const existingUser = await firestoreGetDoc(`users/${encodedTargetUid}`, env);
     if (!existingUser) {
-      return errorResponse(`User document for UID '${targetUid}' was not found.`, 404);
+      return errorResponse(`User document for UID '${targetUid}' was not found.`, 404, undefined, {}, request, env);
     }
 
     const nowIso = new Date().toISOString();
@@ -62,7 +62,11 @@ export async function onRequestPost(context: {
         if (targetUid === callerUid && nextRole !== "webmaster") {
           return errorResponse(
             "Self-Protection: You cannot demote your own active Webmaster account.",
-            403
+            403,
+            undefined,
+            {},
+            request,
+            env
           );
         }
 
@@ -74,7 +78,11 @@ export async function onRequestPost(context: {
           if (activeCount <= 1) {
             return errorResponse(
               "Last-Webmaster Safeguard: At least one active Webmaster must remain in the system.",
-              403
+              403,
+              undefined,
+              {},
+              request,
+              env
             );
           }
         }
@@ -149,22 +157,28 @@ export async function onRequestPost(context: {
       );
 
       if (body.roleOnly === true) {
-        return jsonResponse({
-          success: true,
-          uid: targetUid,
-          role: nextRole,
-          timestamp: nowIso,
-        });
+        return jsonResponse(
+          {
+            success: true,
+            uid: targetUid,
+            role: nextRole,
+            timestamp: nowIso,
+          },
+          200,
+          {},
+          request,
+          env
+        );
       }
     } else if (body.roleOnly === true) {
-      return jsonResponse({ success: true, uid: targetUid, role: currentRole, timestamp: nowIso });
+      return jsonResponse({ success: true, uid: targetUid, role: currentRole, timestamp: nowIso }, 200, {}, request, env);
     }
   }
 
   // Validate profile edit fields
   const nameCheck = validateFullName(typeof body.displayName === "string" ? body.displayName : "");
   if (!nameCheck.valid) {
-    return errorResponse(nameCheck.error || "Invalid Full Name.", 400);
+    return errorResponse(nameCheck.error || "Invalid Full Name.", 400, undefined, {}, request, env);
   }
 
   const rawPhone = typeof body.phone === "string" ? body.phone.trim() : "";
@@ -172,7 +186,7 @@ export async function onRequestPost(context: {
   if (rawPhone) {
     const phoneNorm = normalizeIndianMobileNumber(rawPhone);
     if (!phoneNorm.valid) {
-      return errorResponse("Please enter a valid 10-digit Indian mobile number.", 400);
+      return errorResponse("Please enter a valid 10-digit Indian mobile number.", 400, undefined, {}, request, env);
     }
     canonicalPhone = phoneNorm.canonical;
 
@@ -180,7 +194,7 @@ export async function onRequestPost(context: {
     for (const variation of phoneNorm.variations) {
       const existingIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(variation)}`, env);
       if (existingIdx && existingIdx.uid && String(existingIdx.uid) !== targetUid) {
-        return errorResponse("This mobile number is already registered with another LinkCloud user.", 409);
+        return errorResponse("This mobile number is already registered with another LinkCloud user.", 409, undefined, {}, request, env);
       }
     }
 

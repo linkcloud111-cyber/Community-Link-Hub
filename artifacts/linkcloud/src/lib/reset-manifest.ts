@@ -734,6 +734,9 @@ export const TIER3_PROTECTED_SITE_SETTINGS_KEYS: ReadonlyArray<keyof SiteSetting
   "githubUrl",
   // Cloudinary Integration Credentials & Config
   "cloudinarySettings",
+  // Transactional Email Provider & Free-Tier Quota Settings (F2)
+  "emailProvider",
+  "emailQuotaSettings",
 ] as const;
 
 export const TIER3_EXCLUSION_SUMMARY: ReadonlyArray<{

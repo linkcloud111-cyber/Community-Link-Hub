@@ -1,3 +1,20 @@
+import {
+  EMAIL_TONE_STYLES,
+  bodyTextToDesignHtml,
+  escapeEmailHtml,
+  formatEmailDateEnIn,
+  formatEmailTimeIst,
+  renderEmailDesignShell,
+  renderEmailDesignTextFooter,
+  renderManagedEmailTemplate,
+  type EmailBrandOptions,
+  type EmailDesignIcon,
+  type EmailDesignTone,
+  type EmailTemplateKey,
+  type EmailTemplateRecord,
+  type EmailUserContext,
+} from "./email-design";
+
 export type ForcedEmailEvent =
   | "suspension"
   | "ban"
@@ -55,13 +72,7 @@ export function isForcedEmailEvent(event: TransactionalEmailEvent): boolean {
 }
 
 export function escapeHtml(input: unknown): string {
-  const str = String(input ?? "");
-  return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
+  return escapeEmailHtml(input);
 }
 
 export function maskEmailAddress(email: string): string {
@@ -76,17 +87,41 @@ export function maskEmailAddress(email: string): string {
   return `${local[0]}***${local[local.length - 1]}@${domain}`;
 }
 
+export const EVENT_TO_MANAGED_TEMPLATE_KEY: Partial<Record<TransactionalEmailEvent, EmailTemplateKey>> = {
+  suspension: "susp",
+  ban: "ban",
+  reactivation: "react",
+  deletion_approved: "del",
+  account_deleted: "del",
+  deletion_rejected: "delrej",
+};
+
 export interface TransactionalEmailPayloadInput {
   event: TransactionalEmailEvent;
   recipientName?: string;
+  recipientEmail?: string;
+  recipientPhone?: string;
+  recipientUid?: string;
+  recipientAccountUid?: string;
   groupName?: string;
   reason?: string;
   suspendedUntil?: string | null;
+  suspensionDuration?: string;
+  violatedPolicy?: string;
+  decisionId?: string;
+  appealReference?: string;
+  requestId?: string;
+  requestDate?: string;
+  approvedBy?: string;
+  reviewedBy?: string;
+  nextSteps?: string;
   subject?: string;
   replyMessage?: string;
   announcementTitle?: string;
   announcementMessage?: string;
   appUrl?: string;
+  brand?: EmailBrandOptions;
+  templateOverride?: Partial<EmailTemplateRecord> | null;
 }
 
 export interface BuiltTransactionalEmail {
@@ -94,449 +129,495 @@ export interface BuiltTransactionalEmail {
   html: string;
   text: string;
   isForced: boolean;
+  templateDisabled?: boolean;
 }
 
-function wrapEmailLayout(opts: {
-  badge: string;
-  heading: string;
-  accentHex: string;
-  bodyHtml: string;
+function renderCustomDesignEmail(opts: {
+  tone: EmailDesignTone;
+  icon: EmailDesignIcon;
+  title: string;
+  subtitle?: string;
+  subject: string;
+  bodyMarkdown: string;
+  cta?: { label: string; url: string } | null;
+  footerExtraNote?: string;
   appUrl: string;
-  footerNote: string;
-}): string {
-  const year = new Date().getFullYear();
-  const safeBadge = escapeHtml(opts.badge);
-  const safeHeading = escapeHtml(opts.heading);
-  const safeAppUrl = escapeHtml(opts.appUrl);
-  const safeFooterNote = escapeHtml(opts.footerNote);
+  brand?: EmailBrandOptions;
+}): { subject: string; html: string; text: string } {
+  const tsMs = Date.now();
+  const brand: EmailBrandOptions = {
+    ...(opts.brand || {}),
+    appUrl: opts.appUrl,
+  };
+  const bodyHtml = bodyTextToDesignHtml(opts.bodyMarkdown, opts.tone, {}, {}, tsMs);
+  const html = renderEmailDesignShell({
+    tone: opts.tone,
+    icon: opts.icon,
+    title: opts.title,
+    subtitle: opts.subtitle || EMAIL_TONE_STYLES[opts.tone].label,
+    bodyHtml,
+    cta: opts.cta,
+    footerExtraNote: opts.footerExtraNote,
+    brand,
+    tsMs,
+  });
+  const text = `${opts.bodyMarkdown.replace(/\n{3,}/g, "\n\n").trim()}${
+    opts.cta ? `\n\n${opts.cta.label}: ${opts.cta.url}` : ""
+  }${renderEmailDesignTextFooter(brand, tsMs)}`;
 
-  return `<!DOCTYPE html>
-<html lang="en">
-<head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>${safeHeading}</title>
-</head>
-<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#0f172a;">
-  <div style="max-width:560px;margin:32px auto;background-color:#ffffff;border-radius:14px;border:1px solid #e2e8f0;overflow:hidden;">
-    <div style="background-color:${opts.accentHex};padding:26px 28px;">
-      <div style="display:inline-block;padding:4px 10px;background:rgba(255,255,255,0.16);border-radius:9999px;margin-bottom:10px;">
-        <span style="color:#ffffff;font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;">${safeBadge}</span>
-      </div>
-      <h1 style="color:#ffffff;font-size:20px;font-weight:700;margin:0;line-height:1.3;">${safeHeading}</h1>
-    </div>
-    <div style="padding:28px;font-size:14px;line-height:1.6;color:#334155;">
-      ${opts.bodyHtml}
-      <p style="font-size:12px;color:#64748b;margin:24px 0 0;padding-top:16px;border-top:1px solid #f1f5f9;">
-        ${safeFooterNote}
-      </p>
-      <p style="font-size:12px;color:#64748b;margin:8px 0 0;">
-        Portal: <a href="${safeAppUrl}" style="color:#4f46e5;text-decoration:none;">${safeAppUrl}</a>
-      </p>
-    </div>
-    <div style="background-color:#f8fafc;border-top:1px solid #e2e8f0;padding:14px 28px;text-align:center;">
-      <p style="font-size:12px;color:#94a3b8;margin:0;">&copy; ${year} LinkCloud Community Directory. All rights reserved.</p>
-    </div>
-  </div>
-</body>
-</html>`;
+  return {
+    subject: opts.subject,
+    html,
+    text,
+  };
 }
 
 export function buildTransactionalEmail(input: TransactionalEmailPayloadInput): BuiltTransactionalEmail {
   const isForced = isForcedEmailEvent(input.event);
   const name = (input.recipientName || "").trim() || "Member";
-  const safeName = escapeHtml(name);
   const groupName = (input.groupName || "").trim() || "your group listing";
-  const safeGroup = escapeHtml(groupName);
   const reason = (input.reason || "").trim() || "Policy compliance review by LinkCloud Webmaster.";
-  const safeReason = escapeHtml(reason);
-  const appUrl = (input.appUrl || "https://community-link-hub.pages.dev").replace(/\/+$/, "");
+  const appUrl = (input.appUrl || input.brand?.appUrl || "https://community-link-hub.pages.dev").replace(/\/+$/, "");
+  const brand: EmailBrandOptions = {
+    ...(input.brand || {}),
+    appUrl,
+  };
 
   const forcedNote =
     "This is an official LinkCloud account or moderation notice and is sent regardless of optional email alert preferences.";
   const optionalNote =
     "You received this email because transactional alerts are enabled in your LinkCloud dashboard settings.";
 
+  const managedKey = EVENT_TO_MANAGED_TEMPLATE_KEY[input.event];
+  if (managedKey) {
+    const tsMs = Date.now();
+    const userCtx: EmailUserContext = {
+      name,
+      email: input.recipientEmail || "",
+      phone: input.recipientPhone || "",
+      uid: input.recipientUid || "",
+      accountUid: input.recipientAccountUid || input.recipientUid || "Member",
+      status: input.event === "suspension" ? "suspended" : input.event === "ban" ? "banned" : "active",
+    };
+
+    const reviewOrEndDate = input.suspendedUntil
+      ? formatEmailDateEnIn(Date.parse(input.suspendedUntil) || tsMs)
+      : "Indefinite (pending Webmaster review)";
+
+    const extra: Record<string, string | boolean | number | undefined | null> = {
+      suspensionReason: reason,
+      suspensionDuration:
+        input.suspensionDuration ||
+        (input.suspendedUntil ? `Until ${reviewOrEndDate}` : "Indefinite (pending Webmaster review)"),
+      reviewOrEndDate,
+      banReason: reason,
+      violatedPolicy: input.violatedPolicy || "Community Guidelines",
+      decisionId: input.decisionId || `DEC-${tsMs.toString(36).toUpperCase().slice(-6)}`,
+      appealReference: input.appealReference || `APL-${tsMs.toString(36).toUpperCase().slice(-6)}`,
+      requestId: input.requestId || `DEL-${tsMs.toString(36).toUpperCase().slice(-6)}`,
+      requestDate: input.requestDate || formatEmailDateEnIn(tsMs),
+      approvedBy: input.approvedBy || "LinkCloud Webmaster",
+      reviewedBy: input.reviewedBy || "LinkCloud Webmaster",
+      rejectionReason: reason,
+      nextSteps:
+        input.nextSteps ||
+        "You may submit a new request after resolving open items, or contact LinkCloud Support for clarification.",
+    };
+
+    const rendered = renderManagedEmailTemplate({
+      key: managedKey,
+      subject: input.templateOverride?.subject,
+      body: input.templateOverride?.body,
+      enabled: input.templateOverride?.enabled,
+      user: userCtx,
+      extra,
+      brand,
+      tsMs,
+    });
+
+    if (rendered.ok) {
+      return {
+        subject: rendered.subject,
+        html: rendered.html,
+        text: rendered.text,
+        isForced,
+        templateDisabled: !rendered.enabled,
+      };
+    }
+  }
+
   switch (input.event) {
     case "suspension": {
       const durationText = input.suspendedUntil
         ? `Until ${new Date(input.suspendedUntil).toUTCString()}`
         : "Indefinite (pending Webmaster review)";
-      const safeDuration = escapeHtml(durationText);
-      const subject = "LinkCloud Security Notice: Account Suspended";
-      const html = wrapEmailLayout({
-        badge: "Account Security Notice",
-        heading: "Your Account Has Been Suspended",
-        accentHex: "#d97706",
+      const rendered = renderCustomDesignEmail({
+        tone: "warn",
+        icon: "alert",
+        title: "Your Account Has Been Suspended",
+        subtitle: "Attention",
+        subject: "LinkCloud Security Notice: Account Suspended",
+        bodyMarkdown: `Dear ${name},\n\nYour LinkCloud account has been temporarily suspended by Webmaster moderation.\n\nSuspension Details:\n\n- Duration: ${durationText}\n- Reason: ${reason}\n\nImportant Notice\n\nWhile suspended, submissions and profile modifications are restricted. Do not create another account to bypass an active suspension.\n\nBest regards,\nLinkCloud Administration & Security Team\n${appUrl}\n\nThis is an automated account status notification.`,
+        cta: { label: "Contact LinkCloud Support", url: `${appUrl}/contact` },
+        footerExtraNote: forcedNote,
         appUrl,
-        footerNote: forcedNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Your LinkCloud account has been temporarily suspended by Webmaster moderation.</p>
-          <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px 16px;margin:16px 0;">
-            <p style="margin:0 0 6px;font-size:13px;color:#92400e;"><strong>Duration:</strong> ${safeDuration}</p>
-            <p style="margin:0;font-size:13px;color:#92400e;"><strong>Reason:</strong> ${safeReason}</p>
-          </div>
-          <p style="margin:0;">While suspended, submissions and profile modifications are restricted. You may contact support via our official Contact page if you believe this action was taken in error.</p>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour LinkCloud account has been suspended.\nDuration: ${durationText}\nReason: ${reason}\n\n${appUrl}`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "ban": {
-      const subject = "LinkCloud Security Notice: Account Permanently Banned";
-      const html = wrapEmailLayout({
-        badge: "Account Enforcement Notice",
-        heading: "Your Account Has Been Banned",
-        accentHex: "#dc2626",
+      const rendered = renderCustomDesignEmail({
+        tone: "err",
+        icon: "x",
+        title: "Your Account Has Been Permanently Banned",
+        subtitle: "Restriction",
+        subject: "LinkCloud Security Notice: Account Permanently Banned",
+        bodyMarkdown: `Dear ${name},\n\nYour LinkCloud account has been permanently banned following an administrative review.\n\nBan Details:\n\n- Ban Type: Permanent\n- Reason: ${reason}\n- Current Status: Permanently Banned\n\nAppeal Information\n\nAccess to dashboard features and new submissions has been revoked. If you believe this decision was made in error, contact LinkCloud Support.\n\nBest regards,\nLinkCloud Administration & Security Team\n${appUrl}\n\nThis is an automated account status notification.`,
+        cta: { label: "Contact Support for Appeal", url: `${appUrl}/contact` },
+        footerExtraNote: forcedNote,
         appUrl,
-        footerNote: forcedNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Your LinkCloud account has been permanently banned due to severe or repeated policy violations.</p>
-          <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:14px 16px;margin:16px 0;">
-            <p style="margin:0;font-size:13px;color:#991b1b;"><strong>Reason:</strong> ${safeReason}</p>
-          </div>
-          <p style="margin:0;">Access to dashboard features and new community submissions has been revoked.</p>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour LinkCloud account has been permanently banned.\nReason: ${reason}\n\n${appUrl}`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "reactivation": {
-      const subject = "LinkCloud Account Update: Account Restored";
-      const html = wrapEmailLayout({
-        badge: "Account Restored",
-        heading: "Your Account Is Active Again",
-        accentHex: "#059669",
+      const rendered = renderCustomDesignEmail({
+        tone: "ok",
+        icon: "check",
+        title: "Account Reactivated",
+        subtitle: "Success",
+        subject: "Good News! Your LinkCloud Account Has Been Reactivated",
+        bodyMarkdown: `Dear ${name},\n\nYour LinkCloud account suspension has been removed and your account is active again.\n\nYou can now sign in and manage your community listings from your dashboard.\n\nBest regards,\nLinkCloud Administration Team\n${appUrl}\n\nThis is an automated account notification.`,
+        cta: { label: "Sign in to LinkCloud", url: `${appUrl}/login` },
+        footerExtraNote: forcedNote,
         appUrl,
-        footerNote: forcedNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Your LinkCloud account has been reactivated by a Webmaster and restored to active standing.</p>
-          <p style="margin:0;">You can now sign in and manage your community listings from your dashboard.</p>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour LinkCloud account has been restored to active status.\n\n${appUrl}/login`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "deletion_approved":
     case "account_deleted": {
-      const subject = "LinkCloud Notice: Account Deletion Completed";
-      const html = wrapEmailLayout({
-        badge: "Account Deletion",
-        heading: "Account Permanently Deleted",
-        accentHex: "#334155",
+      const rendered = renderCustomDesignEmail({
+        tone: "neu",
+        icon: "info",
+        title: "Account Permanently Deleted",
+        subtitle: "Confirmation",
+        subject: "LinkCloud Notice: Account Deletion Completed",
+        bodyMarkdown: `Dear ${name},\n\nYour LinkCloud account and associated authentication credentials have been permanently removed.\n\n${
+          input.reason ? `Details:\n\n- Note: ${reason}\n\n` : ""
+        }Important Information\n\nThank you for being a part of the LinkCloud community.\n\nBest regards,\nLinkCloud Administration Team\n${appUrl}\n\nThis is an automated account notification.`,
+        footerExtraNote: forcedNote,
         appUrl,
-        footerNote: forcedNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Your LinkCloud account and associated authentication credentials have been permanently removed.</p>
-          ${input.reason ? `<div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin:16px 0;"><p style="margin:0;font-size:13px;color:#334155;"><strong>Note:</strong> ${safeReason}</p></div>` : ""}
-          <p style="margin:0;">If you wish to participate again in the future, you may register a new account at any time.</p>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour LinkCloud account has been permanently deleted.${input.reason ? `\nNote: ${reason}` : ""}\n\n${appUrl}`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "deletion_rejected": {
-      const subject = "LinkCloud Update: Account Deletion Request Rejected";
-      const html = wrapEmailLayout({
-        badge: "Deletion Review",
-        heading: "Deletion Request Not Approved",
-        accentHex: "#4f46e5",
+      const rendered = renderCustomDesignEmail({
+        tone: "warn",
+        icon: "alert",
+        title: "Deletion Request Not Approved",
+        subtitle: "Attention",
+        subject: "LinkCloud Update: Account Deletion Request Rejected",
+        bodyMarkdown: `Dear ${name},\n\nYour recent account deletion request was reviewed and rejected.\n\nReview Details:\n\n- Decision: Rejected\n- Rejection Reason: ${reason}\n\nWhat Can You Do Next?\n\nYour account remains active, and a 7-day cooldown applies before another deletion request can be submitted.\n\nBest regards,\nLinkCloud Administration Team\n${appUrl}\n\nThis is an automated account notification.`,
+        cta: { label: "Contact LinkCloud Support", url: `${appUrl}/contact` },
+        footerExtraNote: forcedNote,
         appUrl,
-        footerNote: forcedNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Your recent account deletion request was reviewed and rejected.</p>
-          <div style="background:#f1f5f9;border:1px solid #cbd5e1;border-radius:10px;padding:14px 16px;margin:16px 0;">
-            <p style="margin:0;font-size:13px;color:#1e293b;"><strong>Reason:</strong> ${safeReason}</p>
-          </div>
-          <p style="margin:0;">Your account remains active, and a 7-day cooldown applies before another deletion request can be submitted.</p>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour account deletion request was rejected.\nReason: ${reason}\nA 7-day cooldown applies before resubmitting.\n\n${appUrl}`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "group_rejected": {
-      const subject = `LinkCloud Moderation: "${groupName}" Was Not Approved`;
-      const html = wrapEmailLayout({
-        badge: "Moderation Decision",
-        heading: "Community Listing Rejected",
-        accentHex: "#dc2626",
+      const rendered = renderCustomDesignEmail({
+        tone: "err",
+        icon: "x",
+        title: "Community Listing Rejected",
+        subtitle: "Restriction",
+        subject: `LinkCloud Moderation: "${groupName}" Was Not Approved`,
+        bodyMarkdown: `Dear ${name},\n\nYour community listing "${groupName}" was reviewed and could not be approved.\n\nModeration Details:\n\n- Listing Name: ${groupName}\n- Decision: Rejected\n- Reason: ${reason}\n\nImportant Notice\n\nYou can review your listing status in your LinkCloud dashboard.\n\nBest regards,\nLinkCloud Moderation Team\n${appUrl}\n\nThis is an automated moderation notification.`,
+        cta: { label: "Open Dashboard", url: `${appUrl}/dashboard` },
+        footerExtraNote: forcedNote,
         appUrl,
-        footerNote: forcedNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Your group submission <strong>${safeGroup}</strong> was reviewed and rejected.</p>
-          <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:14px 16px;margin:16px 0;">
-            <p style="margin:0;font-size:13px;color:#991b1b;"><strong>Moderation Reason:</strong> ${safeReason}</p>
-          </div>
-          <p style="margin:0;">You can review your listing details in your LinkCloud dashboard.</p>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour group "${groupName}" was rejected.\nReason: ${reason}\n\n${appUrl}/dashboard`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "group_hidden": {
-      const subject = `LinkCloud Moderation: "${groupName}" Hidden From Directory`;
-      const html = wrapEmailLayout({
-        badge: "Directory Moderation",
-        heading: "Community Listing Hidden",
-        accentHex: "#d97706",
+      const rendered = renderCustomDesignEmail({
+        tone: "warn",
+        icon: "alert",
+        title: "Community Listing Hidden",
+        subtitle: "Attention",
+        subject: `LinkCloud Moderation: "${groupName}" Hidden From Directory`,
+        bodyMarkdown: `Dear ${name},\n\nYour community listing "${groupName}" has been hidden from the public LinkCloud directory.\n\nModeration Details:\n\n- Listing Name: ${groupName}\n- Visibility: Hidden\n- Reason: ${reason}\n\nWhat Should You Do Next?\n\nPlease address the issue above or contact Webmaster support to request reinstatement.\n\nBest regards,\nLinkCloud Moderation Team\n${appUrl}\n\nThis is an automated moderation notification.`,
+        cta: { label: "Open Dashboard", url: `${appUrl}/dashboard` },
+        footerExtraNote: forcedNote,
         appUrl,
-        footerNote: forcedNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Your group listing <strong>${safeGroup}</strong> has been hidden from the public LinkCloud directory.</p>
-          <div style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;padding:14px 16px;margin:16px 0;">
-            <p style="margin:0;font-size:13px;color:#92400e;"><strong>Moderation Reason:</strong> ${safeReason}</p>
-          </div>
-          <p style="margin:0;">Please address the issue above or contact Webmaster support to request reinstatement.</p>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour group "${groupName}" was hidden from the public directory.\nReason: ${reason}\n\n${appUrl}/dashboard`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "group_deleted": {
-      const subject = `LinkCloud Moderation: "${groupName}" Removed`;
-      const html = wrapEmailLayout({
-        badge: "Listing Removed",
-        heading: "Community Listing Permanently Removed",
-        accentHex: "#b91c1c",
+      const rendered = renderCustomDesignEmail({
+        tone: "err",
+        icon: "x",
+        title: "Community Listing Permanently Removed",
+        subtitle: "Restriction",
+        subject: `LinkCloud Moderation: "${groupName}" Removed`,
+        bodyMarkdown: `Dear ${name},\n\nYour community listing "${groupName}" has been permanently removed from LinkCloud.\n\nRemoval Details:\n\n- Listing Name: ${groupName}\n- Reason: ${reason}\n\nBest regards,\nLinkCloud Moderation Team\n${appUrl}\n\nThis is an automated moderation notification.`,
+        footerExtraNote: forcedNote,
         appUrl,
-        footerNote: forcedNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Your group listing <strong>${safeGroup}</strong> has been permanently removed from LinkCloud.</p>
-          <div style="background:#fef2f2;border:1px solid #fecaca;border-radius:10px;padding:14px 16px;margin:16px 0;">
-            <p style="margin:0;font-size:13px;color:#991b1b;"><strong>Removal Reason:</strong> ${safeReason}</p>
-          </div>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour group "${groupName}" was permanently removed.\nReason: ${reason}\n\n${appUrl}`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "group_submitted": {
-      const subject = `LinkCloud: We Received "${groupName}" for Review`;
-      const html = wrapEmailLayout({
-        badge: "Submission Received",
-        heading: "Community Listing Submitted for Review",
-        accentHex: "#4f46e5",
-        appUrl,
-        footerNote:
+      const rendered = renderCustomDesignEmail({
+        tone: "sec",
+        icon: "info",
+        title: "Community Listing Submitted for Review",
+        subtitle: "Confirmation",
+        subject: `LinkCloud: We Received "${groupName}" for Review`,
+        bodyMarkdown: `Dear ${name},\n\nThank you for submitting "${groupName}" to the LinkCloud directory.\n\nSubmission Details:\n\n- Listing Name: ${groupName}\n- Status: Pending Review\n- Typical Review Time: 24–48 hours\n\nOur moderation team will notify you once review is complete.\n\nBest regards,\nLinkCloud Team\n${appUrl}\n\nThis is an automated notification.`,
+        cta: { label: "Visit LinkCloud", url: appUrl },
+        footerExtraNote:
           "You received this email because your address was provided on a LinkCloud community submission. Your email is never shown publicly.",
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Thank you for submitting <strong>${safeGroup}</strong> to LinkCloud.</p>
-          <p style="margin:0 0 14px;">Our moderation team reviews new submissions within 24–48 hours and will send an update to this email address once reviewed.</p>
-          <div style="margin:22px 0;">
-            <a href="${escapeHtml(appUrl)}" style="display:inline-block;background:#4f46e5;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;padding:11px 22px;border-radius:8px;">Visit LinkCloud</a>
-          </div>
-        `,
+        appUrl,
+        brand,
       });
-      const text = `Hello ${name},\n\nWe received your community submission "${groupName}" for review. Our moderation team reviews listings within 24-48 hours and will email you an update.\n\n${appUrl}`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "group_approved": {
-      const subject = `LinkCloud: "${groupName}" Is Now Live!`;
-      const html = wrapEmailLayout({
-        badge: "Listing Approved",
-        heading: "Your Community Listing Is Published",
-        accentHex: "#059669",
+      const rendered = renderCustomDesignEmail({
+        tone: "ok",
+        icon: "check",
+        title: "Your Community Listing Is Published",
+        subtitle: "Success",
+        subject: `LinkCloud: "${groupName}" Is Now Live!`,
+        bodyMarkdown: `Dear ${name},\n\nGreat news! Your community submission "${groupName}" has been approved and is now live in the public LinkCloud directory.\n\nListing Details:\n\n- Listing Name: ${groupName}\n- Status: Approved & Published\n\nBest regards,\nLinkCloud Team\n${appUrl}\n\nThis is an automated notification.`,
+        cta: { label: "View in Dashboard", url: `${appUrl}/dashboard` },
+        footerExtraNote: optionalNote,
         appUrl,
-        footerNote: optionalNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Great news! Your community submission <strong>${safeGroup}</strong> has been approved by our moderation team and is now visible in the LinkCloud directory.</p>
-          <div style="margin:22px 0;">
-            <a href="${escapeHtml(appUrl)}/dashboard" style="display:inline-block;background:#059669;color:#ffffff;font-weight:700;font-size:14px;text-decoration:none;padding:11px 22px;border-radius:8px;">View in Dashboard</a>
-          </div>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nYour group "${groupName}" has been approved and is now live in the directory!\n\n${appUrl}/dashboard`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "group_changes_requested": {
       const msg = (input.reason || input.replyMessage || "").trim() || "Please review and update your group details.";
-      const safeMsg = escapeHtml(msg);
-      const subject = `LinkCloud Review: Action Needed for "${groupName}"`;
-      const html = wrapEmailLayout({
-        badge: "Changes Requested",
-        heading: "Updates Requested for Your Group",
-        accentHex: "#4f46e5",
+      const rendered = renderCustomDesignEmail({
+        tone: "sec",
+        icon: "info",
+        title: "Updates Requested for Your Group",
+        subtitle: "Attention",
+        subject: `LinkCloud Review: Action Needed for "${groupName}"`,
+        bodyMarkdown: `Dear ${name},\n\nOur moderation team reviewed "${groupName}" and requested updates before approval.\n\nRequested Changes\n\n${msg}\n\nSign in to your dashboard to edit and resubmit your listing.\n\nBest regards,\nLinkCloud Moderation Team\n${appUrl}\n\nThis is an automated moderation notification.`,
+        cta: { label: "Edit Listing in Dashboard", url: `${appUrl}/dashboard` },
+        footerExtraNote: optionalNote,
         appUrl,
-        footerNote: optionalNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Our moderation team reviewed <strong>${safeGroup}</strong> and requested the following updates before approval:</p>
-          <div style="background:#eef2ff;border:1px solid #c7d2fe;border-radius:10px;padding:14px 16px;margin:16px 0;">
-            <p style="margin:0;font-size:13px;color:#312e81;white-space:pre-wrap;">${safeMsg}</p>
-          </div>
-          <p style="margin:0;">Sign in to your dashboard to edit and resubmit your listing.</p>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nChanges were requested for your group "${groupName}":\n${msg}\n\n${appUrl}/dashboard`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "contact_reply": {
       const origSubject = (input.subject || "").trim() || "Your Inquiry";
-      const safeOrigSubject = escapeHtml(origSubject);
       const replyBody = (input.replyMessage || input.reason || "").trim() || "Thank you for contacting LinkCloud.";
-      const safeReply = escapeHtml(replyBody);
-      const subject = `Re: ${origSubject} — LinkCloud Webmaster`;
-      const html = wrapEmailLayout({
-        badge: "Webmaster Response",
-        heading: `Response to "${safeOrigSubject}"`,
-        accentHex: "#4f46e5",
+      const rendered = renderCustomDesignEmail({
+        tone: "sec",
+        icon: "mail",
+        title: `Response to "${origSubject}"`,
+        subtitle: "Webmaster Response",
+        subject: `Re: ${origSubject} — LinkCloud Webmaster`,
+        bodyMarkdown: `Dear ${name},\n\nThank you for reaching out to LinkCloud regarding "${origSubject}".\n\nWebmaster Response\n\n${replyBody}\n\nBest regards,\nLinkCloud Support Team\n${appUrl}\n\nThis is an automated response notification.`,
+        cta: { label: "Visit LinkCloud", url: appUrl },
+        footerExtraNote: optionalNote,
         appUrl,
-        footerNote: optionalNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <p style="margin:0 0 14px;">Thank you for reaching out to LinkCloud. Here is our response regarding <strong>${safeOrigSubject}</strong>:</p>
-          <div style="background:#f8fafc;border:1px solid #cbd5e1;border-radius:10px;padding:16px;margin:16px 0;">
-            <p style="margin:0;font-size:14px;color:#0f172a;white-space:pre-wrap;">${safeReply}</p>
-          </div>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\nResponse regarding "${origSubject}":\n\n${replyBody}\n\n${appUrl}`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
 
     case "announcement_notice": {
       const annTitle = (input.announcementTitle || input.subject || "").trim() || "Important LinkCloud Update";
       const annMsg = (input.announcementMessage || input.replyMessage || input.reason || "").trim() || "";
-      const subject = `LinkCloud Notice: ${annTitle}`;
-      const html = wrapEmailLayout({
-        badge: "Webmaster Notice",
-        heading: annTitle,
-        accentHex: "#4f46e5",
+      const rendered = renderCustomDesignEmail({
+        tone: "sec",
+        icon: "info",
+        title: annTitle,
+        subtitle: "Webmaster Notice",
+        subject: `LinkCloud Notice: ${annTitle}`,
+        bodyMarkdown: `Dear ${name},\n\nMessage Details\n\n${annMsg}\n\nBest regards,\nLinkCloud Administration Team\n${appUrl}\n\nThis is an automated notification.`,
+        cta: { label: "Open LinkCloud", url: appUrl },
+        footerExtraNote: optionalNote,
         appUrl,
-        footerNote: optionalNote,
-        bodyHtml: `
-          <p style="margin:0 0 14px;">Hello ${safeName},</p>
-          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:16px;margin:12px 0;">
-            <p style="margin:0;font-size:14px;color:#0f172a;white-space:pre-wrap;">${escapeHtml(annMsg)}</p>
-          </div>
-        `,
+        brand,
       });
-      const text = `Hello ${name},\n\n${annTitle}\n\n${annMsg}\n\n${appUrl}`;
-      return { subject, html, text, isForced };
+      return { ...rendered, isForced };
     }
   }
 }
 
-export interface ResendSendResult {
-  sent: boolean;
-  skipped?: boolean;
-  reason?: string;
-  id?: string;
-  statusCode?: number;
-  errorSummary?: string;
-}
+export function buildEmailChangeVerificationEmail(opts: {
+  verificationLink: string;
+  newEmail: string;
+  expiresInMinutes?: number;
+  appUrl?: string;
+  brand?: EmailBrandOptions;
+}): { subject: string; html: string; text: string } {
+  const expires = opts.expiresInMinutes ?? 5;
+  const appUrl = (opts.appUrl || opts.brand?.appUrl || "https://community-link-hub.pages.dev").replace(/\/+$/, "");
+  const safeNewEmail = escapeHtml(opts.newEmail);
 
-export async function sendResendEmailWithRetry(opts: {
-  apiKey?: string;
-  from?: string;
-  to: string;
-  subject: string;
-  html: string;
-  text?: string;
-  idempotencyKey?: string;
-}): Promise<ResendSendResult> {
-  const apiKey = String(opts.apiKey || "").trim();
-  if (!apiKey) {
-    return { sent: false, skipped: true, reason: "not_configured" };
-  }
+  const bodyHtml = `<p style="margin:0 0 12px;font-weight:600;font-size:15px;color:#0f172a;">Hello,</p>
+  <p style="margin:8px 0;font-size:14px;color:#1e293b;">We received a request to change your LinkCloud account email to <strong>${safeNewEmail}</strong>.</p>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="margin:12px 0;">
+    <tr>
+      <td style="border-left:4px solid #a85d00;background-color:#fefce8;border-radius:0 8px 8px 0;padding:10px 14px;font-size:13px;color:#92400e;">
+        <strong>This link is valid for ${expires} minutes only.</strong> Your email will not change until you open the link below. A newer link invalidates earlier links.
+      </td>
+    </tr>
+  </table>`;
 
-  const cleanTo = String(opts.to || "").trim();
-  if (!cleanTo || !cleanTo.includes("@")) {
-    return { sent: false, skipped: true, reason: "no_recipient_email" };
-  }
-
-  const fromHeader =
-    String(opts.from || "").trim() || "LinkCloud Security <noreply@resend.dev>";
-
-  const headers: Record<string, string> = {
-    Authorization: `Bearer ${apiKey}`,
-    "Content-Type": "application/json",
-  };
-  if (opts.idempotencyKey) {
-    headers["Idempotency-Key"] = opts.idempotencyKey.slice(0, 255);
-  }
-
-  const payload = JSON.stringify({
-    from: fromHeader,
-    to: [cleanTo],
-    subject: opts.subject,
-    html: opts.html,
-    ...(opts.text ? { text: opts.text } : {}),
+  const html = renderEmailDesignShell({
+    tone: "sec",
+    icon: "mail",
+    title: "Verify Your New Email Address",
+    subtitle: "Security",
+    bodyHtml,
+    cta: {
+      label: "Confirm Email Change",
+      url: opts.verificationLink,
+    },
+    footerExtraNote:
+      "If you did not request this email change, ignore this message and review your account security immediately.",
+    brand: { ...(opts.brand || {}), appUrl },
   });
 
-  let lastStatus = 0;
-  let lastError = "";
-
-  for (let attempt = 0; attempt < 2; attempt++) {
-    try {
-      const response = await fetch("https://api.resend.com/emails", {
-        method: "POST",
-        headers,
-        body: payload,
-      });
-
-      lastStatus = response.status;
-      if (response.ok) {
-        const data: any = await response.json().catch(() => ({}));
-        return {
-          sent: true,
-          id: data?.id ? String(data.id) : undefined,
-          statusCode: response.status,
-        };
-      }
-
-      const rawText = await response.text().catch(() => "");
-      lastError = `HTTP ${response.status}: ${rawText.slice(0, 200)}`;
-
-      // Retry once ONLY on transient HTTP 5xx
-      if (response.status >= 500 && response.status < 600 && attempt === 0) {
-        await new Promise((r) => setTimeout(r, 200));
-        continue;
-      }
-
-      return {
-        sent: false,
-        statusCode: response.status,
-        errorSummary: lastError,
-      };
-    } catch (err: any) {
-      lastError = String(err?.message || "Network request error").slice(0, 200);
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 200));
-        continue;
-      }
-      return {
-        sent: false,
-        statusCode: lastStatus || 502,
-        errorSummary: lastError,
-      };
-    }
-  }
+  const text = `Hello,\n\nPlease confirm changing your LinkCloud account email to ${opts.newEmail} by visiting:\n${opts.verificationLink}\n\nThis link expires in ${expires} minutes.${renderEmailDesignTextFooter(
+    { ...(opts.brand || {}), appUrl }
+  )}`;
 
   return {
-    sent: false,
-    statusCode: lastStatus || 500,
-    errorSummary: lastError || "Unknown Resend dispatch failure",
+    subject: "Confirm your LinkCloud email change",
+    html,
+    text,
+  };
+}
+
+export function buildAdminTestEmail(opts: {
+  provider: string;
+  actorEmail: string;
+  appUrl?: string;
+  brand?: EmailBrandOptions;
+}): { subject: string; html: string; text: string } {
+  const appUrl = (opts.appUrl || opts.brand?.appUrl || "https://community-link-hub.pages.dev").replace(/\/+$/, "");
+  const providerLabel = opts.provider.toUpperCase();
+  const tsMs = Date.now();
+  const timestampIst = `${formatEmailDateEnIn(tsMs)}, ${formatEmailTimeIst(tsMs)}`;
+  const maskedRecipient = maskEmailAddress(opts.actorEmail);
+
+  const rendered = renderCustomDesignEmail({
+    tone: "ok",
+    icon: "check",
+    title: "LinkCloud Test Email Verified",
+    subtitle: "Success",
+    subject: `[TEST] LinkCloud Email Delivery Check (${providerLabel})`,
+    bodyMarkdown: `Dear Webmaster,\n\nThis automated [TEST] message confirms your active LinkCloud email provider is reachable and rendering with the unified design system.\n\nDiagnostic Details:\n\n- Provider: ${providerLabel}\n- Recipient: ${maskedRecipient}\n- Timestamp: ${timestampIst}\n\nBest regards,\nLinkCloud Mail Diagnostics\n${appUrl}\n\nThis is an automated diagnostic notification.`,
+    cta: { label: "Open Email Settings", url: `${appUrl}/webmaster/settings?tab=email` },
+    footerExtraNote:
+      "Sent via Webmaster Settings -> Email. Test sends are restricted to the signed-in Webmaster address (max 3/day).",
+    appUrl,
+    brand: opts.brand,
+  });
+
+  return rendered;
+}
+
+export function buildTurnstileUnavailableAlertEmail(opts: {
+  reason: string;
+  appUrl?: string;
+  brand?: EmailBrandOptions;
+}): { subject: string; html: string; text: string } {
+  const appUrl = (opts.appUrl || opts.brand?.appUrl || "https://community-link-hub.pages.dev").replace(/\/+$/, "");
+  return renderCustomDesignEmail({
+    tone: "warn",
+    icon: "alert",
+    title: "Public Visitor Submission Guard Triggered",
+    subtitle: "Attention",
+    subject: "[URGENT] LinkCloud Visitor Submissions Paused (Turnstile Unavailable)",
+    bodyMarkdown: `Dear Webmaster,\n\nPublic quick-submit blocked a visitor request because Cloudflare Turnstile CAPTCHA verification is unavailable.\n\nDiagnostic Details:\n\n- Mode Affected: Public visitor submissions\n- Reason: ${opts.reason}\n\nWhat Should You Do Next?\n\nInspect Webmaster Settings -> System Toggles & Submissions and verify TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY bindings.\n\nBest regards,\nLinkCloud Security Monitor\n${appUrl}\n\nThis is an automated system alert (deduplicated 1 per 24 hours).`,
+    cta: { label: "Inspect Readiness", url: `${appUrl}/webmaster/settings?tab=system` },
+    footerExtraNote:
+      "This critical alert is deduplicated to at most once per 24 hours. Signed-in member submissions remain operational.",
+    appUrl,
+    brand: opts.brand,
+  });
+}
+
+/**
+ * Resolves a managed template override (11 lifecycle keys) from a store/database
+ * along with site branding (supportEmail / siteName / siteTagline) and renders
+ * the final subject, HTML, and text output.
+ */
+export async function resolveAndRenderManagedTemplate(
+  store: { getDoc: (path: string) => Promise<Record<string, any> | null> },
+  opts: {
+    key: EmailTemplateKey;
+    user: EmailUserContext;
+    extra?: Record<string, string | boolean | number | undefined | null>;
+    appUrl?: string;
+    tsMs?: number;
+  }
+): Promise<{
+  ok: boolean;
+  enabled: boolean;
+  subject: string;
+  html: string;
+  text: string;
+  error?: string;
+}> {
+  const [tplDoc, siteSettings] = await Promise.all([
+    store.getDoc(`emailTemplates/${opts.key}`).catch(() => null),
+    store.getDoc("settings/site").catch(() => null),
+  ]);
+
+  const brand: EmailBrandOptions = {
+    siteName: typeof siteSettings?.siteName === "string" ? siteSettings.siteName : undefined,
+    siteTagline: typeof siteSettings?.siteTagline === "string" ? siteSettings.siteTagline : undefined,
+    supportEmail:
+      (typeof siteSettings?.supportEmail === "string" && siteSettings.supportEmail.trim()) ||
+      (typeof siteSettings?.officialContactEmail === "string" && siteSettings.officialContactEmail.trim()) ||
+      undefined,
+    appUrl: opts.appUrl,
+  };
+
+  const rendered = renderManagedEmailTemplate({
+    key: opts.key,
+    subject: typeof tplDoc?.subject === "string" ? tplDoc.subject : undefined,
+    body: typeof tplDoc?.body === "string" ? tplDoc.body : undefined,
+    enabled: typeof tplDoc?.enabled === "boolean" ? tplDoc.enabled : true,
+    user: opts.user,
+    extra: opts.extra,
+    brand,
+    tsMs: opts.tsMs,
+  });
+
+  return {
+    ok: rendered.ok,
+    enabled: rendered.enabled,
+    subject: rendered.subject,
+    html: rendered.html,
+    text: rendered.text,
+    error: rendered.error,
   };
 }

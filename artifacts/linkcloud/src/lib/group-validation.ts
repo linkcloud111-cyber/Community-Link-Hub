@@ -1111,18 +1111,19 @@ export async function verifyTurnstileToken(opts: {
   secretKey?: string;
   token?: string;
   remoteIp?: string;
-}): Promise<{ ok: boolean; error?: string; misconfigured?: boolean }> {
+}): Promise<{ ok: boolean; error?: string; misconfigured?: boolean; serviceUnavailable?: boolean }> {
   const secret = String(opts.secretKey || "").trim();
   if (!secret) {
     return {
       ok: false,
       misconfigured: true,
-      error: "Security verification is unavailable because server CAPTCHA configuration is missing.",
+      serviceUnavailable: true,
+      error: "Visitor submissions are temporarily unavailable right now. Please sign in to submit your community.",
     };
   }
   const token = String(opts.token || "").trim();
   if (!token) {
-    return { ok: false, error: "Please complete the security verification check." };
+    return { ok: false, error: "Please complete the verification check before submitting." };
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
@@ -1140,15 +1141,23 @@ export async function verifyTurnstileToken(opts: {
       signal: controller.signal,
     });
     if (!resp.ok) {
-      return { ok: false, error: "Security verification service unavailable. Please retry." };
+      return {
+        ok: false,
+        serviceUnavailable: true,
+        error: "Visitor submissions are temporarily unavailable right now. Please sign in to submit your community.",
+      };
     }
     const data: any = await resp.json().catch(() => ({}));
     if (data?.success === true) {
       return { ok: true };
     }
-    return { ok: false, error: "Security verification failed. Please retry and submit again." };
+    return { ok: false, error: "Verification check did not pass. Please try again and submit." };
   } catch {
-    return { ok: false, error: "Security verification failed or timed out. Please retry." };
+    return {
+      ok: false,
+      serviceUnavailable: true,
+      error: "Visitor submissions are temporarily unavailable right now. Please sign in to submit your community.",
+    };
   } finally {
     clearTimeout(timeout);
   }

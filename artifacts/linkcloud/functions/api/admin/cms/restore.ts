@@ -4,8 +4,11 @@ import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "../_
 import { handleAdminRestoreCmsVersion } from "../../../../src/server/cms-core";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
-export async function onRequestOptions(): Promise<Response> {
-  return cfCmsOptions("POST, OPTIONS");
+export async function onRequestOptions(context: {
+  request: Request;
+  env: Env;
+}): Promise<Response> {
+  return cfCmsOptions("POST, OPTIONS", context.request, context.env);
 }
 
 export async function onRequestPost(context: {
@@ -18,7 +21,7 @@ export async function onRequestPost(context: {
   try {
     body = await context.request.json();
   } catch {
-    return errorResponse("Invalid JSON payload", 400);
+    return errorResponse("Invalid JSON payload", 400, undefined, {}, context.request, context.env);
   }
   const storage = createCloudflareCmsStorage(context.env);
   const res = await handleAdminRestoreCmsVersion(
@@ -26,5 +29,5 @@ export async function onRequestPost(context: {
     { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
     body
   );
-  return cfResultResponse(res);
+  return cfResultResponse(res, context.request, context.env);
 }

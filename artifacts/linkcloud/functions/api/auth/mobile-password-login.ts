@@ -141,7 +141,7 @@ export async function onRequestPost(context: {
     }
 
     if (!resolvedUid) {
-      return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401);
+      return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
     }
 
     // 2. Fetch authoritative user profile & Firebase Auth email for password verification
@@ -169,7 +169,7 @@ export async function onRequestPost(context: {
 
     if (!authEmail) {
       // Do not expose that the phone belongs to an OTP-only account without password
-      return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401);
+      return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
     }
 
     // 3. Verify password directly against Firebase Authentication Identity Toolkit
@@ -190,19 +190,19 @@ export async function onRequestPost(context: {
       const errData: any = await signInRes.json().catch(() => ({}));
       const errMsg = String(errData?.error?.message || "");
       if (errMsg.includes("TOO_MANY_ATTEMPTS_TRY_LATER")) {
-        return errorResponse("Too many login attempts. Please try again later.", 429);
+        return errorResponse("Too many login attempts. Please try again later.", 429, undefined, {}, request, env);
       }
       // Identical generic 401 for wrong password, invalid login credentials, or disabled auth user
-      return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401);
+      return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
     }
 
     // 4. Enforce account status after credentials have been verified
     const status = String(userDoc?.status || "active");
     if (status === "deleted" || authRecord?.disabled === true) {
-      return errorResponse("This account has been suspended or disabled. Please contact support.", 403);
+      return errorResponse("This account has been suspended or disabled. Please contact support.", 403, undefined, {}, request, env);
     }
     if (status === "suspended" || status === "banned" || userDoc?.suspended === true || userDoc?.banned === true) {
-      return errorResponse("Your account has been suspended or banned. Please contact support.", 403);
+      return errorResponse("Your account has been suspended or banned. Please contact support.", 403, undefined, {}, request, env);
     }
 
     // 5. Enforce Webmaster vs Regular User portal isolation using server-verified role
@@ -214,18 +214,23 @@ export async function onRequestPost(context: {
     );
 
     if (portal === "webmaster" && !isWebmaster) {
-      return errorResponse("This account is not authorized to access the Webmaster Portal.", 403);
+      return errorResponse("This account is not authorized to access the Webmaster Portal.", 403, undefined, {}, request, env);
     }
     if (portal === "user" && isWebmaster) {
-      return errorResponse("This is a Webmaster account. Please sign in from the Webmaster Login page.", 403);
+      return errorResponse("This is a Webmaster account. Please sign in from the Webmaster Login page.", 403, undefined, {}, request, env);
     }
 
     if (portal === "user" && !isWebmaster) {
       const siteSettings = await firestoreGetDoc("settings/site", env);
       if (siteSettings && siteSettings.emailLoginEnabled === false) {
-        return errorResponse("Mobile & Password login is currently disabled by the webmaster.", 403, {
-          code: "AUTH_METHOD_DISABLED",
-        });
+        return errorResponse(
+          "Mobile & Password login is currently disabled by the webmaster.",
+          403,
+          { code: "AUTH_METHOD_DISABLED" },
+          {},
+          request,
+          env
+        );
       }
     }
 

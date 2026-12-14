@@ -1,11 +1,30 @@
-# LinkCloud SEO & Auth Action Remediation Progress (`PROGRESS.md`)
+# LinkCloud Remediation & Architecture Upgrade Progress (`PROGRESS.md`)
 
 **Canonical Host:** `https://community-link-hub.pages.dev`  
-**Mode:** Local workspace implementation (no live deploy, no Cloudflare/DNS changes, no live Firestore/Auth network calls, `firestore.rules` untouched)
+**Firebase Auth Action URL:** `https://community-link-hub.pages.dev/acctmgmt`  
+**Mode:** Local workspace implementation (no live deploy, no Cloudflare/DNS/Firebase/Cloudinary/Mailjet/Resend live calls, zero real emails or uploads)
 
 ---
 
-## S1 to S9 Status Table
+## F0 to F10 Status Table
+
+| Phase | Scope | Status | Verified Code & Command Evidence |
+| :--- | :--- | :--- | :--- |
+| **F0** | Checkpoint & hygiene (`git` checkpoint, move `public/assets/aistudio/` to `docs/archive/aistudio/`, `dist/` hygiene guard, initial `typecheck` & `build`) | **DONE** | `docs/archive/aistudio/`, `scripts/generate-sitemap.cjs`, `PROGRESS.md`; `npm run typecheck` PASS (`0` errors), `npm run build` PASS (`hygiene warnings: 0`) |
+| **F1** | Readiness check (`/api/admin/readiness` booleans only), `Settings > Submissions` Turnstile guard, public submission friendly fail-closed UX + 24h webmaster alert, CF CORS parity | **DONE** | `artifacts/linkcloud/src/lib/readiness.ts`, `artifacts/linkcloud/functions/api/admin/readiness.ts`, `artifacts/linkcloud/src/server/admin-api.ts`, `artifacts/linkcloud/vite.config.ts`, `artifacts/linkcloud/functions/api/groups/submit.ts`, `artifacts/linkcloud/src/server/groups-reports-api.ts`, `artifacts/linkcloud/src/pages/{submit,admin-settings}.tsx`, `CORS-01` across all `functions/api/**/*.ts`; `npm run typecheck` PASS, `test-readiness-and-submission-f1.cjs` (`5/5`), `test-submission-modes.cjs` (`14/14`), `test-group-validation-security.cjs` (`16/16`) PASS |
+| **F2** | Unified email core (`mail-core.ts`), Mailjet v3.1 + Resend provider switch (`emailProvider`), webhook delivery status, cron retry >=15m, atomic daily/monthly quota + 70/85/90% alerts, idempotency, `docs/EMAIL_MATRIX.md`, `Settings > Email` UI | **DONE** | `artifacts/linkcloud/src/lib/{mail-core,types,default-site-settings,settings-validation,reset-manifest,email-templates,firestore}.ts`, `artifacts/linkcloud/functions/api/{_mail-store.ts,email/webhook.ts,admin/mail/{status,test,retry}.ts,admin/settings.ts,admin/notify-user.ts,admin/cleanup-unverified.ts,groups/submit.ts,email-change/{request,resend}.ts}` (deleted `_resend.ts`), `artifacts/linkcloud/src/server/{mail-store-node,mail-api,admin-api,groups-reports-api,notify-api,dev-email-change}.ts`, `artifacts/linkcloud/vite.config.ts`, `artifacts/linkcloud/src/pages/{admin-settings,admin-notifications}.tsx`, `docs/EMAIL_MATRIX.md`; `npm run typecheck` PASS, `test-mail-core-f2.cjs` (`8/8`), `test-settings-registry.cjs` (`12/12`), `test-submission-modes.cjs` (`14/14`), `test-readiness-and-submission-f1.cjs` (`5/5`), `test-settings-reset.cjs` (`18/18`) PASS (`test-email-change-regression.cjs` `13/14` — pre-existing `_firestore.ts:91` `setTimeout` regex false-positive scheduled for F9) |
+| **F3** | Email design system (`.e2*` inline HTML/text from `.html`), all 11 demo templates + existing templates, safe Webmaster template editor & preview generator (`docs/email-preview/`) | **DONE** | `artifacts/linkcloud/src/lib/{email-design,email-templates,mail-core,firestore}.ts`, `artifacts/linkcloud/functions/api/admin/{email-templates,notify-user,mail/test}.ts`, `artifacts/linkcloud/src/server/{mail-api,notify-api}.ts`, `artifacts/linkcloud/vite.config.ts`, `artifacts/linkcloud/src/components/admin/EmailTemplatesStudio.tsx`, `artifacts/linkcloud/src/pages/{admin-notifications,admin-settings}.tsx`, `docs/email-preview/*.{html,txt}` (`15` pairs), `scripts/{render-email-previews,test-email-design-f3}.cjs`; `npm run typecheck` PASS, `test-email-design-f3.cjs` (`18/18`), `test-mail-core-f2.cjs` (`8/8`), `test-settings-registry.cjs` (`12/12`), `test-submission-modes.cjs` (`14/14`) PASS |
+| **F4** | Shared `auth-policy.ts`, password validator, `accountUid` ("User ID") sign-in + Forgot User ID, `suspended`/`banned` clarity, durable lockouts/5-per-hr rate limit, email-change UX/dual notifications/cleanup, remove client deletion fallback, Gmail `gk`, 4h cleanup fixes | **IN PROGRESS** | — |
+| **F5** | ₹0 Cloudinary-only media CRUD (remove Firebase Storage fallback, `/api/media/sign`, cached `/usage` monitor + thresholds, `publicId` tracking & `/api/media/delete`, deferred submit upload, Webmaster photo/logo/invite edit) | **PENDING** | — |
+| **F6** | Strict State > District > City cascade, custom city request flow & Locations queue, single "Group card location" settings UI, fix `edge-seo.ts:941` leak | **PENDING** | — |
+| **F7** | Responsive & A11y audit across 10 viewports (`360x800` to `1920x1080`) + Playwright matrix verification | **PENDING** | — |
+| **F8** | Minimal additive `firestore.rules` hardening + `sync-rules.cjs` parity + member/admin/location isolation tests | **PENDING** | — |
+| **F9** | Fix `test-email-change-regression.cjs` false-positive Retry Guard + 60s cooldown alignment | **PENDING** | — |
+| **F10** | Full build, lint, typecheck, offline & browser test run, rules check, `AUDIT_REPORT_4.md` resolution update, `GLOSSARY.md`, `.env.example`, `DEPLOY_CHECKLIST.md`, `docs/OWNER_SETUP.md` | **PENDING** | — |
+
+---
+
+## S1 to S9 Status Table (Prior Phase — Completed)
 
 | Phase | Scope | Status | Verified Code & Command Evidence |
 | :--- | :--- | :--- | :--- |

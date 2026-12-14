@@ -22,11 +22,13 @@ function adminApiPlugin(): Plugin {
             server.ssrLoadModule('/src/server/cms-api.ts'),
             server.ssrLoadModule('/src/server/seo-endpoints.ts'),
             server.ssrLoadModule('/src/server/notify-api.ts'),
-          ]).then(([adminMod, emailMod, authMod, groupsMod, telemetryMod, cmsMod, seoMod, notifyMod]) => ({
+            server.ssrLoadModule('/src/server/mail-api.ts'),
+          ]).then(([adminMod, emailMod, authMod, groupsMod, telemetryMod, cmsMod, seoMod, notifyMod, mailMod]) => ({
             handleAdminUserStatusRequest: adminMod.handleAdminUserStatusRequest,
             handleAdminUserUpdateRequest: adminMod.handleAdminUserUpdateRequest,
             handleAdminUserDeleteRequest: adminMod.handleAdminUserDeleteRequest,
             handleAdminStatsRequest: adminMod.handleAdminStatsRequest,
+            handleAdminReadinessRequest: adminMod.handleAdminReadinessRequest,
             handleAdminMigrationDryRunRequest: adminMod.handleAdminMigrationDryRunRequest,
             handleAdminCleanupUnverifiedRequest: adminMod.handleAdminCleanupUnverifiedRequest,
             handleAdminSettingsGetRequest: adminMod.handleAdminSettingsGetRequest,
@@ -72,6 +74,11 @@ function adminApiPlugin(): Plugin {
             handleDynamicRobotsRequest: seoMod.handleDynamicRobotsRequest,
             handleDynamicSitemapRequest: seoMod.handleDynamicSitemapRequest,
             handleAdminNotifyUserRequest: notifyMod.handleAdminNotifyUserRequest,
+            handleEmailWebhookRequest: mailMod.handleEmailWebhookRequest,
+            handleAdminMailStatusRequest: mailMod.handleAdminMailStatusRequest,
+            handleAdminMailTestRequest: mailMod.handleAdminMailTestRequest,
+            handleAdminMailRetryRequest: mailMod.handleAdminMailRetryRequest,
+            handleAdminEmailTemplatesRequest: mailMod.handleAdminEmailTemplatesRequest,
           })).catch((err) => {
             handlersPromise = null;
             throw err;
@@ -173,11 +180,29 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/notify-user') {
               return h.handleAdminNotifyUserRequest(req, res);
             }
+            if (url === '/api/email/webhook') {
+              return h.handleEmailWebhookRequest(req, res);
+            }
+            if (url === '/api/admin/mail/status') {
+              return h.handleAdminMailStatusRequest(req, res);
+            }
+            if (url === '/api/admin/mail/test') {
+              return h.handleAdminMailTestRequest(req, res);
+            }
+            if (url === '/api/admin/mail/retry') {
+              return h.handleAdminMailRetryRequest(req, res);
+            }
+            if (url === '/api/admin/email-templates') {
+              return h.handleAdminEmailTemplatesRequest(req, res);
+            }
             if (url === '/api/profile/sync-phone') {
               return h.handleProfileSyncPhoneRequest(req, res);
             }
             if (url === '/api/admin/stats') {
               return h.handleAdminStatsRequest(req, res);
+            }
+            if (url === '/api/admin/readiness') {
+              return h.handleAdminReadinessRequest(req, res);
             }
             if (url === '/api/admin/migration/dry-run') {
               return h.handleAdminMigrationDryRunRequest(req, res);
