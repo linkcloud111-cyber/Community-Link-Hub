@@ -1,8 +1,19 @@
-import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../../email-change/_common";
-import { getServiceAccount, getGoogleAccessToken } from "../../email-change/_firebase-admin";
-import { firestoreGetDoc, firestoreSetDoc, firestoreDeleteDoc, firestoreListCollection } from "../../email-change/_firestore";
+import { canonicalGmailKey } from "../../../src/lib/auth-policy";
+import { maskEmailAddress } from "../../../src/lib/email-templates";
+import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
+import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
+import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
+import { createCfMailStore } from "../_mail-store";
+import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../../email-change/_common";
+import { getGoogleAccessToken, getServiceAccount } from "../../email-change/_firebase-admin";
+import {
+  firestoreDeleteDoc,
+  firestoreGetDoc,
+  firestoreListCollection,
+  firestoreRunQueryField,
+  firestoreSetDoc,
+} from "../../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
-import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -33,13 +44,14 @@ export async function onRequestPost(context: {
   }
 
   const targetUid = (body.uid || "").trim();
-  const reason = body.reason || "Webmaster administrative deletion";
+  const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
+  const reason = (typeof body.reason === "string" && body.reason.trim()) || "Webmaster administrative deletion";
+  const emailEvent = body.emailEvent === "deletion_approved" ? "deletion_approved" : "account_deleted";
 
   if (!targetUid) {
     return errorResponse("Missing or invalid 'uid' parameter", 400, undefined, {}, request, env);
   }
 
-  // Strict Webmaster Protection: Webmaster accounts cannot be deleted via the user management API
   if (targetUid === callerUid) {
     return errorResponse("Self-Protection: You cannot delete your active Webmaster account.", 403, undefined, {}, request, env);
   }
@@ -55,7 +67,6 @@ export async function onRequestPost(context: {
     );
 
     if (isTargetWebmaster) {
-      // Last-Webmaster safeguard check
       const activeWebmasters = await firestoreListCollection("webmaster", env, 50);
       const activeCount = activeWebmasters.filter(
         (doc) => doc.active !== false && (doc.role === "webmaster" || !doc.role)
@@ -69,93 +80,229 @@ export async function onRequestPost(context: {
     }
 
     const nowIso = new Date().toISOString();
-    const userData = await firestoreGetDoc(`users/${encodedTargetUid}`, env);
+    const targetEmail = typeof targetUserDoc?.email === "string" ? targetUserDoc.email.trim().toLowerCase() : "";
+    const targetCanonicalEmail = canonicalGmailKey(targetEmail);
+    const targetPhone = typeof targetUserDoc?.phone === "string" ? targetUserDoc.phone.trim() : "";
+    const targetAccountUid = targetUserDoc?.accountUid || targetUid;
 
-    const targetEmail = userData?.email || "";
-    const targetPhone = userData?.phone || "";
-    const targetAccountUid = userData?.accountUid || targetUid;
-
-    // 1. Delete from Firebase Auth if service account is available
+    // 1. Delete from Firebase Auth FIRST (fail closed if IdentityToolkit returns non-404 error)
     const sa = getServiceAccount(env);
     let authDeleted = false;
     if (sa) {
-      try {
-        const accessToken = await getGoogleAccessToken(sa);
-        await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({ localId: targetUid }),
-        });
+      const accessToken = await getGoogleAccessToken(sa);
+      const delRes = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ localId: targetUid }),
+      });
+      if (delRes.ok) {
         authDeleted = true;
-      } catch (e: any) {
-        console.warn("[Cloudflare Admin] Auth delete warning:", e.message);
+      } else {
+        const errBody = await delRes.text().catch(() => "");
+        if (errBody.includes("USER_NOT_FOUND") || delRes.status === 404) {
+          authDeleted = true;
+        } else {
+          return errorResponse(
+            "Unable to delete user authentication record right now. Firestore data was left intact.",
+            502,
+            undefined,
+            {},
+            request,
+            env
+          );
+        }
       }
     }
 
-    // 2. Write tombstone to /deletedAccounts
+    // 2. Anonymize groups submitted by this user & delete groupOwnership
+    const groupsByUid = await firestoreRunQueryField("groups", "submittedBy", "EQUAL", targetUid, env, 200).catch(() => []);
+    for (const g of groupsByUid) {
+      await firestoreSetDoc(
+        `groups/${g.id}`,
+        {
+          submittedBy: "deleted",
+          submitterDeleted: true,
+          submittedByName: "Deleted User",
+          submittedByEmail: "",
+          submittedByPhone: "",
+          publicContactPhone: "",
+          authorName: "Deleted User",
+          authorAccountUid: null,
+          authorFirebaseUid: null,
+          ownerId: null,
+          updatedAt: nowIso,
+        },
+        env,
+        true
+      ).catch(() => {});
+      await firestoreDeleteDoc(`groupOwnership/${g.id}`, env).catch(() => {});
+    }
+
+    // 3. Purge favorites, notifications, complaints, contacts, and user subcollections
+    const [favs, notifs, delReqs] = await Promise.all([
+      firestoreRunQueryField("favorites", "userId", "EQUAL", targetUid, env, 200).catch(() => []),
+      firestoreRunQueryField("notifications", "userId", "EQUAL", targetUid, env, 200).catch(() => []),
+      firestoreRunQueryField("deletionRequests", "uid", "EQUAL", targetUid, env, 25).catch(() => []),
+    ]);
+    for (const f of favs) await firestoreDeleteDoc(`favorites/${f.id}`, env).catch(() => {});
+    for (const n of notifs) await firestoreDeleteDoc(`notifications/${n.id}`, env).catch(() => {});
+    for (const r of delReqs) {
+      await firestoreSetDoc(
+        `deletionRequests/${r.id}`,
+        {
+          status: "completed",
+          completedAt: nowIso,
+          approvedAt: nowIso,
+          approvedBy: callerUid,
+          approvedByEmail: callerEmail,
+          reviewedAt: nowIso,
+          reviewedBy: callerUid,
+          reviewedByEmail: callerEmail,
+          updatedAt: nowIso,
+        },
+        env,
+        true
+      ).catch(() => {});
+    }
+    if (requestId && !delReqs.some((r) => r.id === requestId)) {
+      await firestoreSetDoc(
+        `deletionRequests/${encodeURIComponent(requestId)}`,
+        {
+          status: "completed",
+          completedAt: nowIso,
+          approvedAt: nowIso,
+          approvedBy: callerUid,
+          approvedByEmail: callerEmail,
+          reviewedAt: nowIso,
+          reviewedBy: callerUid,
+          reviewedByEmail: callerEmail,
+          updatedAt: nowIso,
+        },
+        env,
+        true
+      ).catch(() => {});
+    }
+
+    if (targetEmail) {
+      const [comps, conts] = await Promise.all([
+        firestoreRunQueryField("complaints", "email", "EQUAL", targetEmail, env, 50).catch(() => []),
+        firestoreRunQueryField("contacts", "email", "EQUAL", targetEmail, env, 50).catch(() => []),
+      ]);
+      for (const c of comps) await firestoreDeleteDoc(`complaints/${c.id}`, env).catch(() => {});
+      for (const c of conts) await firestoreDeleteDoc(`contacts/${c.id}`, env).catch(() => {});
+    }
+
+    for (const sub of ["emailChanges", "email_history"]) {
+      const subDocs = await firestoreListCollection(`users/${encodedTargetUid}/${sub}`, env, 50).catch(() => []);
+      for (const sd of subDocs) {
+        await firestoreDeleteDoc(`users/${encodedTargetUid}/${sub}/${encodeURIComponent(sd.id)}`, env).catch(() => {});
+      }
+    }
+
+    // 4. Mark accountUidRegistry & record deletedAccounts tombstone
+    if (targetAccountUid) {
+      await firestoreSetDoc(
+        `accountUidRegistry/${encodeURIComponent(targetAccountUid)}`,
+        {
+          accountUid: targetAccountUid,
+          firebaseUid: targetUid,
+          status: "deleted",
+          deletedAt: nowIso,
+        },
+        env,
+        true
+      ).catch(() => {});
+    }
+
     await firestoreSetDoc(
-      `deletedAccounts/${encodedTargetUid}`,
+      `deletedAccounts/${encodeURIComponent(targetAccountUid)}`,
       {
-        uid: targetUid,
         accountUid: targetAccountUid,
-        email: targetEmail,
-        phone: targetPhone,
+        status: "permanently_deleted",
         deletedAt: nowIso,
-        deletedBy: callerEmail,
-        deletedByUid: callerUid,
+        deletedBy: callerUid,
+        deletedByEmail: callerEmail,
         reason,
+        deletionType: requestId ? "webmaster_approved" : "webmaster_direct_delete",
+        reRegistrationAllowed: true,
+      },
+      env,
+      true
+    );
+
+    // 5. Remove user document, pendingRegistrations, authThrottle, and identity indexes
+    await firestoreDeleteDoc(`users/${encodedTargetUid}`, env);
+    await firestoreDeleteDoc(`pendingRegistrations/${encodedTargetUid}`, env).catch(() => {});
+    await firestoreDeleteDoc(`authThrottle/lock_${encodedTargetUid}`, env).catch(() => {});
+    for (const ek of Array.from(new Set([targetEmail, targetCanonicalEmail].filter(Boolean)))) {
+      await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(ek)}`, env).catch(() => {});
+    }
+    if (targetPhone) {
+      const phoneNorm = normalizeIndianMobileNumber(targetPhone);
+      const phoneKeys = phoneNorm.valid ? phoneNorm.variations : [targetPhone];
+      for (const pk of Array.from(new Set([targetPhone, ...phoneKeys]))) {
+        await firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(pk)}`, env).catch(() => {});
+      }
+    }
+
+    // 6. Audit log (no raw PII)
+    const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
+    await firestoreSetDoc(
+      `audit_logs/${auditId}`,
+      {
+        action: requestId ? "USER_DELETION_APPROVED" : "USER_DELETED_ADMIN",
+        targetUid,
+        actorUid: callerUid,
+        details: {
+          targetAccountUid,
+          emailMasked: maskEmailAddress(targetEmail),
+          actorEmail: callerEmail,
+          reason,
+        },
+        createdAt: nowIso,
+        timestamp: nowIso,
       },
       env,
       false
-    );
+    ).catch(() => {});
 
-    // 3. Remove user document and indexes
-    await firestoreDeleteDoc(`users/${encodedTargetUid}`, env);
-    if (targetEmail) {
-      await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(targetEmail.toLowerCase())}`, env);
-    }
-  if (targetPhone) {
-    const digits = targetPhone.replace(/\D/g, "").slice(-10);
-    const phoneKeys = Array.from(
-      new Set([
-        targetPhone,
-        ...(digits.length === 10 ? [`+91${digits}`, `+91 ${digits}`, digits] : []),
-      ])
-    );
-    for (const pk of phoneKeys) {
-      await firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(pk)}`, env).catch(() => {});
-    }
-  }
-
-  // 4. Write audit log
-  const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
-  await firestoreSetDoc(
-    `audit_logs/${auditId}`,
-    {
-      action: "USER_DELETED_ADMIN",
-      targetUid,
-      actorUid: callerUid,
-      details: {
-        targetAccountUid,
-        targetEmail,
+    // 7. Single "del" confirmation email ONLY AFTER complete Auth + Firestore deletion succeeds
+    let emailDispatched = false;
+    if (targetEmail && targetEmail.includes("@")) {
+      const origin = env.APP_URL || env.VITE_APP_URL || new URL(request.url).origin;
+      const mailRes = await dispatchManagedTemplateEmail({
+        store: createCfMailStore(env),
+        env,
+        key: "del",
+        event: emailEvent,
+        to: targetEmail,
+        uid: targetUid,
+        actorUid: callerUid,
         actorEmail: callerEmail,
-        reason,
-      },
-      createdAt: nowIso,
-      timestamp: nowIso,
-    },
-    env,
-    false
-  );
+        userData: targetUserDoc,
+        user: {
+          fullName: targetUserDoc?.displayName || "Former Member",
+          accountUid: targetAccountUid,
+          email: targetEmail,
+          phone: targetPhone,
+          createdAt: targetUserDoc?.createdAt,
+        },
+        extra: { reason, requestId, approvedBy: callerEmail },
+        appUrl: origin,
+        idempotencyKey: `del:${targetUid}`,
+      }).catch(() => null);
+      emailDispatched = Boolean(mailRes?.sent || mailRes?.queued);
+    }
 
     return jsonResponse(
       {
         success: true,
         uid: targetUid,
         authDeleted,
+        emailDispatched,
         timestamp: nowIso,
       },
       200,

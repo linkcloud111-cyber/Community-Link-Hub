@@ -1303,60 +1303,62 @@ async function syncAuthStatusBackend(
   webmasterUid: string,
   options?: { reason?: string; suspendedUntil?: string | null }
 ) {
-  try {
-    const token = await auth?.currentUser?.getIdToken();
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-    const res = await fetch("/api/admin/users/status", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({
-        uid,
-        status,
-        webmasterEmail,
-        webmasterUid,
-        reason: options?.reason || "",
-        suspendedUntil: options?.suspendedUntil || null,
-      }),
-    });
-    const data: any = await res.json().catch(() => ({}));
-    if (res.ok) {
-      return data;
-    }
-    if (res.status === 400 || res.status === 403 || res.status === 404) {
-      throw new Error(data?.error || "Moderation action rejected by server.");
-    }
-  } catch (err: any) {
-    if (err?.message && (err.message.includes("Protection") || err.message.includes("reason") || err.message.includes("Safeguard"))) {
-      throw err;
-    }
-    console.warn("[Admin API] Notice reaching /api/admin/users/status:", err);
+  const token = await auth?.currentUser?.getIdToken();
+  if (!token) {
+    throw new Error("Webmaster session required to update user status.");
   }
-  return null;
+  const res = await fetch("/api/admin/users/status", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      uid,
+      status,
+      webmasterEmail,
+      webmasterUid,
+      reason: options?.reason || "",
+      suspendedUntil: options?.suspendedUntil || null,
+    }),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Failed to update user status (${res.status}).`);
+  }
+  return data;
 }
 
-async function syncAuthDeleteBackend(uid: string, webmasterEmail: string, webmasterUid: string) {
-  try {
-    const token = await auth?.currentUser?.getIdToken();
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (token) {
-      headers["Authorization"] = `Bearer ${token}`;
-    }
-    const res = await fetch("/api/admin/users/delete", {
-      method: "POST",
-      headers,
-      body: JSON.stringify({ uid, webmasterEmail, webmasterUid }),
-    });
-    if (res.ok) {
-      const data = await res.json();
-      return data;
-    }
-  } catch (err) {
-    console.warn("[Admin API] Note reaching /api/admin/users/delete:", err);
+async function syncAuthDeleteBackend(
+  uid: string,
+  options?: {
+    requestId?: string;
+    reason?: string;
+    emailEvent?: "deletion_approved" | "account_deleted";
   }
-  return null;
+) {
+  const token = await auth?.currentUser?.getIdToken();
+  if (!token) {
+    throw new Error("Webmaster session required to permanently delete account.");
+  }
+  const res = await fetch("/api/admin/users/delete", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      uid,
+      requestId: options?.requestId || undefined,
+      reason: options?.reason || undefined,
+      emailEvent: options?.emailEvent || "account_deleted",
+    }),
+  });
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Permanent account deletion failed (${res.status}).`);
+  }
+  return data;
 }
 
 export async function getAdminServerStats(): Promise<any> {
@@ -1411,127 +1413,12 @@ export async function updateUserStatus(
     throw new Error("Self-Protection: You cannot suspend, ban, or delete your active Webmaster account.");
   }
 
-  const actionName =
-    status === "suspended" ? "SUSPEND_USER" : status === "banned" ? "BAN_USER" : status === "active" ? "ACTIVATE_USER" : "UPDATE_STATUS";
-
-  const userRef = await resolveUserDocRef(uid);
-  const userSnap = await getDoc(userRef);
-  if (!userSnap.exists()) {
-    const errorMsg = `User document for UID '${uid}' was not found in Firestore.`;
-    console.error("[WEBMASTER USERS]", {
-      Action: actionName,
-      UID: uid,
-      TargetDocument: userRef.id,
-      CurrentWebmaster: adminEmail,
-      Authorized: true,
-      Result: "FAILED",
-      ErrorCode: "DOCUMENT_NOT_FOUND",
-      ErrorMessage: errorMsg,
-    });
-    throw new Error(errorMsg);
-  }
-
-  // Webmaster protection: Cannot suspend, ban, or delete any Webmaster account
-  if (
-    userSnap.data()?.role === "webmaster" &&
-    (status === "suspended" || status === "banned" || status === "deleted")
-  ) {
-    throw new Error("Security Protection: Webmaster administrative accounts cannot be suspended, banned, or deleted.");
-  }
-
-  const payload: Record<string, any> = {
-    status,
-    active: status === "active",
-    suspended: status === "suspended",
-    banned: status === "banned",
-    statusUpdatedAt: serverTimestamp(),
-    statusUpdatedBy: adminUid,
-    statusUpdatedByEmail: adminEmail,
-    moderatedBy: adminUid,
-    updatedAt: serverTimestamp(),
-  };
-
-  if (status === "suspended") {
-    payload.moderationReason = cleanReason;
-    payload.suspensionReason = cleanReason;
-    payload.suspendedUntil = suspendedUntil;
-    payload.suspendedAt = serverTimestamp();
-    payload.suspendedBy = adminUid;
-    payload.suspendedByEmail = adminEmail;
-  } else if (status === "banned") {
-    payload.moderationReason = cleanReason;
-    payload.banReason = cleanReason;
-    payload.suspendedUntil = null;
-    payload.bannedAt = serverTimestamp();
-    payload.bannedBy = adminUid;
-    payload.bannedByEmail = adminEmail;
-  } else if (status === "active") {
-    payload.moderationReason = null;
-    payload.suspensionReason = null;
-    payload.banReason = null;
-    payload.suspendedUntil = null;
-    payload.activatedAt = serverTimestamp();
-    payload.activatedBy = adminUid;
-    payload.activatedByEmail = adminEmail;
-  }
-
-  try {
-    await setDoc(userRef, payload, { merge: true });
-
-    // Call backend API to sync Firebase Authentication disabled state & tokens
-    const authResult = await syncAuthStatusBackend(uid, status, adminEmail, adminUid, {
-      reason: cleanReason,
-      suspendedUntil,
-    });
-
-    if (!authResult?.success) {
-      const notifTitle =
-        status === "suspended"
-          ? "Account Suspended"
-          : status === "banned"
-          ? "Account Banned"
-          : "Account Re-activated";
-      const notifMessage =
-        status === "suspended"
-          ? `Your account has been suspended. Reason: ${cleanReason}${suspendedUntil ? ` (Until: ${new Date(suspendedUntil).toLocaleString()})` : " (Indefinite)"}.`
-          : status === "banned"
-          ? `Your account has been permanently banned. Reason: ${cleanReason}.`
-          : "Your LinkCloud account has been restored to active status by Webmaster.";
-      await createUserNotification(uid, notifTitle, notifMessage, status === "active" ? "approval" : "rejection");
-      await logAuditEvent(
-        "User Status Changed",
-        `Changed user ${uid} status to ${status}${cleanReason ? ` (${cleanReason})` : ""}`,
-        adminEmail,
-        adminUid
-      );
-    }
-
-    if (status === "suspended" || status === "banned" || status === "active") {
-      void sendAdminTransactionalEmail({
-        event:
-          status === "suspended"
-            ? "suspension"
-            : status === "banned"
-            ? "ban"
-            : "reactivation",
-        uid,
-        reason: cleanReason,
-        suspendedUntil,
-      });
-    }
-  } catch (err: any) {
-    console.error("[WEBMASTER USERS]", {
-      Action: actionName,
-      UID: uid,
-      FirestoreDocumentId: userRef.id,
-      CurrentWebmaster: adminEmail,
-      Authorized: true,
-      Result: "FAILED",
-      ErrorCode: err?.code || "FIRESTORE_WRITE_ERROR",
-      ErrorMessage: err?.message || String(err),
-    });
-    throw err;
-  }
+  // Authoritative server endpoint handles Firestore update, Auth disabled state,
+  // refresh token revocation, notifications, audit log, and single transactional email.
+  await syncAuthStatusBackend(uid, status, adminEmail, adminUid, {
+    reason: cleanReason,
+    suspendedUntil,
+  });
 }
 
 export const updateUserStatusAdmin = updateUserStatus;
@@ -1683,220 +1570,28 @@ export async function performPermanentUserDeletion(params: {
   reason?: string;
   isSelfDelete?: boolean;
   emailEvent?: "deletion_approved" | "account_deleted";
+  requestId?: string;
 }): Promise<void> {
   const {
     targetUid,
-    adminEmail = SYSTEM_WEBMASTER_ACTOR,
     adminUid = "webmaster",
     reason = "Account Permanently Deleted",
     isSelfDelete = false,
     emailEvent = "account_deleted",
+    requestId,
   } = params;
 
-  if (!isSelfDelete) {
-    if (targetUid === adminUid || targetUid === "webmaster") {
-      throw new Error("Self-Protection: You cannot delete your active Webmaster account.");
-    }
+  if (!isSelfDelete && (targetUid === adminUid || targetUid === "webmaster")) {
+    throw new Error("Self-Protection: You cannot delete your active Webmaster account.");
   }
 
-  const userRef = await resolveUserDocRef(targetUid);
-  const userSnap = await getDoc(userRef);
-  const userData = userSnap.exists() ? (userSnap.data() as Record<string, any>) : null;
-
-  // Webmaster protection: Never permanently delete a Webmaster account
-  if (userData?.role === "webmaster") {
-    throw new Error("Security Protection: Webmaster administrative accounts cannot be deleted through user management.");
-  }
-  const wmSnap = await getDoc(doc(db, "webmaster", targetUid)).catch(() => null);
-  if (wmSnap && wmSnap.exists()) {
-    throw new Error("Security Protection: Webmaster administrative accounts cannot be deleted through user management.");
-  }
-
-  const email = normalizeEmail(userData?.email || "");
-  const phone = normalizePhone(userData?.phone || "");
-  const displayName = userData?.displayName || "Former User";
-  let accountUid = userData?.accountUid;
-
-  if (!accountUid) {
-    try {
-      accountUid = await ensureUserAccountUid(targetUid);
-    } catch {}
-  }
-
-  try {
-    // 1. Group preservation: Anonymize all groups submitted by this user (public listings remain in directory)
-    try {
-      const groupsCol = collection(db, "groups");
-      const gSnap1 = await getDocs(query(groupsCol, where("submittedBy", "==", targetUid)));
-      const groupUpdates = gSnap1.docs.map((gDoc) =>
-        updateDoc(gDoc.ref, {
-          submittedBy: "deleted",
-          submitterDeleted: true,
-          submittedByName: "Deleted User",
-          submittedByEmail: "",
-          submittedByPhone: "",
-          publicContactPhone: "",
-          authorName: "Deleted User",
-          authorAccountUid: null,
-          authorFirebaseUid: null,
-          ownerId: null,
-          updatedAt: serverTimestamp(),
-        })
-      );
-      await Promise.all(groupUpdates);
-
-      if (email) {
-        const gSnap2 = await getDocs(query(groupsCol, where("submittedByEmail", "==", email)));
-        const groupUpdates2 = gSnap2.docs
-          .filter((gDoc) => gDoc.data().submittedBy !== "deleted")
-          .map((gDoc) =>
-            updateDoc(gDoc.ref, {
-              submittedBy: "deleted",
-              submitterDeleted: true,
-              submittedByName: "Deleted User",
-              submittedByEmail: "",
-              submittedByPhone: "",
-              publicContactPhone: "",
-              authorName: "Deleted User",
-              authorAccountUid: null,
-              authorFirebaseUid: null,
-              ownerId: null,
-              updatedAt: serverTimestamp(),
-            })
-          );
-        await Promise.all(groupUpdates2);
-      }
-    } catch (gErr) {
-      console.warn("Error anonymizing submitted groups during permanent deletion:", gErr);
-    }
-
-    // 2. Delete user's favorites
-    try {
-      const favsQ1 = query(collection(db, "favorites"), where("userId", "==", targetUid));
-      const favsSnap1 = await getDocs(favsQ1);
-      await Promise.all(favsSnap1.docs.map((d) => deleteDoc(d.ref)));
-      const favsQ2 = query(collection(db, "favorites"), where("uid", "==", targetUid));
-      const favsSnap2 = await getDocs(favsQ2);
-      await Promise.all(favsSnap2.docs.map((d) => deleteDoc(d.ref)));
-    } catch (e) {
-      console.warn("Error deleting user favorites during permanent deletion:", e);
-    }
-
-    // 3. Delete user's notifications
-    try {
-      const notifQ1 = query(collection(db, "notifications"), where("userId", "==", targetUid));
-      const notifSnap1 = await getDocs(notifQ1);
-      await Promise.all(notifSnap1.docs.map((d) => deleteDoc(d.ref)));
-      const notifQ2 = query(collection(db, "notifications"), where("uid", "==", targetUid));
-      const notifSnap2 = await getDocs(notifQ2);
-      await Promise.all(notifSnap2.docs.map((d) => deleteDoc(d.ref)));
-    } catch (e) {
-      console.warn("Error deleting user notifications during permanent deletion:", e);
-    }
-
-    // 4. Delete user's private complaints and contact messages
-    try {
-      if (email) {
-        const compQ = query(collection(db, "complaints"), where("email", "==", email));
-        const compSnap = await getDocs(compQ);
-        await Promise.all(compSnap.docs.map((d) => deleteDoc(d.ref)));
-
-        const contQ = query(collection(db, "contacts"), where("email", "==", email));
-        const contSnap = await getDocs(contQ);
-        await Promise.all(contSnap.docs.map((d) => deleteDoc(d.ref)));
-      }
-    } catch (e) {
-      console.warn("Error deleting complaints/contacts on deletion:", e);
-    }
-
-    // 5. Update all deletion requests for this user to completed
-    try {
-      const delQ = query(collection(db, "deletionRequests"), where("uid", "==", targetUid));
-      const delSnap = await getDocs(delQ);
-      await Promise.all(
-        delSnap.docs.map((d) =>
-          updateDoc(d.ref, {
-            status: "completed",
-            completedAt: serverTimestamp(),
-            approvedAt: serverTimestamp(),
-            approvedBy: adminUid,
-            approvedByEmail: adminEmail,
-            reviewedAt: serverTimestamp(),
-            reviewedBy: adminUid,
-            reviewedByEmail: adminEmail,
-            updatedAt: serverTimestamp(),
-          })
-        )
-      );
-    } catch (e) {
-      console.warn("Error updating deletion requests during permanent deletion:", e);
-    }
-
-    // 6. Mark Account UID as deleted in accountUidRegistry
-    if (accountUid) {
-      try {
-        await setDoc(
-          doc(db, "accountUidRegistry", accountUid),
-          {
-            accountUid,
-            firebaseUid: targetUid,
-            status: "deleted",
-            deletedAt: serverTimestamp(),
-          },
-          { merge: true }
-        );
-      } catch (e) {
-        console.warn("Error updating accountUidRegistry on deletion:", e);
-      }
-    }
-
-    // 7. Identity indexes are deleted server-side by syncAuthDeleteBackend (/api/admin/users/delete)
-
-    // 8. Record in deletedAccounts tombstone collection (minimal record, no blocking hashes)
-    await recordDeletedAccountTombstone({
-      uid: targetUid,
-      accountUid,
-      displayName,
-      deletedBy: adminUid,
-      deletedByEmail: adminEmail,
-      reason,
-      deletionType: isSelfDelete ? "direct_user_delete" : "webmaster_approved",
-    });
-
-    // 9. Delete user doc from Firestore
-    if (userSnap.exists()) {
-      await deleteDoc(userRef);
-    } else {
-      try {
-        await deleteDoc(doc(db, "users", targetUid));
-      } catch {}
-    }
-
-    // 10. Call backend API to permanently purge Firebase Authentication user account
-    await syncAuthDeleteBackend(targetUid, adminEmail, adminUid);
-
-    await logAuditEvent("User Account Permanently Deleted", `Permanently deleted user ${targetUid} (${accountUid || "no-acc-uid"})`, adminEmail, adminUid);
-
-    if (!isSelfDelete && email) {
-      void sendAdminTransactionalEmail({
-        event: emailEvent,
-        uid: targetUid,
-        to: email,
-        recipientName: displayName,
-        reason,
-      });
-    }
-  } catch (err: any) {
-    console.error("[WEBMASTER USERS]", {
-      Action: "PERMANENT_USER_DELETION",
-      UID: targetUid,
-      CurrentWebmaster: adminEmail,
-      Result: "FAILED",
-      ErrorCode: err?.code || "DELETION_ERROR",
-      ErrorMessage: err?.message || String(err),
-    });
-    throw err;
-  }
+  // Fail-closed server-authoritative deletion (Auth-first, subcollections, groups anonymization,
+  // identity indexes, tombstones, deletionRequests completion, audit log, and single "del" email).
+  await syncAuthDeleteBackend(targetUid, {
+    requestId,
+    reason,
+    emailEvent,
+  });
 }
 
 export async function deleteUserAccountAdmin(uid: string, adminEmail = SYSTEM_WEBMASTER_ACTOR, adminUid = "webmaster"): Promise<void> {
@@ -2151,128 +1846,50 @@ export async function getDeletionRequests(): Promise<DeletionRequest[]> {
 }
 
 export async function approveDeletionRequest(requestId: string, uid: string, adminEmail = SYSTEM_WEBMASTER_ACTOR, adminUid = "webmaster"): Promise<void> {
-  const reqDocRef = doc(db, "deletionRequests", requestId);
-  const reqSnap = await getDoc(reqDocRef);
-  if (!reqSnap.exists()) {
-    throw new Error(`Deletion request record '${requestId}' was not found.`);
-  }
-
-  const reqData = reqSnap.data();
-  const reason = reqData?.reason || "Account Deletion Request approved by Webmaster";
-
-  // 1. Mark request approved
-  try {
-    await updateDoc(reqDocRef, {
-      status: "approved",
-      approvedAt: serverTimestamp(),
-      approvedBy: adminUid,
-      approvedByEmail: adminEmail,
-      reviewedAt: serverTimestamp(),
-      reviewedBy: adminUid,
-      reviewedByEmail: adminEmail,
-      updatedAt: serverTimestamp(),
-    });
-  } catch {}
-
-  // 2. Perform permanent user deletion
   await performPermanentUserDeletion({
     targetUid: uid,
     adminEmail,
     adminUid,
-    reason,
+    reason: "Account Deletion Request approved by Webmaster",
     isSelfDelete: false,
     emailEvent: "deletion_approved",
+    requestId,
   });
-
-  // 3. Mark request completed
-  try {
-    await updateDoc(reqDocRef, {
-      status: "completed",
-      completedAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-    });
-  } catch {}
 }
 
 export async function rejectDeletionRequest(
   requestId: string,
   uid: string,
-  adminEmail = SYSTEM_WEBMASTER_ACTOR,
-  adminUid = "webmaster",
+  _adminEmail = SYSTEM_WEBMASTER_ACTOR,
+  _adminUid = "webmaster",
   rejectionReason = "Rejected by Webmaster"
 ): Promise<void> {
-  if (!rejectionReason || rejectionReason.trim().length < 10) {
+  const cleanReason = (rejectionReason || "").trim();
+  if (cleanReason.length < 10) {
     throw new Error("Please provide a rejection reason of at least 10 characters.");
   }
 
-  const cleanReason = rejectionReason.trim();
-  const reqDocRef = doc(db, "deletionRequests", requestId);
-  const reqSnap = await getDoc(reqDocRef);
-  if (!reqSnap.exists()) {
-    const errorMsg = `Deletion request record '${requestId}' was not found in Firestore.`;
-    throw new Error(errorMsg);
+  const token = await auth?.currentUser?.getIdToken();
+  if (!token) {
+    throw new Error("Webmaster session required to reject deletion request.");
   }
 
-  const userDocRef = await resolveUserDocRef(uid);
-  const cooldownDate = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
-
-  try {
-    // 1. Update deletion request doc
-    await updateDoc(reqDocRef, {
-      status: "rejected",
-      rejectedAt: serverTimestamp(),
-      rejectedBy: adminUid,
-      rejectedByEmail: adminEmail,
-      reviewedAt: serverTimestamp(),
-      reviewedBy: adminUid,
-      reviewedByEmail: adminEmail,
-      rejectionReason: cleanReason,
-      cooldownUntil: cooldownDate,
-      updatedAt: serverTimestamp(),
-    });
-
-    // 2. Update user document
-    try {
-      const userSnap = await getDoc(userDocRef);
-      if (userSnap.exists()) {
-        await updateDoc(userDocRef, {
-          deletionRequested: false,
-          deletionStatus: "rejected",
-          deletionRejectedAt: serverTimestamp(),
-          deletionRejectionReason: cleanReason,
-          deletionCooldownUntil: cooldownDate,
-          updatedAt: serverTimestamp(),
-        });
-      }
-    } catch (userErr) {
-      console.warn("Could not update user document during deletion rejection:", userErr);
-    }
-
-    // 3. Send notification to user
-    try {
-      await createUserNotification(
-        uid,
-        "Account Deletion Request Rejected",
-        `Your account deletion request was reviewed and rejected. Reason: ${cleanReason}. You may submit a new request after 7 days.`,
-        "rejection"
-      );
-    } catch {}
-
-    await logAuditEvent("Account Deletion Request Rejected", `Rejected deletion request ${requestId} for user ${uid}. Reason: ${cleanReason}`, adminEmail, adminUid);
-    void sendAdminTransactionalEmail({
-      event: "deletion_rejected",
+  const res = await fetch("/api/admin/users/reject-deletion", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+    },
+    body: JSON.stringify({
+      requestId,
       uid,
       reason: cleanReason,
-    });
-  } catch (err: any) {
-    console.error("[WEBMASTER USERS]", {
-      Action: "REJECT_DELETION",
-      RequestId: requestId,
-      UID: uid,
-      Result: "FAILED",
-      ErrorMessage: err?.message || String(err),
-    });
-    throw err;
+    }),
+  });
+
+  const data: any = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data?.error || `Failed to reject deletion request (${res.status}).`);
   }
 }
 
@@ -5404,6 +5021,236 @@ export async function sendContactOrComplaintReply(params: {
 
   return { emailResult, inAppSent };
 }
+
+export interface AdminMailStatusResponse {
+  success: boolean;
+  provider: "resend" | "mailjet" | "off";
+  configured: boolean;
+  quotaSettings: {
+    resendDailyCap: number;
+    resendMonthlyCap: number;
+    mailjetDailyCap: number;
+    mailjetMonthlyCap: number;
+    safetyReservePercent: number;
+  };
+  usage: {
+    resend: { dailyCount: number; dailyCap: number; monthlyCount: number; monthlyCap: number };
+    mailjet: { dailyCount: number; dailyCap: number; monthlyCount: number; monthlyCap: number };
+  };
+  testEmailsToday: number;
+  testEmailsDailyLimit: number;
+  queueCount: number;
+  recentLogs: MailLog[];
+  timestamp?: string;
+}
+
+export async function fetchAdminMailStatus(): Promise<AdminMailStatusResponse> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/mail/status", {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Failed to load email status (${res.status}).`);
+  }
+  return data as AdminMailStatusResponse;
+}
+
+export async function sendAdminTestEmail(templateKey?: string): Promise<{
+  success: boolean;
+  dailySent: number;
+  dailyLimit: number;
+  error?: string;
+  result?: any;
+}> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/mail/test", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(templateKey ? { templateKey } : {}),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    return {
+      success: false,
+      dailySent: Number(data?.dailySent || 0),
+      dailyLimit: Number(data?.dailyLimit || 3),
+      error: data?.error || `Test email failed (${res.status}).`,
+      result: data?.result,
+    };
+  }
+  return {
+    success: Boolean(data?.success),
+    dailySent: Number(data?.dailySent || 0),
+    dailyLimit: Number(data?.dailyLimit || 3),
+    result: data?.result,
+  };
+}
+
+export interface ManagedEmailTemplateDto {
+  key: string;
+  name: string;
+  tone: string;
+  requiredVars: string[];
+  defaultSubject: string;
+  defaultBody: string;
+  enabled: boolean;
+  subject: string;
+  body: string;
+  isCustomized?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+  updatedByEmail?: string;
+}
+
+export interface AdminEmailTemplatesResponse {
+  success: boolean;
+  templates: ManagedEmailTemplateDto[];
+  brand: {
+    siteName: string;
+    siteTagline: string;
+    supportEmail: string;
+    appUrl: string;
+  };
+  variables: string[];
+}
+
+export async function fetchAdminEmailTemplates(): Promise<AdminEmailTemplatesResponse> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/email-templates", {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Failed to load email templates (${res.status}).`);
+  }
+  return data as AdminEmailTemplatesResponse;
+}
+
+export async function saveAdminEmailTemplate(payload: {
+  key: string;
+  subject?: string;
+  body?: string;
+  enabled?: boolean;
+}): Promise<{
+  success: boolean;
+  error?: string;
+  errors?: string[];
+  template?: ManagedEmailTemplateDto;
+}> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/email-templates", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(payload),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    return {
+      success: false,
+      error: data?.error || `Failed to save template (${res.status}).`,
+      errors: Array.isArray(data?.errors) ? data.errors : undefined,
+    };
+  }
+  return {
+    success: true,
+    template: data.template,
+  };
+}
+
+export async function resetAdminEmailTemplate(key: string): Promise<{
+  success: boolean;
+  error?: string;
+  template?: ManagedEmailTemplateDto;
+}> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch(`/api/admin/email-templates?key=${encodeURIComponent(key)}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    return {
+      success: false,
+      error: data?.error || `Failed to reset template (${res.status}).`,
+    };
+  }
+  return {
+    success: true,
+    template: data.template,
+  };
+}
+
+export async function retryAdminMailLog(mailLogId?: string): Promise<{
+  success: boolean;
+  mode?: "single" | "queue";
+  processed?: number;
+  sent?: number;
+  queued?: number;
+  failed?: number;
+  error?: string;
+  result?: any;
+}> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/mail/retry", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(mailLogId ? { mailLogId } : {}),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    return {
+      success: false,
+      error: data?.error || `Retry request failed (${res.status}).`,
+      result: data?.result,
+    };
+  }
+  return {
+    success: Boolean(data?.success),
+    mode: data?.mode,
+    processed: data?.processed,
+    sent: data?.sent,
+    queued: data?.queued,
+    failed: data?.failed,
+    result: data?.result,
+  };
+}
+
 
 
 

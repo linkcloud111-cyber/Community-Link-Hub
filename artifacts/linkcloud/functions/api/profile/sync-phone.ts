@@ -1,8 +1,12 @@
-import { corsPreflightResponse, jsonResponse, errorResponse, getServiceAccount, type Env } from "../email-change/_common";
-import { verifyFirebaseIdToken } from "../email-change/_firebase-admin";
-import { firestoreGetDoc, firestoreSetDoc, firestoreDeleteDoc } from "../email-change/_firestore";
+import { checkAndConsumeHourlyRate } from "../../../src/lib/auth-throttle";
+import { maskEmailAddress } from "../../../src/lib/email-templates";
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
+import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
+import { createCfMailStore } from "../_mail-store";
+import { corsPreflightResponse, errorResponse, getServiceAccount, jsonResponse, type Env } from "../email-change/_common";
+import { verifyFirebaseIdToken } from "../email-change/_firebase-admin";
+import { firestoreDeleteDoc, firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -59,6 +63,8 @@ export async function onRequestPost(context: {
     return errorResponse("Please enter a valid 10-digit Indian mobile number.", 400, undefined, {}, request, env);
   }
 
+  const store = createCfMailStore(env);
+
   try {
     const userDoc = await firestoreGetDoc(`users/${encodedUid}`, env);
     if (!userDoc) {
@@ -76,29 +82,53 @@ export async function onRequestPost(context: {
       return errorResponse("Restricted accounts cannot modify profile contact details.", 403, undefined, {}, request, env);
     }
 
-    const wmDoc = await firestoreGetDoc(`webmaster/${encodedUid}`, env);
+    const wmDoc = await firestoreGetDoc(`webmaster/${encodedUid}`, env).catch(() => null);
     const isWebmaster = Boolean(
       isConfiguredServerWebmasterUid(uid, env as Record<string, string | undefined>) ||
         userDoc.role === "webmaster" ||
         (wmDoc && wmDoc.active !== false)
     );
 
-    // Check if token itself proves OTP ownership of the phone
     const tokenPhoneRaw = typeof decoded.phone_number === "string" ? decoded.phone_number.trim() : "";
     const tokenNorm = tokenPhoneRaw ? normalizeIndianMobileNumber(tokenPhoneRaw) : null;
     const tokenProvesPhone = Boolean(tokenNorm?.valid && tokenNorm.canonical === norm.canonical);
 
+    // AUTH-01: Mobile number changes strictly require OTP verification unless executed by Webmaster
     if (!tokenProvesPhone && !isWebmaster) {
-      const siteSettings = await firestoreGetDoc("settings/site", env);
-      if (siteSettings && siteSettings.profileEditingEnabled === false) {
-        return errorResponse("Profile editing is currently paused by the webmaster.", 403, undefined, {}, request, env);
+      return errorResponse(
+        "Mobile number changes require SMS OTP verification.",
+        403,
+        { code: "MOBILE_OTP_REQUIRED" },
+        {},
+        request,
+        env
+      );
+    }
+
+    if (!isWebmaster) {
+      const mchgRate = await checkAndConsumeHourlyRate(store, "mchg", uid);
+      if (!mchgRate.allowed) {
+        return errorResponse(
+          mchgRate.error || "Too many mobile number changes in the past hour. Please try again later.",
+          429,
+          { retryAfter: mchgRate.remainingSec },
+          { "Retry-After": String(mchgRate.remainingSec) },
+          request,
+          env
+        );
       }
+    }
+
+    // Check banned phone list
+    const bannedPhone = await firestoreGetDoc(`bannedPhones/${encodeURIComponent(norm.canonical)}`, env).catch(() => null);
+    if (bannedPhone) {
+      return errorResponse("This mobile number is restricted and cannot be linked.", 403, undefined, {}, request, env);
     }
 
     // Duplicate check across mobileIndex variations
     for (const variation of norm.variations) {
-      const existingIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(variation)}`, env);
-      if (existingIdx && existingIdx.uid && String(existingIdx.uid) !== uid) {
+      const existingIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(variation)}`, env).catch(() => null);
+      if (existingIdx && existingIdx.uid && String(existingIdx.uid) !== uid && existingIdx.status !== "deleted") {
         return errorResponse("This mobile number is already registered with another LinkCloud account.", 409, undefined, {}, request, env);
       }
     }
@@ -115,9 +145,9 @@ export async function onRequestPost(context: {
     }
     for (const oldKey of prevKeys) {
       if (oldKey && oldKey !== norm.canonical) {
-        const oldIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(oldKey)}`, env);
+        const oldIdx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(oldKey)}`, env).catch(() => null);
         if (oldIdx && (!oldIdx.uid || String(oldIdx.uid) === uid)) {
-          await firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(oldKey)}`, env);
+          await firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(oldKey)}`, env).catch(() => {});
         }
       }
     }
@@ -152,7 +182,68 @@ export async function onRequestPost(context: {
     );
 
     if (nextPhoneVerified && userDoc.emailVerified === true) {
-      await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env);
+      await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env).catch(() => {});
+    }
+
+    // Send "mobile" managed template confirmation email if user has a valid email
+    const targetEmail = String(userDoc.email || decoded.email || "").trim().toLowerCase();
+    if (phoneChanged && targetEmail && targetEmail.includes("@")) {
+      const origin = env.APP_URL || env.VITE_APP_URL || new URL(request.url).origin;
+      await dispatchManagedTemplateEmail({
+        store,
+        env,
+        key: "mobile",
+        event: "mobile_changed_notice",
+        to: targetEmail,
+        uid,
+        actorUid: uid,
+        actorEmail: targetEmail,
+        userData: userDoc,
+        user: {
+          fullName: userDoc.displayName || "LinkCloud Member",
+          accountUid: userDoc.accountUid || uid,
+          email: targetEmail,
+          phone: norm.canonical,
+          createdAt: userDoc.createdAt,
+        },
+        extra: {
+          newMobile: norm.canonical,
+          oldMobile: prevNorm?.canonical || prevPhone || "",
+        },
+        appUrl: origin,
+        idempotencyKey: `mobile:${uid}:${norm.canonical}:${Math.floor(Date.now() / 60000)}`,
+      }).catch(() => {});
+
+      await firestoreSetDoc(
+        `notifications/notif_mob_${uid}_${Date.now()}`,
+        {
+          userId: uid,
+          title: "Mobile Number Verified & Updated",
+          message: `Your verified mobile number has been updated to ${norm.canonical}.`,
+          type: "system",
+          read: false,
+          createdAt: nowIso,
+        },
+        env,
+        false
+      ).catch(() => {});
+
+      await firestoreSetDoc(
+        `audit_logs/audit_mob_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+        {
+          action: "MOBILE_NUMBER_UPDATED",
+          targetUid: uid,
+          actorUid: uid,
+          details: {
+            emailMasked: maskEmailAddress(targetEmail),
+            otpVerified: tokenProvesPhone,
+          },
+          createdAt: nowIso,
+          timestamp: nowIso,
+        },
+        env,
+        false
+      ).catch(() => {});
     }
 
     return jsonResponse(

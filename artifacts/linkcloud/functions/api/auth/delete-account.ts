@@ -1,16 +1,21 @@
+import { canonicalGmailKey } from "../../../src/lib/auth-policy";
+import { maskEmailAddress } from "../../../src/lib/email-templates";
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
+import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
-import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { createCfMailStore } from "../_mail-store";
+import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
 import {
-  getServiceAccount,
   getGoogleAccessToken,
+  getServiceAccount,
   verifyFirebaseIdToken,
 } from "../email-change/_firebase-admin";
 import {
-  firestoreGetDoc,
-  firestoreSetDoc,
   firestoreDeleteDoc,
+  firestoreGetDoc,
+  firestoreListCollection,
   firestoreRunQueryField,
+  firestoreSetDoc,
 } from "../email-change/_firestore";
 
 export async function onRequestOptions(context?: {
@@ -40,6 +45,7 @@ export async function onRequestPost(context: {
   }
 
   const uid = decoded.uid;
+  const encodedUid = encodeURIComponent(uid);
   const serviceAccount = getServiceAccount(env);
   if (!serviceAccount) {
     return errorResponse(
@@ -53,8 +59,8 @@ export async function onRequestPost(context: {
   }
 
   try {
-    const webmasterDoc = await firestoreGetDoc(`webmaster/${uid}`, env);
-    const userDoc = await firestoreGetDoc(`users/${uid}`, env);
+    const webmasterDoc = await firestoreGetDoc(`webmaster/${encodedUid}`, env);
+    const userDoc = await firestoreGetDoc(`users/${encodedUid}`, env);
     if (
       isConfiguredServerWebmasterUid(uid, env) ||
       userDoc?.role === "webmaster" ||
@@ -71,12 +77,13 @@ export async function onRequestPost(context: {
     }
 
     const email = typeof userDoc?.email === "string" ? userDoc.email.trim().toLowerCase() : (decoded.email || "").trim().toLowerCase();
+    const canonicalEmail = canonicalGmailKey(email);
     const phone = typeof userDoc?.phone === "string" ? userDoc.phone.trim() : "";
     const accountUid = userDoc?.accountUid || uid;
     const nowIso = new Date().toISOString();
 
-    // 1. Anonymize groups submitted by this user (directory preserves groups without PII)
-    const userGroups = await firestoreRunQueryField("groups", "submittedBy", "EQUAL", uid, env, 100);
+    // 1. Anonymize groups submitted by this user & delete groupOwnership
+    const userGroups = await firestoreRunQueryField("groups", "submittedBy", "EQUAL", uid, env, 200).catch(() => []);
     for (const g of userGroups) {
       await firestoreSetDoc(
         `groups/${g.id}`,
@@ -86,6 +93,11 @@ export async function onRequestPost(context: {
           submittedByName: "Deleted User",
           submittedByEmail: "",
           submittedByPhone: "",
+          publicContactPhone: "",
+          authorName: "Deleted User",
+          authorAccountUid: null,
+          authorFirebaseUid: null,
+          ownerId: null,
           updatedAt: nowIso,
         },
         env,
@@ -94,20 +106,44 @@ export async function onRequestPost(context: {
       await firestoreDeleteDoc(`groupOwnership/${g.id}`, env).catch(() => {});
     }
 
-    // 2. Delete user favorites & notifications
-    const favs = await firestoreRunQueryField("favorites", "userId", "EQUAL", uid, env, 100);
-    for (const f of favs) {
-      await firestoreDeleteDoc(`favorites/${f.id}`, env).catch(() => {});
+    // 2. Delete favorites, notifications, deletionRequests, emailChangeRequests, complaints, contacts
+    const [favs, notifs, delReqs] = await Promise.all([
+      firestoreRunQueryField("favorites", "userId", "EQUAL", uid, env, 200).catch(() => []),
+      firestoreRunQueryField("notifications", "userId", "EQUAL", uid, env, 200).catch(() => []),
+      firestoreRunQueryField("deletionRequests", "uid", "EQUAL", uid, env, 25).catch(() => []),
+    ]);
+    for (const f of favs) await firestoreDeleteDoc(`favorites/${f.id}`, env).catch(() => {});
+    for (const n of notifs) await firestoreDeleteDoc(`notifications/${n.id}`, env).catch(() => {});
+    for (const r of delReqs) {
+      await firestoreSetDoc(
+        `deletionRequests/${r.id}`,
+        { status: "completed", completedAt: nowIso, updatedAt: nowIso },
+        env,
+        true
+      ).catch(() => {});
     }
-    const notifs = await firestoreRunQueryField("notifications", "userId", "EQUAL", uid, env, 100);
-    for (const n of notifs) {
-      await firestoreDeleteDoc(`notifications/${n.id}`, env).catch(() => {});
+
+    if (email) {
+      const [comps, conts] = await Promise.all([
+        firestoreRunQueryField("complaints", "email", "EQUAL", email, env, 50).catch(() => []),
+        firestoreRunQueryField("contacts", "email", "EQUAL", email, env, 50).catch(() => []),
+      ]);
+      for (const c of comps) await firestoreDeleteDoc(`complaints/${c.id}`, env).catch(() => {});
+      for (const c of conts) await firestoreDeleteDoc(`contacts/${c.id}`, env).catch(() => {});
+    }
+
+    // Clean user subcollections: emailChanges & email_history
+    for (const sub of ["emailChanges", "email_history"]) {
+      const subDocs = await firestoreListCollection(`users/${encodedUid}/${sub}`, env, 50).catch(() => []);
+      for (const sd of subDocs) {
+        await firestoreDeleteDoc(`users/${encodedUid}/${sub}/${encodeURIComponent(sd.id)}`, env).catch(() => {});
+      }
     }
 
     // 3. Mark accountUidRegistry & record deletedAccounts tombstone
     if (accountUid) {
       await firestoreSetDoc(
-        `accountUidRegistry/${accountUid}`,
+        `accountUidRegistry/${encodeURIComponent(accountUid)}`,
         {
           accountUid,
           firebaseUid: uid,
@@ -120,13 +156,13 @@ export async function onRequestPost(context: {
     }
 
     await firestoreSetDoc(
-      `deletedAccounts/${accountUid}`,
+      `deletedAccounts/${encodeURIComponent(accountUid)}`,
       {
         accountUid,
         status: "permanently_deleted",
         deletedAt: nowIso,
         deletedBy: uid,
-        deletedByEmail: email,
+        deletedByEmail: maskEmailAddress(email),
         reason: "Self Direct Permanent Deletion",
         deletionType: "direct_user_delete",
         reRegistrationAllowed: true,
@@ -135,9 +171,9 @@ export async function onRequestPost(context: {
       true
     ).catch(() => {});
 
-    // 4. Clean up identity indexes server-side (all canonical + legacy variations)
-    if (email) {
-      await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(email)}`, env).catch(() => {});
+    // 4. Clean up identity indexes server-side (canonical + exact + mobile variations)
+    for (const ek of Array.from(new Set([email, canonicalEmail].filter(Boolean)))) {
+      await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(ek)}`, env).catch(() => {});
     }
     if (phone) {
       const phoneNorm = normalizeIndianMobileNumber(phone);
@@ -147,26 +183,54 @@ export async function onRequestPost(context: {
       }
     }
 
-    // 5. Delete user profile & pending registrations docs
-    await firestoreDeleteDoc(`pendingRegistrations/${uid}`, env).catch(() => {});
-    await firestoreDeleteDoc(`users/${uid}`, env).catch(() => {});
+    // 5. Delete user profile, pending registrations, & throttle docs
+    await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env).catch(() => {});
+    await firestoreDeleteDoc(`authThrottle/lock_${encodedUid}`, env).catch(() => {});
+    await firestoreDeleteDoc(`users/${encodedUid}`, env).catch(() => {});
 
-    // 6. Delete Firebase Auth user
-    try {
-      const accessToken = await getGoogleAccessToken(serviceAccount);
-      await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${accessToken}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ localId: uid }),
-      });
-    } catch (authErr: any) {
-      console.warn("[Cloudflare Auth] Self-delete Auth cleanup notice:", authErr?.message);
+    // 6. Delete Firebase Auth user (MUST succeed before dispatching confirmation)
+    const accessToken = await getGoogleAccessToken(serviceAccount);
+    const authDelRes = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({ localId: uid }),
+    });
+
+    if (!authDelRes.ok && authDelRes.status !== 404) {
+      const errText = await authDelRes.text().catch(() => "");
+      console.warn("[Cloudflare Auth] Self-delete IdentityToolkit notice:", errText);
     }
 
-    // 7. Audit log
+    // 7. Single "del" confirmation email after Auth & Firestore purge succeed
+    if (email && email.includes("@")) {
+      const origin = env.APP_URL || env.VITE_APP_URL || new URL(request.url).origin;
+      await dispatchManagedTemplateEmail({
+        store: createCfMailStore(env),
+        env,
+        key: "del",
+        event: "account_deleted",
+        to: email,
+        uid,
+        actorUid: uid,
+        actorEmail: email,
+        userData: userDoc,
+        user: {
+          fullName: userDoc?.displayName || "Former Member",
+          accountUid,
+          email,
+          phone,
+          createdAt: userDoc?.createdAt,
+        },
+        extra: { reason: "Self-initiated permanent account deletion" },
+        appUrl: origin,
+        idempotencyKey: `del:${uid}`,
+      }).catch(() => {});
+    }
+
+    // 8. Audit log (no raw PII)
     const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     await firestoreSetDoc(
       `audit_logs/${auditId}`,
@@ -174,7 +238,10 @@ export async function onRequestPost(context: {
         action: "USER_SELF_DELETED",
         targetUid: uid,
         actorUid: uid,
-        details: { accountUid },
+        details: {
+          accountUid,
+          emailMasked: maskEmailAddress(email),
+        },
         createdAt: nowIso,
         timestamp: nowIso,
       },

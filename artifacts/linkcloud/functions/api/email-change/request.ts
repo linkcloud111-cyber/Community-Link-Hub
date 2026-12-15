@@ -1,20 +1,26 @@
 import {
+  EMAIL_ACTION_LINK_TTL_MS,
+  RESEND_COOLDOWN_MS,
+  validateNewGmailStrict,
+} from "../../../src/lib/auth-policy";
+import { checkAndConsumeHourlyRate } from "../../../src/lib/auth-throttle";
+import { buildEmailChangeVerificationEmail } from "../../../src/lib/email-templates";
+import { sendMail } from "../../../src/lib/mail-core";
+import { createCfMailStore } from "../_mail-store";
+import {
   corsPreflightResponse,
-  jsonResponse,
   errorResponse,
   generateSecureToken,
   getServiceAccount,
   hashToken,
+  jsonResponse,
   type Env,
 } from "./_common";
 import { verifyFirebaseIdToken } from "./_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc } from "./_firestore";
-import { createCfMailStore } from "../_mail-store";
-import { buildEmailChangeVerificationEmail } from "../../../src/lib/email-templates";
-import { sendMail } from "../../../src/lib/mail-core";
 
-const COOLDOWN_MS = 30 * 1000; // 30 seconds
-const EXPIRY_MS = 5 * 60 * 1000; // 5 minutes
+const COOLDOWN_MS = RESEND_COOLDOWN_MS; // 60 seconds
+const EXPIRY_MS = EMAIL_ACTION_LINK_TTL_MS; // 5 minutes
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -30,7 +36,6 @@ export async function onRequestPost(context: {
   const { request, env } = context;
 
   try {
-    // 1. Verify Authorization Header (Firebase ID token)
     const authHeader = request.headers.get("Authorization");
     if (!authHeader || !authHeader.startsWith("Bearer ")) {
       return errorResponse("Missing or invalid Authorization header", 401, undefined, {}, request, env);
@@ -59,30 +64,57 @@ export async function onRequestPost(context: {
 
     const uid = decodedUser.uid;
     const body: any = await request.json().catch(() => ({}));
-    const newEmail = (body.newEmail || "").trim().toLowerCase();
-
-    // 2. Validate email structure & Gmail-only constraint
-    if (!newEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail)) {
-      return errorResponse("Please enter a valid email address.", 400, undefined, {}, request, env);
-    }
-    if (!newEmail.endsWith("@gmail.com")) {
-      return errorResponse("Only personal Gmail addresses (@gmail.com) are supported.", 400, undefined, {}, request, env);
-    }
-
     const currentEmail = (decodedUser.email || body.currentEmail || "").trim().toLowerCase();
-    if (currentEmail && newEmail === currentEmail) {
-      return errorResponse("New email must be different from your current email.", 400, undefined, {}, request, env);
-    }
 
-    // 3. Check email uniqueness in emailIndex
-    const emailIndexDoc = await firestoreGetDoc(`emailIndex/${newEmail}`, env);
-    if (emailIndexDoc && emailIndexDoc.uid && emailIndexDoc.uid !== uid) {
+    const gmailCheck = validateNewGmailStrict(typeof body.newEmail === "string" ? body.newEmail : "", currentEmail);
+    if (!gmailCheck.valid) {
+      return errorResponse(gmailCheck.error || "Please enter a valid @gmail.com email address.", 400, undefined, {}, request, env);
+    }
+    const newEmail = gmailCheck.cleanEmail;
+    const canonicalEmail = gmailCheck.canonicalKey;
+
+    // Check email uniqueness in emailIndex (both exact and canonical dot/plus key) & bannedEmails
+    const [exactIdx, canonIdx, bannedExact, bannedCanon] = await Promise.all([
+      firestoreGetDoc(`emailIndex/${encodeURIComponent(newEmail)}`, env).catch(() => null),
+      canonicalEmail !== newEmail
+        ? firestoreGetDoc(`emailIndex/${encodeURIComponent(canonicalEmail)}`, env).catch(() => null)
+        : Promise.resolve(null),
+      firestoreGetDoc(`bannedEmails/${encodeURIComponent(newEmail)}`, env).catch(() => null),
+      canonicalEmail !== newEmail
+        ? firestoreGetDoc(`bannedEmails/${encodeURIComponent(canonicalEmail)}`, env).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (bannedExact || bannedCanon) {
+      return errorResponse("This Gmail address is restricted and cannot be used.", 403, undefined, {}, request, env);
+    }
+    if (
+      (exactIdx && exactIdx.uid && exactIdx.uid !== uid && exactIdx.status !== "deleted") ||
+      (canonIdx && canonIdx.uid && canonIdx.uid !== uid && canonIdx.status !== "deleted")
+    ) {
       return errorResponse("This Gmail address is already registered to another account.", 409, undefined, {}, request, env);
     }
 
-    // 4. Rate-limiting / Cooldown Check (30 seconds)
+    const store = createCfMailStore(env);
     const now = Date.now();
-    const activeDoc = await firestoreGetDoc(`users/${uid}/emailChanges/active`, env);
+    const activeDoc = await firestoreGetDoc(`users/${uid}/emailChanges/active`, env).catch(() => null);
+
+    // Rate-limit: 60s cooldown + 5/hr chg:{uid} cap
+    const chgRate = await checkAndConsumeHourlyRate(store, "chg", uid, {
+      cooldownMs: COOLDOWN_MS,
+      nowMs: now,
+    });
+    if (!chgRate.allowed) {
+      return errorResponse(
+        chgRate.error || `Please wait ${chgRate.remainingSec}s before requesting another verification email.`,
+        429,
+        { retryAfter: chgRate.remainingSec },
+        { "Retry-After": String(chgRate.remainingSec) },
+        request,
+        env
+      );
+    }
+
     if (activeDoc) {
       const lastRequestedAt = activeDoc.createdAt || activeDoc.lastRequestedAt || activeDoc.updatedAt || 0;
       if (now - lastRequestedAt < COOLDOWN_MS) {
@@ -96,10 +128,7 @@ export async function onRequestPost(context: {
           env
         );
       }
-      if (
-        activeDoc.requestId &&
-        String(activeDoc.status || "").toUpperCase() === "PENDING"
-      ) {
+      if (activeDoc.requestId && String(activeDoc.status || "").toUpperCase() === "PENDING") {
         await firestoreSetDoc(
           `emailChangeRequests/${activeDoc.requestId}`,
           { status: "superseded", updatedAt: now },
@@ -108,13 +137,12 @@ export async function onRequestPost(context: {
       }
     }
 
-    // 5. Generate secure token & hash
     const rawToken = generateSecureToken();
     const tokenHash = await hashToken(rawToken);
-    const expiresAt = now + EXPIRY_MS; // 5 minutes
+    const expiresAt = now + EXPIRY_MS;
     const requestId = `req_${uid}_${now}`;
+    const nextVersion = Number(activeDoc?.version || 0) + 1;
 
-    // 6. Save email change request state to Firestore
     await firestoreSetDoc(
       `emailChangeRequests/${requestId}`,
       {
@@ -122,11 +150,12 @@ export async function onRequestPost(context: {
         userId: uid,
         oldEmail: currentEmail,
         newEmail,
+        canonicalNewEmail: canonicalEmail,
         tokenHash,
         status: "pending",
         createdAt: now,
         expiresAt,
-        version: 1,
+        version: nextVersion,
         updatedAt: now,
       },
       env
@@ -140,18 +169,13 @@ export async function onRequestPost(context: {
         targetEmail: newEmail,
         createdAt: now,
         expiresAt,
-        version: 1,
+        version: nextVersion,
         updatedAt: now,
       },
       env
     );
 
-    // 7. Compose verification link and send email via unified mail-core
-    const origin =
-      env.APP_URL ||
-      env.VITE_APP_URL ||
-      new URL(request.url).origin;
-
+    const origin = env.APP_URL || env.VITE_APP_URL || new URL(request.url).origin;
     const verificationLink = `${origin}/acctmgmt?mode=verifyAndChangeEmail&reqId=${requestId}&uid=${uid}&token=${rawToken}`;
 
     const built = buildEmailChangeVerificationEmail({
@@ -161,7 +185,7 @@ export async function onRequestPost(context: {
       appUrl: origin,
     });
 
-    const mailResult = await sendMail(createCfMailStore(env), env, {
+    const mailResult = await sendMail(store, env, {
       event: "email_change_verification",
       to: newEmail,
       subject: built.subject,
@@ -179,16 +203,8 @@ export async function onRequestPost(context: {
 
     if (!mailResult.sent) {
       await Promise.allSettled([
-        firestoreSetDoc(
-          `emailChangeRequests/${requestId}`,
-          { status: "cancelled", updatedAt: Date.now() },
-          env
-        ),
-        firestoreSetDoc(
-          `users/${uid}/emailChanges/active`,
-          { status: "CANCELLED", updatedAt: Date.now() },
-          env
-        ),
+        firestoreSetDoc(`emailChangeRequests/${requestId}`, { status: "cancelled", updatedAt: Date.now() }, env),
+        firestoreSetDoc(`users/${uid}/emailChanges/active`, { status: "CANCELLED", updatedAt: Date.now() }, env),
       ]);
       if (mailResult.reason === "not_configured" || mailResult.reason === "provider_off") {
         return errorResponse(
@@ -258,7 +274,7 @@ export async function onRequestPost(context: {
       msg.includes("DEADLINE_EXCEEDED") ||
       msg.includes("429") ||
       msg.includes("503");
-    console.error("[REQUEST EMAIL CHANGE ERROR]", msg || err);
+    console.error("[REQUEST EMAIL CHANGE ERROR]", msg || "unexpected");
     return errorResponse(
       isTransient
         ? "Email verification service is temporarily busy. Please try again in a moment."

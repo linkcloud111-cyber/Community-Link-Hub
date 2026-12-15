@@ -13,6 +13,16 @@ import {
   validateInviteLink,
   type PlatformLinkHints,
 } from './group-validation';
+import {
+  RESEND_COOLDOWN_SEC,
+  LOGIN_LOCKOUT_MAX_FAILS,
+  LOGIN_LOCKOUT_DURATION_MS,
+  validateAdultDob,
+  validateStrictGmail,
+  validateNewGmailStrict,
+  validateStrongPassword,
+  type PasswordContextHints,
+} from './auth-policy';
 
 export {
   sanitizeString,
@@ -55,48 +65,7 @@ export function calculateAge(dobString: string): number {
 }
 
 export function validateDob(dob: string): { valid: boolean; age?: number; error?: string } {
-  if (!dob || !dob.trim()) {
-    return { valid: false, error: "Date of birth is required." };
-  }
-
-  const parts = dob.trim().split("-");
-  if (parts.length !== 3) {
-    return { valid: false, error: "Please enter a valid date of birth." };
-  }
-  const year = parseInt(parts[0], 10);
-  const month = parseInt(parts[1], 10) - 1;
-  const day = parseInt(parts[2], 10);
-  if (isNaN(year) || isNaN(month) || isNaN(day)) {
-    return { valid: false, error: "Please enter a valid date of birth." };
-  }
-
-  const birthDate = new Date(year, month, day);
-  if (birthDate.getFullYear() !== year || birthDate.getMonth() !== month || birthDate.getDate() !== day) {
-    return { valid: false, error: "Please enter a valid date of birth." };
-  }
-
-  const today = new Date();
-  const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-
-  if (birthDate > todayMidnight) {
-    return { valid: false, error: "Please enter a valid date of birth." };
-  }
-
-  if (year < 1900) {
-    return { valid: false, error: "Please enter a valid date of birth." };
-  }
-
-  let age = today.getFullYear() - birthDate.getFullYear();
-  const m = today.getMonth() - birthDate.getMonth();
-  if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
-    age--;
-  }
-
-  if (age < 18) {
-    return { valid: false, age, error: "You must be at least 18 years old." };
-  }
-
-  return { valid: true, age };
+  return validateAdultDob(dob);
 }
 
 // ─── Full Name Validation re-exported from ./group-validation ──────────────
@@ -308,47 +277,8 @@ export interface GmailValidationResult {
 }
 
 export function validateGmailAddress(email: string): GmailValidationResult {
-  if (!email || !email.trim()) {
-    return { valid: false, cleanEmail: "", error: "Please enter a valid, active email address." };
-  }
-
-  const cleanEmail = email.trim().toLowerCase();
-
-  if (!STRICT_EMAIL_REGEX.test(cleanEmail)) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  const parts = cleanEmail.split("@");
-  if (parts.length !== 2) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  const [localPart, domainPart] = parts;
-
-  if (domainPart !== "gmail.com") {
-    return { valid: false, cleanEmail, error: "Only @gmail.com email addresses are allowed." };
-  }
-
-  const GMAIL_LOCAL_REGEX = /^[a-zA-Z0-9._]+$/;
-  if (!GMAIL_LOCAL_REGEX.test(localPart)) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  if (localPart.length < 6 || localPart.length > 30) {
-    return { valid: false, cleanEmail, error: "Please enter a valid Gmail address (6-30 characters)." };
-  }
-
-  const firstChar = localPart.charAt(0);
-  const lastChar = localPart.charAt(localPart.length - 1);
-  if (!/[a-z0-9]/.test(firstChar) || !/[a-z0-9]/.test(lastChar)) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  if (/[\._]{2,}/.test(localPart)) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  return { valid: true, cleanEmail };
+  const res = validateStrictGmail(email);
+  return { valid: res.valid, cleanEmail: res.cleanEmail, error: res.error };
 }
 
 export function validateNewGmail(
@@ -360,61 +290,13 @@ export function validateNewGmail(
   error?: string;
   isCurrent?: boolean;
 } {
-  if (!newEmailInput || !newEmailInput.trim()) {
-    return { valid: false, cleanEmail: "", error: "Please enter a valid, active email address." };
-  }
-
-  const cleanEmail = newEmailInput.trim().toLowerCase();
-
-  // 1. Format check: Strict regex check
-  if (!STRICT_EMAIL_REGEX.test(cleanEmail)) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  const parts = cleanEmail.split("@");
-  if (parts.length !== 2) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  const [localPart, domainPart] = parts;
-
-  // 2. Domain check
-  if (domainPart !== "gmail.com") {
-    return { valid: false, cleanEmail, error: "Only @gmail.com email addresses are allowed." };
-  }
-
-  // 3. Local part formatting checks
-  const GMAIL_LOCAL_REGEX = /^[a-zA-Z0-9._]+$/;
-  if (!GMAIL_LOCAL_REGEX.test(localPart)) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  if (localPart.length < 6 || localPart.length > 30) {
-    return { valid: false, cleanEmail, error: "Please enter a valid Gmail address (6-30 characters)." };
-  }
-
-  const firstChar = localPart.charAt(0);
-  const lastChar = localPart.charAt(localPart.length - 1);
-  if (!/[a-z0-9]/.test(firstChar) || !/[a-z0-9]/.test(lastChar)) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  if (/[\._]{2,}/.test(localPart)) {
-    return { valid: false, cleanEmail, error: "Please enter a valid, active email address." };
-  }
-
-  // 4. Same as current email check
-  const currentClean = (currentEmail || "").trim().toLowerCase();
-  if (currentClean && cleanEmail === currentClean) {
-    return {
-      valid: false,
-      cleanEmail,
-      isCurrent: true,
-      error: "New email must be different from your current email.",
-    };
-  }
-
-  return { valid: true, cleanEmail };
+  const res = validateNewGmailStrict(newEmailInput, currentEmail);
+  return {
+    valid: res.valid,
+    cleanEmail: res.cleanEmail,
+    error: res.error,
+    isCurrent: res.isCurrent,
+  };
 }
 
 export interface PasswordValidationResult {
@@ -422,32 +304,15 @@ export interface PasswordValidationResult {
   error?: string;
 }
 
-export function validatePasswordStrength(password: string): PasswordValidationResult {
-  if (!password) {
-    return { valid: false, error: "Password is required." };
-  }
-
-  if (password.length < 8) {
-    return { valid: false, error: "Password must be at least 8 characters long." };
-  }
-
-  const hasUpper = /[A-Z]/.test(password);
-  const hasLower = /[a-z]/.test(password);
-  const hasDigit = /[0-9]/.test(password);
-  const hasSpecial = /[^a-zA-Z0-9]/.test(password);
-
-  if (!hasUpper || !hasLower || !hasDigit || !hasSpecial) {
-    return {
-      valid: false,
-      error: "Password must contain uppercase, lowercase, number and special character."
-    };
-  }
-
-  return { valid: true };
+export function validatePasswordStrength(
+  password: string,
+  context?: PasswordContextHints
+): PasswordValidationResult {
+  return validateStrongPassword(password, context);
 }
 
 export function validateEmail(email: string): boolean {
-  return validateGmailAddress(email).valid;
+  return validateStrictGmail(email).valid;
 }
 
 // ─── Platform Invite Link Validation re-exported from ./group-validation ────
@@ -458,7 +323,7 @@ const RATE_LIMIT_STORAGE_KEY = "lc_rate_limit_timestamps";
 
 export function checkRateLimit(
   actionKey: string,
-  cooldownSeconds: number = 30
+  cooldownSeconds: number = RESEND_COOLDOWN_SEC
 ): { allowed: boolean; remainingSec: number } {
   try {
     const raw = sessionStorage.getItem(RATE_LIMIT_STORAGE_KEY);
@@ -557,10 +422,14 @@ export function recordFailedLoginAttempt(identifier: string): {
     const newCount = current.count + 1;
     const now = Date.now();
 
-    if (newCount >= 5) {
-      const lockedUntil = now + 15 * 60 * 1000; // 15 minutes
+    if (newCount >= LOGIN_LOCKOUT_MAX_FAILS) {
+      const lockedUntil = now + LOGIN_LOCKOUT_DURATION_MS;
       localStorage.setItem(key, JSON.stringify({ count: newCount, lockedUntil }));
-      return { count: newCount, isLocked: true, remainingSec: 15 * 60 };
+      return {
+        count: newCount,
+        isLocked: true,
+        remainingSec: Math.ceil(LOGIN_LOCKOUT_DURATION_MS / 1000),
+      };
     } else {
       localStorage.setItem(key, JSON.stringify({ count: newCount, lockedUntil: 0 }));
       return { count: newCount, isLocked: false, remainingSec: 0 };

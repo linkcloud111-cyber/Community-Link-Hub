@@ -64,6 +64,12 @@ import {
   validateRealEmailStructure,
   STRICT_EMAIL_REGEX,
 } from "./utils";
+import {
+  EMAIL_ACTION_LINK_TTL_MS,
+  RESEND_COOLDOWN_MS,
+  HOURLY_RATE_LIMIT_MAX,
+  detectLoginIdentifier,
+} from "./auth-policy";
 
 const googleProvider = new GoogleAuthProvider();
 
@@ -257,6 +263,20 @@ export async function logout(reason = "User initiated logout"): Promise<void> {
       uid: currentUid,
       identifier: currentEmail,
     });
+    if (auth.currentUser) {
+      try {
+        const idToken = await auth.currentUser.getIdToken();
+        if (idToken) {
+          await fetch("/api/email-change/cancel", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${idToken}`,
+            },
+          }).catch(() => {});
+        }
+      } catch {}
+    }
     if (typeof window !== "undefined" && window.localStorage) {
       try {
         const keysToRemove: string[] = [];
@@ -883,14 +903,14 @@ export async function loginUser(email: string, password: string): Promise<User> 
 
 export const signInWithEmail = loginUser;
 
-export async function loginWithMobilePassword(
-  phone: string,
+export async function loginWithIdentifierPassword(
+  identifier: string,
   password: string,
   portal: "user" | "webmaster" = "user"
 ): Promise<User> {
-  const mobileCheck = validateIndianMobile(phone);
-  if (!mobileCheck.valid) {
-    throw new Error("Invalid mobile number. Please check and try again.");
+  const detected = detectLoginIdentifier(identifier);
+  if (detected.kind === "invalid") {
+    throw new Error(detected.error || "Enter a valid User ID, Gmail address, or +91 mobile number.");
   }
   if (!password) {
     throw new Error("Please enter your password.");
@@ -900,14 +920,15 @@ export async function loginWithMobilePassword(
     if (portal === "user") {
       const siteSettings = await getSiteSettings().catch(() => null);
       if (siteSettings?.emailLoginEnabled === false) {
-        throw new Error("Mobile & Password login is currently disabled by the webmaster.");
+        throw new Error("Password sign-in is currently disabled by the webmaster.");
       }
     }
+
     const res = await fetch("/api/auth/mobile-password-login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        phone: mobileCheck.formatted,
+        identifier: detected.normalized,
         password,
         portal,
       }),
@@ -916,11 +937,18 @@ export async function loginWithMobilePassword(
     const data: any = await res.json().catch(() => ({}));
     if (!res.ok || !data?.customToken) {
       const err: any = new Error(
-        data?.error || "Incorrect mobile number or password. Please try again."
+        data?.error || "Incorrect credentials or password. Please try again."
       );
       err.status = res.status;
+      if (data?.code) err.code = data.code;
+      if (data?.reason) err.reason = data.reason;
+      if (data?.suspendedUntil) err.suspendedUntil = data.suspendedUntil;
+      if (data?.decisionId) err.decisionId = data.decisionId;
+      if (data?.appealReference) err.appealReference = data.appealReference;
       const retryAfter = res.headers.get("Retry-After");
-      if (retryAfter) {
+      if (typeof data?.retryAfter === "number") {
+        err.retryAfter = data.retryAfter;
+      } else if (retryAfter) {
         err.retryAfter = parseInt(retryAfter, 10);
       }
       throw err;
@@ -951,19 +979,28 @@ export async function loginWithMobilePassword(
     if (profile) {
       if (profile.status === "suspended") {
         await firebaseSignOut(auth);
-        throw new Error(
+        const suspErr: any = new Error(
           portal === "webmaster"
             ? "Your Webmaster account is currently inactive."
             : "Your LinkCloud account has been suspended. Please contact the Webmaster."
         );
+        suspErr.code = "ACCOUNT_SUSPENDED";
+        suspErr.reason = profile.moderationReason || profile.suspensionReason;
+        suspErr.suspendedUntil = profile.suspendedUntil;
+        throw suspErr;
       }
       if (profile.status === "banned") {
         await firebaseSignOut(auth);
-        throw new Error(
+        const banErr: any = new Error(
           portal === "webmaster"
             ? "Your Webmaster account is currently inactive."
             : "Your LinkCloud account has been permanently banned. Please contact the Webmaster."
         );
+        banErr.code = "ACCOUNT_BANNED";
+        banErr.reason = profile.moderationReason || profile.banReason;
+        banErr.decisionId = profile.decisionId;
+        banErr.appealReference = profile.appealReference;
+        throw banErr;
       }
       if (profile.status === "deleted") {
         await firebaseSignOut(auth);
@@ -972,26 +1009,47 @@ export async function loginWithMobilePassword(
     }
 
     await logAuthEvent({
-      event: portal === "webmaster" ? "WEBMASTER_MOBILE_PASSWORD_LOGIN" : "USER_MOBILE_PASSWORD_LOGIN",
-      method: "mobile_password",
+      event:
+        portal === "webmaster"
+          ? "WEBMASTER_PASSWORD_LOGIN"
+          : detected.kind === "mobile"
+          ? "USER_MOBILE_PASSWORD_LOGIN"
+          : detected.kind === "username"
+          ? "USER_ID_PASSWORD_LOGIN"
+          : "USER_EMAIL_LOGIN",
+      method: detected.kind === "mobile" ? "mobile_password" : "email_password",
       context: "email_password",
       outcome: "success",
       uid: u.uid,
+      identifier: detected.normalized,
       portal,
     });
 
     return u;
   } catch (err: any) {
     await logAuthEvent({
-      event: portal === "webmaster" ? "WEBMASTER_MOBILE_PASSWORD_LOGIN" : "USER_MOBILE_PASSWORD_LOGIN",
-      method: "mobile_password",
+      event: portal === "webmaster" ? "WEBMASTER_PASSWORD_LOGIN" : "USER_PASSWORD_LOGIN",
+      method: detected.kind === "mobile" ? "mobile_password" : "email_password",
       context: "email_password",
       outcome: "failure",
       error: err,
+      identifier: detected.normalized,
       portal,
     });
     throw err;
   }
+}
+
+export async function loginWithMobilePassword(
+  phone: string,
+  password: string,
+  portal: "user" | "webmaster" = "user"
+): Promise<User> {
+  const mobileCheck = validateIndianMobile(phone);
+  if (!mobileCheck.valid) {
+    throw new Error("Invalid mobile number. Please check and try again.");
+  }
+  return loginWithIdentifierPassword(mobileCheck.formatted, password, portal);
 }
 
 export async function signInWithMobileOTP(
@@ -1340,8 +1398,8 @@ export async function registerWithEmail(data: {
   }
 }
 
-const PASSWORD_RESET_COOLDOWN_MS = 30000; // 30 seconds
-const PASSWORD_RESET_MAX_PER_HOUR = 5;
+const PASSWORD_RESET_COOLDOWN_MS = RESEND_COOLDOWN_MS; // 60 seconds
+const PASSWORD_RESET_MAX_PER_HOUR = HOURLY_RATE_LIMIT_MAX;
 
 export async function sendPasswordResetLink(email: string): Promise<void> {
   const cleanEmail = email ? email.trim() : "";
@@ -1353,7 +1411,7 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
     throw new Error("Please enter a valid email address.");
   }
 
-  // Client-side rate limiting to prevent abuse
+  // Client-side rate limiting backup to prevent accidental rapid double-submits
   if (typeof window !== "undefined" && window.localStorage) {
     const storageKey = `pwd_reset_timestamps_${cleanEmail.toLowerCase()}`;
     const raw = window.localStorage.getItem(storageKey);
@@ -1365,19 +1423,49 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
     const now = Date.now();
     const pastHourTimestamps = timestamps.filter((t) => now - t < 3600000); // 1 hour
 
-    // 30-second cooldown check
+    // 60-second cooldown check
     const lastSent = pastHourTimestamps[pastHourTimestamps.length - 1];
     if (lastSent && now - lastSent < PASSWORD_RESET_COOLDOWN_MS) {
       const waitSec = Math.ceil((PASSWORD_RESET_COOLDOWN_MS - (now - lastSent)) / 1000);
-      throw new Error(`Please wait ${waitSec} seconds before requesting another password reset link.`);
+      const cooldownErr: any = new Error(
+        `Please wait ${waitSec} seconds before requesting another password reset link.`
+      );
+      cooldownErr.status = 429;
+      cooldownErr.retryAfter = waitSec;
+      throw cooldownErr;
     }
 
     // Max 5 emails per hour check
     if (pastHourTimestamps.length >= PASSWORD_RESET_MAX_PER_HOUR) {
-      throw new Error("Maximum 5 password reset requests per hour limit reached. Please try again later.");
+      const limitErr: any = new Error(
+        "Maximum 5 password reset requests per hour limit reached. Please try again later."
+      );
+      limitErr.status = 429;
+      throw limitErr;
     }
 
     try {
+      // Authoritative server-side cooldown & 5/hr limiter check
+      const rateRes = await fetch("/api/auth/security-event", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "reset_rate_check", email: cleanEmail }),
+      }).catch(() => null);
+
+      if (rateRes && !rateRes.ok) {
+        const rateData: any = await rateRes.json().catch(() => ({}));
+        if (rateRes.status === 429 || rateRes.status === 400) {
+          const rateErr: any = new Error(
+            rateData?.error || "Too many password reset requests. Please try again shortly."
+          );
+          rateErr.status = rateRes.status;
+          if (typeof rateData?.retryAfter === "number") {
+            rateErr.retryAfter = rateData.retryAfter;
+          }
+          throw rateErr;
+        }
+      }
+
       await safeSendPasswordResetEmail(auth, cleanEmail, `/acctmgmt?mode=resetPassword`);
       pastHourTimestamps.push(now);
       window.localStorage.setItem(storageKey, JSON.stringify(pastHourTimestamps));
@@ -1398,6 +1486,9 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
         error: err,
         identifier: cleanEmail,
       });
+      if (err?.status === 429 || err?.status === 400) {
+        throw err;
+      }
       const code = err?.code || "";
       const msg = String(err?.message || "");
       if (code === "auth/too-many-requests" || msg.includes("too-many-requests")) {
@@ -1405,7 +1496,6 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
       }
       if (code === "auth/user-not-found") {
         // Account enumeration defense: Suppress existence disclosure to external callers
-        // Log internally, but treat externally as dispatched
         return;
       }
       throw new Error(formatAuthError(err, "Unable to process password reset request. Please try again.", "password_reset"));
@@ -1507,7 +1597,11 @@ export async function updateUserPassword(
     throw new Error("New password must be different from your current password.");
   }
 
-  const passCheck = validatePasswordStrength(newPass);
+  const passCheck = validatePasswordStrength(newPass, {
+    email: user.email || undefined,
+    displayName: user.displayName || undefined,
+    phone: user.phoneNumber || undefined,
+  });
   if (!passCheck.valid) {
     throw new Error(passCheck.error || "New password does not meet requirements.");
   }
@@ -1519,6 +1613,19 @@ export async function updateUserPassword(
     const cred = EmailAuthProvider.credential(user.email, currentPass);
     await reauthenticateWithCredential(user, cred);
     await updatePassword(user, newPass);
+    try {
+      const freshToken = await user.getIdToken(true);
+      if (freshToken) {
+        await fetch("/api/auth/security-event", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${freshToken}`,
+          },
+          body: JSON.stringify({ action: "password_updated" }),
+        }).catch(() => {});
+      }
+    } catch {}
     await logAuthEvent({
       event: "PASSWORD_CHANGED",
       method: "password_change",
@@ -1577,8 +1684,8 @@ export async function changePassword(
   return updateUserPassword(currentUser, currentPass, newPass, portal);
 }
 
-export const EMAIL_CHANGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-export const EMAIL_RESEND_COOLDOWN_MS = 30 * 1000; // 30 seconds
+export const EMAIL_CHANGE_TTL_MS = EMAIL_ACTION_LINK_TTL_MS; // 5 minutes
+export const EMAIL_RESEND_COOLDOWN_MS = RESEND_COOLDOWN_MS; // 60 seconds
 
 export async function getActiveEmailChangeRequest(userId: string): Promise<EmailChangeRequest | null> {
   try {

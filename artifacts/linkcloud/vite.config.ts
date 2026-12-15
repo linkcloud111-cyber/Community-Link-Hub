@@ -27,6 +27,7 @@ function adminApiPlugin(): Plugin {
             handleAdminUserStatusRequest: adminMod.handleAdminUserStatusRequest,
             handleAdminUserUpdateRequest: adminMod.handleAdminUserUpdateRequest,
             handleAdminUserDeleteRequest: adminMod.handleAdminUserDeleteRequest,
+            handleAdminUserRejectDeletionRequest: adminMod.handleAdminUserRejectDeletionRequest,
             handleAdminStatsRequest: adminMod.handleAdminStatsRequest,
             handleAdminReadinessRequest: adminMod.handleAdminReadinessRequest,
             handleAdminMigrationDryRunRequest: adminMod.handleAdminMigrationDryRunRequest,
@@ -49,6 +50,8 @@ function adminApiPlugin(): Plugin {
             handleAuthProvisionPhoneUser: authMod.handleAuthProvisionPhoneUser,
             handleAuthCheckRegistration: authMod.handleAuthCheckRegistration,
             handleAuthMobilePasswordLogin: authMod.handleAuthMobilePasswordLogin,
+            handleAuthRecoverUsername: authMod.handleAuthRecoverUsername,
+            handleAuthSecurityEvent: authMod.handleAuthSecurityEvent,
             handleAuthDeleteAccount: authMod.handleAuthDeleteAccount,
             handleProfileSyncPhoneRequest: authMod.handleProfileSyncPhoneRequest,
             handleGroupSubmitRequest: groupsMod.handleGroupSubmitRequest,
@@ -177,6 +180,9 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/users/delete') {
               return h.handleAdminUserDeleteRequest(req, res);
             }
+            if (url === '/api/admin/users/reject-deletion') {
+              return h.handleAdminUserRejectDeletionRequest(req, res);
+            }
             if (url === '/api/admin/notify-user') {
               return h.handleAdminNotifyUserRequest(req, res);
             }
@@ -215,6 +221,12 @@ function adminApiPlugin(): Plugin {
             }
             if (url === '/api/auth/mobile-password-login') {
               return h.handleAuthMobilePasswordLogin(req, res);
+            }
+            if (url === '/api/auth/recover-username') {
+              return h.handleAuthRecoverUsername(req, res);
+            }
+            if (url === '/api/auth/security-event') {
+              return h.handleAuthSecurityEvent(req, res);
             }
             if (url === '/api/auth/delete-account') {
               return h.handleAuthDeleteAccount(req, res);

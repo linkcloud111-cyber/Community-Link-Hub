@@ -12,15 +12,15 @@ import type { MailStoreAdapter } from "../../src/lib/mail-core";
 
 export function createCfMailStore(env: Env): MailStoreAdapter {
   return {
-    getDoc: (path: string) => firestoreGetDoc(path, env),
-    setDoc: (path: string, data: Record<string, any>, merge = true) =>
+    getDoc: async (path: string) => firestoreGetDoc(path, env),
+    setDoc: async (path: string, data: Record<string, any>, merge = true) =>
       firestoreSetDoc(path, data, env, merge),
-    addDoc: (collectionPath: string, data: Record<string, any>) =>
+    addDoc: async (collectionPath: string, data: Record<string, any>) =>
       firestoreAddDoc(collectionPath, data, env),
-    deleteDoc: (path: string) => firestoreDeleteDoc(path, env),
-    listCollection: (collectionPath: string, maxDocs = 200) =>
+    deleteDoc: async (path: string) => firestoreDeleteDoc(path, env),
+    listCollection: async (collectionPath: string, maxDocs = 200) =>
       firestoreListCollection(collectionPath, env, maxDocs),
-    runQueryField: (collectionId, fieldPath, op, value, limit = 10) =>
+    runQueryField: async (collectionId, fieldPath, op, value, limit = 10) =>
       firestoreRunQueryField(collectionId, fieldPath, op, value, env, limit),
     incrementQuotaField: async (docPath, fieldsData, counterField, timestampField, delta = 1) => {
       if (typeof firestoreUpsertWithIncrement === "function") {

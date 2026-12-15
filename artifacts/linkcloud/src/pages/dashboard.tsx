@@ -249,17 +249,13 @@ export default function Dashboard() {
     setEditProfileOpen(true);
   };
 
-  // Save Profile Details
+  // Save Profile Details (mobile number changes go exclusively through VerifyPhoneModal SMS OTP flow)
   const handleSaveProfile = async (data: Partial<UserProfile>) => {
     if (!user) return;
     if (!canEditProfile) {
       throw new Error("Profile editing is currently paused by the webmaster.");
     }
-    const { phone: incomingPhone, ...restData } = data;
-    const prevPhone = (profile?.phone || "").trim();
-    if (typeof incomingPhone === "string" && incomingPhone.trim() && incomingPhone.trim() !== prevPhone) {
-      await syncUserPhoneBackend(incomingPhone.trim());
-    }
+    const { phone: _ignoredPhone, ...restData } = data;
     if (Object.keys(restData).length > 0) {
       await updateUserProfile(user.uid, restData);
     }
@@ -593,6 +589,10 @@ export default function Dashboard() {
         onClose={() => setEditProfileOpen(false)}
         profile={profile}
         onSave={handleSaveProfile}
+        onOpenVerifyPhone={() => {
+          setEditProfileOpen(false);
+          setPhoneModalOpen(true);
+        }}
       />
 
       {/* CHANGE EMAIL MODAL */}

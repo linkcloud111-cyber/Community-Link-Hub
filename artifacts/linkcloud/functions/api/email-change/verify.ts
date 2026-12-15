@@ -1,16 +1,16 @@
+import { canonicalGmailKey } from "../../../src/lib/auth-policy";
+import { maskEmailAddress } from "../../../src/lib/email-templates";
+import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
+import { createCfMailStore } from "../_mail-store";
 import {
-  jsonResponse,
-  errorResponse,
   corsPreflightResponse,
+  errorResponse,
   hashToken,
+  jsonResponse,
   type Env,
 } from "./_common";
-import { adminUpdateUserEmail, adminCreateCustomToken } from "./_firebase-admin";
-import {
-  firestoreGetDoc,
-  firestoreSetDoc,
-  firestoreDeleteDoc,
-} from "./_firestore";
+import { adminCreateCustomToken, adminUpdateUserEmail } from "./_firebase-admin";
+import { firestoreDeleteDoc, firestoreGetDoc, firestoreSetDoc } from "./_firestore";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -71,13 +71,11 @@ async function processVerification({
       return errorResponse("Missing required parameters: reqId and token are required.", 400, undefined, {}, request, env);
     }
 
-    // 1. Fetch emailChangeRequests/{reqId}
     const reqDoc = await firestoreGetDoc(`emailChangeRequests/${reqId}`, env);
     if (!reqDoc) {
       return errorResponse("Verification link is invalid or has already been used.", 404, undefined, {}, request, env);
     }
 
-    // 2. Validate user ID match if provided
     if (uid && reqDoc.userId && uid !== reqDoc.userId) {
       return errorResponse("This verification link does not belong to the requested account.", 403, undefined, {}, request, env);
     }
@@ -85,7 +83,6 @@ async function processVerification({
     const effectiveUid = reqDoc.userId;
     const now = Date.now();
 
-    // 3. Status checks for non-pending, non-completed requests
     if (reqDoc.status === "cancelled") {
       return errorResponse("This email change request has been cancelled.", 410, { code: "cancelled" }, {}, request, env);
     }
@@ -100,7 +97,6 @@ async function processVerification({
       );
     }
 
-    // 4. Secure Token Hash Comparison (MUST run before completed return to prevent token forgery)
     const computedHash = await hashToken(token);
     if (!reqDoc.tokenHash || computedHash !== reqDoc.tokenHash) {
       return errorResponse("This verification token is invalid.", 403, { code: "invalid_token" }, {}, request, env);
@@ -126,7 +122,6 @@ async function processVerification({
       );
     }
 
-    // Read-only GET confirmation gate: never mutate Auth or Firestore on GET (scanner-safe)
     if (isGet) {
       if (reqDoc.status === "expired" || now > (reqDoc.expiresAt || 0)) {
         return errorResponse(
@@ -158,14 +153,9 @@ async function processVerification({
       );
     }
 
-    // 5. Server-enforced Expiration Check (5-minute TTL)
     if (reqDoc.status === "expired" || now > (reqDoc.expiresAt || 0)) {
       if (reqDoc.status !== "expired") {
-        await firestoreSetDoc(
-          `emailChangeRequests/${reqId}`,
-          { status: "expired", updatedAt: now },
-          env
-        );
+        await firestoreSetDoc(`emailChangeRequests/${reqId}`, { status: "expired", updatedAt: now }, env);
       }
       return errorResponse(
         "This verification link has expired. Please return to LinkCloud and request a new one.",
@@ -179,26 +169,21 @@ async function processVerification({
 
     const newEmail = (reqDoc.newEmail || "").trim().toLowerCase();
     const oldEmail = (reqDoc.oldEmail || "").trim().toLowerCase();
+    const newCanonical = canonicalGmailKey(newEmail);
+    const oldCanonical = canonicalGmailKey(oldEmail);
 
-    // 6. Update Firebase Auth using Firebase Admin SDK (Identity Toolkit)
     try {
       await adminUpdateUserEmail(effectiveUid, newEmail, env);
-      console.log(`[VERIFY SUCCESS] Firebase Auth email updated for UID ${effectiveUid} -> ${newEmail}`);
+      console.log(`[VERIFY SUCCESS] Auth email updated for UID ${effectiveUid} -> ${maskEmailAddress(newEmail)}`);
     } catch (adminAuthErr: any) {
       const msg = String(adminAuthErr?.message || "");
-      console.error("[VERIFY ADMIN AUTH UPDATE ERROR]", adminAuthErr);
+      console.error("[VERIFY ADMIN AUTH UPDATE ERROR]", msg || "unexpected");
       if (msg.includes("EMAIL_EXISTS") || msg.includes("email-already-exists")) {
         return errorResponse("This Gmail address is already linked to another account.", 409, undefined, {}, request, env);
       }
-      const isTransient =
-        msg.includes("RESOURCE_EXHAUSTED") ||
-        msg.includes("UNAVAILABLE") ||
-        msg.includes("429") ||
-        msg.includes("503");
+      const isTransient = msg.includes("RESOURCE_EXHAUSTED") || msg.includes("UNAVAILABLE") || msg.includes("429") || msg.includes("503");
       return errorResponse(
-        isTransient
-          ? "Verification service is temporarily busy. Please try again in a moment."
-          : `Failed to update authentication email: ${msg || "Unknown error"}`,
+        isTransient ? "Verification service is temporarily busy. Please try again in a moment." : "Failed to update authentication email.",
         isTransient ? 503 : 500,
         undefined,
         {},
@@ -207,7 +192,8 @@ async function processVerification({
       );
     }
 
-    // 7. Update Firestore Request Document to completed
+    const userDoc = await firestoreGetDoc(`users/${effectiveUid}`, env).catch(() => null);
+
     await firestoreSetDoc(
       `emailChangeRequests/${reqId}`,
       {
@@ -219,7 +205,6 @@ async function processVerification({
       env
     );
 
-    // 8. Update user's active change record
     await firestoreSetDoc(
       `users/${effectiveUid}/emailChanges/active`,
       {
@@ -232,11 +217,11 @@ async function processVerification({
       env
     );
 
-    // 9. Update user profile document in Firestore (commit new email and clear pending)
     await firestoreSetDoc(
       `users/${effectiveUid}`,
       {
         email: newEmail,
+        canonicalEmail: newCanonical,
         emailVerified: true,
         emailIndex: newEmail,
         pendingEmail: null,
@@ -246,40 +231,49 @@ async function processVerification({
       env
     );
 
-    // 10. Synchronize emailIndex collection (delete old, create new)
-    if (oldEmail && oldEmail !== newEmail) {
+    // Synchronize emailIndex collection (delete old exact & canonical if owned by uid, write new)
+    for (const oldKey of Array.from(new Set([oldEmail, oldCanonical].filter((k) => Boolean(k) && k !== newEmail && k !== newCanonical)))) {
       try {
-        const oldIndexDoc = await firestoreGetDoc(`emailIndex/${oldEmail}`, env);
+        const oldIndexDoc = await firestoreGetDoc(`emailIndex/${encodeURIComponent(oldKey)}`, env);
         if (oldIndexDoc && (oldIndexDoc.uid === effectiveUid || oldIndexDoc.userId === effectiveUid)) {
-          await firestoreDeleteDoc(`emailIndex/${oldEmail}`, env);
+          await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(oldKey)}`, env);
         }
-      } catch (delErr) {
-        console.warn("[EMAIL INDEX CLEANUP NOTICE]", delErr);
+      } catch (delErr: any) {
+        console.warn("[EMAIL INDEX CLEANUP NOTICE]", delErr?.message);
       }
     }
 
-    try {
+    await firestoreSetDoc(
+      `emailIndex/${encodeURIComponent(newEmail)}`,
+      {
+        uid: effectiveUid,
+        email: newEmail,
+        canonicalEmail: newCanonical,
+        status: "active",
+        updatedAt: new Date().toISOString(),
+      },
+      env
+    ).catch(() => {});
+
+    if (newCanonical && newCanonical !== newEmail) {
       await firestoreSetDoc(
-        `emailIndex/${newEmail}`,
+        `emailIndex/${encodeURIComponent(newCanonical)}`,
         {
           uid: effectiveUid,
           email: newEmail,
+          canonicalEmail: newCanonical,
+          isCanonicalAlias: true,
           status: "active",
           updatedAt: new Date().toISOString(),
         },
         env
-      );
-    } catch (setIndexErr) {
-      console.warn("[EMAIL INDEX SET NOTICE]", setIndexErr);
+      ).catch(() => {});
     }
 
     let customToken = "";
     try {
       customToken = await adminCreateCustomToken(env, effectiveUid);
-      console.log(`[VERIFY CUSTOM TOKEN] Successfully minted custom token for UID ${effectiveUid}`);
-    } catch (tokErr: any) {
-      console.warn("[VERIFY CUSTOM TOKEN NOTICE]", tokErr);
-    }
+    } catch {}
 
     await firestoreSetDoc(
       `notifications/notif_${effectiveUid}_${now}`,
@@ -293,6 +287,41 @@ async function processVerification({
       },
       env
     ).catch(() => {});
+
+    // Dispatch "email" managed confirmation template to BOTH oldEmail and newEmail
+    const store = createCfMailStore(env);
+    const origin = env.APP_URL || env.VITE_APP_URL || (request ? new URL(request.url).origin : "");
+    const userCtx = {
+      fullName: userDoc?.displayName || "LinkCloud Member",
+      accountUid: userDoc?.accountUid || effectiveUid,
+      email: newEmail,
+      phone: userDoc?.phone || "",
+      createdAt: userDoc?.createdAt,
+    };
+
+    const dispatchConfirm = async (recipient: string, tag: string) => {
+      if (!recipient || !recipient.includes("@")) return;
+      await dispatchManagedTemplateEmail({
+        store,
+        env,
+        key: "email",
+        event: "email_changed_notice",
+        to: recipient,
+        uid: effectiveUid,
+        actorUid: effectiveUid,
+        actorEmail: newEmail,
+        userData: userDoc,
+        user: userCtx,
+        extra: { newEmail, oldEmail },
+        appUrl: origin,
+        idempotencyKey: `email:${reqId}:${tag}`,
+      }).catch(() => {});
+    };
+
+    await dispatchConfirm(newEmail, "new");
+    if (oldEmail && oldEmail !== newEmail) {
+      await dispatchConfirm(oldEmail, "old");
+    }
 
     return jsonResponse(
       {
@@ -321,7 +350,7 @@ async function processVerification({
       msg.includes("DEADLINE_EXCEEDED") ||
       msg.includes("429") ||
       msg.includes("503");
-    console.error("[VERIFY EMAIL CHANGE ERROR]", msg || err);
+    console.error("[VERIFY EMAIL CHANGE ERROR]", msg || "unexpected");
     return errorResponse(
       isTransient
         ? "Verification service is temporarily busy. Please try again in a moment."

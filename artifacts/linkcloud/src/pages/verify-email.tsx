@@ -156,6 +156,20 @@ export default function VerifyEmailPage() {
           }).catch(() => {});
         }
 
+        try {
+          const idToken = await currentUser.getIdToken(true);
+          if (idToken) {
+            await fetch("/api/auth/security-event", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ action: "registration_verified" }),
+            }).catch(() => {});
+          }
+        } catch {}
+
         await refreshProfile();
         toast.success("Email verified successfully!");
 

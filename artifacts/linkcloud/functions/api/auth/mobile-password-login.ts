@@ -1,13 +1,20 @@
 import appletConfig from "../../../firebase-applet-config.json";
-import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
-import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
-import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
+import { detectLoginIdentifier } from "../../../src/lib/auth-policy";
 import {
-  getServiceAccount,
-  getGoogleAccessToken,
+  checkLoginLockout,
+  clearLoginLockout,
+  recordLoginFailure,
+} from "../../../src/lib/auth-throttle";
+import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
+import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
+import { createCfMailStore } from "../_mail-store";
+import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
+import {
   adminCreateCustomToken,
+  getGoogleAccessToken,
+  getServiceAccount,
 } from "../email-change/_firebase-admin";
-import { firestoreGetDoc, firestoreRunQueryField } from "../email-change/_firestore";
+import { firestoreGetDoc, firestoreRunQueryField, firestoreSetDoc } from "../email-change/_firestore";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -16,39 +23,27 @@ export async function onRequestOptions(context?: {
   return corsPreflightResponse(context?.request, context?.env, "POST, OPTIONS");
 }
 
-// Isolate-local sliding-window rate limiting map for Cloudflare Pages worker instances.
-// NOTE: This map is local to the executing Cloudflare Worker isolate, NOT globally
-// distributed across all edge PoPs. Global cross-PoP throttling requires Cloudflare KV,
-// Durable Objects, or WAF Rate Limiting rules.
 const ipRateLimitMap = new Map<string, { count: number; resetAt: number }>();
-const phoneIpRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const IP_WINDOW_MS = 60 * 1000;
-const IP_MAX_ATTEMPTS = 25;
-const PHONE_WINDOW_MS = 5 * 60 * 1000;
-const PHONE_MAX_ATTEMPTS = 10;
+const IP_MAX_ATTEMPTS = 30;
 
-function isRateLimited(
-  map: Map<string, { count: number; resetAt: number }>,
-  key: string,
-  maxAttempts: number,
-  windowMs: number
-): boolean {
+function isIpRateLimited(ip: string): boolean {
   const now = Date.now();
-  const entry = map.get(key);
+  const entry = ipRateLimitMap.get(ip);
   if (!entry || entry.resetAt <= now) {
-    map.set(key, { count: 1, resetAt: now + windowMs });
-    if (map.size > 2000) {
-      for (const [k, v] of map.entries()) {
-        if (v.resetAt <= now) map.delete(k);
+    ipRateLimitMap.set(ip, { count: 1, resetAt: now + IP_WINDOW_MS });
+    if (ipRateLimitMap.size > 2000) {
+      for (const [k, v] of ipRateLimitMap.entries()) {
+        if (v.resetAt <= now) ipRateLimitMap.delete(k);
       }
     }
     return false;
   }
   entry.count++;
-  return entry.count > maxAttempts;
+  return entry.count > IP_MAX_ATTEMPTS;
 }
 
-const GENERIC_AUTH_FAILURE_MSG = "Invalid mobile number or password.";
+const GENERIC_AUTH_FAILURE_MSG = "Invalid credentials. Please check your User ID, Gmail, or mobile number and password.";
 
 export async function onRequestPost(context: {
   request: Request;
@@ -68,32 +63,27 @@ export async function onRequestPost(context: {
     request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
     "edge-unknown";
 
-  if (isRateLimited(ipRateLimitMap, clientIp, IP_MAX_ATTEMPTS, IP_WINDOW_MS)) {
+  if (isIpRateLimited(clientIp)) {
     return errorResponse("Too many login attempts. Please wait a minute and try again.", 429, undefined, {}, request, env);
   }
 
-  const rawMobile = typeof body.mobile === "string" ? body.mobile : typeof body.phone === "string" ? body.phone : "";
+  const rawIdentifier =
+    typeof body.identifier === "string" && body.identifier.trim()
+      ? body.identifier
+      : typeof body.mobile === "string" && body.mobile.trim()
+      ? body.mobile
+      : typeof body.phone === "string"
+      ? body.phone
+      : "";
   const password = typeof body.password === "string" ? body.password : "";
   const portal = body.portal === "webmaster" ? "webmaster" : "user";
 
-  const norm = normalizeIndianMobileNumber(rawMobile);
-  if (!norm.valid) {
-    return errorResponse("Invalid mobile number. Please check and try again.", 400, undefined, {}, request, env);
+  const detected = detectLoginIdentifier(rawIdentifier);
+  if (detected.kind === "invalid") {
+    return errorResponse(detected.error || "Please enter a valid User ID, Gmail, or +91 mobile number.", 400, undefined, {}, request, env);
   }
   if (!password) {
     return errorResponse("Please enter your password.", 400, undefined, {}, request, env);
-  }
-
-  const phoneRateKey = `${clientIp}:${norm.canonical}`;
-  if (isRateLimited(phoneIpRateLimitMap, phoneRateKey, PHONE_MAX_ATTEMPTS, PHONE_WINDOW_MS)) {
-    return errorResponse(
-      "Too many failed attempts for this mobile number. Please try again in a few minutes.",
-      429,
-      undefined,
-      {},
-      request,
-      env
-    );
   }
 
   const serviceAccount = getServiceAccount(env);
@@ -120,23 +110,73 @@ export async function onRequestPost(context: {
     );
   }
 
-  try {
-    // 1. Server-side resolve UID via mobileIndex (+91 canonical + legacy spaced/10-digit formats)
-    let resolvedUid = "";
-    for (const variation of norm.variations) {
-      const idxDoc = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(variation)}`, env);
-      if (idxDoc && idxDoc.uid && idxDoc.status !== "deleted") {
-        resolvedUid = String(idxDoc.uid).trim();
-        break;
-      }
-    }
+  const store = createCfMailStore(env);
 
-    // Fallback for legacy users without mobileIndex entries (server-side query on /users)
-    if (!resolvedUid) {
-      const matchedUsers = await firestoreRunQueryField("users", "phone", "IN", norm.variations, env, 3);
-      const activeMatch = matchedUsers.find((u) => u && u.status !== "deleted");
-      if (activeMatch) {
-        resolvedUid = activeMatch.uid || activeMatch.id;
+  try {
+    // 1. Resolve UID by identifier kind (email, mobile, or username/accountUid)
+    let resolvedUid = "";
+    let prefetchedUserDoc: Record<string, any> | null = null;
+
+    if (detected.kind === "mobile" && detected.mobileVariations) {
+      for (const variation of detected.mobileVariations) {
+        const idxDoc = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(variation)}`, env).catch(() => null);
+        if (idxDoc && idxDoc.uid && idxDoc.status !== "deleted") {
+          resolvedUid = String(idxDoc.uid).trim();
+          break;
+        }
+      }
+      if (!resolvedUid) {
+        const matchedUsers = await firestoreRunQueryField("users", "phone", "IN", detected.mobileVariations, env, 3).catch(() => []);
+        const activeMatch = matchedUsers.find((u) => u && u.status !== "deleted");
+        if (activeMatch) {
+          resolvedUid = String(activeMatch.uid || activeMatch.id).trim();
+          prefetchedUserDoc = activeMatch;
+        }
+      }
+    } else if (detected.kind === "email") {
+      const exactIdx = await firestoreGetDoc(`emailIndex/${encodeURIComponent(detected.normalized)}`, env).catch(() => null);
+      if (exactIdx?.uid && exactIdx.status !== "deleted") {
+        resolvedUid = String(exactIdx.uid).trim();
+      }
+      if (!resolvedUid && detected.canonicalEmail && detected.canonicalEmail !== detected.normalized) {
+        const canonIdx = await firestoreGetDoc(`emailIndex/${encodeURIComponent(detected.canonicalEmail)}`, env).catch(() => null);
+        if (canonIdx?.uid && canonIdx.status !== "deleted") {
+          resolvedUid = String(canonIdx.uid).trim();
+        }
+      }
+      if (!resolvedUid) {
+        const matchedUsers = await firestoreRunQueryField("users", "email", "EQUAL", detected.normalized, env, 3).catch(() => []);
+        const activeMatch = matchedUsers.find((u) => u && u.status !== "deleted");
+        if (activeMatch) {
+          resolvedUid = String(activeMatch.uid || activeMatch.id).trim();
+          prefetchedUserDoc = activeMatch;
+        }
+      }
+    } else if (detected.kind === "username") {
+      const candidates = Array.from(
+        new Set([detected.normalized, detected.normalized.toLowerCase(), detected.normalized.toUpperCase()])
+      );
+      for (const candidate of candidates) {
+        const regDoc = await firestoreGetDoc(`accountUidRegistry/${encodeURIComponent(candidate)}`, env).catch(() => null);
+        if (regDoc && regDoc.status !== "deleted") {
+          resolvedUid = String(regDoc.firebaseUid || regDoc.uid || candidate).trim();
+          break;
+        }
+      }
+      if (!resolvedUid) {
+        const matchedUsers = await firestoreRunQueryField("users", "accountUid", "IN", candidates.slice(0, 10), env, 3).catch(() => []);
+        const activeMatch = matchedUsers.find((u) => u && u.status !== "deleted");
+        if (activeMatch) {
+          resolvedUid = String(activeMatch.uid || activeMatch.id).trim();
+          prefetchedUserDoc = activeMatch;
+        }
+      }
+      if (!resolvedUid) {
+        const directUser = await firestoreGetDoc(`users/${encodeURIComponent(detected.normalized)}`, env).catch(() => null);
+        if (directUser && directUser.status !== "deleted") {
+          resolvedUid = String(directUser.uid || detected.normalized).trim();
+          prefetchedUserDoc = directUser;
+        }
       }
     }
 
@@ -144,8 +184,21 @@ export async function onRequestPost(context: {
       return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
     }
 
-    // 2. Fetch authoritative user profile & Firebase Auth email for password verification
-    const userDoc = await firestoreGetDoc(`users/${resolvedUid}`, env);
+    // 2. Enforce durable 15-minute lockout if >= 5 wrong passwords in last 15m
+    const lockCheck = await checkLoginLockout(store, resolvedUid);
+    if (lockCheck.locked) {
+      return errorResponse(
+        `Too many incorrect password attempts. Your account sign-in is locked for ${Math.ceil(lockCheck.retryAfterSec / 60)} minute(s). Please reset your password or try again later.`,
+        423,
+        { code: "ACCOUNT_LOCKED", retryAfter: lockCheck.retryAfterSec },
+        { "Retry-After": String(lockCheck.retryAfterSec) },
+        request,
+        env
+      );
+    }
+
+    // 3. Fetch authoritative user profile & Firebase Auth record
+    let userDoc = prefetchedUserDoc || (await firestoreGetDoc(`users/${encodeURIComponent(resolvedUid)}`, env).catch(() => null));
     let authEmail = typeof userDoc?.email === "string" ? userDoc.email.trim().toLowerCase() : "";
 
     const accessToken = await getGoogleAccessToken(serviceAccount);
@@ -167,12 +220,84 @@ export async function onRequestPost(context: {
       }
     }
 
+    // 4. Inline auto-unsuspend if suspension duration already expired
+    const currentStatus = String(userDoc?.status || "active").toLowerCase();
+    if (currentStatus === "suspended" && userDoc?.suspendedUntil) {
+      const expMs = Date.parse(String(userDoc.suspendedUntil));
+      if (Number.isFinite(expMs) && expMs <= Date.now()) {
+        const nowIso = new Date().toISOString();
+        await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${accessToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            localId: resolvedUid,
+            disableUser: false,
+          }),
+        }).catch(() => {});
+
+        await firestoreSetDoc(
+          `users/${encodeURIComponent(resolvedUid)}`,
+          {
+            status: "active",
+            active: true,
+            suspended: false,
+            banned: false,
+            moderationReason: null,
+            suspensionReason: null,
+            suspendedUntil: null,
+            activatedAt: nowIso,
+            activatedBy: "system_expiry",
+            updatedAt: nowIso,
+          },
+          env,
+          true
+        ).catch(() => {});
+
+        await clearLoginLockout(store, resolvedUid);
+        if (authRecord) authRecord.disabled = false;
+        userDoc = {
+          ...(userDoc || {}),
+          status: "active",
+          active: true,
+          suspended: false,
+          banned: false,
+          suspendedUntil: null,
+          moderationReason: null,
+        };
+
+        if (authEmail) {
+          const origin = env.APP_URL || env.VITE_APP_URL || new URL(request.url).origin;
+          await dispatchManagedTemplateEmail({
+            store,
+            env,
+            key: "react",
+            event: "reactivation",
+            to: authEmail,
+            uid: resolvedUid,
+            actorUid: "system_expiry",
+            userData: userDoc,
+            user: {
+              fullName: userDoc?.displayName || "LinkCloud Member",
+              accountUid: userDoc?.accountUid || resolvedUid,
+              email: authEmail,
+              phone: userDoc?.phone || "",
+              createdAt: userDoc?.createdAt,
+            },
+            appUrl: origin,
+            idempotencyKey: `react:${resolvedUid}:${Math.floor(Date.now() / 60000)}`,
+          }).catch(() => {});
+        }
+      }
+    }
+
     if (!authEmail) {
-      // Do not expose that the phone belongs to an OTP-only account without password
       return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
     }
 
-    // 3. Verify password directly against Firebase Authentication Identity Toolkit
+    // 5. Verify password directly against Firebase Identity Toolkit
     const signInRes = await fetch(
       `https://identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=${encodeURIComponent(webApiKey)}`,
       {
@@ -186,27 +311,113 @@ export async function onRequestPost(context: {
       }
     );
 
+    const effectiveStatus = String(userDoc?.status || "active").toLowerCase();
+
     if (!signInRes.ok) {
       const errData: any = await signInRes.json().catch(() => ({}));
       const errMsg = String(errData?.error?.message || "");
+
+      if (errMsg.includes("USER_DISABLED")) {
+        if (effectiveStatus === "banned" || userDoc?.banned === true) {
+          return errorResponse(
+            userDoc?.banReason || userDoc?.moderationReason || "Your account has been permanently banned. Please contact support.",
+            403,
+            {
+              code: "ACCOUNT_BANNED",
+              reason: userDoc?.banReason || userDoc?.moderationReason || "Policy violation",
+              decisionId: userDoc?.decisionId || null,
+              appealReference: userDoc?.appealReference || null,
+            },
+            {},
+            request,
+            env
+          );
+        }
+        if (effectiveStatus === "suspended" || userDoc?.suspended === true) {
+          return errorResponse(
+            userDoc?.suspensionReason || userDoc?.moderationReason || "Your account is currently suspended. Please check your email for details.",
+            403,
+            {
+              code: "ACCOUNT_SUSPENDED",
+              reason: userDoc?.suspensionReason || userDoc?.moderationReason || "Temporary moderation hold",
+              suspendedUntil: userDoc?.suspendedUntil || null,
+            },
+            {},
+            request,
+            env
+          );
+        }
+        return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
+      }
+
       if (errMsg.includes("TOO_MANY_ATTEMPTS_TRY_LATER")) {
         return errorResponse("Too many login attempts. Please try again later.", 429, undefined, {}, request, env);
       }
-      // Identical generic 401 for wrong password, invalid login credentials, or disabled auth user
+
+      const failRes = await recordLoginFailure(store, resolvedUid);
+      if (failRes.locked) {
+        return errorResponse(
+          `Too many incorrect password attempts. Sign-in locked for ${Math.ceil(failRes.retryAfterSec / 60)} minutes. Reset your password or try again later.`,
+          423,
+          { code: "ACCOUNT_LOCKED", retryAfter: failRes.retryAfterSec },
+          { "Retry-After": String(failRes.retryAfterSec) },
+          request,
+          env
+        );
+      }
       return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
     }
 
-    // 4. Enforce account status after credentials have been verified
-    const status = String(userDoc?.status || "active");
-    if (status === "deleted" || authRecord?.disabled === true) {
-      return errorResponse("This account has been suspended or disabled. Please contact support.", 403, undefined, {}, request, env);
+    // 6. Enforce account status after credentials verified
+    if (effectiveStatus === "deleted") {
+      return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
     }
-    if (status === "suspended" || status === "banned" || userDoc?.suspended === true || userDoc?.banned === true) {
-      return errorResponse("Your account has been suspended or banned. Please contact support.", 403, undefined, {}, request, env);
+    if (effectiveStatus === "banned" || userDoc?.banned === true) {
+      return errorResponse(
+        userDoc?.banReason || userDoc?.moderationReason || "Your account has been permanently banned. Please contact support.",
+        403,
+        {
+          code: "ACCOUNT_BANNED",
+          reason: userDoc?.banReason || userDoc?.moderationReason || "Policy violation",
+          decisionId: userDoc?.decisionId || null,
+          appealReference: userDoc?.appealReference || null,
+        },
+        {},
+        request,
+        env
+      );
+    }
+    if (effectiveStatus === "suspended" || userDoc?.suspended === true || authRecord?.disabled === true) {
+      return errorResponse(
+        userDoc?.suspensionReason || userDoc?.moderationReason || "Your account is temporarily suspended.",
+        403,
+        {
+          code: "ACCOUNT_SUSPENDED",
+          reason: userDoc?.suspensionReason || userDoc?.moderationReason || "Temporary moderation hold",
+          suspendedUntil: userDoc?.suspendedUntil || null,
+        },
+        {},
+        request,
+        env
+      );
     }
 
-    // 5. Enforce Webmaster vs Regular User portal isolation using server-verified role
-    const webmasterDoc = await firestoreGetDoc(`webmaster/${resolvedUid}`, env);
+    // 7. Require email verification for email/password signups when unverified
+    const isAuthEmailVerified = authRecord?.emailVerified === true;
+    const isFirestoreVerified = userDoc?.emailVerified === true || userDoc?.phoneVerified === true;
+    if (!isAuthEmailVerified && !isFirestoreVerified && effectiveStatus === "pending_verification") {
+      return errorResponse(
+        "Your email address is not verified yet. Check your Gmail inbox for the verification link.",
+        403,
+        { code: "EMAIL_UNVERIFIED" },
+        {},
+        request,
+        env
+      );
+    }
+
+    // 8. Enforce Webmaster vs Regular User portal isolation
+    const webmasterDoc = await firestoreGetDoc(`webmaster/${encodeURIComponent(resolvedUid)}`, env).catch(() => null);
     const isWebmaster = Boolean(
       isConfiguredServerWebmasterUid(resolvedUid, env) ||
         userDoc?.role === "webmaster" ||
@@ -221,10 +432,10 @@ export async function onRequestPost(context: {
     }
 
     if (portal === "user" && !isWebmaster) {
-      const siteSettings = await firestoreGetDoc("settings/site", env);
+      const siteSettings = await firestoreGetDoc("settings/site", env).catch(() => null);
       if (siteSettings && siteSettings.emailLoginEnabled === false) {
         return errorResponse(
-          "Mobile & Password login is currently disabled by the webmaster.",
+          "Password sign-in is currently disabled by the webmaster.",
           403,
           { code: "AUTH_METHOD_DISABLED" },
           {},
@@ -234,8 +445,8 @@ export async function onRequestPost(context: {
       }
     }
 
-    // 6. Reset phone-specific limiter on successful authentication & issue Custom Token
-    phoneIpRateLimitMap.delete(phoneRateKey);
+    // 9. Clear lockout on successful authentication & issue Custom Token
+    await clearLoginLockout(store, resolvedUid);
 
     const customToken = await adminCreateCustomToken(env, resolvedUid, {
       accountUid: userDoc?.accountUid || resolvedUid,
@@ -246,6 +457,8 @@ export async function onRequestPost(context: {
       {
         success: true,
         customToken,
+        uid: resolvedUid,
+        accountUid: userDoc?.accountUid || resolvedUid,
       },
       200,
       {},
@@ -260,7 +473,7 @@ export async function onRequestPost(context: {
       msg.includes("DEADLINE_EXCEEDED") ||
       msg.includes("429") ||
       msg.includes("503");
-    console.error("[Cloudflare Auth] Mobile password login failure:", msg || "unexpected");
+    console.error("[Cloudflare Auth] Identifier password login failure:", msg || "unexpected");
     return errorResponse(
       isTransient
         ? "Authentication service is temporarily busy. Please try again in a moment."

@@ -1,29 +1,36 @@
 /**
- * LinkCloud - 4-Hour Unverified Provisional Account Cleanup
- * 
- * Cloudflare Pages Function / Scheduled Worker endpoint.
- * Idempotently cleans up unverified email/password registrations older than 4 hours.
- * 
+ * LinkCloud - 4-Hour Unverified Provisional Account Cleanup + Expired Suspension Reactivation
+ *
  * SAFETY MANDATES:
- * 1. Authoritative check on Firebase Auth before deletion: NEVER delete a verified user (emailVerified === true).
- * 2. Webmaster Protection: NEVER touch or delete Webmaster accounts.
- * 3. Provider Exemption: NEVER delete Google-authenticated or phone OTP accounts.
- * 4. Monotonic UID Counter: Sequence counter is NEVER decremented. Old UIDs are never reused.
- * 5. Full Footprint Cleanup: Deletes Auth user, /users/{uid}, /emailIndex/{email}, /accountUidRegistry/{uid},
- *    and /pendingRegistrations/{uid} so the user can register anew with the same Gmail address.
+ * 1. Authoritative check on Firebase Auth before deletion: NEVER delete verified users or Phone-OTP accounts.
+ * 2. Fail-closed age check: NEVER delete accounts with missing creation timestamps.
+ * 3. Webmaster Protection: NEVER touch or delete Webmaster accounts.
+ * 4. Monotonic UID Counter: Sequence counter is NEVER decremented.
+ * 5. Complete Footprint Cleanup: Subcollections (emailChanges, email_history), canonical emailIndex, mobileIndex,
+ *    accountUidRegistry, pendingRegistrations, authThrottle, users, and Firebase Auth.
+ * 6. Expired Suspension Reactivation: Restores active status, clears auth disable + lockouts, and dispatches 'react' email.
  */
 
-import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
-import { getServiceAccount, getGoogleAccessToken } from "../email-change/_firebase-admin";
 import {
-  firestoreGetDoc,
-  firestoreSetDoc,
+  UNVERIFIED_CLEANUP_MS,
+  canonicalGmailKey,
+  isWithinUnverifiedGracePeriod,
+} from "../../../src/lib/auth-policy";
+import { clearLoginLockout } from "../../../src/lib/auth-throttle";
+import { maskEmailAddress } from "../../../src/lib/email-templates";
+import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
+import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
+import { processEmailRetryQueue } from "../../../src/lib/mail-core";
+import { createCfMailStore } from "../_mail-store";
+import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
+import { getGoogleAccessToken, getServiceAccount } from "../email-change/_firebase-admin";
+import {
   firestoreDeleteDoc,
+  firestoreGetDoc,
   firestoreListCollection,
+  firestoreSetDoc,
 } from "../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
-import { createCfMailStore } from "../_mail-store";
-import { processEmailRetryQueue } from "../../../src/lib/mail-core";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -37,9 +44,6 @@ export async function onRequestOptions(context?: {
   );
 }
 
-/**
- * Authoritative lookup of a Firebase Auth user via Google IdentityToolkit REST API
- */
 async function getFirebaseAuthUser(localId: string, accessToken: string): Promise<any | null> {
   try {
     const res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:lookup", {
@@ -59,9 +63,6 @@ async function getFirebaseAuthUser(localId: string, accessToken: string): Promis
   }
 }
 
-/**
- * Delete user from Firebase Auth via IdentityToolkit
- */
 async function deleteFirebaseAuthUser(localId: string, accessToken: string): Promise<boolean> {
   try {
     const res = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
@@ -85,7 +86,6 @@ export async function onRequestPost(context: {
 }): Promise<Response> {
   const { request, env } = context;
 
-  // Verify caller: either Cron Secret or active Webmaster authentication
   const cronSecretHeader = (request.headers.get("X-Cron-Secret") || "").trim();
   const authHeader = (request.headers.get("Authorization") || "").trim();
   const envCronSecret = ((env.CRON_SECRET || env.CLEANUP_CRON_SECRET || "") as string).trim();
@@ -93,9 +93,7 @@ export async function onRequestPost(context: {
   let callerActor = "scheduler_cron";
 
   if (cronSecretHeader) {
-    // Caller is explicitly identifying as an automated Cron Scheduler
     if (!envCronSecret) {
-      console.error("[Cleanup Auth Error] CRON_SECRET is not configured in environment bindings.");
       return errorResponse(
         "Server configuration error: CRON_SECRET or CLEANUP_CRON_SECRET missing",
         500,
@@ -105,16 +103,11 @@ export async function onRequestPost(context: {
         env
       );
     }
-
     if (cronSecretHeader !== envCronSecret) {
-      console.warn("[Cleanup Auth Warning] Invalid Cron secret received.");
       return errorResponse("Unauthorized: Invalid Cron secret", 401, undefined, {}, request, env);
     }
-
-    // Valid Cron secret verified
     callerActor = "scheduler_cron";
   } else {
-    // No Cron header provided. Authenticate as Webmaster using standard Firebase Bearer token.
     if (!authHeader) {
       return errorResponse(
         "Unauthorized: Requires Webmaster role or valid Cron secret",
@@ -125,8 +118,6 @@ export async function onRequestPost(context: {
         env
       );
     }
-
-    // Check if the bearer token happens to match the cron secret (fallback for direct curl with bearer)
     if (envCronSecret && authHeader === `Bearer ${envCronSecret}`) {
       callerActor = "scheduler_cron";
     } else {
@@ -139,9 +130,9 @@ export async function onRequestPost(context: {
   }
 
   const now = Date.now();
-  const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
-  const cutoffTime = now - FOUR_HOURS_MS;
-  const cutoffIso = new Date(cutoffTime).toISOString();
+  const cutoffIso = new Date(now - UNVERIFIED_CLEANUP_MS).toISOString();
+  const store = createCfMailStore(env);
+  const origin = env.APP_URL || env.VITE_APP_URL || new URL(request.url).origin;
 
   const sa = getServiceAccount(env);
   let accessToken = "";
@@ -149,14 +140,12 @@ export async function onRequestPost(context: {
     try {
       accessToken = await getGoogleAccessToken(sa);
     } catch (e: any) {
-      console.warn("[Cleanup] Failed to acquire Google access token:", e.message);
+      console.warn("[Cleanup] Failed to acquire Google access token:", e?.message);
     }
   }
 
-  // 1. Discover candidate unverified registrations (paginated beyond 100 docs via pageToken)
   const candidateUids = new Map<string, { uid: string; email: string; phone?: string; createdAt: string }>();
 
-  // A. Check pendingRegistrations collection
   try {
     const pendingDocs = await firestoreListCollection("pendingRegistrations", env, 2000);
     for (const doc of pendingDocs) {
@@ -173,9 +162,9 @@ export async function onRequestPost(context: {
     return handleAdminFirestoreError(e, "Failed to scan pending registrations for cleanup.", request, env);
   }
 
-  // B. Check users collection for pending_verification status
+  let usersDocs: Array<{ id: string; [key: string]: any }> = [];
   try {
-    const usersDocs = await firestoreListCollection("users", env, 2000);
+    usersDocs = await firestoreListCollection("users", env, 2000);
     for (const u of usersDocs) {
       if (
         u.uid &&
@@ -201,27 +190,22 @@ export async function onRequestPost(context: {
   let skippedVerifiedCount = 0;
   let skippedRecentCount = 0;
   let skippedProtectedCount = 0;
+  let reactivatedCount = 0;
 
   for (const [uid, candidate] of candidateUids.entries()) {
-    // 1. Protected Check: NEVER touch Webmaster
     try {
-      const webmasterDoc = await firestoreGetDoc(`webmaster/${uid}`, env);
+      const webmasterDoc = await firestoreGetDoc(`webmaster/${encodeURIComponent(uid)}`, env);
       if (webmasterDoc && webmasterDoc.role === "webmaster") {
         skippedProtectedCount++;
         results.push({ uid, status: "SKIPPED_WEBMASTER" });
         continue;
       }
-    } catch {
-      // ignore
-    }
+    } catch {}
 
-    // 2. Fetch fresh Firestore user record
     let userDoc: any = null;
     try {
-      userDoc = await firestoreGetDoc(`users/${uid}`, env);
-    } catch {
-      // record may not exist
-    }
+      userDoc = await firestoreGetDoc(`users/${encodeURIComponent(uid)}`, env);
+    } catch {}
 
     if (userDoc?.role === "webmaster") {
       skippedProtectedCount++;
@@ -229,98 +213,91 @@ export async function onRequestPost(context: {
       continue;
     }
 
-    // 3. Check registration timestamp
     const regTimestampStr = candidate.createdAt || userDoc?.registrationCreatedAt || userDoc?.createdAt;
-    const regTimeMs = regTimestampStr ? new Date(regTimestampStr).getTime() : 0;
+    const regTimeMs = regTimestampStr ? Date.parse(String(regTimestampStr)) : 0;
 
-    // 4. Authoritative Check against Firebase Auth if access token available
     let authUser: any = null;
     if (accessToken) {
       authUser = await getFirebaseAuthUser(uid, accessToken);
     }
 
-    // Determine actual creation time from Auth if available
     const authCreatedMs = authUser?.createdAt ? parseInt(authUser.createdAt, 10) : 0;
-    const effectiveCreationMs = regTimeMs || authCreatedMs;
+    const effectiveCreationMs = regTimeMs > 0 ? regTimeMs : authCreatedMs;
 
-    // If account was created less than 4 hours ago, SKIP
-    if (effectiveCreationMs > 0 && effectiveCreationMs > cutoffTime) {
+    // Protect accounts within 4h grace period OR with missing creation timestamp
+    if (isWithinUnverifiedGracePeriod(effectiveCreationMs, now)) {
       skippedRecentCount++;
       results.push({
         uid,
-        email: candidate.email,
-        status: "SKIPPED_TOO_RECENT",
-        ageMinutes: Math.round((now - effectiveCreationMs) / (60 * 1000)),
+        emailMasked: maskEmailAddress(candidate.email),
+        status: effectiveCreationMs <= 0 ? "SKIPPED_MISSING_TIMESTAMP" : "SKIPPED_TOO_RECENT",
+        ageMinutes: effectiveCreationMs > 0 ? Math.round((now - effectiveCreationMs) / (60 * 1000)) : null,
       });
       continue;
     }
 
-    // Check email verification state authoritatively
+    const cleanEmail = (candidate.email || userDoc?.email || "").toLowerCase();
     const isAuthVerified = authUser?.emailVerified === true;
     const isFirestoreVerified = userDoc?.emailVerified === true || userDoc?.status === "active";
+    const isPhoneOtpOnlyAccount =
+      !cleanEmail && Boolean(userDoc?.phoneVerified === true || authUser?.phoneNumber);
 
-    if (isAuthVerified || isFirestoreVerified) {
+    if (isAuthVerified || isFirestoreVerified || isPhoneOtpOnlyAccount) {
       skippedVerifiedCount++;
-      // Clean up stale pending registration doc if present
-      await firestoreDeleteDoc(`pendingRegistrations/${uid}`, env).catch(() => {});
+      await firestoreDeleteDoc(`pendingRegistrations/${encodeURIComponent(uid)}`, env).catch(() => {});
       results.push({
         uid,
-        email: candidate.email,
-        status: "SKIPPED_VERIFIED",
+        emailMasked: maskEmailAddress(cleanEmail),
+        status: isPhoneOtpOnlyAccount ? "SKIPPED_PHONE_OTP_VERIFIED" : "SKIPPED_VERIFIED",
       });
       continue;
     }
 
-    // Check provider: do NOT delete Google-authenticated accounts
     if (authUser?.providerUserInfo) {
-      const isGoogle = authUser.providerUserInfo.some(
-        (p: any) => p.providerId === "google.com"
-      );
-      if (isGoogle) {
+      const isGoogle = authUser.providerUserInfo.some((p: any) => p.providerId === "google.com");
+      const isPhoneProvider =
+        !cleanEmail && authUser.providerUserInfo.some((p: any) => p.providerId === "phone");
+      if (isGoogle || isPhoneProvider) {
         skippedProtectedCount++;
-        results.push({ uid, email: candidate.email, status: "SKIPPED_GOOGLE_ACCOUNT" });
+        results.push({ uid, emailMasked: maskEmailAddress(cleanEmail), status: "SKIPPED_PROTECTED_PROVIDER" });
         continue;
       }
     }
 
-    // 5. Eligible for cleanup: Perform complete, idempotent removal
-    const cleanEmail = (candidate.email || userDoc?.email || "").toLowerCase();
     const cleanPhone = candidate.phone || userDoc?.phone || "";
+    const canonicalEmail = canonicalGmailKey(cleanEmail);
+    const encodedUid = encodeURIComponent(uid);
 
-    // A. Delete from Firebase Auth
     if (accessToken) {
       await deleteFirebaseAuthUser(uid, accessToken);
     }
 
-    const encodedUid = encodeURIComponent(uid);
-    // B. Delete Firestore user document and userProfiles document if present
-    await firestoreDeleteDoc(`users/${encodedUid}`, env);
-    await firestoreDeleteDoc(`userProfiles/${encodedUid}`, env).catch(() => {});
-
-    // C. Delete emailIndex document so Gmail is free to register again
-    if (cleanEmail) {
-      await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(cleanEmail)}`, env);
+    for (const sub of ["emailChanges", "email_history"]) {
+      const subDocs = await firestoreListCollection(`users/${encodedUid}/${sub}`, env, 50).catch(() => []);
+      for (const sd of subDocs) {
+        await firestoreDeleteDoc(`users/${encodedUid}/${sub}/${encodeURIComponent(sd.id)}`, env).catch(() => {});
+      }
     }
 
-    // D. Delete mobileIndex document variations if exist
+    await firestoreDeleteDoc(`users/${encodedUid}`, env).catch(() => {});
+    await firestoreDeleteDoc(`userProfiles/${encodedUid}`, env).catch(() => {});
+
+    for (const ek of Array.from(new Set([cleanEmail, canonicalEmail].filter(Boolean)))) {
+      await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(ek)}`, env).catch(() => {});
+    }
+
     if (cleanPhone) {
-      const cleanP = cleanPhone.replace(/\s+/g, "");
-      const digits = cleanP.replace(/^\+?91/, "");
-      const phoneKeys = Array.from(
-        new Set([cleanPhone, cleanP, digits, `+91${digits}`, `+91 ${digits}`].filter((p) => Boolean(p) && p.length >= 10))
-      );
-      for (const pk of phoneKeys) {
+      const phoneNorm = normalizeIndianMobileNumber(cleanPhone);
+      const phoneKeys = phoneNorm.valid ? phoneNorm.variations : [cleanPhone];
+      for (const pk of Array.from(new Set([cleanPhone, ...phoneKeys]))) {
         await firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(pk)}`, env).catch(() => {});
       }
     }
 
-    // E. Delete accountUidRegistry document
-    await firestoreDeleteDoc(`accountUidRegistry/${encodedUid}`, env);
+    await firestoreDeleteDoc(`accountUidRegistry/${encodedUid}`, env).catch(() => {});
+    await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env).catch(() => {});
+    await firestoreDeleteDoc(`authThrottle/lock_${encodedUid}`, env).catch(() => {});
 
-    // F. Delete pendingRegistrations document
-    await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env);
-
-    // G. Write audit log (Monotonic counter is NEVER touched / decremented)
     const auditId = `audit_cleanup_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     const cleanedAtIso = new Date().toISOString();
     await firestoreSetDoc(
@@ -330,7 +307,7 @@ export async function onRequestPost(context: {
         targetUid: uid,
         actorUid: callerActor,
         details: {
-          email: cleanEmail,
+          emailMasked: maskEmailAddress(cleanEmail),
           accountUid: uid,
           registeredAt: regTimestampStr,
           cleanedAt: cleanedAtIso,
@@ -346,24 +323,124 @@ export async function onRequestPost(context: {
     cleanedCount++;
     results.push({
       uid,
-      email: cleanEmail,
+      emailMasked: maskEmailAddress(cleanEmail),
       status: "CLEANED_SUCCESSFULLY",
     });
   }
 
+  // Expired Suspension Auto-Reactivation Sweep
+  for (const u of usersDocs) {
+    if (String(u.status || "").toLowerCase() !== "suspended" || !u.suspendedUntil) continue;
+    const expMs = Date.parse(String(u.suspendedUntil));
+    if (!Number.isFinite(expMs) || expMs > now) continue;
+
+    const uid = String(u.uid || u.id || "").trim();
+    if (!uid) continue;
+    const encodedUid = encodeURIComponent(uid);
+    const nowIso = new Date().toISOString();
+
+    if (accessToken) {
+      await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ localId: uid, disableUser: false }),
+      }).catch(() => {});
+    }
+
+    await firestoreSetDoc(
+      `users/${encodedUid}`,
+      {
+        status: "active",
+        active: true,
+        suspended: false,
+        banned: false,
+        moderationReason: null,
+        suspensionReason: null,
+        suspendedUntil: null,
+        activatedAt: nowIso,
+        activatedBy: "system_expiry",
+        updatedAt: nowIso,
+      },
+      env,
+      true
+    ).catch(() => {});
+
+    await clearLoginLockout(store, uid);
+
+    await firestoreSetDoc(
+      `notifications/notif_react_${uid}_${now}`,
+      {
+        userId: uid,
+        title: "Account Suspension Expired",
+        message: "Your temporary LinkCloud suspension period has ended and your account is now active again.",
+        type: "approval",
+        read: false,
+        createdAt: nowIso,
+      },
+      env,
+      false
+    ).catch(() => {});
+
+    const targetEmail = typeof u.email === "string" ? u.email.trim().toLowerCase() : "";
+    if (targetEmail && targetEmail.includes("@")) {
+      await dispatchManagedTemplateEmail({
+        store,
+        env,
+        key: "react",
+        event: "reactivation",
+        to: targetEmail,
+        uid,
+        actorUid: callerActor,
+        userData: u,
+        user: {
+          fullName: u.displayName || "LinkCloud Member",
+          accountUid: u.accountUid || uid,
+          email: targetEmail,
+          phone: u.phone || "",
+          createdAt: u.createdAt,
+        },
+        appUrl: origin,
+        idempotencyKey: `react:${uid}:${Math.floor(now / 60000)}`,
+      }).catch(() => {});
+    }
+
+    await firestoreSetDoc(
+      `audit_logs/audit_react_${now}_${Math.random().toString(36).slice(2, 7)}`,
+      {
+        action: "USER_SUSPENSION_AUTO_REACTIVATED",
+        targetUid: uid,
+        actorUid: callerActor,
+        details: {
+          emailMasked: maskEmailAddress(targetEmail),
+          suspendedUntil: u.suspendedUntil,
+        },
+        createdAt: nowIso,
+        timestamp: nowIso,
+      },
+      env,
+      false
+    ).catch(() => {});
+
+    reactivatedCount++;
+  }
+
   let emailQueueProcessed: any = null;
   try {
-    emailQueueProcessed = await processEmailRetryQueue(createCfMailStore(env), env, 25);
+    emailQueueProcessed = await processEmailRetryQueue(store, env, 25);
   } catch (qErr: any) {
     console.warn("[Cleanup] Email retry queue notice:", qErr?.message || qErr);
   }
 
   return jsonResponse({
     success: true,
-    message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}`,
+    message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}, Auto-reactivated: ${reactivatedCount}`,
     cutoffIso,
     totalCandidates: candidateUids.size,
     cleanedCount,
+    reactivatedCount,
     skippedVerifiedCount,
     skippedRecentCount,
     skippedProtectedCount,

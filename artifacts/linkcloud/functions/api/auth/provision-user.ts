@@ -1,12 +1,22 @@
-import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
 import {
-  getServiceAccount,
-  getGoogleAccessToken,
+  canonicalGmailKey,
+  UNVERIFIED_CLEANUP_MS,
+  validateAdultDob,
+  validateStrictGmail,
+  validateStrongPassword,
+} from "../../../src/lib/auth-policy";
+import { checkAndConsumeHourlyRate } from "../../../src/lib/auth-throttle";
+import { maskEmailAddress } from "../../../src/lib/email-templates";
+import { normalizeIndianMobileNumber, validateFullName } from "../../../src/lib/group-validation";
+import { createCfMailStore } from "../_mail-store";
+import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
+import {
   adminCreateCustomToken,
+  getGoogleAccessToken,
+  getServiceAccount,
 } from "../email-change/_firebase-admin";
-import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
+import { firestoreDeleteDoc, firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
 import { allocateNextSequentialUidRest } from "./_sequence";
-import { validateFullName } from "../../../src/lib/group-validation";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -59,62 +69,87 @@ export async function onRequestPost(context: {
   }
   const cleanName = nameCheck.formatted;
 
-  if (!dob || typeof dob !== "string") {
-    return errorResponse("Date of Birth is required.", 400, undefined, {}, request, env);
-  }
-  const birthDate = new Date(dob);
-  const today = new Date();
-  let age = today.getFullYear() - birthDate.getFullYear();
-  const m = today.getMonth() - birthDate.getMonth();
-  if (m < 0 || (m === 0 && today.getDate() < birthDate.getDate())) {
-    age--;
-  }
-  if (isNaN(age) || age < 18) {
-    return errorResponse("You must be at least 18 years old.", 400, undefined, {}, request, env);
+  const dobCheck = validateAdultDob(typeof dob === "string" ? dob : "");
+  if (!dobCheck.valid) {
+    return errorResponse(dobCheck.error || "You must be at least 18 years old.", 400, undefined, {}, request, env);
   }
 
-  const cleanEmail = typeof email === "string" ? email.trim().toLowerCase() : "";
-  if (!cleanEmail.endsWith("@gmail.com") || !/^[a-zA-Z0-9.]+@gmail\.com$/.test(cleanEmail)) {
-    return errorResponse("Only valid personal Gmail addresses (@gmail.com) are allowed.", 400, undefined, {}, request, env);
+  const gmailCheck = validateStrictGmail(typeof email === "string" ? email : "");
+  if (!gmailCheck.valid) {
+    return errorResponse(gmailCheck.error || "Only valid personal Gmail addresses (@gmail.com) are allowed.", 400, undefined, {}, request, env);
+  }
+  const cleanEmail = gmailCheck.cleanEmail;
+  const canonicalEmail = gmailCheck.canonicalKey;
+
+  const phoneNorm = normalizeIndianMobileNumber(typeof phone === "string" ? phone : "");
+  if (!phoneNorm.valid) {
+    return errorResponse(phoneNorm.error || "Enter a valid 10-digit Indian mobile number.", 400, undefined, {}, request, env);
+  }
+  const cleanPhone = phoneNorm.canonical;
+
+  const passCheck = validateStrongPassword(typeof password === "string" ? password : "", {
+    email: cleanEmail,
+    displayName: cleanName,
+    phone: cleanPhone,
+  });
+  if (!passCheck.valid) {
+    return errorResponse(passCheck.error || "Password does not meet security requirements.", 400, undefined, {}, request, env);
   }
 
-  let cleanPhone = typeof phone === "string" ? phone.replace(/[\s\-\(\)]/g, "") : "";
-  if (!cleanPhone.startsWith("+91")) {
-    if (cleanPhone.length === 10 && /^[6-9]\d{9}$/.test(cleanPhone)) {
-      cleanPhone = `+91${cleanPhone}`;
-    } else {
-      return errorResponse("Enter a valid 10-digit Indian mobile number.", 400, undefined, {}, request, env);
-    }
-  }
-  if (!/^\+91[6-9]\d{9}$/.test(cleanPhone)) {
-    return errorResponse("Enter a valid Indian mobile number starting with 6, 7, 8, or 9.", 400, undefined, {}, request, env);
+  const store = createCfMailStore(env);
+  const rate = await checkAndConsumeHourlyRate(store, "reg", canonicalEmail);
+  if (!rate.allowed) {
+    return errorResponse(
+      rate.error || "Too many registration attempts. Please try again later.",
+      429,
+      { retryAfter: rate.remainingSec },
+      { "Retry-After": String(rate.remainingSec) },
+      request,
+      env
+    );
   }
 
-  if (!password || typeof password !== "string" || password.length < 8) {
-    return errorResponse("Password must be at least 8 characters long.", 400, undefined, {}, request, env);
-  }
+  let createdAuthUid = "";
+  let accessToken = "";
 
   try {
-    // 1. Check duplicates (unified safe 409 prevents email/phone enumeration)
     const SAFE_CONFLICT_MSG =
       "Unable to complete registration with the provided details. If you already have an account, please sign in.";
 
-    const existingEmail = await firestoreGetDoc(`emailIndex/${encodeURIComponent(cleanEmail)}`, env);
-    if (existingEmail) {
+    // Check banned emails / banned phones and canonical Gmail duplicates
+    const [bannedExact, bannedCanon, bannedPhone, existingExact, existingCanon] = await Promise.all([
+      firestoreGetDoc(`bannedEmails/${encodeURIComponent(cleanEmail)}`, env).catch(() => null),
+      canonicalEmail !== cleanEmail
+        ? firestoreGetDoc(`bannedEmails/${encodeURIComponent(canonicalEmail)}`, env).catch(() => null)
+        : Promise.resolve(null),
+      firestoreGetDoc(`bannedPhones/${encodeURIComponent(cleanPhone)}`, env).catch(() => null),
+      firestoreGetDoc(`emailIndex/${encodeURIComponent(cleanEmail)}`, env).catch(() => null),
+      canonicalEmail !== cleanEmail
+        ? firestoreGetDoc(`emailIndex/${encodeURIComponent(canonicalEmail)}`, env).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+
+    if (bannedExact || bannedCanon || bannedPhone) {
+      return errorResponse("This email or mobile number is not eligible for registration.", 403, undefined, {}, request, env);
+    }
+
+    if ((existingExact && existingExact.status !== "deleted") || (existingCanon && existingCanon.status !== "deleted")) {
       return errorResponse(SAFE_CONFLICT_MSG, 409, undefined, {}, request, env);
     }
 
-    const existingPhone = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(cleanPhone)}`, env);
-    if (existingPhone) {
-      return errorResponse(SAFE_CONFLICT_MSG, 409, undefined, {}, request, env);
+    for (const variation of phoneNorm.variations) {
+      const existingPhone = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(variation)}`, env).catch(() => null);
+      if (existingPhone && existingPhone.status !== "deleted") {
+        return errorResponse(SAFE_CONFLICT_MSG, 409, undefined, {}, request, env);
+      }
     }
 
     // 2. Atomically allocate sequential UID via Firestore preconditions
     const candidateUid = await allocateNextSequentialUidRest(env);
     const nowIso = new Date().toISOString();
 
-    // 3. Create Firebase Auth user with exact UID
-    const accessToken = await getGoogleAccessToken(sa);
+    // 3. Create Firebase Auth user with exact UID (FAIL CLOSED on failure!)
+    accessToken = await getGoogleAccessToken(sa);
     const authRes = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp", {
       method: "POST",
       headers: {
@@ -130,9 +165,18 @@ export async function onRequestPost(context: {
     });
 
     if (!authRes.ok) {
-      const errText = await authRes.text();
-      console.warn("[Cloudflare Auth] IdentityToolkit signUp notice:", errText);
+      const errData: any = await authRes.json().catch(() => ({}));
+      const errMsg = String(errData?.error?.message || "");
+      if (errMsg.includes("EMAIL_EXISTS")) {
+        return errorResponse(SAFE_CONFLICT_MSG, 409, undefined, {}, request, env);
+      }
+      if (errMsg.includes("WEAK_PASSWORD")) {
+        return errorResponse("Password is too weak. Please choose a stronger password.", 400, undefined, {}, request, env);
+      }
+      throw new Error(`IdentityToolkit signUp failed: ${errMsg || authRes.status}`);
     }
+
+    createdAuthUid = candidateUid;
 
     // 4. Create Firestore user document and indexes
     await firestoreSetDoc(
@@ -143,6 +187,7 @@ export async function onRequestPost(context: {
         displayName: cleanName,
         dob,
         email: cleanEmail,
+        canonicalEmail,
         phone: cleanPhone,
         photoURL: "",
         emailVerified: false,
@@ -163,9 +208,10 @@ export async function onRequestPost(context: {
       {
         uid: candidateUid,
         email: cleanEmail,
+        canonicalEmail,
         phone: cleanPhone,
         registrationCreatedAt: nowIso,
-        expiresAt: new Date(Date.now() + 4 * 60 * 60 * 1000).toISOString(),
+        expiresAt: new Date(Date.now() + UNVERIFIED_CLEANUP_MS).toISOString(),
         status: "pending_verification",
       },
       env,
@@ -173,15 +219,43 @@ export async function onRequestPost(context: {
     );
 
     await firestoreSetDoc(
+      `accountUidRegistry/${encodeURIComponent(candidateUid)}`,
+      {
+        accountUid: candidateUid,
+        firebaseUid: candidateUid,
+        status: "active",
+        createdAt: nowIso,
+      },
+      env,
+      true
+    );
+
+    await firestoreSetDoc(
       `emailIndex/${encodeURIComponent(cleanEmail)}`,
       {
         uid: candidateUid,
         email: cleanEmail,
+        canonicalEmail,
         createdAt: nowIso,
       },
       env,
       false
     );
+
+    if (canonicalEmail !== cleanEmail) {
+      await firestoreSetDoc(
+        `emailIndex/${encodeURIComponent(canonicalEmail)}`,
+        {
+          uid: candidateUid,
+          email: cleanEmail,
+          canonicalEmail,
+          isCanonicalAlias: true,
+          createdAt: nowIso,
+        },
+        env,
+        false
+      );
+    }
 
     await firestoreSetDoc(
       `mobileIndex/${encodeURIComponent(cleanPhone)}`,
@@ -194,7 +268,7 @@ export async function onRequestPost(context: {
       false
     );
 
-    // 5. Audit log
+    // 5. Audit log (no raw PII)
     const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     await firestoreSetDoc(
       `audit_logs/${encodeURIComponent(auditId)}`,
@@ -202,7 +276,10 @@ export async function onRequestPost(context: {
         action: "USER_PROVISIONED",
         targetUid: candidateUid,
         actorUid: "system",
-        details: { email: cleanEmail, phone: cleanPhone, accountUid: candidateUid },
+        details: {
+          emailMasked: maskEmailAddress(cleanEmail),
+          accountUid: candidateUid,
+        },
         createdAt: nowIso,
         timestamp: nowIso,
       },
@@ -230,6 +307,27 @@ export async function onRequestPost(context: {
       env
     );
   } catch (err: any) {
+    // Roll back Firebase Auth user & partial Firestore docs if provisioning failed partway
+    if (createdAuthUid && accessToken) {
+      await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ localId: createdAuthUid }),
+      }).catch(() => {});
+      await Promise.allSettled([
+        firestoreDeleteDoc(`users/${encodeURIComponent(createdAuthUid)}`, env),
+        firestoreDeleteDoc(`pendingRegistrations/${encodeURIComponent(createdAuthUid)}`, env),
+        firestoreDeleteDoc(`emailIndex/${encodeURIComponent(cleanEmail)}`, env),
+        canonicalEmail !== cleanEmail
+          ? firestoreDeleteDoc(`emailIndex/${encodeURIComponent(canonicalEmail)}`, env)
+          : Promise.resolve(),
+        firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(cleanPhone)}`, env),
+      ]);
+    }
+
     const msg = String(err?.message || "");
     const isTransient =
       msg.includes("RESOURCE_EXHAUSTED") ||

@@ -73,8 +73,21 @@ export interface MailStoreAdapter {
   ) => Promise<void>;
 }
 
+export type AccountLifecycleMailEvent =
+  | "email_change_verification"
+  | "registration_welcome"
+  | "email_changed_notice"
+  | "mobile_changed_notice"
+  | "password_reset_notice"
+  | "username_recovery"
+  | "password_updated_notice";
+
 export interface SendMailInput {
-  event: TransactionalEmailEvent | "email_change_verification" | "admin_test" | "turnstile_alert";
+  event:
+    | TransactionalEmailEvent
+    | AccountLifecycleMailEvent
+    | "admin_test"
+    | "turnstile_alert";
   to: string;
   subject: string;
   html: string;
@@ -660,10 +673,19 @@ export async function sendMail(
   const attemptNumber = input.attemptNumber || 1;
   const maxAttempts = input.maxAttempts || EMAIL_MAX_ATTEMPTS;
 
+  const isAccountSecurityEvent =
+    input.event === "email_change_verification" ||
+    input.event === "registration_welcome" ||
+    input.event === "email_changed_notice" ||
+    input.event === "mobile_changed_notice" ||
+    input.event === "password_reset_notice" ||
+    input.event === "username_recovery" ||
+    input.event === "password_updated_notice";
+
   const isForced =
     typeof input.isForced === "boolean"
       ? input.isForced
-      : input.event === "email_change_verification" ||
+      : isAccountSecurityEvent ||
         input.event === "admin_test" ||
         input.event === "turnstile_alert"
       ? true
@@ -672,7 +694,7 @@ export async function sendMail(
   const isCritical =
     typeof input.critical === "boolean"
       ? input.critical
-      : isForced || input.event === "email_change_verification" || input.event === "turnstile_alert";
+      : isForced || isAccountSecurityEvent || input.event === "turnstile_alert";
 
   const siteSettings = await store.getDoc("settings/site").catch(() => null);
   const provider: EmailProviderMode =

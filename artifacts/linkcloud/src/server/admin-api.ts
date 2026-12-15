@@ -10,7 +10,16 @@ import {
   validateResetRequestPayload,
   verifyRestoredSiteDoc,
 } from "../lib/reset-manifest";
+import {
+  DELETION_REJECT_COOLDOWN_MS,
+  UNVERIFIED_CLEANUP_MS,
+  canonicalGmailKey,
+  isWithinUnverifiedGracePeriod,
+} from "../lib/auth-policy";
+import { clearLoginLockout, createNodeThrottleStore } from "../lib/auth-throttle";
+import { maskEmailAddress } from "../lib/email-templates";
 import { normalizeIndianMobileNumber, validateFullName } from "../lib/group-validation";
+import { dispatchManagedTemplateEmail } from "../lib/managed-email-dispatch";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
 import { buildCorsHeaders } from "../lib/cors-config";
 import { invalidateNodeSeoCaches } from "./seo-endpoints";
@@ -394,6 +403,10 @@ export async function handleAdminUserStatusRequest(
       return;
     }
 
+    const nowIso = new Date().toISOString();
+    const decisionId = status === "banned" ? `ban_${targetUid}_${Date.now()}` : undefined;
+    const appealReference = status === "banned" ? `APL-${targetUid.slice(0, 8).toUpperCase()}-${String(Date.now()).slice(-4)}` : undefined;
+
     let authUpdated = false;
 
     try {
@@ -406,8 +419,6 @@ export async function handleAdminUserStatusRequest(
       console.warn(`[Admin API] Auth update notice for ${targetUid}:`, authErr.message);
     }
 
-    // Update Firestore user document
-    const nowIso = new Date().toISOString();
     const userRef = firestore.collection("users").doc(targetUid);
     const updateFields: Record<string, any> = {
       status,
@@ -420,6 +431,8 @@ export async function handleAdminUserStatusRequest(
       moderatedBy: callerUid,
     };
 
+    const throttleStore = createNodeThrottleStore(firestore);
+
     if (status === "suspended") {
       updateFields.moderationReason = rawReason;
       updateFields.suspensionReason = rawReason;
@@ -430,18 +443,20 @@ export async function handleAdminUserStatusRequest(
       updateFields.banReason = rawReason;
       updateFields.suspendedUntil = null;
       updateFields.bannedAt = nowIso;
+      updateFields.decisionId = decisionId;
+      updateFields.appealReference = appealReference;
     } else if (status === "active") {
       updateFields.moderationReason = null;
       updateFields.suspensionReason = null;
       updateFields.banReason = null;
       updateFields.suspendedUntil = null;
       updateFields.activatedAt = nowIso;
+      await clearLoginLockout(throttleStore, targetUid);
     }
 
     await userRef.set(updateFields, { merge: true });
     webmasterRoleCache.delete(targetUid);
 
-    // Notify user
     const notifTitle =
       status === "suspended"
         ? "Account Suspended"
@@ -464,7 +479,6 @@ export async function handleAdminUserStatusRequest(
       createdAt: nowIso,
     });
 
-    // Write audit log
     await firestore.collection("audit_logs").add({
       action: shouldDisable ? (status === "banned" ? "USER_BANNED" : "USER_SUSPENDED") : "USER_STATUS_UPDATED",
       targetUid,
@@ -481,11 +495,41 @@ export async function handleAdminUserStatusRequest(
       timestamp: nowIso,
     });
 
-    console.log("[Admin API] Updated user status successfully:", {
-      targetUid,
-      newStatus: status,
-      callerUid,
-    });
+    const targetUserData = targetUserDoc.exists ? targetUserDoc.data() || {} : null;
+    const targetEmail = typeof targetUserData?.email === "string" ? targetUserData.email.trim().toLowerCase() : "";
+    let emailDispatched = false;
+    if (targetEmail && (status === "suspended" || status === "banned" || status === "active")) {
+      const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
+      const key = status === "suspended" ? "susp" : status === "banned" ? "ban" : "react";
+      const event = status === "suspended" ? "suspension" : status === "banned" ? "ban" : "reactivation";
+      const mailRes = await dispatchManagedTemplateEmail({
+        store: createNodeMailStore(firestore),
+        env: process.env as any,
+        key,
+        event,
+        to: targetEmail,
+        uid: targetUid,
+        actorUid: callerUid,
+        actorEmail: callerEmail,
+        userData: targetUserData,
+        user: {
+          fullName: targetUserData?.displayName || "LinkCloud Member",
+          accountUid: targetUserData?.accountUid || targetUid,
+          email: targetEmail,
+          phone: targetUserData?.phone || "",
+          createdAt: targetUserData?.createdAt,
+        },
+        extra: {
+          reason: rawReason,
+          suspendedUntil: rawSuspendedUntil || "",
+          decisionId: decisionId || "",
+          appealReference: appealReference || "",
+        },
+        appUrl: origin,
+        idempotencyKey: `${event}:${targetUid}:${Math.floor(Date.now() / 60000)}`,
+      }).catch(() => null);
+      emailDispatched = Boolean(mailRes?.sent || mailRes?.queued);
+    }
 
     sendJson(res, {
       success: true,
@@ -493,6 +537,7 @@ export async function handleAdminUserStatusRequest(
       status,
       disabled: shouldDisable,
       authUpdated,
+      emailDispatched,
       timestamp: nowIso,
     });
   } catch (err: any) {
@@ -767,14 +812,16 @@ export async function handleAdminUserDeleteRequest(
   const callerEmail = resolveWebmasterActorEmail(authResult.email);
 
   const data = await parseBody(req);
-  const { uid: targetUid, reason } = data;
+  const { uid: targetUid } = data;
+  const requestId = typeof data.requestId === "string" ? data.requestId.trim() : "";
+  const reason = (typeof data.reason === "string" && data.reason.trim()) || "Webmaster administrative deletion";
+  const emailEvent = data.emailEvent === "deletion_approved" ? "deletion_approved" : "account_deleted";
 
   if (!targetUid || typeof targetUid !== "string") {
     sendJson(res, { error: "Missing or invalid 'uid' parameter." }, 400);
     return;
   }
 
-  // 2. Self-Protection check
   if (targetUid === callerUid) {
     sendJson(
       res,
@@ -789,7 +836,6 @@ export async function handleAdminUserDeleteRequest(
   const firestore = getFirestore(app);
 
   try {
-    // Check if target is a webmaster
     const targetWebmasterDoc = await firestore.collection("webmaster").doc(targetUid).get();
     const targetUserDoc = await firestore.collection("users").doc(targetUid).get();
     const isTargetWebmaster = Boolean(
@@ -798,11 +844,10 @@ export async function handleAdminUserDeleteRequest(
     );
 
     if (isTargetWebmaster) {
-      // Last-Webmaster safeguard check
       const webmastersSnap = await firestore.collection("webmaster").get();
       const activeCount = webmastersSnap.docs.filter((d) => {
-        const data = d.data();
-        return data.active !== false && (data.role === "webmaster" || !data.role);
+        const docData = d.data();
+        return docData.active !== false && (docData.role === "webmaster" || !docData.role);
       }).length;
 
       if (activeCount <= 1) {
@@ -824,62 +869,161 @@ export async function handleAdminUserDeleteRequest(
 
     const nowIso = new Date().toISOString();
     const userDocRef = firestore.collection("users").doc(targetUid);
-    const userSnap = await userDocRef.get();
-    const userData = userSnap.exists ? userSnap.data() || {} : {};
+    const userData = targetUserDoc.exists ? targetUserDoc.data() || {} : {};
 
-    const targetEmail = userData.email || "";
-    const targetPhone = userData.phone || "";
+    const targetEmail = typeof userData.email === "string" ? userData.email.trim().toLowerCase() : "";
+    const targetCanonicalEmail = canonicalGmailKey(targetEmail);
+    const targetPhone = typeof userData.phone === "string" ? userData.phone.trim() : "";
     const targetAccountUid = userData.accountUid || targetUid;
 
-    // Delete from Firebase Auth
+    // 1. Delete from Firebase Auth FIRST (fail closed if non-404 error)
     let authDeleted = false;
     try {
       await auth.deleteUser(targetUid);
       authDeleted = true;
     } catch (authErr: any) {
-      console.warn(`[Admin API] Auth delete notice for ${targetUid}:`, authErr.message);
+      if (authErr?.code === "auth/user-not-found") {
+        authDeleted = true;
+      } else {
+        sendJson(
+          res,
+          { error: "Unable to delete user authentication record right now. Firestore data was left intact." },
+          502
+        );
+        return;
+      }
     }
 
-    // Write tombstone to /deletedAccounts
-    await firestore.collection("deletedAccounts").doc(targetUid).set({
-      uid: targetUid,
-      accountUid: targetAccountUid,
-      email: targetEmail,
-      phone: targetPhone,
-      deletedAt: nowIso,
-      deletedBy: callerEmail,
-      deletedByUid: callerUid,
-      reason: reason || "Webmaster administrative deletion",
-    });
-
-    // Clean indexes and remove user document
     const batch = firestore.batch();
+
+    // 2. Anonymize groups & delete groupOwnership
+    const groupsSnap = await firestore.collection("groups").where("submittedBy", "==", targetUid).get();
+    for (const gDoc of groupsSnap.docs) {
+      batch.update(gDoc.ref, {
+        submittedBy: "deleted",
+        submitterDeleted: true,
+        submittedByName: "Deleted User",
+        submittedByEmail: "",
+        submittedByPhone: "",
+        publicContactPhone: "",
+        authorName: "Deleted User",
+        authorAccountUid: null,
+        authorFirebaseUid: null,
+        ownerId: null,
+        updatedAt: nowIso,
+      });
+      batch.delete(firestore.collection("groupOwnership").doc(gDoc.id));
+    }
+
+    // 3. Purge favorites, notifications, deletionRequests, complaints, contacts, subcollections
+    const [favsSnap, notifSnap, delReqsSnap] = await Promise.all([
+      firestore.collection("favorites").where("userId", "==", targetUid).get(),
+      firestore.collection("notifications").where("userId", "==", targetUid).get(),
+      firestore.collection("deletionRequests").where("uid", "==", targetUid).get(),
+    ]);
+    favsSnap.docs.forEach((d) => batch.delete(d.ref));
+    notifSnap.docs.forEach((d) => batch.delete(d.ref));
+    delReqsSnap.docs.forEach((d) =>
+      batch.set(
+        d.ref,
+        {
+          status: "completed",
+          completedAt: nowIso,
+          approvedAt: nowIso,
+          approvedBy: callerUid,
+          approvedByEmail: callerEmail,
+          reviewedAt: nowIso,
+          reviewedBy: callerUid,
+          reviewedByEmail: callerEmail,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      )
+    );
+    if (requestId && !delReqsSnap.docs.some((d) => d.id === requestId)) {
+      batch.set(
+        firestore.collection("deletionRequests").doc(requestId),
+        {
+          status: "completed",
+          completedAt: nowIso,
+          approvedAt: nowIso,
+          approvedBy: callerUid,
+          approvedByEmail: callerEmail,
+          reviewedAt: nowIso,
+          reviewedBy: callerUid,
+          reviewedByEmail: callerEmail,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+    }
+
     if (targetEmail) {
-      batch.delete(firestore.collection("emailIndex").doc(targetEmail.toLowerCase()));
+      const [compsSnap, contsSnap] = await Promise.all([
+        firestore.collection("complaints").where("email", "==", targetEmail).get(),
+        firestore.collection("contacts").where("email", "==", targetEmail).get(),
+      ]);
+      compsSnap.docs.forEach((d) => batch.delete(d.ref));
+      contsSnap.docs.forEach((d) => batch.delete(d.ref));
+    }
+
+    for (const sub of ["emailChanges", "email_history"]) {
+      const subSnap = await firestore.collection("users").doc(targetUid).collection(sub).get();
+      subSnap.docs.forEach((d) => batch.delete(d.ref));
+    }
+
+    if (targetAccountUid) {
+      batch.set(
+        firestore.collection("accountUidRegistry").doc(targetAccountUid),
+        {
+          accountUid: targetAccountUid,
+          firebaseUid: targetUid,
+          status: "deleted",
+          deletedAt: nowIso,
+        },
+        { merge: true }
+      );
+    }
+
+    batch.set(
+      firestore.collection("deletedAccounts").doc(targetAccountUid),
+      {
+        accountUid: targetAccountUid,
+        status: "permanently_deleted",
+        deletedAt: nowIso,
+        deletedBy: callerUid,
+        deletedByEmail: callerEmail,
+        reason,
+        deletionType: requestId ? "webmaster_approved" : "webmaster_direct_delete",
+        reRegistrationAllowed: true,
+      },
+      { merge: true }
+    );
+
+    for (const ek of Array.from(new Set([targetEmail, targetCanonicalEmail].filter(Boolean)))) {
+      batch.delete(firestore.collection("emailIndex").doc(ek));
     }
     if (targetPhone) {
-      const clean = targetPhone.replace(/\s+/g, "");
-      const digits = clean.replace(/^\+?91/, "");
-      const phoneKeys = Array.from(
-        new Set([targetPhone, clean, digits, `+91${digits}`, `+91 ${digits}`].filter((p) => Boolean(p) && p.length >= 10))
-      );
-      for (const pk of phoneKeys) {
+      const phoneNorm = normalizeIndianMobileNumber(targetPhone);
+      const phoneKeys = phoneNorm.valid ? phoneNorm.variations : [targetPhone];
+      for (const pk of Array.from(new Set([targetPhone, ...phoneKeys]))) {
         batch.delete(firestore.collection("mobileIndex").doc(pk));
       }
     }
-    batch.delete(userDocRef);
 
-    // Audit log
-    const auditLogRef = firestore.collection("audit_logs").doc();
-    batch.set(auditLogRef, {
-      action: "USER_DELETED_ADMIN",
+    batch.delete(userDocRef);
+    batch.delete(firestore.collection("pendingRegistrations").doc(targetUid));
+    batch.delete(firestore.collection("authThrottle").doc(`lock_${targetUid}`));
+
+    batch.set(firestore.collection("audit_logs").doc(), {
+      action: requestId ? "USER_DELETION_APPROVED" : "USER_DELETED_ADMIN",
       targetUid,
       actorUid: callerUid,
       details: {
         targetAccountUid,
-        targetEmail,
+        emailMasked: maskEmailAddress(targetEmail),
         actorEmail: callerEmail,
-        reason: reason || "Webmaster administrative deletion",
+        reason,
       },
       createdAt: nowIso,
       timestamp: nowIso,
@@ -888,17 +1032,200 @@ export async function handleAdminUserDeleteRequest(
     await batch.commit();
     webmasterRoleCache.delete(targetUid);
 
-    console.log("[Admin API] Permanently deleted user:", { targetUid, callerUid });
+    let emailDispatched = false;
+    if (targetEmail && targetEmail.includes("@")) {
+      const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
+      const mailRes = await dispatchManagedTemplateEmail({
+        store: createNodeMailStore(firestore),
+        env: process.env as any,
+        key: "del",
+        event: emailEvent,
+        to: targetEmail,
+        uid: targetUid,
+        actorUid: callerUid,
+        actorEmail: callerEmail,
+        userData,
+        user: {
+          fullName: userData.displayName || "Former Member",
+          accountUid: targetAccountUid,
+          email: targetEmail,
+          phone: targetPhone,
+          createdAt: userData.createdAt,
+        },
+        extra: { reason, requestId, approvedBy: callerEmail },
+        appUrl: origin,
+        idempotencyKey: `del:${targetUid}`,
+      }).catch(() => null);
+      emailDispatched = Boolean(mailRes?.sent || mailRes?.queued);
+    }
 
     sendJson(res, {
       success: true,
       uid: targetUid,
       authDeleted,
+      emailDispatched,
       timestamp: nowIso,
     });
   } catch (err: any) {
     console.error("[Admin API] Failed to delete user:", err);
     sendAdminError(res, err, "Failed to delete user.");
+  }
+}
+
+export async function handleAdminUserRejectDeletionRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+
+  const callerUid = authResult.uid!;
+  const callerEmail = resolveWebmasterActorEmail(authResult.email);
+  const body = await parseBody(req);
+  const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
+  const targetUid = typeof body.uid === "string" ? body.uid.trim() : "";
+  const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+
+  if (!requestId || !targetUid) {
+    sendJson(res, { error: "Missing requestId or uid." }, 400, req);
+    return;
+  }
+  if (reason.length < 10) {
+    sendJson(res, { error: "Please provide a rejection reason of at least 10 characters." }, 400, req);
+    return;
+  }
+
+  const app = getFirebaseAdminApp()!;
+  const firestore = getFirestore(app);
+
+  try {
+    const [reqSnap, userSnap] = await Promise.all([
+      firestore.collection("deletionRequests").doc(requestId).get(),
+      firestore.collection("users").doc(targetUid).get(),
+    ]);
+
+    if (!reqSnap.exists) {
+      sendJson(res, { error: `Deletion request record '${requestId}' was not found.` }, 404, req);
+      return;
+    }
+
+    const userData = userSnap.exists ? userSnap.data() || {} : null;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const cooldownUntilIso = new Date(nowMs + DELETION_REJECT_COOLDOWN_MS).toISOString();
+
+    const batch = firestore.batch();
+    batch.set(
+      reqSnap.ref,
+      {
+        status: "rejected",
+        rejectedAt: nowIso,
+        rejectedBy: callerUid,
+        rejectedByEmail: callerEmail,
+        reviewedAt: nowIso,
+        reviewedBy: callerUid,
+        reviewedByEmail: callerEmail,
+        rejectionReason: reason,
+        cooldownUntil: cooldownUntilIso,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
+
+    if (userSnap.exists) {
+      batch.set(
+        userSnap.ref,
+        {
+          deletionRequested: false,
+          deletionStatus: "rejected",
+          deletionRejectedAt: nowIso,
+          deletionRejectionReason: reason,
+          deletionCooldownUntil: cooldownUntilIso,
+          updatedAt: nowIso,
+        },
+        { merge: true }
+      );
+    }
+
+    batch.set(firestore.collection("notifications").doc(), {
+      userId: targetUid,
+      title: "Account Deletion Request Rejected",
+      message: `Your account deletion request was reviewed and rejected. Reason: ${reason}. You may submit a new request after 7 days.`,
+      type: "rejection",
+      read: false,
+      createdAt: nowIso,
+    });
+
+    const targetEmail = typeof userData?.email === "string" ? userData.email.trim().toLowerCase() : "";
+    batch.set(firestore.collection("audit_logs").doc(), {
+      action: "USER_DELETION_REJECTED",
+      targetUid,
+      actorUid: callerUid,
+      details: {
+        requestId,
+        emailMasked: maskEmailAddress(targetEmail),
+        reason,
+      },
+      createdAt: nowIso,
+      timestamp: nowIso,
+    });
+
+    await batch.commit();
+
+    let emailDispatched = false;
+    if (targetEmail && targetEmail.includes("@")) {
+      const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
+      const mailRes = await dispatchManagedTemplateEmail({
+        store: createNodeMailStore(firestore),
+        env: process.env as any,
+        key: "delrej",
+        event: "deletion_rejected",
+        to: targetEmail,
+        uid: targetUid,
+        actorUid: callerUid,
+        actorEmail: callerEmail,
+        userData,
+        user: {
+          fullName: userData?.displayName || "LinkCloud Member",
+          accountUid: userData?.accountUid || targetUid,
+          email: targetEmail,
+          phone: userData?.phone || "",
+          createdAt: userData?.createdAt,
+        },
+        extra: { reason, requestId, reviewedBy: callerEmail },
+        appUrl: origin,
+        idempotencyKey: `delrej:${requestId}`,
+      }).catch(() => null);
+      emailDispatched = Boolean(mailRes?.sent || mailRes?.queued);
+    }
+
+    sendJson(
+      res,
+      {
+        success: true,
+        requestId,
+        uid: targetUid,
+        cooldownUntil: cooldownUntilIso,
+        emailDispatched,
+      },
+      200,
+      req
+    );
+  } catch (err: any) {
+    console.error("[Admin API] Reject deletion request error:", err);
+    sendAdminError(res, err, "Failed to reject deletion request.");
   }
 }
 
@@ -1162,10 +1489,11 @@ export async function handleAdminCleanupUnverifiedRequest(
     const app = getFirebaseAdminApp()!;
     const auth = getAuth(app);
     const firestore = getFirestore(app);
+    const throttleStore = createNodeThrottleStore(firestore);
+    const mailStore = createNodeMailStore(firestore);
     const now = Date.now();
-    const FOUR_HOURS_MS = 4 * 60 * 60 * 1000;
-    const cutoffTime = now - FOUR_HOURS_MS;
-    const cutoffIso = new Date(cutoffTime).toISOString();
+    const cutoffIso = new Date(now - UNVERIFIED_CLEANUP_MS).toISOString();
+    const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
 
     const candidateUids = new Map<string, { uid: string; email: string; phone?: string; createdAt: string }>();
 
@@ -1185,20 +1513,22 @@ export async function handleAdminCleanupUnverifiedRequest(
       console.warn("[Admin API] pendingRegistrations read note:", e);
     }
 
-    // 2. Check users collection
+    // 2. Check users collection (unverified OR emailVerified === false)
     try {
-      const usersSnap = await firestore.collection("users").where("status", "==", "pending_verification").get();
+      const usersSnap = await firestore.collection("users").get();
       usersSnap.forEach((doc) => {
-        if (!candidateUids.has(doc.id)) {
-          const d = doc.data();
-          if (d.role !== "webmaster") {
-            candidateUids.set(doc.id, {
-              uid: doc.id,
-              email: (d.email || "").trim().toLowerCase(),
-              phone: d.phone || "",
-              createdAt: d.registrationCreatedAt || d.createdAt || "",
-            });
-          }
+        const d = doc.data();
+        if (
+          (d.status === "pending_verification" || d.emailVerified === false) &&
+          d.role !== "webmaster" &&
+          !candidateUids.has(doc.id)
+        ) {
+          candidateUids.set(doc.id, {
+            uid: doc.id,
+            email: (d.email || "").trim().toLowerCase(),
+            phone: d.phone || "",
+            createdAt: d.registrationCreatedAt || d.createdAt || "",
+          });
         }
       });
     } catch (e) {
@@ -1209,10 +1539,10 @@ export async function handleAdminCleanupUnverifiedRequest(
     let skippedVerifiedCount = 0;
     let skippedRecentCount = 0;
     let skippedProtectedCount = 0;
+    let reactivatedCount = 0;
     const results: any[] = [];
 
     for (const [uid, candidate] of candidateUids.entries()) {
-      // Protected Check: NEVER touch Webmaster
       const webmasterDoc = await firestore.collection("webmaster").doc(uid).get();
       if (webmasterDoc.exists && webmasterDoc.data()?.role === "webmaster") {
         skippedProtectedCount++;
@@ -1228,11 +1558,9 @@ export async function handleAdminCleanupUnverifiedRequest(
         continue;
       }
 
-      // Check registration timestamp
       const regTimestampStr = candidate.createdAt || userData?.registrationCreatedAt || userData?.createdAt;
-      const regTimeMs = regTimestampStr ? new Date(regTimestampStr).getTime() : 0;
+      const regTimeMs = regTimestampStr ? Date.parse(String(regTimestampStr)) : 0;
 
-      // Authoritative Firebase Auth check
       let authUser: any = null;
       try {
         authUser = await auth.getUser(uid);
@@ -1243,67 +1571,72 @@ export async function handleAdminCleanupUnverifiedRequest(
       const authCreatedMs = authUser?.metadata?.creationTime
         ? new Date(authUser.metadata.creationTime).getTime()
         : 0;
-      const effectiveCreationMs = regTimeMs || authCreatedMs;
+      const effectiveCreationMs = regTimeMs > 0 ? regTimeMs : authCreatedMs;
 
-      // Younger than 4 hours -> SKIP
-      if (effectiveCreationMs > 0 && effectiveCreationMs > cutoffTime) {
+      if (isWithinUnverifiedGracePeriod(effectiveCreationMs, now)) {
         skippedRecentCount++;
         results.push({
           uid,
-          email: candidate.email,
-          status: "SKIPPED_TOO_RECENT",
-          ageMinutes: Math.round((now - effectiveCreationMs) / (60 * 1000)),
+          emailMasked: maskEmailAddress(candidate.email),
+          status: effectiveCreationMs <= 0 ? "SKIPPED_MISSING_TIMESTAMP" : "SKIPPED_TOO_RECENT",
+          ageMinutes: effectiveCreationMs > 0 ? Math.round((now - effectiveCreationMs) / (60 * 1000)) : null,
         });
         continue;
       }
 
-      // If verified in either Auth or Firestore -> SKIP
-      if (authUser?.emailVerified === true || userData?.emailVerified === true || userData?.status === "active") {
+      const cleanEmail = (candidate.email || userData?.email || "").toLowerCase();
+      const isPhoneOtpOnlyAccount =
+        !cleanEmail && Boolean(userData?.phoneVerified === true || authUser?.phoneNumber);
+
+      if (authUser?.emailVerified === true || userData?.emailVerified === true || userData?.status === "active" || isPhoneOtpOnlyAccount) {
         skippedVerifiedCount++;
         await firestore.collection("pendingRegistrations").doc(uid).delete().catch(() => {});
-        results.push({ uid, email: candidate.email, status: "SKIPPED_VERIFIED" });
+        results.push({
+          uid,
+          emailMasked: maskEmailAddress(cleanEmail),
+          status: isPhoneOtpOnlyAccount ? "SKIPPED_PHONE_OTP_VERIFIED" : "SKIPPED_VERIFIED",
+        });
         continue;
       }
 
-      // If Google provider -> SKIP
-      if (authUser?.providerData?.some((p: any) => p.providerId === "google.com")) {
+      const isGoogle = authUser?.providerData?.some((p: any) => p.providerId === "google.com");
+      const isPhoneProvider = !cleanEmail && authUser?.providerData?.some((p: any) => p.providerId === "phone");
+      if (isGoogle || isPhoneProvider) {
         skippedProtectedCount++;
-        results.push({ uid, email: candidate.email, status: "SKIPPED_GOOGLE_ACCOUNT" });
+        results.push({ uid, emailMasked: maskEmailAddress(cleanEmail), status: "SKIPPED_PROTECTED_PROVIDER" });
         continue;
       }
 
-      // Confirmed eligible for complete cleanup
-      const cleanEmail = (candidate.email || userData?.email || "").toLowerCase();
       const cleanPhone = candidate.phone || userData?.phone || "";
+      const canonicalEmail = canonicalGmailKey(cleanEmail);
 
-      // 1. Delete from Auth
       if (authUser) {
         await auth.deleteUser(uid).catch((err: any) => {
           console.warn(`[Admin API] Auth delete notice for ${uid}:`, err.message);
         });
       }
 
-      // 2. Batch delete Firestore records
       const batch = firestore.batch();
+      for (const sub of ["emailChanges", "email_history"]) {
+        const subSnap = await firestore.collection("users").doc(uid).collection(sub).get();
+        subSnap.docs.forEach((d) => batch.delete(d.ref));
+      }
       batch.delete(firestore.collection("users").doc(uid));
       batch.delete(firestore.collection("userProfiles").doc(uid));
-      if (cleanEmail) {
-        batch.delete(firestore.collection("emailIndex").doc(cleanEmail));
+      for (const ek of Array.from(new Set([cleanEmail, canonicalEmail].filter(Boolean)))) {
+        batch.delete(firestore.collection("emailIndex").doc(ek));
       }
       if (cleanPhone) {
-        const cleanP = cleanPhone.replace(/\s+/g, "");
-        const digits = cleanP.replace(/^\+?91/, "");
-        const phoneKeys = Array.from(
-          new Set([cleanPhone, cleanP, digits, `+91${digits}`, `+91 ${digits}`].filter((p) => Boolean(p) && p.length >= 10))
-        );
-        for (const pk of phoneKeys) {
+        const phoneNorm = normalizeIndianMobileNumber(cleanPhone);
+        const phoneKeys = phoneNorm.valid ? phoneNorm.variations : [cleanPhone];
+        for (const pk of Array.from(new Set([cleanPhone, ...phoneKeys]))) {
           batch.delete(firestore.collection("mobileIndex").doc(pk));
         }
       }
       batch.delete(firestore.collection("accountUidRegistry").doc(uid));
       batch.delete(firestore.collection("pendingRegistrations").doc(uid));
+      batch.delete(firestore.collection("authThrottle").doc(`lock_${uid}`));
 
-      // Monotonic UID counter is NOT decremented
       const cleanedNowIso = new Date().toISOString();
       const auditRef = firestore.collection("audit_logs").doc();
       batch.set(auditRef, {
@@ -1311,7 +1644,7 @@ export async function handleAdminCleanupUnverifiedRequest(
         targetUid: uid,
         actorUid: callerActor,
         details: {
-          email: cleanEmail,
+          emailMasked: maskEmailAddress(cleanEmail),
           accountUid: uid,
           registeredAt: regTimestampStr,
           cleanedAt: cleanedNowIso,
@@ -1324,13 +1657,92 @@ export async function handleAdminCleanupUnverifiedRequest(
       await batch.commit();
 
       cleanedCount++;
-      results.push({ uid, email: cleanEmail, status: "CLEANED_SUCCESSFULLY" });
+      results.push({ uid, emailMasked: maskEmailAddress(cleanEmail), status: "CLEANED_SUCCESSFULLY" });
+    }
+
+    // Expired Suspension Auto-Reactivation Sweep
+    try {
+      const suspendedSnap = await firestore.collection("users").where("status", "==", "suspended").get();
+      for (const docSnap of suspendedSnap.docs) {
+        const u = docSnap.data();
+        if (!u.suspendedUntil) continue;
+        const expMs = Date.parse(String(u.suspendedUntil));
+        if (!Number.isFinite(expMs) || expMs > now) continue;
+
+        const uid = String(u.uid || docSnap.id).trim();
+        const nowIso = new Date().toISOString();
+        await auth.updateUser(uid, { disabled: false }).catch(() => {});
+        await docSnap.ref.set(
+          {
+            status: "active",
+            active: true,
+            suspended: false,
+            banned: false,
+            moderationReason: null,
+            suspensionReason: null,
+            suspendedUntil: null,
+            activatedAt: nowIso,
+            activatedBy: "system_expiry",
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        );
+        await clearLoginLockout(throttleStore, uid);
+
+        await firestore.collection("notifications").add({
+          userId: uid,
+          title: "Account Suspension Expired",
+          message: "Your temporary LinkCloud suspension period has ended and your account is now active again.",
+          type: "approval",
+          read: false,
+          createdAt: nowIso,
+        }).catch(() => {});
+
+        const targetEmail = typeof u.email === "string" ? u.email.trim().toLowerCase() : "";
+        if (targetEmail && targetEmail.includes("@")) {
+          await dispatchManagedTemplateEmail({
+            store: mailStore,
+            env: process.env as any,
+            key: "react",
+            event: "reactivation",
+            to: targetEmail,
+            uid,
+            actorUid: callerActor,
+            userData: u,
+            user: {
+              fullName: u.displayName || "LinkCloud Member",
+              accountUid: u.accountUid || uid,
+              email: targetEmail,
+              phone: u.phone || "",
+              createdAt: u.createdAt,
+            },
+            appUrl: origin,
+            idempotencyKey: `react:${uid}:${Math.floor(now / 60000)}`,
+          }).catch(() => {});
+        }
+
+        await firestore.collection("audit_logs").add({
+          action: "USER_SUSPENSION_AUTO_REACTIVATED",
+          targetUid: uid,
+          actorUid: callerActor,
+          details: {
+            emailMasked: maskEmailAddress(targetEmail),
+            suspendedUntil: u.suspendedUntil,
+          },
+          createdAt: nowIso,
+          timestamp: nowIso,
+        }).catch(() => {});
+
+        reactivatedCount++;
+      }
+    } catch (reactErr) {
+      console.warn("[Admin API] Expired suspension sweep note:", reactErr);
     }
 
     let emailQueueProcessed: any = null;
     try {
       emailQueueProcessed = await processEmailRetryQueue(
-        createNodeMailStore(firestore),
+        mailStore,
         process.env as any,
         25
       );
@@ -1340,10 +1752,11 @@ export async function handleAdminCleanupUnverifiedRequest(
 
     sendJson(res, {
       success: true,
-      message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}`,
+      message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}, Auto-reactivated: ${reactivatedCount}`,
       cutoffIso,
       totalCandidates: candidateUids.size,
       cleanedCount,
+      reactivatedCount,
       skippedVerifiedCount,
       skippedRecentCount,
       skippedProtectedCount,

@@ -4,13 +4,24 @@ import { getFirebaseAdminApp } from "./admin-api.ts";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 
+import {
+  EMAIL_ACTION_LINK_TTL_MS,
+  RESEND_COOLDOWN_MS,
+  canonicalGmailKey,
+  validateNewGmailStrict,
+} from "../lib/auth-policy.ts";
+import {
+  checkAndConsumeHourlyRate,
+  createNodeThrottleStore,
+} from "../lib/auth-throttle.ts";
 import { buildCorsHeaders } from "../lib/cors-config.ts";
-import { buildEmailChangeVerificationEmail } from "../lib/email-templates.ts";
+import { buildEmailChangeVerificationEmail, maskEmailAddress } from "../lib/email-templates.ts";
+import { dispatchManagedTemplateEmail } from "../lib/managed-email-dispatch.ts";
 import { createNodeMailStore } from "./mail-store-node.ts";
 import { sendMail } from "../lib/mail-core.ts";
 
-export const EMAIL_CHANGE_TTL_MS = 5 * 60 * 1000; // 5 minutes
-export const EMAIL_RESEND_COOLDOWN_MS = 30 * 1000; // 30 seconds
+export const EMAIL_CHANGE_TTL_MS = EMAIL_ACTION_LINK_TTL_MS; // 5 minutes
+export const EMAIL_RESEND_COOLDOWN_MS = RESEND_COOLDOWN_MS; // 60 seconds
 const SESSION_REFRESH_WINDOW_MS = 10 * 60 * 1000;
 const MAX_REFRESH_PER_UID = 5;
 const nodeRefreshRateMap = new Map<string, number[]>();
@@ -118,12 +129,13 @@ export async function handleDevEmailChangeRequest(
   }
 
   const body = await parseBody(req);
-  let newEmail = (body.newEmail || body.pendingEmail || "").trim().toLowerCase();
+  let rawTargetEmail = (body.newEmail || body.pendingEmail || "").trim().toLowerCase();
+  let newEmail = rawTargetEmail;
   currentAuthEmail = currentAuthEmail || (body.currentEmail || "").trim().toLowerCase();
 
   const firestore = app ? getFirestore(app) : null;
 
-  if (!newEmail && firestore) {
+  if (!rawTargetEmail && firestore) {
     try {
       const activeSnap = await firestore
         .collection("users")
@@ -134,6 +146,7 @@ export async function handleDevEmailChangeRequest(
       if (activeSnap.exists) {
         const activeTarget = String(activeSnap.data()?.targetEmail || "").trim().toLowerCase();
         if (activeTarget) {
+          rawTargetEmail = activeTarget;
           newEmail = activeTarget;
         }
       }
@@ -142,38 +155,58 @@ export async function handleDevEmailChangeRequest(
     }
   }
 
-  if (!newEmail || !newEmail.endsWith("@gmail.com")) {
-    sendJson(res, { error: "Only personal Gmail addresses (@gmail.com) are supported." }, 400);
+  const gmailCheck = validateNewGmailStrict(rawTargetEmail, currentAuthEmail);
+  if (!gmailCheck.valid) {
+    sendJson(res, { error: gmailCheck.error || "Only personal Gmail addresses (@gmail.com) are supported." }, 400);
     return;
   }
-
-  if (currentAuthEmail && newEmail === currentAuthEmail) {
-    sendJson(res, { error: "New email must be different from your current email." }, 400);
-    return;
-  }
+  newEmail = gmailCheck.cleanEmail;
+  const canonicalEmail = gmailCheck.canonicalKey;
 
   const now = Date.now();
 
-  // Check email uniqueness in emailIndex
+  // Check email uniqueness in emailIndex (exact & canonical) and bannedEmails
   if (firestore) {
     try {
-      const existingIndexDoc = await firestore.collection("emailIndex").doc(newEmail).get();
-      if (existingIndexDoc.exists && existingIndexDoc.data()?.uid && existingIndexDoc.data()?.uid !== uid) {
+      const [exactIdx, canonIdx, bannedExact, bannedCanon] = await Promise.all([
+        firestore.collection("emailIndex").doc(newEmail).get(),
+        canonicalEmail !== newEmail ? firestore.collection("emailIndex").doc(canonicalEmail).get() : Promise.resolve(null),
+        firestore.collection("bannedEmails").doc(newEmail).get(),
+        canonicalEmail !== newEmail ? firestore.collection("bannedEmails").doc(canonicalEmail).get() : Promise.resolve(null),
+      ]);
+
+      if (bannedExact.exists || bannedCanon?.exists) {
+        sendJson(res, { error: "This Gmail address is restricted and cannot be used." }, 403);
+        return;
+      }
+
+      if (
+        (exactIdx.exists && exactIdx.data()?.uid && exactIdx.data()?.uid !== uid && exactIdx.data()?.status !== "deleted") ||
+        (canonIdx?.exists && canonIdx.data()?.uid && canonIdx.data()?.uid !== uid && canonIdx.data()?.status !== "deleted")
+      ) {
         sendJson(res, { error: "This Gmail address is already registered to another account." }, 409);
         return;
       }
-    } catch (idxErr: any) {
-      if (isTransientFirestoreError(idxErr)) {
-        sendJson(res, { error: "Email verification service is temporarily busy. Please try again in a moment." }, 503);
+
+      // Check durable 60s cooldown + 5/hr chg:{uid} rate cap
+      const chgRate = await checkAndConsumeHourlyRate(createNodeThrottleStore(firestore), "chg", uid, {
+        cooldownMs: EMAIL_RESEND_COOLDOWN_MS,
+        nowMs: now,
+      });
+      if (!chgRate.allowed) {
+        res.setHeader("Retry-After", String(chgRate.remainingSec));
+        sendJson(
+          res,
+          {
+            success: false,
+            error: chgRate.error || `Please wait ${chgRate.remainingSec}s before requesting another verification email.`,
+            retryAfter: chgRate.remainingSec,
+          },
+          429
+        );
         return;
       }
-      console.warn("[Dev Server] emailIndex check note:", idxErr);
-    }
-  }
 
-  // Check cooldown from Firestore
-  if (firestore) {
-    try {
       const recentReqs = await firestore
         .collection("emailChangeRequests")
         .where("userId", "==", uid)
@@ -203,7 +236,7 @@ export async function handleDevEmailChangeRequest(
         sendJson(res, { error: "Email verification service is temporarily busy. Please try again in a moment." }, 503);
         return;
       }
-      console.warn("[Dev Server] Cooldown check note:", cdErr);
+      console.warn("[Dev Server] Cooldown/index check note:", cdErr);
     }
   }
 
@@ -461,6 +494,8 @@ export async function handleDevEmailChangeVerify(
     const targetUid = reqData.userId;
     const oldEmail = (reqData.oldEmail || "").trim().toLowerCase();
     const newEmail = (reqData.newEmail || "").trim().toLowerCase();
+    const newCanonical = canonicalGmailKey(newEmail);
+    const oldCanonical = canonicalGmailKey(oldEmail);
 
     // 1. Update Firebase Auth user
     let customToken = "";
@@ -472,7 +507,7 @@ export async function handleDevEmailChangeVerify(
       });
       customToken = await auth.createCustomToken(targetUid);
     } catch (authErr: any) {
-      console.error("[Dev Server] Auth updateUser error:", authErr);
+      console.error("[Dev Server] Auth updateUser error:", authErr?.message || authErr);
       if (authErr?.code === "auth/email-already-exists") {
         sendJson(res, { error: "This Gmail address is already linked to another account." }, 409);
         return;
@@ -489,6 +524,10 @@ export async function handleDevEmailChangeVerify(
       );
       return;
     }
+
+    const userDocRef = firestore.collection("users").doc(targetUid);
+    const userDocSnap = await userDocRef.get().catch(() => null);
+    const userData = userDocSnap?.exists ? userDocSnap.data() || {} : null;
 
     // 2. Update Firestore documents atomically
     const batch = firestore.batch();
@@ -515,11 +554,11 @@ export async function handleDevEmailChangeVerify(
     );
 
     // Update /users/{uid} and clear pending flags
-    const userDocRef = firestore.collection("users").doc(targetUid);
     batch.set(
       userDocRef,
       {
         email: newEmail,
+        canonicalEmail: newCanonical,
         emailVerified: true,
         emailIndex: newEmail,
         pendingEmail: null,
@@ -529,16 +568,30 @@ export async function handleDevEmailChangeVerify(
       { merge: true }
     );
 
-    // Update /emailIndex
-    if (oldEmail && oldEmail !== newEmail) {
-      batch.delete(firestore.collection("emailIndex").doc(oldEmail));
+    // Update /emailIndex (delete old exact & canonical if owned by targetUid)
+    for (const oldKey of Array.from(new Set([oldEmail, oldCanonical].filter((k) => Boolean(k) && k !== newEmail && k !== newCanonical)))) {
+      const oldIdxSnap = await firestore.collection("emailIndex").doc(oldKey).get().catch(() => null);
+      if (oldIdxSnap?.exists && (!oldIdxSnap.data()?.uid || oldIdxSnap.data()?.uid === targetUid)) {
+        batch.delete(oldIdxSnap.ref);
+      }
     }
     batch.set(firestore.collection("emailIndex").doc(newEmail), {
       uid: targetUid,
       email: newEmail,
+      canonicalEmail: newCanonical,
       status: "active",
       updatedAt: new Date().toISOString(),
     });
+    if (newCanonical && newCanonical !== newEmail) {
+      batch.set(firestore.collection("emailIndex").doc(newCanonical), {
+        uid: targetUid,
+        email: newEmail,
+        canonicalEmail: newCanonical,
+        isCanonicalAlias: true,
+        status: "active",
+        updatedAt: new Date().toISOString(),
+      });
+    }
 
     // Add /users/{uid}/email_history
     const historyRef = userDocRef.collection("email_history").doc();
@@ -562,7 +615,42 @@ export async function handleDevEmailChangeVerify(
 
     await batch.commit();
 
-    console.log(`[Dev Server] Verified and updated email for ${targetUid} -> ${newEmail}`);
+    console.log(`[Dev Server] Verified and updated email for ${targetUid} -> ${maskEmailAddress(newEmail)}`);
+
+    // Dispatch "email" managed confirmation template to BOTH newEmail and oldEmail
+    const mailStore = createNodeMailStore(firestore);
+    const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
+    const userCtx = {
+      fullName: userData?.displayName || "LinkCloud Member",
+      accountUid: userData?.accountUid || targetUid,
+      email: newEmail,
+      phone: userData?.phone || "",
+      createdAt: userData?.createdAt,
+    };
+
+    const dispatchConfirm = async (recipient: string, tag: string) => {
+      if (!recipient || !recipient.includes("@")) return;
+      await dispatchManagedTemplateEmail({
+        store: mailStore,
+        env: process.env as any,
+        key: "email",
+        event: "email_changed_notice",
+        to: recipient,
+        uid: targetUid,
+        actorUid: targetUid,
+        actorEmail: newEmail,
+        userData,
+        user: userCtx,
+        extra: { newEmail, oldEmail },
+        appUrl: origin,
+        idempotencyKey: `email:${reqId}:${tag}`,
+      }).catch(() => {});
+    };
+
+    await dispatchConfirm(newEmail, "new");
+    if (oldEmail && oldEmail !== newEmail) {
+      await dispatchConfirm(oldEmail, "old");
+    }
 
     sendJson(res, {
       success: true,

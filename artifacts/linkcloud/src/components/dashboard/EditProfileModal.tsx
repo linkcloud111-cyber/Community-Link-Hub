@@ -19,12 +19,10 @@ import {
   formatFullName,
   validateFullName,
   validateDob,
-  normalizeIndianPhoneOnRead,
-  validateIndianMobile,
+  formatIndianMobileDisplay,
   validateProfileLocation,
   validateProfileDetails,
 } from "@/lib/utils";
-import { PhoneInput } from "@/components/ui/phone-input";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { uploadToCloudinary } from "@/lib/cloudinary";
 import { isLocationOptionDisabled } from "@/lib/location-utils";
@@ -49,9 +47,10 @@ interface EditProfileModalProps {
   onClose: () => void;
   profile: UserProfile | null;
   onSave: (data: Partial<UserProfile>) => Promise<void>;
+  onOpenVerifyPhone?: () => void;
 }
 
-export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfileModalProps) {
+export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerifyPhone }: EditProfileModalProps) {
   const { states, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
   const { settings } = useSiteSettings();
 
@@ -59,7 +58,6 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
   const [fullName, setFullName] = useState("");
   const [dob, setDob] = useState("");
   const [photoURL, setPhotoURL] = useState("");
-  const [phone, setPhone] = useState("");
   const [selectedState, setSelectedState] = useState("");
   const [selectedDistrict, setSelectedDistrict] = useState("");
   const [city, setCity] = useState("");
@@ -69,7 +67,6 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
   // Touch / Interaction tracking
   const [nameTouched, setNameTouched] = useState(false);
   const [dobTouched, setDobTouched] = useState(false);
-  const [phoneTouched, setPhoneTouched] = useState(false);
   const [stateTouched, setStateTouched] = useState(false);
   const [districtTouched, setDistrictTouched] = useState(false);
   const [cityTouched, setCityTouched] = useState(false);
@@ -87,7 +84,6 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
       setFullName(formatFullName(profile.displayName || ""));
       setDob(profile.dob || "");
       setPhotoURL(profile.photoURL || "");
-      setPhone(normalizeIndianPhoneOnRead(profile.phone || ""));
       setSelectedState(profile.state || "");
       setSelectedDistrict(profile.district || "");
       setCity(profile.city || "");
@@ -96,7 +92,6 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
 
       setNameTouched(false);
       setDobTouched(false);
-      setPhoneTouched(false);
       setStateTouched(false);
       setDistrictTouched(false);
       setCityTouched(false);
@@ -151,24 +146,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
         : dobValidation.error || "You must be at least 18 years old."
       : null;
 
-  // ─── 3. Mobile Number Validation (10 digits Indian) ───────────────────────
-  const phoneValidation = validateIndianMobile(phone);
-  const isPhoneInteractive = phoneTouched || submitAttempted;
-  const phoneState: "neutral" | "valid" | "invalid" = !phone.trim()
-    ? isPhoneInteractive
-      ? "invalid"
-      : "neutral"
-    : phoneValidation.valid
-    ? "valid"
-    : "invalid";
-  const phoneErrorMessage =
-    phoneState === "invalid"
-      ? !phone.trim()
-        ? "Mobile number is required."
-        : phoneValidation.error || "Please enter a valid 10-digit Indian mobile number."
-      : null;
-
-  // ─── 4, 5, 6. Location Validation (State, District, City) ─────────────────
+  // ─── 3, 4, 5. Location Validation (State, District, City) ─────────────────
   const locationValidation = validateProfileLocation(selectedState, selectedDistrict, city);
   
   const isStateInteractive = stateTouched || submitAttempted;
@@ -248,7 +226,6 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
   const isFormValid =
     nameValidation.valid &&
     dobValidation.valid &&
-    phoneValidation.valid &&
     locationValidation.valid &&
     detailsValidation.valid;
 
@@ -306,7 +283,6 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
     setSubmitAttempted(true);
     setNameTouched(true);
     setDobTouched(true);
-    setPhoneTouched(true);
     setStateTouched(true);
     setDistrictTouched(true);
     setCityTouched(true);
@@ -329,14 +305,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
       return;
     }
 
-    // 3. Indian Mobile
-    const phoneCheck = validateIndianMobile(phone.trim());
-    if (!phoneCheck.valid) {
-      toast.error(phoneCheck.error || "Mobile number is required.");
-      return;
-    }
-
-    // 4, 5, 6. Location
+    // 3, 4, 5. Location
     const locCheck = validateProfileLocation(selectedState, selectedDistrict, city);
     if (!locCheck.valid) {
       const firstLocErr = locCheck.errors.state || locCheck.errors.district || locCheck.errors.city;
@@ -344,7 +313,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
       return;
     }
 
-    // 7, 8, 9. Details
+    // 6, 7, 8. Details
     const detailsCheck = validateProfileDetails(address, bio, photoURL);
     if (!detailsCheck.valid) {
       const firstDetErr = detailsCheck.errors.address || detailsCheck.errors.bio || detailsCheck.errors.photoURL;
@@ -358,7 +327,6 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
         displayName: cleanName,
         dob: dob.trim(),
         photoURL: photoURL.trim(),
-        phone: phoneCheck.formatted,
         state: selectedState.trim(),
         district: selectedDistrict.trim(),
         city: city.trim(),
@@ -585,24 +553,44 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave }: EditProfi
             </div>
           </div>
 
-          {/* 4. Indian Mobile Number */}
+          {/* 4. Indian Mobile Number (Read-only, changes require SMS OTP verification) */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-              Indian Mobile Number <span className="text-rose-500">*</span>
-            </label>
-            <PhoneInput
-              required
-              value={phone}
-              onChange={(val) => {
-                setPhone(val);
-                setPhoneTouched(true);
-              }}
-              onBlur={() => setPhoneTouched(true)}
-              error={phoneErrorMessage}
-              showSuccessCheck={phoneState === "valid"}
-              showInlineError={true}
-              placeholder="Enter 10-digit mobile number"
-            />
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+                Mobile Number (+91)
+              </label>
+              <span
+                className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                  profile?.phoneVerified
+                    ? "bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/60 dark:text-emerald-300 dark:border-emerald-800"
+                    : "bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-950/60 dark:text-amber-300 dark:border-amber-800"
+                }`}
+              >
+                {profile?.phoneVerified ? "SMS Verified" : "Unverified"}
+              </span>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40">
+              <div className="min-w-0">
+                <p className="text-sm font-semibold font-mono text-slate-900 dark:text-white truncate">
+                  {profile?.phone ? formatIndianMobileDisplay(profile.phone) : "No mobile number linked"}
+                </p>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Mobile number changes require SMS OTP verification.
+                </p>
+              </div>
+              {onOpenVerifyPhone && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenVerifyPhone();
+                  }}
+                  className="min-h-[40px] px-3 py-2 rounded-lg text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/70 dark:hover:bg-purple-900/70 border border-purple-200 dark:border-purple-800 transition shrink-0"
+                >
+                  Change / Verify via OTP
+                </button>
+              )}
+            </div>
           </div>
 
           {/* 5, 6, 7. Location Fields: State, District, City */}

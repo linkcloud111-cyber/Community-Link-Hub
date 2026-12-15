@@ -157,7 +157,9 @@ export function SettingsTab({
       const rawMsg = String(err?.message || "");
       if (err?.status === 429 || rawMsg.includes("Please wait") || rawMsg.includes("cooldown")) {
         const match = rawMsg.match(/(\d+)\s*(?:s|sec|seconds?)/i);
-        const retrySec = err?.retryAfter || (match ? parseInt(match[1], 10) : 30);
+        const retrySec =
+          err?.retryAfter ||
+          (match ? parseInt(match[1], 10) : Math.round(EMAIL_RESEND_COOLDOWN_MS / 1000));
         const targetNext = Date.now() + retrySec * 1000;
         setCooldown(retrySec);
         if (typeof window !== "undefined" && currentUser?.uid) {

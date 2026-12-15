@@ -132,7 +132,11 @@ export default function Register() {
   const phoneVal = validateIndianMobile(phone);
   const phoneError = customPhoneError || ((touched.phone || submitted) && !phoneVal.valid ? (phoneVal.error || "Enter a valid Indian mobile number.") : null);
 
-  const passVal = validatePasswordStrength(password);
+  const passVal = validatePasswordStrength(password, {
+    email: email.trim(),
+    displayName: nameVal.formatted,
+    phone,
+  });
   const passwordError = (touched.password || submitted) && !passVal.valid ? (passVal.error || "Password must contain uppercase, lowercase, number and special character.") : null;
 
   const confirmMatch = confirmPassword.length > 0 && confirmPassword === password;

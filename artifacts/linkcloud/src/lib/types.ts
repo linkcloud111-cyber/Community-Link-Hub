@@ -178,6 +178,8 @@ export interface UserProfile {
   suspensionReason?: string | null;
   banReason?: string | null;
   suspendedUntil?: Timestamp | string | number | null;
+  decisionId?: string | null;
+  appealReference?: string | null;
   moderatedBy?: string;
   statusUpdatedBy?: string;
   statusUpdatedByEmail?: string;
@@ -190,6 +192,8 @@ export interface UserProfile {
   activatedAt?: Timestamp;
   activatedBy?: string;
   activatedByEmail?: string;
+  lastLoginAt?: Timestamp | string | null;
+  lastLoginIp?: string | null;
 
   // Statistics
   groupCount: number;

@@ -158,6 +158,7 @@ export interface ActionHandlerDeps {
     data: Record<string, any>;
   }>;
   clearLocalPendingKeysFn?: (uid: string) => void;
+  notifySecurityEventFn?: (action: "registration_verified" | "password_reset_completed") => Promise<void>;
   runtimeOrigin?: string;
 }
 
@@ -599,7 +600,7 @@ function createDefaultDeps(overrides?: ActionHandlerDeps): Required<ActionHandle
         const data = await res.json().catch(() => ({}));
         return { ok: res.ok, status: res.status, data };
       }),
-    clearLocalPendingKeysFn:
+      clearLocalPendingKeysFn:
       overrides?.clearLocalPendingKeysFn ||
       ((uid: string) => {
         if (typeof window !== "undefined" && window.localStorage && uid) {
@@ -611,6 +612,26 @@ function createDefaultDeps(overrides?: ActionHandlerDeps): Required<ActionHandle
           } catch {
             // ignore storage errors
           }
+        }
+      }),
+    notifySecurityEventFn:
+      overrides?.notifySecurityEventFn ||
+      (async (action) => {
+        try {
+          const current = activeAuth?.currentUser;
+          if (!current || typeof current.getIdToken !== "function") return;
+          const idToken = await current.getIdToken(true);
+          if (!idToken) return;
+          await fetch("/api/auth/security-event", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${idToken}`,
+            },
+            body: JSON.stringify({ action }),
+          }).catch(() => {});
+        } catch {
+          // best-effort security notification
         }
       }),
     runtimeOrigin:
@@ -1124,6 +1145,7 @@ export async function confirmVerifiedEmailAction(
         })
         .catch(() => {});
       await deps.refreshProfileFn().catch(() => {});
+      void Promise.resolve(deps.notifySecurityEventFn("registration_verified")).catch(() => {});
     }
 
     void Promise.resolve(

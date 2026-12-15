@@ -48,7 +48,12 @@ export function SecurityTab({
   const [savingPass, setSavingPass] = useState(false);
   const [passError, setPassError] = useState<string | null>(null);
 
-  const passwordValidation = validatePasswordStrength(newPass);
+  const passwordValidation = validatePasswordStrength(newPass, {
+    email: email || profile?.email || undefined,
+    displayName: profile?.displayName || undefined,
+    accountUid: profile?.accountUid || undefined,
+    phone: profile?.phone || undefined,
+  });
 
   const handleChangePasswordSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

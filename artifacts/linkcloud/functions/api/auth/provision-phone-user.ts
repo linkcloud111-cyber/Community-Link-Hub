@@ -1,16 +1,19 @@
-import { corsPreflightResponse, jsonResponse, errorResponse, type Env } from "../email-change/_common";
-import {
-  getServiceAccount,
-  getGoogleAccessToken,
-  adminCreateCustomToken,
-  verifyFirebaseIdToken,
-} from "../email-change/_firebase-admin";
+import { checkAndConsumeHourlyRate } from "../../../src/lib/auth-throttle";
+import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
 import {
   isConfiguredServerWebmasterUid,
   resolveBootstrapAccountUid,
   resolveServerWebmasterUid,
 } from "../../../src/lib/webmaster-config";
-import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
+import { createCfMailStore } from "../_mail-store";
+import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
+import {
+  adminCreateCustomToken,
+  getGoogleAccessToken,
+  getServiceAccount,
+  verifyFirebaseIdToken,
+} from "../email-change/_firebase-admin";
+import { firestoreDeleteDoc, firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
 import { allocateNextSequentialUidRest } from "./_sequence";
 
 export async function onRequestOptions(context?: {
@@ -46,7 +49,8 @@ export async function onRequestPost(context: {
     return errorResponse("Invalid or expired authentication token.", 401, undefined, {}, request, env);
   }
 
-  if (!getServiceAccount(env)) {
+  const sa = getServiceAccount(env);
+  if (!sa) {
     return errorResponse(
       "Authentication service unavailable (missing FIREBASE_SERVICE_ACCOUNT_KEY).",
       503,
@@ -57,23 +61,47 @@ export async function onRequestPost(context: {
     );
   }
 
-  const phoneNumber = (decoded.phone_number || "").trim();
+  const rawPhone = (decoded.phone_number || "").trim();
+  const phoneNorm = normalizeIndianMobileNumber(rawPhone);
+  const phoneNumber = phoneNorm.valid ? phoneNorm.canonical : rawPhone;
   if (!phoneNumber) {
     return errorResponse("Phone number not verified in authentication token.", 400, undefined, {}, request, env);
   }
 
+  const store = createCfMailStore(env);
+  const otpRate = await checkAndConsumeHourlyRate(store, "lotp", phoneNumber);
+  if (!otpRate.allowed) {
+    return errorResponse(
+      otpRate.error || "Too many mobile OTP sign-in requests. Please try again later.",
+      429,
+      { retryAfter: otpRate.remainingSec },
+      { "Retry-After": String(otpRate.remainingSec) },
+      request,
+      env
+    );
+  }
+
+  let createdAuthUid = "";
+  let accessToken = "";
+
   try {
-    // Check existing user in mobileIndex (+91 canonical, +91 spaced, and legacy 10-digit formats)
-    let existingIndex = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(phoneNumber)}`, env);
-    if (!existingIndex && phoneNumber.startsWith("+91")) {
-      const raw10 = phoneNumber.slice(3).trim();
-      existingIndex =
-        (await firestoreGetDoc(`mobileIndex/${encodeURIComponent(`+91 ${raw10}`)}`, env)) ||
-        (await firestoreGetDoc(`mobileIndex/${encodeURIComponent(raw10)}`, env));
+    // Check banned phone list
+    const bannedPhone = await firestoreGetDoc(`bannedPhones/${encodeURIComponent(phoneNumber)}`, env).catch(() => null);
+    if (bannedPhone) {
+      return errorResponse("This mobile number is restricted and cannot sign in.", 403, undefined, {}, request, env);
     }
-    if (!existingIndex && !phoneNumber.startsWith("+")) {
-      existingIndex = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(`+91${phoneNumber}`)}`, env);
+
+    // Check existing user in mobileIndex variations
+    let existingIndex: any = null;
+    const variations = phoneNorm.valid ? phoneNorm.variations : [phoneNumber];
+    for (const v of variations) {
+      const idx = await firestoreGetDoc(`mobileIndex/${encodeURIComponent(v)}`, env).catch(() => null);
+      if (idx && idx.uid && idx.status !== "deleted") {
+        existingIndex = idx;
+        break;
+      }
     }
+
     if (existingIndex && existingIndex.uid) {
       const existingUid = String(existingIndex.uid).trim();
       const [userDoc, wmDoc] = await Promise.all([
@@ -88,7 +116,14 @@ export async function onRequestPost(context: {
         userDoc?.suspended === true ||
         userDoc?.banned === true
       ) {
-        return errorResponse("Your account has been suspended or disabled. Please contact support.", 403, undefined, {}, request, env);
+        return errorResponse(
+          userDoc?.moderationReason || "Your account has been suspended or disabled. Please contact support.",
+          403,
+          { code: status === "banned" ? "ACCOUNT_BANNED" : "ACCOUNT_SUSPENDED", suspendedUntil: userDoc?.suspendedUntil || null },
+          {},
+          request,
+          env
+        );
       }
 
       const isWebmaster = Boolean(
@@ -129,7 +164,7 @@ export async function onRequestPost(context: {
       );
     }
 
-    // Check if phone matches canonical Webmaster (never locked out by auth toggles)
+    // Check canonical Webmaster
     const canonicalWebmasterUid = resolveServerWebmasterUid(env);
     const bootstrapAccountUid = resolveBootstrapAccountUid(env);
     const webmasterDoc = await firestoreGetDoc(`users/${canonicalWebmasterUid}`, env);
@@ -156,7 +191,7 @@ export async function onRequestPost(context: {
       }
     }
 
-    // Enforce Webmaster mobileOtpLoginEnabled & userRegistrationEnabled before creating a new phone user (strict fail-closed)
+    // Enforce toggles before creating new user
     const siteSettings = await firestoreGetDoc("settings/site", env);
     if (siteSettings && siteSettings.mobileOtpLoginEnabled === false) {
       return errorResponse(
@@ -175,42 +210,40 @@ export async function onRequestPost(context: {
     // Allocate sequential UID atomically
     const candidateUid = await allocateNextSequentialUidRest(env);
     const nowIso = new Date().toISOString();
+    accessToken = await getGoogleAccessToken(sa);
 
-    // Create Firebase Auth user
-    const sa = getServiceAccount(env);
-    if (sa) {
-      try {
-        const accessToken = await getGoogleAccessToken(sa);
-        await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp", {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${accessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            localId: candidateUid,
-            phoneNumber,
-            displayName: `User ${phoneNumber.slice(-4)}`,
-          }),
-        });
-
-        // If temporary user existed, delete it
-        if (decoded.uid && decoded.uid !== candidateUid) {
-          await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${accessToken}`,
-              "Content-Type": "application/json",
-            },
-            body: JSON.stringify({ localId: decoded.uid }),
-          }).catch(() => {});
-        }
-      } catch (e: any) {
-        console.warn("[Cloudflare Auth] Phone signUp notice:", e.message);
-      }
+    // Delete temporary Firebase phone auth user BEFORE creating canonical UID with the same phoneNumber
+    if (decoded.uid && decoded.uid !== candidateUid) {
+      await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ localId: decoded.uid }),
+      }).catch(() => {});
     }
 
-    // Create /users/{candidateUid}
+    // Create canonical Firebase Auth user (FAIL CLOSED on failure!)
+    const signUpRes = await fetch("https://identitytoolkit.googleapis.com/v1/accounts:signUp", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        localId: candidateUid,
+        phoneNumber,
+        displayName: `User ${phoneNumber.slice(-4)}`,
+      }),
+    });
+
+    if (!signUpRes.ok) {
+      const errText = await signUpRes.text().catch(() => "");
+      throw new Error(`IdentityToolkit phone signUp failed: ${errText || signUpRes.status}`);
+    }
+    createdAuthUid = candidateUid;
+
     await firestoreSetDoc(
       `users/${encodeURIComponent(candidateUid)}`,
       {
@@ -230,6 +263,18 @@ export async function onRequestPost(context: {
       },
       env,
       false
+    );
+
+    await firestoreSetDoc(
+      `accountUidRegistry/${encodeURIComponent(candidateUid)}`,
+      {
+        accountUid: candidateUid,
+        firebaseUid: candidateUid,
+        status: "active",
+        createdAt: nowIso,
+      },
+      env,
+      true
     );
 
     await firestoreSetDoc(
@@ -262,6 +307,20 @@ export async function onRequestPost(context: {
       env
     );
   } catch (err: any) {
+    if (createdAuthUid && accessToken) {
+      await fetch("https://identitytoolkit.googleapis.com/v1/accounts:delete", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({ localId: createdAuthUid }),
+      }).catch(() => {});
+      await Promise.allSettled([
+        firestoreDeleteDoc(`users/${encodeURIComponent(createdAuthUid)}`, env),
+        firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(phoneNumber)}`, env),
+      ]);
+    }
     const msg = String(err?.message || "");
     const isTransient =
       msg.includes("RESOURCE_EXHAUSTED") ||

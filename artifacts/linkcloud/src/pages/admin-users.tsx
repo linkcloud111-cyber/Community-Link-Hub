@@ -32,6 +32,7 @@ import {
   validateIndianMobile,
 } from "@/lib/utils";
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
+import { computeSuspensionEndIso, type SuspensionPreset } from "@/lib/auth-policy";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { SYSTEM_WEBMASTER_ACTOR } from "@/lib/webmaster-config";
@@ -107,7 +108,7 @@ export default function AdminUsers() {
   // Suspend confirmation modal
   const [suspendTargetUser, setSuspendTargetUser] = useState<UserProfile | null>(null);
   const [suspendReasonInput, setSuspendReasonInput] = useState("");
-  const [suspendDuration, setSuspendDuration] = useState<"24h" | "3d" | "7d" | "30d" | "indefinite" | "custom">("7d");
+  const [suspendDuration, setSuspendDuration] = useState<SuspensionPreset>("7d");
   const [suspendCustomDate, setSuspendCustomDate] = useState("");
 
   // Ban confirmation modal
@@ -195,17 +196,7 @@ export default function AdminUsers() {
   ];
 
   const computeSuspendedUntil = (): string | null => {
-    const now = Date.now();
-    if (suspendDuration === "24h") return new Date(now + 24 * 60 * 60 * 1000).toISOString();
-    if (suspendDuration === "3d") return new Date(now + 3 * 24 * 60 * 60 * 1000).toISOString();
-    if (suspendDuration === "7d") return new Date(now + 7 * 24 * 60 * 60 * 1000).toISOString();
-    if (suspendDuration === "30d") return new Date(now + 30 * 24 * 60 * 60 * 1000).toISOString();
-    if (suspendDuration === "custom") {
-      if (!suspendCustomDate) return null;
-      const parsed = new Date(suspendCustomDate);
-      return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
-    }
-    return null;
+    return computeSuspensionEndIso(suspendDuration, suspendCustomDate || null);
   };
 
   const handleSetUserStatus = async (
@@ -1336,6 +1327,34 @@ export default function AdminUsers() {
                   {viewUser.bio || "No bio provided."}
                 </p>
               </div>
+              {viewUser.lastLoginAt && (
+                <div className="space-y-0.5">
+                  <span className="text-muted-foreground font-semibold">Last Login</span>
+                  <p className="text-foreground font-mono text-[11px]">
+                    {typeof (viewUser.lastLoginAt as any)?.toDate === "function"
+                      ? (viewUser.lastLoginAt as any).toDate().toLocaleString()
+                      : new Date(viewUser.lastLoginAt as any).toLocaleString()}
+                  </p>
+                </div>
+              )}
+              {viewUser.suspendedUntil && (
+                <div className="space-y-0.5">
+                  <span className="text-muted-foreground font-semibold">Suspended Until</span>
+                  <p className="text-amber-600 dark:text-amber-400 font-semibold">
+                    {new Date(viewUser.suspendedUntil as any).toLocaleString()}
+                  </p>
+                </div>
+              )}
+              {(viewUser.decisionId || viewUser.appealReference) && (
+                <div className="sm:col-span-2 space-y-0.5">
+                  <span className="text-muted-foreground font-semibold">Moderation Reference</span>
+                  <p className="font-mono text-[11px] text-foreground select-all">
+                    {viewUser.decisionId ? `Decision: ${viewUser.decisionId}` : ""}
+                    {viewUser.decisionId && viewUser.appealReference ? " · " : ""}
+                    {viewUser.appealReference ? `Appeal: ${viewUser.appealReference}` : ""}
+                  </p>
+                </div>
+              )}
             </div>
 
             {modalLoading ? (
@@ -1866,6 +1885,7 @@ export default function AdminUsers() {
                 <option value="3d">3 Days</option>
                 <option value="7d">7 Days</option>
                 <option value="30d">30 Days</option>
+                <option value="90d">90 Days</option>
                 <option value="indefinite">Indefinite (Manual Unsuspend)</option>
                 <option value="custom">Custom End Date &amp; Time</option>
               </select>

@@ -90,7 +90,7 @@ export function ChangeEmailModal({
   const [refreshing, setRefreshing] = useState(false);
   const [cancelling, setCancelling] = useState(false);
 
-  // 30-second resend cooldown & 5-minute expiration timers
+  // 60-second resend cooldown & 5-minute expiration timers
   const [cooldown, setCooldown] = useState(0);
   const [nextAllowedAt, setNextAllowedAt] = useState<number | null>(null);
   const [expiresIn, setExpiresIn] = useState<number | null>(null);
@@ -187,7 +187,7 @@ export function ChangeEmailModal({
         }
       }
 
-      // Check active 30-second resend cooldown & expiration from localStorage
+      // Check active 60-second resend cooldown & expiration from localStorage
       if (typeof window !== "undefined" && user?.uid) {
         const storedVal = Number(
           window.localStorage.getItem(`resend_email_change_${user.uid}`) || 0
@@ -336,7 +336,7 @@ export function ChangeEmailModal({
     };
   }, [nextAllowedAt, user?.uid]);
 
-  // 60-Second Expiration countdown timer effect
+  // 5-Minute Expiration countdown timer effect
   useEffect(() => {
     if (!isOpen || !activePending || expiresIn === null) return;
     if (expiresIn <= 0) {
@@ -937,7 +937,7 @@ export function ChangeEmailModal({
               </div>
             </div>
 
-            {/* Screen 2 Actions: 1. Refresh Status 2. Resend Link (30s Cooldown) 3. Cancel & Close */}
+            {/* Screen 2 Actions: 1. Refresh Status 2. Resend Link (60s Cooldown) 3. Cancel & Close */}
             <div className="space-y-2.5 pt-1">
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                 {/* 1. Refresh Status Button */}
@@ -961,7 +961,7 @@ export function ChangeEmailModal({
                   )}
                 </button>
 
-                {/* 2. Resend Link Button (Active with 30-second cooldown) */}
+                {/* 2. Resend Link Button (Active with 60-second cooldown) */}
                 <button
                   type="button"
                   id="lc_resend_verification_btn"
