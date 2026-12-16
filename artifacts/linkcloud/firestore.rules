@@ -221,6 +221,10 @@ service cloud.firestore {
         || isGroupOwner(groupId)
       );
 
+      // Note (SEC-02): allow get enforces hidden != true above; all new groups write hidden: false
+      // (group-validation.ts) and client feeds filter hidden !== true. Adding resource.data.hidden == false
+      // here requires backfilling legacy approved docs lacking `hidden` and deploying the composite index
+      // (status, hidden) first to avoid hiding live legacy groups (see docs/OWNER_SETUP.md).
       allow list: if resource.data.status == 'approved'
         || isWebmaster()
         || (isSignedIn() && (
@@ -421,52 +425,14 @@ service cloud.firestore {
     }
 
     // ─── Email Change Requests ───
+    // Server-managed exclusively via /api/email-change/{request,resend,verify,cancel} (SEC-01).
     match /emailChangeRequests/{requestId} {
-      // Allow get by document ID for verification link processing & terminal validation
-      allow get: if isValidId(requestId);
-      // Restrict collection listing to Webmaster or owner querying their own requests
+      allow get: if isValidId(requestId) && (
+        isWebmaster() ||
+        (isSignedIn() && resource != null && resource.data.userId == request.auth.uid)
+      );
       allow list: if isWebmaster() || (isSignedIn() && resource.data.userId == request.auth.uid);
-
-      // Authenticated active user creating their own request
-      allow create: if isValidId(requestId) && (
-        isWebmaster() || (
-          isActiveUser() &&
-          incoming().userId == request.auth.uid &&
-          incoming().requestId == requestId &&
-          incoming().status == 'pending'
-        )
-      );
-
-      // Update: Webmaster full access OR owner managing own request OR terminal verification status transition
-      allow update: if isValidId(requestId) && (
-        isWebmaster() || (
-          // Authenticated owner managing own request (cancelling/superseding) with sensitive fields preserved
-          (
-            isActiveUser() &&
-            existing().userId == request.auth.uid &&
-            incoming().userId == existing().userId &&
-            incoming().requestId == existing().requestId &&
-            incoming().oldEmail == existing().oldEmail &&
-            incoming().newEmail == existing().newEmail &&
-            incoming().createdAt == existing().createdAt &&
-            incoming().expiresAt == existing().expiresAt
-          ) ||
-          // Terminal verification flow transitioning pending -> verified / expired while locking sensitive fields
-          (
-            existing().status == 'pending' &&
-            (incoming().status == 'verified' || incoming().status == 'expired') &&
-            incoming().userId == existing().userId &&
-            incoming().requestId == existing().requestId &&
-            incoming().oldEmail == existing().oldEmail &&
-            incoming().newEmail == existing().newEmail &&
-            incoming().createdAt == existing().createdAt &&
-            incoming().expiresAt == existing().expiresAt
-          )
-        )
-      );
-
-      // Delete: only Webmaster or authenticated active owner
-      allow delete: if isValidId(requestId) && (isWebmaster() || (isActiveUser() && existing().userId == request.auth.uid));
+      allow create, update, delete: if false;
     }
 
     // ─── Account UID Registry ───
@@ -544,7 +510,9 @@ service cloud.firestore {
 
     match /auth_event_logs/{logId} {
       allow read: if isWebmaster();
+      // Require authenticated caller matching uid (or Webmaster) to prevent unauthenticated write flooding (SEC-01).
       allow create: if isValidId(logId) &&
+        (isWebmaster() || (isSignedIn() && incoming().get('uid', '') == request.auth.uid)) &&
         incoming().keys().hasAll(['event', 'method', 'outcome', 'failureType', 'portal', 'timestampIso']) &&
         incoming().event is string && incoming().event.size() <= 100 &&
         incoming().method is string && incoming().method.size() <= 40 &&
@@ -567,6 +535,34 @@ service cloud.firestore {
       allow read: if isWebmaster();
       allow write: if false;
     }
+
+    // ─── Email Quotas & Idempotency (Server-Managed, F2) ───
+    match /emailQuota/{docId} {
+      allow read, write: if false;
+    }
+
+    match /emailIdempotency/{docId} {
+      allow read, write: if false;
+    }
+
+    // ─── Managed Email Templates (Webmaster-Only, F3) ───
+    match /emailTemplates/{templateId} {
+      allow read, write: if isWebmaster();
+    }
+
+    // ─── Durable Auth Lockout & Hourly Rate-Limit Buckets (Server-Managed, F4) ───
+    match /authThrottle/{docId} {
+      allow read, write: if false;
+    }
+
+    // ─── Cloudinary Media Usage Cache & Turnstile Grants (Server-Managed, F5) ───
+    match /mediaState/{docId} {
+      allow read, write: if false;
+    }
+
+    // Note (SEC-02): CMS pages and version history (cms_pages/*) are intentionally omitted here so
+    // the global match /{document=**} default-deny catch-all blocks all direct client SDK access.
+    // Public/admin CMS reads and writes flow exclusively through /api/cms/* using server credentials.
 
     // ─── Visitor Submission Rate Limit Buckets (Server-Managed) ───
     match /submissionRateLimits/{bucketId} {
@@ -643,6 +639,12 @@ service cloud.firestore {
     match /cities/{id} {
       allow read: if true;
       allow write: if isWebmaster();
+    }
+
+    // ─── Custom City Requests (Server-Created via /api/locations/request-city, F6) ───
+    match /cityRequests/{requestId} {
+      allow read, update, delete: if isWebmaster();
+      allow create: if false;
     }
   }
 }

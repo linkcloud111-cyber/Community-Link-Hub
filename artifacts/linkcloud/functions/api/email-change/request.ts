@@ -73,15 +73,16 @@ export async function onRequestPost(context: {
     const newEmail = gmailCheck.cleanEmail;
     const canonicalEmail = gmailCheck.canonicalKey;
 
-    // Check email uniqueness in emailIndex (both exact and canonical dot/plus key) & bannedEmails
+    // Check email uniqueness in emailIndex (both exact and canonical dot/plus key) & bannedEmails.
+    // Note: firestoreGetDoc returns null on 404 and throws on 429/503/network errors so transient outages fail closed (503).
     const [exactIdx, canonIdx, bannedExact, bannedCanon] = await Promise.all([
-      firestoreGetDoc(`emailIndex/${encodeURIComponent(newEmail)}`, env).catch(() => null),
+      firestoreGetDoc(`emailIndex/${encodeURIComponent(newEmail)}`, env),
       canonicalEmail !== newEmail
-        ? firestoreGetDoc(`emailIndex/${encodeURIComponent(canonicalEmail)}`, env).catch(() => null)
+        ? firestoreGetDoc(`emailIndex/${encodeURIComponent(canonicalEmail)}`, env)
         : Promise.resolve(null),
-      firestoreGetDoc(`bannedEmails/${encodeURIComponent(newEmail)}`, env).catch(() => null),
+      firestoreGetDoc(`bannedEmails/${encodeURIComponent(newEmail)}`, env),
       canonicalEmail !== newEmail
-        ? firestoreGetDoc(`bannedEmails/${encodeURIComponent(canonicalEmail)}`, env).catch(() => null)
+        ? firestoreGetDoc(`bannedEmails/${encodeURIComponent(canonicalEmail)}`, env)
         : Promise.resolve(null),
     ]);
 
@@ -97,7 +98,7 @@ export async function onRequestPost(context: {
 
     const store = createCfMailStore(env);
     const now = Date.now();
-    const activeDoc = await firestoreGetDoc(`users/${uid}/emailChanges/active`, env).catch(() => null);
+    const activeDoc = await firestoreGetDoc(`users/${uid}/emailChanges/active`, env);
 
     // Rate-limit: 60s cooldown + 5/hr chg:{uid} cap
     const chgRate = await checkAndConsumeHourlyRate(store, "chg", uid, {

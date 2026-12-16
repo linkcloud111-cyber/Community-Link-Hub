@@ -426,7 +426,20 @@ async function main() {
             contents: `
               exports.firestoreAddDoc = async (col, doc) => { globalThis.__mailLogs.push({ col, doc }); return { id: "log_1" }; };
               exports.firestoreGetDoc = async (p) => globalThis.__users[p] || null;
+              exports.firestoreSetDoc = async (p, d, _env, merge) => {
+                globalThis.__users[p] = merge && globalThis.__users[p] ? { ...globalThis.__users[p], ...d } : d;
+                if (String(p).startsWith("mail_logs/")) {
+                  const idx = globalThis.__mailLogs.findIndex((x) => x.path === p);
+                  if (idx >= 0) globalThis.__mailLogs[idx].doc = globalThis.__users[p];
+                  else globalThis.__mailLogs.push({ path: p, col: "mail_logs", doc: globalThis.__users[p] });
+                }
+              };
+              exports.firestoreDeleteDoc = async (p) => { delete globalThis.__users[p]; };
               exports.firestoreRunQueryField = async () => [];
+              exports.firestoreRunQuery = async () => [];
+              exports.firestorePatchDoc = async (p, d) => {
+                globalThis.__users[p] = { ...(globalThis.__users[p] || {}), ...d };
+              };
             `,
             loader: "js",
           }));
@@ -451,6 +464,11 @@ async function main() {
     Response,
     Headers,
     URL,
+    AbortController,
+    TextEncoder,
+    TextDecoder,
+    crypto,
+    btoa,
     Date,
     Math,
     JSON,
@@ -510,7 +528,11 @@ async function main() {
       forcedData.isForced === true &&
       sentFetches.length === 1 &&
       sentFetches[0].url === "https://api.resend.com/emails" &&
-      mailLogs.some((l) => l.doc.status === "sent" && l.doc.recipientMasked === "u***r@gmail.com"),
+      mailLogs.some(
+        (l) =>
+          (l.doc.status === "accepted" || l.doc.status === "sent") &&
+          l.doc.recipientMasked === "u***r@gmail.com"
+      ),
     "notify-user respects opt-out for optional events and delivers forced security notices via mocked Resend + masked mail_logs"
   );
 

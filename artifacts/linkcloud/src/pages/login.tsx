@@ -752,7 +752,7 @@ export default function Login() {
                         setIdentifierTouched(false);
                         setAccountNotice(null);
                       }}
-                      className={`min-h-[36px] px-2.5 py-1.5 rounded transition ${
+                      className={`min-h-[44px] px-3 py-1.5 rounded transition ${
                         loginInputMethod !== "mobile"
                           ? "bg-background text-foreground shadow-sm"
                           : "text-muted-foreground hover:text-foreground"
@@ -769,7 +769,7 @@ export default function Login() {
                         setIdentifierTouched(false);
                         setAccountNotice(null);
                       }}
-                      className={`min-h-[36px] px-2.5 py-1.5 rounded transition ${
+                      className={`min-h-[44px] px-3 py-1.5 rounded transition ${
                         loginInputMethod === "mobile"
                           ? "bg-background text-foreground shadow-sm"
                           : "text-muted-foreground hover:text-foreground"

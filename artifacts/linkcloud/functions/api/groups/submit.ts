@@ -45,6 +45,7 @@ import {
 } from "../email-change/_firestore";
 import { handleAdminFirestoreError } from "../admin/_admin-common";
 import { purgeCfSitemapEdgeCache } from "../../sitemap.xml";
+import { consumeVisitorTurnstileGrant } from "../../../src/server/media-core";
 
 const cfIpBurstMap = new Map<string, number[]>();
 
@@ -335,23 +336,34 @@ export async function onRequestPost(context: {
           signInUrl: "/login?redirect=%2Fsubmit",
         });
       }
-      const tsCheck = await verifyTurnstileToken({
-        secretKey: turnstileCfg.secretKey,
-        token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
-        remoteIp: clientIp,
-      });
-      if (!tsCheck.ok) {
-        if (tsCheck.misconfigured || tsCheck.serviceUnavailable) {
-          await notifyWebmasterTurnstileUnavailableOnce24h(
-            tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable",
-            env
-          );
-          return fail(FRIENDLY_VISITOR_UNAVAILABLE_MSG, 503, {
-            code: "VISITOR_VERIFICATION_UNAVAILABLE",
-            signInUrl: "/login?redirect=%2Fsubmit",
-          });
+      const grantRaw = typeof body.turnstileGrant === "string" ? body.turnstileGrant.trim() : "";
+      let grantedByMediaSign = false;
+      if (grantRaw) {
+        grantedByMediaSign = await consumeVisitorTurnstileGrant({
+          store: createCfMailStore(env),
+          grant: grantRaw,
+          clientIp,
+        });
+      }
+      if (!grantedByMediaSign) {
+        const tsCheck = await verifyTurnstileToken({
+          secretKey: turnstileCfg.secretKey,
+          token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
+          remoteIp: clientIp,
+        });
+        if (!tsCheck.ok) {
+          if (tsCheck.misconfigured || tsCheck.serviceUnavailable) {
+            await notifyWebmasterTurnstileUnavailableOnce24h(
+              tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable",
+              env
+            );
+            return fail(FRIENDLY_VISITOR_UNAVAILABLE_MSG, 503, {
+              code: "VISITOR_VERIFICATION_UNAVAILABLE",
+              signInUrl: "/login?redirect=%2Fsubmit",
+            });
+          }
+          return fail(tsCheck.error || "Verification check did not pass. Please retry.", 400);
         }
-        return fail(tsCheck.error || "Verification check did not pass. Please retry.", 400);
       }
 
       const nowMs = Date.now();

@@ -1749,49 +1749,21 @@ export async function getEmailChangeRequestById(requestId: string): Promise<Emai
 
 export async function markActiveEmailRequestExpired(userId: string): Promise<void> {
   try {
-    if (!db || typeof db !== "object" || !("app" in db)) return;
-    const activeReq = await getActiveEmailChangeRequest(userId);
-    if (activeReq && activeReq.status === "pending") {
-      await setDoc(
-        doc(db, "emailChangeRequests", activeReq.requestId),
-        { status: "expired", updatedAt: Date.now() },
-        { merge: true }
-      ).catch(() => {});
-    }
+    if (!db || typeof db !== "object" || !("app" in db) || !userId) return;
+    // emailChangeRequests is strictly server-managed (SEC-01); only update the owner's local projection.
+    await setDoc(
+      doc(db, `users/${userId}/emailChanges`, "active"),
+      { status: "EXPIRED", updatedAt: Date.now() },
+      { merge: true }
+    ).catch(() => {});
   } catch (err) {
     console.warn("[EMAIL REQUEST] Error marking request as expired:", err);
   }
 }
 
-export async function invalidateUserPendingEmailRequests(userId: string, exceptRequestId?: string): Promise<void> {
-  try {
-    if (!db || typeof db !== "object" || !("app" in db)) return;
-    const reqsRef = collection(db, "emailChangeRequests");
-    const q = query(
-      reqsRef,
-      where("userId", "==", userId),
-      where("status", "==", "pending")
-    );
-    const snap = await getDocs(q);
-    const updates: Promise<any>[] = [];
-    for (const d of snap.docs) {
-      if (d.id !== exceptRequestId) {
-        updates.push(
-          setDoc(
-            doc(db, "emailChangeRequests", d.id),
-            {
-              status: "superseded",
-              updatedAt: Date.now(),
-            },
-            { merge: true }
-          ).catch(() => {})
-        );
-      }
-    }
-    await Promise.all(updates);
-  } catch (err) {
-    console.warn("[EMAIL REQUEST] Error invalidating pending email change requests:", err);
-  }
+export async function invalidateUserPendingEmailRequests(_userId: string, _exceptRequestId?: string): Promise<void> {
+  // Superseded/cancelled transitions on emailChangeRequests are performed atomically server-side
+  // inside /api/email-change/{request,resend,cancel} (SEC-01).
 }
 
 export async function updateUserEmailAddress(
@@ -2007,7 +1979,7 @@ export async function resendPendingEmailVerification(
     throw new Error("Email verification has already been completed. Please click 'Refresh Verification Status' to finish the email change.");
   }
 
-  // 30-second cooldown check in localStorage
+  // 60-second cooldown check in localStorage
   if (typeof window !== "undefined" && window.localStorage) {
     const cooldownKey = `resend_email_change_${user.uid}`;
     const storedVal = Number(window.localStorage.getItem(cooldownKey) || 0);
@@ -2097,7 +2069,7 @@ export async function resendPendingEmailVerification(
 
   try {
     const activeDocRef = doc(db, `users/${user.uid}/emailChanges`, "active");
-    await setDoc(doc(db, "emailChangeRequests", requestId), newReqDoc);
+    // emailChangeRequests is strictly server-managed via /api/email-change/resend (SEC-01).
     await setDoc(activeDocRef, {
       version: newReqDoc.version,
       status: "PENDING",
@@ -2156,12 +2128,7 @@ export async function cancelPendingEmailChange(user: User, pendingEmail?: string
       console.warn("[EMAIL CANCEL] Token retrieval notice:", tokenErr);
     }
 
-    if (activeReq && (activeReq.status === "pending" || activeReq.status === "expired")) {
-      await setDoc(doc(db, "emailChangeRequests", activeReq.requestId), {
-        status: "cancelled",
-        updatedAt: Date.now(),
-      }, { merge: true }).catch(() => {});
-    }
+    // emailChangeRequests cancellation is executed server-side via /api/email-change/cancel (SEC-01).
 
     try {
       await setDoc(doc(db, `users/${user.uid}/emailChanges`, "active"), {
@@ -2256,23 +2223,13 @@ export async function commitEmailChangeInFirestore(
     console.warn("Notice: userDocRef update in commitEmailChangeInFirestore:", uErr);
   }
 
-  // Mark direct active emailChanges doc and emailChangeRequests doc as COMPLETED
+  // Mark direct active emailChanges doc as COMPLETED (emailChangeRequests is managed server-side by /api/email-change/verify)
   try {
     const userActiveRef = doc(db, `users/${uid}/emailChanges`, "active");
-    const activeSnap = await getDoc(userActiveRef).catch(() => null);
-    const linkedReqId = (activeSnap && activeSnap.exists()) ? activeSnap.data()?.requestId : null;
     await updateDoc(userActiveRef, {
       status: "COMPLETED",
       updatedAt: Date.now(),
     }).catch(() => {});
-
-    const targetReqId = linkedReqId || p?.activeEmailChangeRequestId;
-    if (targetReqId) {
-      await setDoc(doc(db, "emailChangeRequests", targetReqId), {
-        status: "completed",
-        updatedAt: Date.now(),
-      }, { merge: true }).catch(() => {});
-    }
   } catch (compErr) {
     console.warn("Notice: marking active email change as COMPLETED:", compErr);
   }

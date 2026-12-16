@@ -174,6 +174,10 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
     assetFolder: "linkcloud/logos",
     maxFileSizeMb: 2,
     allowedFormats: ["jpg", "jpeg", "png", "webp"],
+    uploadsPaused: false,
+    warningThresholdPct: 70,
+    criticalThresholdPct: 85,
+    autoPauseThresholdPct: 90,
   },
 
   // Transactional Email Provider & Free-Tier Quota Settings (F2)
@@ -417,9 +421,13 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
       enabled:
         typeof input.cloudinarySettings?.enabled === "boolean"
           ? input.cloudinarySettings.enabled
-          : Boolean(rawCloudName && rawUploadPreset),
+          : Boolean(rawCloudName),
       cloudName: rawCloudName,
       uploadPreset: rawUploadPreset,
+      uploadsPaused: input.cloudinarySettings?.uploadsPaused === true,
+      warningThresholdPct: clampNum(input.cloudinarySettings?.warningThresholdPct, 70, 30, 95),
+      criticalThresholdPct: clampNum(input.cloudinarySettings?.criticalThresholdPct, 85, 35, 98),
+      autoPauseThresholdPct: clampNum(input.cloudinarySettings?.autoPauseThresholdPct, 90, 40, 100),
     },
     emailProvider: resolveEmailProvider(input),
     emailQuotaSettings: {

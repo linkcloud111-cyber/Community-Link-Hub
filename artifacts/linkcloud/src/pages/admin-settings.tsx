@@ -164,6 +164,68 @@ const VALID_SETTINGS_TABS: ReadonlySet<SettingsTab> = new Set([
   "cloudinary",
 ]);
 
+interface MediaUsageSnapshot {
+  configured: boolean;
+  cached: boolean;
+  fetchedAt: string;
+  plan: string;
+  creditsUsed: number;
+  creditsLimit: number;
+  creditsPct: number;
+  storageBytes: number;
+  storageUsedPct: number;
+  bandwidthBytes: number;
+  bandwidthUsedPct: number;
+  transformationsCount: number;
+  transformationsUsedPct: number;
+  resourcesCount: number;
+  maxPct: number;
+  alertLevel: "ok" | "warning" | "critical" | "paused";
+  uploadsPaused: boolean;
+  autoPausedTriggered?: boolean;
+  thresholds: { warningPct: number; criticalPct: number; autoPausePct: number };
+  message?: string;
+}
+
+function formatMediaBytes(bytes: number): string {
+  const n = Number(bytes) || 0;
+  if (n <= 0) return "0 B";
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  if (n < 1024 * 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(n / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+const PROGRESS_WIDTH_CLASSES = [
+  "w-0",
+  "w-[5%]",
+  "w-[10%]",
+  "w-[15%]",
+  "w-[20%]",
+  "w-[25%]",
+  "w-[30%]",
+  "w-[35%]",
+  "w-[40%]",
+  "w-[45%]",
+  "w-[50%]",
+  "w-[55%]",
+  "w-[60%]",
+  "w-[65%]",
+  "w-[70%]",
+  "w-[75%]",
+  "w-[80%]",
+  "w-[85%]",
+  "w-[90%]",
+  "w-[95%]",
+  "w-full",
+] as const;
+
+function pctToWidthClass(pct: number): string {
+  const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+  if (clamped > 0 && clamped < 5) return "w-[5%]";
+  return PROGRESS_WIDTH_CLASSES[Math.round(clamped / 5)] || "w-0";
+}
+
 export default function AdminSettings() {
   const { user, profile } = useAuth();
   const {
@@ -236,6 +298,9 @@ export default function AdminSettings() {
   );
   const [readiness, setReadiness] = useState<AdminReadinessReport | null>(null);
   const [readinessLoading, setReadinessLoading] = useState(false);
+  const [mediaUsage, setMediaUsage] = useState<MediaUsageSnapshot | null>(null);
+  const [mediaUsageLoading, setMediaUsageLoading] = useState(false);
+  const [mediaUsageError, setMediaUsageError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!hasUnsavedDraft) {
@@ -284,6 +349,48 @@ export default function AdminSettings() {
     return () => {
       cancelled = true;
     };
+  }, [tab, user]);
+
+  const loadMediaUsage = async (forceRefresh = false) => {
+    if (!user) return;
+    setMediaUsageLoading(true);
+    setMediaUsageError(null);
+    try {
+      const idToken = await user.getIdToken();
+      const res = await fetch(
+        forceRefresh ? "/api/media/usage?refresh=1" : "/api/media/usage",
+        { headers: { Authorization: `Bearer ${idToken}` } }
+      );
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.usage) {
+        throw new Error(payload?.error || "Unable to load Cloudinary usage.");
+      }
+      setMediaUsage(payload.usage as MediaUsageSnapshot);
+      if (payload.usage.autoPausedTriggered) {
+        toast.warning(
+          "Cloudinary usage crossed the auto-pause threshold. New uploads have been paused automatically."
+        );
+        setSettings((s) => ({
+          ...s,
+          cloudinarySettings: {
+            ...(s.cloudinarySettings || {}),
+            uploadsPaused: true,
+          },
+        }));
+      } else if (forceRefresh) {
+        toast.success("Cloudinary usage refreshed.");
+      }
+    } catch (err: any) {
+      setMediaUsageError(err?.message || "Failed to fetch Cloudinary usage.");
+    } finally {
+      setMediaUsageLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab !== "cloudinary" || !user) return;
+    void loadMediaUsage(false);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab, user]);
 
   // Additional Data Collections
@@ -2829,8 +2936,8 @@ export default function AdminSettings() {
                       }}
                     />
                     <ToggleCard
-                      title="Show Group Location Publicly"
-                      description="Display city, district, and state on public community cards, detail pages, and SEO subtitles"
+                      title="Group card location"
+                      description="Single master toggle controlling whether city, district, and state appear on public group cards, detail pages, and SEO fallback HTML. Individual levels can also be narrowed in Filters & Search."
                       enabled={settings.showGroupLocation !== false}
                       onToggle={() => {
                         setHasUnsavedDraft(true);
@@ -3292,112 +3399,439 @@ export default function AdminSettings() {
 
               {/* TAB 11: CLOUDINARY MEDIA */}
               {tab === "cloudinary" && (
-                <AdminCard className="space-y-4">
-                  <AdminCardTitle
-                    icon={UploadCloud}
-                    title="Cloudinary Direct Image Upload Integration"
-                    helper="Route group logos and user avatars through Cloudinary CDN when both Cloud Name and Unsigned Upload Preset are configured. Leave blank or disable to route uploads through Firebase Storage."
-                  />
+                <div className="space-y-6">
+                  <AdminCard className="space-y-4">
+                    <AdminCardTitle
+                      icon={UploadCloud}
+                      title="Cloudinary Signed Image Upload (Free-Tier Only)"
+                      helper="All profile avatars (max 1 MB) and community logos (max 2 MB) upload directly to Cloudinary using short-lived server-signed signatures. There is no secondary storage fallback—if signing credentials are missing or uploads are paused, uploads fail closed safely."
+                    />
 
-                  <ToggleCard
-                    title="Enable Cloudinary Media Uploads"
-                    description="Route group logos and user avatars through Cloudinary CDN when credentials are set"
-                    enabled={Boolean(
-                      settings.cloudinarySettings?.enabled !== false &&
-                        (settings.cloudinarySettings?.cloudName || "").trim() &&
-                        (settings.cloudinarySettings?.uploadPreset || "").trim()
-                    )}
-                    onToggle={() => {
-                      const cloud = (settings.cloudinarySettings?.cloudName || "").trim();
-                      const preset = (settings.cloudinarySettings?.uploadPreset || "").trim();
-                      const currentlyEnabled =
-                        settings.cloudinarySettings?.enabled !== false &&
-                        Boolean(cloud && preset);
-                      if (!currentlyEnabled && (!cloud || !preset)) {
-                        toast.error(
-                          "Please enter both Cloudinary Cloud Name and Unsigned Upload Preset first."
-                        );
-                        return;
-                      }
-                      setHasUnsavedDraft(true);
-                      setSettings((s) => ({
-                        ...s,
-                        cloudinarySettings: {
-                          ...(s.cloudinarySettings || {}),
-                          cloudName: s.cloudinarySettings?.cloudName || "",
-                          uploadPreset: s.cloudinarySettings?.uploadPreset || "",
-                          enabled: !currentlyEnabled,
+                    {/* Server Signing Readiness Booleans */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                      {[
+                        {
+                          label: "Cloud Name",
+                          ok: Boolean(
+                            readiness?.cloudinary?.cloudNameConfigured ||
+                              (settings.cloudinarySettings?.cloudName || "").trim()
+                          ),
+                          hint: readiness?.cloudinary?.cloudNameConfigured
+                            ? "Set in server environment"
+                            : (settings.cloudinarySettings?.cloudName || "").trim()
+                            ? "Set below in Site Settings"
+                            : "Not configured yet",
                         },
-                      }));
-                    }}
-                  />
+                        {
+                          label: "Server API Key",
+                          ok: Boolean(readiness?.cloudinary?.apiKeyConfigured),
+                          hint: readiness?.cloudinary?.apiKeyConfigured
+                            ? "Present on server runtime"
+                            : "Missing in Cloudflare Pages env",
+                        },
+                        {
+                          label: "Server Signing Secret",
+                          ok: Boolean(readiness?.cloudinary?.apiSecretConfigured),
+                          hint: readiness?.cloudinary?.apiSecretConfigured
+                            ? "Present on server runtime (never sent to browser)"
+                            : "Missing in Cloudflare Pages env",
+                        },
+                      ].map((item) => (
+                        <div
+                          key={item.label}
+                          className={`rounded-xl border p-3 flex items-start gap-2.5 ${
+                            item.ok
+                              ? "border-emerald-500/25 bg-emerald-500/5"
+                              : "border-amber-500/30 bg-amber-500/5"
+                          }`}
+                        >
+                          {item.ok ? (
+                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                          ) : (
+                            <XCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                          )}
+                          <div className="min-w-0">
+                            <p className="font-semibold text-foreground">{item.label}</p>
+                            <p className="text-muted-foreground mt-0.5">{item.hint}</p>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <AdminField label="Cloudinary Cloud Name">
-                      <input
-                        value={settings.cloudinarySettings?.cloudName || ""}
-                        onChange={(e) => {
-                          const cloudName = e.target.value;
-                          setHasUnsavedDraft(true);
-                          setSettings((s) => {
-                            const preset = s.cloudinarySettings?.uploadPreset || "";
-                            const wasConfigured = Boolean(
-                              (s.cloudinarySettings?.cloudName || "").trim() && preset.trim()
-                            );
-                            const keepDisabled =
-                              wasConfigured &&
-                              s.cloudinarySettings?.enabled === false;
-                            return {
+                    <ToggleCard
+                      title="Enable Cloudinary Media Uploads"
+                      description="Allow server-signed direct image uploads (avatars and group logos) when Cloud Name and server signing keys are configured"
+                      enabled={Boolean(
+                        settings.cloudinarySettings?.enabled !== false &&
+                          ((settings.cloudinarySettings?.cloudName || "").trim() ||
+                            readiness?.cloudinary?.cloudNameConfigured)
+                      )}
+                      onToggle={() => {
+                        const hasCloud = Boolean(
+                          (settings.cloudinarySettings?.cloudName || "").trim() ||
+                            readiness?.cloudinary?.cloudNameConfigured
+                        );
+                        const currentlyEnabled =
+                          settings.cloudinarySettings?.enabled !== false && hasCloud;
+                        if (!currentlyEnabled && !hasCloud) {
+                          toast.error(
+                            "Please enter a Cloudinary Cloud Name (or configure it in server environment variables) first."
+                          );
+                          return;
+                        }
+                        setHasUnsavedDraft(true);
+                        setSettings((s) => ({
+                          ...s,
+                          cloudinarySettings: {
+                            ...(s.cloudinarySettings || {}),
+                            cloudName: s.cloudinarySettings?.cloudName || "",
+                            uploadPreset: s.cloudinarySettings?.uploadPreset || "",
+                            enabled: !currentlyEnabled,
+                          },
+                        }));
+                      }}
+                    />
+
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-4 space-y-3">
+                      <div className="flex items-start justify-between gap-3">
+                        <div className="flex items-start gap-2.5">
+                          <ShieldAlert className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                          <div>
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <p className="text-sm font-semibold text-foreground">
+                                Emergency Upload Pause
+                              </p>
+                              {settings.cloudinarySettings?.uploadsPaused ? (
+                                <AdminBadge variant="danger">Paused</AdminBadge>
+                              ) : (
+                                <AdminBadge variant="success">Accepting Uploads</AdminBadge>
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground mt-0.5">
+                              Immediately blocks new upload signatures across the site (auto-enabled when free-tier usage crosses the auto-pause threshold).
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          role="switch"
+                          aria-checked={Boolean(settings.cloudinarySettings?.uploadsPaused)}
+                          onClick={() => {
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => ({
                               ...s,
                               cloudinarySettings: {
                                 ...(s.cloudinarySettings || {}),
-                                cloudName,
-                                uploadPreset: preset,
-                                enabled:
-                                  !keepDisabled &&
-                                  Boolean(cloudName.trim() && preset.trim()),
+                                uploadsPaused: !s.cloudinarySettings?.uploadsPaused,
                               },
-                            };
-                          });
-                        }}
-                        placeholder="e.g. your-cloud-name"
-                        className={ADMIN_INPUT_MONO_CLASS}
-                      />
-                    </AdminField>
-
-                    <AdminField label="Unsigned Upload Preset">
-                      <input
-                        value={settings.cloudinarySettings?.uploadPreset || ""}
-                        onChange={(e) => {
-                          const uploadPreset = e.target.value;
-                          setHasUnsavedDraft(true);
-                          setSettings((s) => {
-                            const cloud = s.cloudinarySettings?.cloudName || "";
-                            const wasConfigured = Boolean(
-                              cloud.trim() && (s.cloudinarySettings?.uploadPreset || "").trim()
-                            );
-                            const keepDisabled =
-                              wasConfigured &&
-                              s.cloudinarySettings?.enabled === false;
-                            return {
+                            }));
+                          }}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${
+                            settings.cloudinarySettings?.uploadsPaused
+                              ? "bg-destructive"
+                              : "bg-muted-foreground/30"
+                          }`}
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow transition ${
+                              settings.cloudinarySettings?.uploadsPaused
+                                ? "translate-x-5"
+                                : "translate-x-0"
+                            }`}
+                          />
+                        </button>
+                      </div>
+                      <AdminField label="Pause Notice Shown to Users (Optional)">
+                        <input
+                          value={settings.cloudinarySettings?.uploadsPausedReason || ""}
+                          onChange={(e) => {
+                            const uploadsPausedReason = e.target.value;
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => ({
                               ...s,
                               cloudinarySettings: {
                                 ...(s.cloudinarySettings || {}),
-                                cloudName: cloud,
+                                uploadsPausedReason,
+                              },
+                            }));
+                          }}
+                          placeholder="Image uploads are temporarily paused to protect free-tier quota."
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                      <AdminField
+                        label="Cloudinary Cloud Name"
+                        helper="Optional if already configured in server environment variables."
+                      >
+                        <input
+                          value={settings.cloudinarySettings?.cloudName || ""}
+                          onChange={(e) => {
+                            const cloudName = e.target.value;
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => {
+                              const keepDisabled =
+                                s.cloudinarySettings?.enabled === false &&
+                                Boolean((s.cloudinarySettings?.cloudName || "").trim());
+                              return {
+                                ...s,
+                                cloudinarySettings: {
+                                  ...(s.cloudinarySettings || {}),
+                                  cloudName,
+                                  enabled:
+                                    !keepDisabled &&
+                                    Boolean(
+                                      cloudName.trim() ||
+                                        readiness?.cloudinary?.cloudNameConfigured
+                                    ),
+                                },
+                              };
+                            });
+                          }}
+                          placeholder="e.g. your-cloud-name"
+                          className={ADMIN_INPUT_MONO_CLASS}
+                        />
+                      </AdminField>
+
+                      <AdminField
+                        label="Legacy Upload Preset (Optional)"
+                        helper="Signed mode does not require an unsigned upload preset. Disable unsigned presets in Cloudinary after cutover."
+                      >
+                        <input
+                          value={settings.cloudinarySettings?.uploadPreset || ""}
+                          onChange={(e) => {
+                            const uploadPreset = e.target.value;
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => ({
+                              ...s,
+                              cloudinarySettings: {
+                                ...(s.cloudinarySettings || {}),
                                 uploadPreset,
-                                enabled:
-                                  !keepDisabled &&
-                                  Boolean(cloud.trim() && uploadPreset.trim()),
                               },
-                            };
-                          });
-                        }}
-                        placeholder="e.g. your_unsigned_preset"
-                        className={ADMIN_INPUT_MONO_CLASS}
-                      />
-                    </AdminField>
-                  </div>
-                </AdminCard>
+                            }));
+                          }}
+                          placeholder="Not required in signed mode"
+                          className={ADMIN_INPUT_MONO_CLASS}
+                        />
+                      </AdminField>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+                      <AdminField label="Max Logo Size (MB)" helper="1 to 2 MB (avatars stay 1 MB)">
+                        <input
+                          type="number"
+                          min={1}
+                          max={2}
+                          step={0.5}
+                          value={settings.cloudinarySettings?.maxFileSizeMb ?? 2}
+                          onChange={(e) => {
+                            const val = Math.min(2, Math.max(1, Number(e.target.value) || 2));
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => ({
+                              ...s,
+                              cloudinarySettings: {
+                                ...(s.cloudinarySettings || {}),
+                                maxFileSizeMb: val,
+                              },
+                            }));
+                          }}
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
+                      <AdminField label="Warning Threshold (%)" helper="Logs audit alert">
+                        <input
+                          type="number"
+                          min={30}
+                          max={95}
+                          value={settings.cloudinarySettings?.warningThresholdPct ?? 70}
+                          onChange={(e) => {
+                            const val = Math.min(95, Math.max(30, Number(e.target.value) || 70));
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => ({
+                              ...s,
+                              cloudinarySettings: {
+                                ...(s.cloudinarySettings || {}),
+                                warningThresholdPct: val,
+                              },
+                            }));
+                          }}
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
+                      <AdminField label="Critical Threshold (%)" helper="Logs critical alert">
+                        <input
+                          type="number"
+                          min={35}
+                          max={98}
+                          value={settings.cloudinarySettings?.criticalThresholdPct ?? 85}
+                          onChange={(e) => {
+                            const val = Math.min(98, Math.max(35, Number(e.target.value) || 85));
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => ({
+                              ...s,
+                              cloudinarySettings: {
+                                ...(s.cloudinarySettings || {}),
+                                criticalThresholdPct: val,
+                              },
+                            }));
+                          }}
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
+                      <AdminField label="Auto-Pause (%)" helper="Pauses new uploads">
+                        <input
+                          type="number"
+                          min={40}
+                          max={100}
+                          value={settings.cloudinarySettings?.autoPauseThresholdPct ?? 90}
+                          onChange={(e) => {
+                            const val = Math.min(100, Math.max(40, Number(e.target.value) || 90));
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => ({
+                              ...s,
+                              cloudinarySettings: {
+                                ...(s.cloudinarySettings || {}),
+                                autoPauseThresholdPct: val,
+                              },
+                            }));
+                          }}
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                      </AdminField>
+                    </div>
+                  </AdminCard>
+
+                  {/* Cloudinary Cached Usage Monitor */}
+                  <AdminCard className="space-y-4">
+                    <AdminCardTitle
+                      icon={BarChart2}
+                      title="Free-Tier Quota & Usage Monitor"
+                      helper="Cached server-side for 15 minutes to conserve Cloudinary Admin API calls. Alerts are written once per 24 hours to Audit Logs."
+                      right={
+                        <AdminActionButton
+                          type="button"
+                          variant="secondary"
+                          size="sm"
+                          icon={RefreshCw}
+                          loading={mediaUsageLoading}
+                          onClick={() => void loadMediaUsage(true)}
+                        >
+                          Refresh Usage
+                        </AdminActionButton>
+                      }
+                    />
+
+                    {mediaUsageLoading && !mediaUsage ? (
+                      <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                        Loading Cloudinary usage snapshot...
+                      </div>
+                    ) : mediaUsageError ? (
+                      <div className="rounded-xl border border-amber-500/30 bg-amber-500/5 p-3 text-xs text-amber-800 dark:text-amber-300 flex items-center gap-2">
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>{mediaUsageError}</span>
+                      </div>
+                    ) : mediaUsage && !mediaUsage.configured ? (
+                      <div className="rounded-xl border border-border bg-muted/40 p-4 text-xs text-muted-foreground space-y-1">
+                        <p className="font-semibold text-foreground">
+                          Server signing credentials not configured yet
+                        </p>
+                        <p>
+                          Configure your Cloudinary Cloud Name, API key, and signing secret in Cloudflare Pages server environment variables, then refresh this panel to track usage.
+                        </p>
+                      </div>
+                    ) : mediaUsage ? (
+                      <div className="space-y-4">
+                        <div className="flex items-center justify-between gap-2 flex-wrap text-xs">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <AdminBadge variant="primary">Plan: {mediaUsage.plan}</AdminBadge>
+                            <AdminBadge variant={mediaUsage.cached ? "neutral" : "success"}>
+                              {mediaUsage.cached ? "Cached (15m)" : "Live"}
+                            </AdminBadge>
+                            <AdminBadge
+                              variant={
+                                mediaUsage.alertLevel === "paused" ||
+                                mediaUsage.alertLevel === "critical"
+                                  ? "danger"
+                                  : mediaUsage.alertLevel === "warning"
+                                  ? "warning"
+                                  : "success"
+                              }
+                            >
+                              {mediaUsage.alertLevel === "paused"
+                                ? "Auto-Paused"
+                                : mediaUsage.alertLevel === "critical"
+                                ? "Critical"
+                                : mediaUsage.alertLevel === "warning"
+                                ? "Warning"
+                                : "Healthy"}
+                            </AdminBadge>
+                          </div>
+                          <span className="text-muted-foreground">
+                            {mediaUsage.resourcesCount.toLocaleString()} stored assets · Updated{" "}
+                            {new Date(mediaUsage.fetchedAt).toLocaleString()}
+                          </span>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                          {[
+                            {
+                              label: "Monthly Credits",
+                              detail: `${mediaUsage.creditsUsed} / ${mediaUsage.creditsLimit} (${mediaUsage.creditsPct}%)`,
+                              pct: mediaUsage.creditsPct,
+                            },
+                            {
+                              label: "Storage",
+                              detail: `${formatMediaBytes(mediaUsage.storageBytes)} (${mediaUsage.storageUsedPct}%)`,
+                              pct: mediaUsage.storageUsedPct,
+                            },
+                            {
+                              label: "Bandwidth (30d)",
+                              detail: `${formatMediaBytes(mediaUsage.bandwidthBytes)} (${mediaUsage.bandwidthUsedPct}%)`,
+                              pct: mediaUsage.bandwidthUsedPct,
+                            },
+                            {
+                              label: "Transformations",
+                              detail: `${mediaUsage.transformationsCount.toLocaleString()} (${mediaUsage.transformationsUsedPct}%)`,
+                              pct: mediaUsage.transformationsUsedPct,
+                            },
+                          ].map((metric) => {
+                            const barTone =
+                              metric.pct >= mediaUsage.thresholds.autoPausePct
+                                ? "bg-destructive"
+                                : metric.pct >= mediaUsage.thresholds.criticalPct
+                                ? "bg-destructive/80"
+                                : metric.pct >= mediaUsage.thresholds.warningPct
+                                ? "bg-amber-500"
+                                : "bg-emerald-500";
+                            return (
+                              <div
+                                key={metric.label}
+                                className="rounded-xl border border-border bg-card p-3 space-y-2"
+                              >
+                                <div className="flex items-center justify-between text-xs gap-2">
+                                  <span className="font-semibold text-foreground">
+                                    {metric.label}
+                                  </span>
+                                  <span className="text-muted-foreground font-mono">
+                                    {metric.detail}
+                                  </span>
+                                </div>
+                                <div className="h-2 w-full rounded-full bg-muted overflow-hidden">
+                                  <div
+                                    className={`h-full rounded-full transition-all ${barTone} ${pctToWidthClass(metric.pct)}`}
+                                  />
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    ) : null}
+                  </AdminCard>
+                </div>
               )}
 
               {isSiteSettingsTab && (

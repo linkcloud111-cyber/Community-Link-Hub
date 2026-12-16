@@ -22,6 +22,7 @@ import {
   type DocumentData,
 } from "firebase/firestore";
 import { db, auth } from "./firebase";
+import { deleteMediaFromCloudinary } from "./cloudinary";
 import type {
   Group,
   UserProfile,
@@ -32,6 +33,7 @@ import type {
   LocationState,
   LocationDistrict,
   LocationCity,
+  CityRequest,
   Report,
   ContactMessage,
   Complaint,
@@ -565,6 +567,7 @@ export async function createGroup(
     visitorConsent?: boolean;
     website?: string;
     turnstileToken?: string;
+    turnstileGrant?: string;
   }
 ): Promise<string> {
   const currentUser = auth?.currentUser;
@@ -649,6 +652,9 @@ export async function createGroup(
     categoryName: data.categoryName,
     contentType: data.contentType || "General Discussion",
     logoUrl: cleanLogo,
+    ...(typeof data.logoPublicId === "string" && data.logoPublicId.trim()
+      ? { logoPublicId: data.logoPublicId.trim() }
+      : {}),
     description: cleanDesc,
     language: data.language || "Hindi",
     state: data.state || "",
@@ -671,6 +677,9 @@ export async function createGroup(
     payload.website = data.website || "";
     if (data.turnstileToken) {
       payload.turnstileToken = data.turnstileToken;
+    }
+    if (data.turnstileGrant) {
+      payload.turnstileGrant = data.turnstileGrant;
     }
   }
 
@@ -810,6 +819,10 @@ export async function deleteGroup(id: string, reason?: string): Promise<void> {
 
   await deleteDoc(groupRef);
   await deleteDoc(doc(db, "groupOwnership", id)).catch(() => {});
+  const mediaTarget = groupData?.logoPublicId || groupData?.logoUrl || "";
+  if (mediaTarget) {
+    void deleteMediaFromCloudinary(mediaTarget, { groupId: id });
+  }
 
   if (cleanReason) {
     if (submitter.submittedBy && submitter.submittedBy !== "deleted") {
@@ -4830,6 +4843,114 @@ export async function deleteCityFirestore(
   await logAuditEvent("Location Updated", `Deleted City "${name}"`, resolvedEmail, resolvedUid);
   invalidateApprovedGroupsCache();
   touchLocationsSyncMarker();
+}
+
+export async function getCityRequestsFirestore(): Promise<CityRequest[]> {
+  try {
+    const snap = await getDocs(query(collection(db, "cityRequests"), limit(500)));
+    const items: CityRequest[] = snap.docs.map((d) => {
+      const data = d.data() || {};
+      return {
+        id: d.id,
+        state: String(data.state || ""),
+        district: String(data.district || ""),
+        cityName: String(data.cityName || ""),
+        normalizedKey: typeof data.normalizedKey === "string" ? data.normalizedKey : undefined,
+        requestedBy: String(data.requestedBy || "visitor"),
+        requestedByEmail: typeof data.requestedByEmail === "string" ? data.requestedByEmail : "",
+        status:
+          data.status === "approved" || data.status === "rejected" ? data.status : "pending",
+        createdAt: data.createdAt,
+        updatedAt: data.updatedAt,
+        reviewedAt: data.reviewedAt,
+        reviewedBy: data.reviewedBy,
+        reviewedByEmail: data.reviewedByEmail,
+        rejectionReason: data.rejectionReason,
+      };
+    });
+    const order = { pending: 0, approved: 1, rejected: 2 };
+    items.sort((a, b) => {
+      const diff = order[a.status] - order[b.status];
+      if (diff !== 0) return diff;
+      const aTs = typeof a.createdAt === "string" ? Date.parse(a.createdAt) || 0 : 0;
+      const bTs = typeof b.createdAt === "string" ? Date.parse(b.createdAt) || 0 : 0;
+      return bTs - aTs;
+    });
+    return items;
+  } catch (err) {
+    console.warn("Failed to load cityRequests:", err);
+    return [];
+  }
+}
+
+export async function approveCityRequestFirestore(
+  request: CityRequest,
+  adminUid = "",
+  adminEmail = ""
+): Promise<void> {
+  const resolvedUid = adminUid || auth?.currentUser?.uid || "";
+  const resolvedEmail = adminEmail || auth?.currentUser?.email || "";
+  try {
+    await addCityFirestore(
+      request.state,
+      request.district,
+      request.cityName,
+      resolvedUid,
+      resolvedEmail
+    );
+  } catch (err: any) {
+    if (!String(err?.message || "").toLowerCase().includes("already exists")) {
+      throw err;
+    }
+    const existingId = `${request.state}-${request.district || "all"}-${request.cityName}`
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-|-$/g, "");
+    await toggleCityFirestore(existingId, request.cityName, true, resolvedUid, resolvedEmail).catch(
+      () => {}
+    );
+  }
+  const nowIso = new Date().toISOString();
+  await updateDoc(doc(db, "cityRequests", request.id), {
+    status: "approved",
+    reviewedAt: nowIso,
+    reviewedBy: resolvedUid,
+    reviewedByEmail: resolvedEmail,
+    rejectionReason: "",
+    updatedAt: nowIso,
+  });
+  await logAuditEvent(
+    "City Request Approved",
+    `Approved custom city "${request.cityName}" in "${request.district}, ${request.state}"`,
+    resolvedEmail,
+    resolvedUid
+  );
+}
+
+export async function rejectCityRequestFirestore(
+  request: CityRequest,
+  reason = "",
+  adminUid = "",
+  adminEmail = ""
+): Promise<void> {
+  const resolvedUid = adminUid || auth?.currentUser?.uid || "";
+  const resolvedEmail = adminEmail || auth?.currentUser?.email || "";
+  const nowIso = new Date().toISOString();
+  const cleanReason = reason.trim().slice(0, 300);
+  await updateDoc(doc(db, "cityRequests", request.id), {
+    status: "rejected",
+    reviewedAt: nowIso,
+    reviewedBy: resolvedUid,
+    reviewedByEmail: resolvedEmail,
+    rejectionReason: cleanReason,
+    updatedAt: nowIso,
+  });
+  await logAuditEvent(
+    "City Request Rejected",
+    `Rejected custom city "${request.cityName}" in "${request.district}, ${request.state}"${cleanReason ? `: ${cleanReason}` : ""}`,
+    resolvedEmail,
+    resolvedUid
+  );
 }
 
 export async function syncUserPublicPhoneOnGroups(

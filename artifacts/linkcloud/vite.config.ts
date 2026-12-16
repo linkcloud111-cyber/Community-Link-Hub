@@ -23,7 +23,9 @@ function adminApiPlugin(): Plugin {
             server.ssrLoadModule('/src/server/seo-endpoints.ts'),
             server.ssrLoadModule('/src/server/notify-api.ts'),
             server.ssrLoadModule('/src/server/mail-api.ts'),
-          ]).then(([adminMod, emailMod, authMod, groupsMod, telemetryMod, cmsMod, seoMod, notifyMod, mailMod]) => ({
+            server.ssrLoadModule('/src/server/media-api.ts'),
+            server.ssrLoadModule('/src/server/locations-api.ts'),
+          ]).then(([adminMod, emailMod, authMod, groupsMod, telemetryMod, cmsMod, seoMod, notifyMod, mailMod, mediaMod, locationsMod]) => ({
             handleAdminUserStatusRequest: adminMod.handleAdminUserStatusRequest,
             handleAdminUserUpdateRequest: adminMod.handleAdminUserUpdateRequest,
             handleAdminUserDeleteRequest: adminMod.handleAdminUserDeleteRequest,
@@ -82,6 +84,10 @@ function adminApiPlugin(): Plugin {
             handleAdminMailTestRequest: mailMod.handleAdminMailTestRequest,
             handleAdminMailRetryRequest: mailMod.handleAdminMailRetryRequest,
             handleAdminEmailTemplatesRequest: mailMod.handleAdminEmailTemplatesRequest,
+            handleMediaSignRequest: mediaMod.handleMediaSignRequest,
+            handleMediaDeleteRequest: mediaMod.handleMediaDeleteRequest,
+            handleMediaUsageRequest: mediaMod.handleMediaUsageRequest,
+            handleLocationRequestCity: locationsMod.handleLocationRequestCity,
           })).catch((err) => {
             handlersPromise = null;
             throw err;
@@ -200,6 +206,18 @@ function adminApiPlugin(): Plugin {
             }
             if (url === '/api/admin/email-templates') {
               return h.handleAdminEmailTemplatesRequest(req, res);
+            }
+            if (url === '/api/media/sign') {
+              return h.handleMediaSignRequest(req, res);
+            }
+            if (url === '/api/media/delete') {
+              return h.handleMediaDeleteRequest(req, res);
+            }
+            if (url === '/api/media/usage') {
+              return h.handleMediaUsageRequest(req, res);
+            }
+            if (url === '/api/locations/request-city') {
+              return h.handleLocationRequestCity(req, res);
             }
             if (url === '/api/profile/sync-phone') {
               return h.handleProfileSyncPhoneRequest(req, res);

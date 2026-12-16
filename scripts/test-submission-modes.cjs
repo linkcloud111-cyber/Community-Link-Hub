@@ -713,7 +713,7 @@ async function runTests() {
         mailLogs[0].status === "skipped" &&
         mailLogs[0].reason === "not_configured" &&
         mailLogs[1].event === "group_submitted" &&
-        mailLogs[1].status === "sent" &&
+        (mailLogs[1].status === "accepted" || mailLogs[1].status === "sent") &&
         mailLogs[1].resendId === "resend_msg_99",
       "3f. Visitor submission forces pending & zeroed metrics, isolates PII to groupOwnership, and logs skipped/sent ack emails"
     );

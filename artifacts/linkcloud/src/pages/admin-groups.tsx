@@ -31,6 +31,11 @@ import {
   MIN_GROUP_DESCRIPTION_LENGTH,
 } from "@/lib/group-validation";
 import { validateInviteLink, formatIndianMobileDisplay } from "@/lib/utils";
+import {
+  deleteMediaFromCloudinary,
+  uploadMediaToCloudinary,
+  validateImageFile,
+} from "@/lib/cloudinary";
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import type { Group, GroupStatus, UserProfile } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
@@ -82,6 +87,7 @@ import {
   Ban,
   Copy,
   Check,
+  UploadCloud,
 } from "lucide-react";
 
 type FilterTab =
@@ -131,6 +137,9 @@ export default function AdminGroups() {
 
   // Modals state
   const [editGroup, setEditGroup] = useState<Group | null>(null);
+  const [editOriginalLogo, setEditOriginalLogo] = useState<string>("");
+  const [editLogoFile, setEditLogoFile] = useState<File | null>(null);
+  const [editLogoPreview, setEditLogoPreview] = useState<string>("");
   const [editTagsInput, setEditTagsInput] = useState("");
   const [editInitialTagCount, setEditInitialTagCount] = useState(0);
   const [viewGroup, setViewGroup] = useState<Group | null>(null);
@@ -554,7 +563,20 @@ export default function AdminGroups() {
       (editGroup.linkStatus || "active").toLowerCase() === "inactive" ? "inactive" : "active";
 
     setActionLoading(editGroup.id);
+    let newlyUploadedPublicId = "";
     try {
+      let nextLogoUrl = (editGroup.logoUrl || "").trim();
+      let nextLogoPublicId = editGroup.logoPublicId || "";
+      if (editLogoFile) {
+        const uploaded = await uploadMediaToCloudinary(editLogoFile, {
+          kind: "group_logo",
+          cloudinarySettings: settings?.cloudinarySettings,
+        });
+        nextLogoUrl = uploaded.url;
+        nextLogoPublicId = uploaded.publicId;
+        newlyUploadedPublicId = uploaded.publicId;
+      }
+
       await updateGroup(editGroup.id, {
         name: cleanName,
         tagline: cleanTagline,
@@ -564,7 +586,8 @@ export default function AdminGroups() {
         contentType: editGroup.contentType || "General Discussion",
         language: editGroup.language || "Hindi",
         joinUrl: editGroup.joinUrl.trim(),
-        logoUrl: editGroup.logoUrl || "",
+        logoUrl: nextLogoUrl,
+        logoPublicId: nextLogoPublicId,
         description: cleanDesc,
         rules: cleanRules,
         minimumAge: editGroup.minimumAge || "All Ages",
@@ -578,10 +601,21 @@ export default function AdminGroups() {
         pinned: Boolean(editGroup.pinned),
         hidden: Boolean(editGroup.hidden),
       });
+
+      if (editOriginalLogo && editOriginalLogo !== nextLogoPublicId && editOriginalLogo !== nextLogoUrl) {
+        void deleteMediaFromCloudinary(editOriginalLogo, { groupId: editGroup.id });
+      }
+      if (editLogoPreview) URL.revokeObjectURL(editLogoPreview);
+      setEditLogoFile(null);
+      setEditLogoPreview("");
+      setEditOriginalLogo("");
       toast.success("Group updated successfully");
       setEditGroup(null);
       await loadGroups();
     } catch (err: any) {
+      if (newlyUploadedPublicId) {
+        void deleteMediaFromCloudinary(newlyUploadedPublicId, { groupId: editGroup.id });
+      }
       toast.error(err?.message || "Failed to update group");
     } finally {
       setActionLoading(null);
@@ -953,6 +987,10 @@ export default function AdminGroups() {
                               ? "inactive"
                               : "active",
                         });
+                        setEditOriginalLogo(group.logoPublicId || group.logoUrl || "");
+                        if (editLogoPreview) URL.revokeObjectURL(editLogoPreview);
+                        setEditLogoFile(null);
+                        setEditLogoPreview("");
                         setEditInitialTagCount(normalized.length);
                         setEditTagsInput(normalized.join(", "));
                       }}
@@ -1228,7 +1266,13 @@ export default function AdminGroups() {
       {/* Modal: Edit Group */}
       <AdminModal
         open={!!editGroup}
-        onClose={() => setEditGroup(null)}
+        onClose={() => {
+          if (editLogoPreview) URL.revokeObjectURL(editLogoPreview);
+          setEditLogoFile(null);
+          setEditLogoPreview("");
+          setEditOriginalLogo("");
+          setEditGroup(null);
+        }}
         title="Edit Community Details"
         icon={Edit3}
         maxWidthClass="max-w-2xl"
@@ -1236,9 +1280,10 @@ export default function AdminGroups() {
         {editGroup &&
           (() => {
             const editDistricts = editGroup.state ? getDistrictsForState(editGroup.state, true) : [];
-            const editCities = editGroup.state
-              ? getCitiesForDistrict(editGroup.state, editGroup.district, true)
-              : [];
+            const editCities =
+              editGroup.state && editGroup.district
+                ? getCitiesForDistrict(editGroup.state, editGroup.district, true)
+                : [];
             return (
               <form onSubmit={handleSaveGroupEdit} className="space-y-4">
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1410,10 +1455,13 @@ export default function AdminGroups() {
                     {editCities.length > 0 ? (
                       <select
                         value={editGroup.city || ""}
+                        disabled={!editGroup.state || !editGroup.district}
                         onChange={(e) => setEditGroup({ ...editGroup, city: e.target.value })}
                         className={ADMIN_SELECT_CLASS}
                       >
-                        <option value="">Select City</option>
+                        <option value="">
+                          {editGroup.district ? "Select City" : "Select District First"}
+                        </option>
                         {editCities.map((c) => (
                           <option key={c.id} value={c.name}>
                             {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
@@ -1427,8 +1475,9 @@ export default function AdminGroups() {
                     ) : (
                       <input
                         value={editGroup.city || ""}
+                        disabled={!editGroup.state || !editGroup.district}
                         onChange={(e) => setEditGroup({ ...editGroup, city: e.target.value })}
-                        placeholder="City / Town"
+                        placeholder={editGroup.district ? "City / Town" : "Select District First"}
                         className={ADMIN_INPUT_CLASS}
                       />
                     )}
@@ -1470,12 +1519,78 @@ export default function AdminGroups() {
                     </select>
                   </AdminField>
 
-                  <AdminField label="Logo Image URL" className="md:col-span-2">
-                    <input
-                      value={editGroup.logoUrl}
-                      onChange={(e) => setEditGroup({ ...editGroup, logoUrl: e.target.value })}
-                      className={ADMIN_INPUT_MONO_CLASS}
-                    />
+                  <AdminField
+                    label="Group Logo / Photo"
+                    className="md:col-span-2"
+                    helper="Upload a JPG/PNG/WEBP (max 2 MB, signed Cloudinary on save) or paste an HTTPS URL."
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex flex-col sm:flex-row gap-2">
+                        <input
+                          value={editGroup.logoUrl}
+                          onChange={(e) => {
+                            if (editLogoPreview) URL.revokeObjectURL(editLogoPreview);
+                            setEditLogoFile(null);
+                            setEditLogoPreview("");
+                            setEditGroup({ ...editGroup, logoUrl: e.target.value, logoPublicId: "" });
+                          }}
+                          placeholder="https://res.cloudinary.com/..."
+                          className={ADMIN_INPUT_MONO_CLASS}
+                        />
+                        <label className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-primary text-primary-foreground text-xs font-semibold cursor-pointer hover:bg-primary/90 transition shrink-0 min-h-[40px]">
+                          <UploadCloud className="w-4 h-4" />
+                          <span>{editLogoFile ? "Change Photo" : "Upload Photo"}</span>
+                          <input
+                            type="file"
+                            accept="image/jpeg,image/jpg,image/png,image/webp"
+                            className="hidden"
+                            onChange={(e) => {
+                              const file = e.target.files?.[0];
+                              e.target.value = "";
+                              if (!file) return;
+                              const check = validateImageFile(file, { kind: "group_logo" });
+                              if (!check.valid) {
+                                toast.error(check.error || "Invalid logo file.");
+                                return;
+                              }
+                              if (editLogoPreview) URL.revokeObjectURL(editLogoPreview);
+                              setEditLogoFile(file);
+                              setEditLogoPreview(URL.createObjectURL(file));
+                              setEditGroup({ ...editGroup, logoUrl: "", logoPublicId: "" });
+                            }}
+                          />
+                        </label>
+                      </div>
+                      {(editLogoPreview || editGroup.logoUrl) && (
+                        <div className="flex items-center gap-3 p-2 rounded-lg border border-border bg-muted/30">
+                          <img
+                            src={editLogoPreview || editGroup.logoUrl}
+                            alt="Group logo preview"
+                            className="w-11 h-11 rounded-lg object-cover border border-border shrink-0"
+                          />
+                          <div className="text-xs min-w-0 flex-1">
+                            <p className="font-medium text-foreground truncate">
+                              {editLogoFile ? editLogoFile.name : "Current logo"}
+                            </p>
+                            <p className="text-muted-foreground">
+                              {editLogoFile ? `${Math.round(editLogoFile.size / 1024)} KB • uploads on Save` : "Click Remove to clear"}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (editLogoPreview) URL.revokeObjectURL(editLogoPreview);
+                              setEditLogoFile(null);
+                              setEditLogoPreview("");
+                              setEditGroup({ ...editGroup, logoUrl: "", logoPublicId: "" });
+                            }}
+                            className="px-2.5 py-1 text-xs font-semibold text-destructive hover:bg-destructive/10 rounded-md transition"
+                          >
+                            Remove
+                          </button>
+                        </div>
+                      )}
+                    </div>
                   </AdminField>
 
                   <div className="md:col-span-2 space-y-2">

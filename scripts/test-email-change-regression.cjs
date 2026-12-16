@@ -58,7 +58,17 @@ function createFirestoreRestSimulator() {
       else if (typeof v === "number") {
         out[k] = Number.isInteger(v) ? { integerValue: String(v) } : { doubleValue: v };
       } else if (Array.isArray(v)) {
-        out[k] = { arrayValue: { values: v.map((i) => ({ stringValue: String(i) })) } };
+        out[k] = {
+          arrayValue: {
+            values: v.map((i) =>
+              typeof i === "number"
+                ? Number.isInteger(i)
+                  ? { integerValue: String(i) }
+                  : { doubleValue: i }
+                : { stringValue: String(i) }
+            ),
+          },
+        };
       } else if (typeof v === "object") {
         out[k] = { mapValue: { fields: toFsFields(v) } };
       }
@@ -176,7 +186,17 @@ function createFirestoreRestSimulator() {
     }
 
     const [docPathOnly] = tail.split("?");
-    const docPath = docPathOnly.replace(/^\/+/, "");
+    const docPath = docPathOnly
+      .replace(/^\/+/, "")
+      .split("/")
+      .map((seg) => {
+        try {
+          return decodeURIComponent(seg);
+        } catch {
+          return seg;
+        }
+      })
+      .join("/");
 
     if (method === "GET") {
       if (!docs.has(docPath)) {
@@ -268,7 +288,7 @@ async function runTests() {
     // Seed initial user docs & emailIndex
     sim.docs.set("users/user_1", { uid: "user_1", email: "olduser@gmail.com" });
     sim.docs.set("emailIndex/olduser@gmail.com", { uid: "user_1", email: "olduser@gmail.com" });
-    sim.docs.set("emailIndex/taken@gmail.com", { uid: "user_2", email: "taken@gmail.com" });
+    sim.docs.set("emailIndex/takenuser@gmail.com", { uid: "user_2", email: "takenuser@gmail.com" });
 
     // 1. Auth & validation guards
     {
@@ -299,7 +319,7 @@ async function runTests() {
         request: new Request("https://community-link-hub.pages.dev/api/email-change/request", {
           method: "POST",
           headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
-          body: JSON.stringify({ newEmail: "taken@gmail.com" }),
+          body: JSON.stringify({ newEmail: "takenuser@gmail.com" }),
         }),
         env,
       });
@@ -329,8 +349,13 @@ async function runTests() {
         resFail.status === 500 && activeDoc?.status === "CANCELLED",
         "Request Resend Rollback: Resend delivery failure returns 500 and cancels request + active status"
       );
-      // Reset cooldown timestamp so next valid request proceeds
+      // Reset cooldown timestamp so next valid request proceeds (shift authThrottle timestamps past 60s)
       sim.docs.delete("users/user_1/emailChanges/active");
+      for (const [k, v] of sim.docs.entries()) {
+        if (k.startsWith("authThrottle/") && Array.isArray(v?.timestamps)) {
+          sim.docs.set(k, { ...v, timestamps: v.timestamps.map((t) => t - 65000) });
+        }
+      }
     }
 
     // 3. Valid request -> cooldown 429 -> resend after cooldown -> verify old link 410 superseded -> verify new link 200 -> idempotent replay & wrong token 403 -> session refresh
@@ -345,7 +370,7 @@ async function runTests() {
       });
       const jOk = await rOk.json();
       assert.strictEqual(rOk.status, 200);
-      const link1Match = sim.sentEmails[0].html.match(/reqId=([^&"]+)&uid=([^&"]+)&token=([^"&<\s]+)/);
+      const link1Match = sim.sentEmails[0].html.match(/reqId=([^&"]+)&(?:amp;)?uid=([^&"]+)&(?:amp;)?token=([^"&<\s]+)/);
       assert(link1Match, "Verification link extracted from Resend email");
       const [, reqId1, , token1] = link1Match;
 
@@ -363,9 +388,14 @@ async function runTests() {
         "Cooldown Guard: Immediate resend returns 429 with Retry-After header"
       );
 
-      // Advance active timestamp past 30s cooldown & trigger resend
+      // Advance active timestamp past 60s cooldown & trigger resend
       const active = sim.docs.get("users/user_1/emailChanges/active");
-      sim.docs.set("users/user_1/emailChanges/active", { ...active, createdAt: Date.now() - 35000 });
+      sim.docs.set("users/user_1/emailChanges/active", { ...active, createdAt: Date.now() - 65000 });
+      for (const [k, v] of sim.docs.entries()) {
+        if (k.startsWith("authThrottle/") && Array.isArray(v?.timestamps)) {
+          sim.docs.set(k, { ...v, timestamps: v.timestamps.map((t) => t - 65000) });
+        }
+      }
       const rResend = await resendMod.onRequestPost({
         request: new Request("https://community-link-hub.pages.dev/api/email-change/resend", {
           method: "POST",
@@ -375,7 +405,7 @@ async function runTests() {
         env,
       });
       assert.strictEqual(rResend.status, 200);
-      const link2Match = sim.sentEmails[1].html.match(/reqId=([^&"]+)&uid=([^&"]+)&token=([^"&<\s]+)/);
+      const link2Match = sim.sentEmails[1].html.match(/reqId=([^&"]+)&(?:amp;)?uid=([^&"]+)&(?:amp;)?token=([^"&<\s]+)/);
       const [, reqId2, , token2] = link2Match;
 
       // Old superseded link must return 410
@@ -580,7 +610,7 @@ async function runTests() {
           request: new Request("https://community-link-hub.pages.dev/api/email-change/request", {
             method: "POST",
             headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
-            body: JSON.stringify({ newEmail: "busy@gmail.com" }),
+            body: JSON.stringify({ newEmail: "busyuser@gmail.com" }),
           }),
           env,
         }),
@@ -596,7 +626,7 @@ async function runTests() {
           request: new Request("https://community-link-hub.pages.dev/api/email-change/resend", {
             method: "POST",
             headers: { Authorization: "Bearer tok.user.1", "Content-Type": "application/json" },
-            body: JSON.stringify({ pendingEmail: "busy@gmail.com" }),
+            body: JSON.stringify({ pendingEmail: "busyuser@gmail.com" }),
           }),
           env,
         }),
@@ -624,10 +654,15 @@ async function runTests() {
       );
 
       // Verify zero retry/backoff loops exist in _firestore.ts source
+      // (allow the single AbortController request timeout setTimeout(() => controller.abort(), ...))
       const fsSrc = fs.readFileSync(path.join(appRoot, "functions/api/email-change/_firestore.ts"), "utf8");
+      const fsWithoutAbortTimer = fsSrc.replace(
+        /setTimeout\(\s*\(\)\s*=>\s*controller\.abort\(\)\s*,\s*timeoutMs\s*\)/g,
+        "__ABORT_TIMEOUT__"
+      );
       check(
-        !/setTimeout|retry|backoff|attempts\s*</i.test(fsSrc),
-        "_firestore.ts Zero Retry Guard: No backoff/retry loops found in source"
+        !/setTimeout|retry|backoff|attempts\s*</i.test(fsWithoutAbortTimer),
+        "_firestore.ts Zero Retry Guard: No backoff/retry loops found in source (AbortController timeout permitted)"
       );
     }
 
@@ -635,11 +670,13 @@ async function runTests() {
     {
       const devSrc = fs.readFileSync(path.join(appRoot, "src/server/dev-email-change.ts"), "utf8");
       const authSrc = fs.readFileSync(path.join(appRoot, "src/lib/auth.ts"), "utf8");
+      const policySrc = fs.readFileSync(path.join(appRoot, "src/lib/auth-policy.ts"), "utf8");
       check(
         devSrc.includes("isTransientFirestoreError") &&
           devSrc.includes("503") &&
-          authSrc.includes("EMAIL_RESEND_COOLDOWN_MS = 30 * 1000"),
-        "Dev & Service Parity: dev-email-change.ts handles transient quota 503 across all handlers & auth.ts enforces 30s cooldown"
+          authSrc.includes("EMAIL_RESEND_COOLDOWN_MS = RESEND_COOLDOWN_MS") &&
+          policySrc.includes("RESEND_COOLDOWN_MS = 60 * 1000"),
+        "Dev & Service Parity: dev-email-change.ts handles transient quota 503 across all handlers & auth.ts enforces 60s cooldown"
       );
     }
   } finally {

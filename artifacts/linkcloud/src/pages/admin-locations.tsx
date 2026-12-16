@@ -12,6 +12,9 @@ import {
   AlertTriangle,
   Building,
   RefreshCw,
+  CheckCircle2,
+  XCircle,
+  Clock,
 } from "lucide-react";
 import {
   getAllLocationStates,
@@ -31,8 +34,11 @@ import {
   deleteCityFirestore,
   getGroupsCountForLocation,
   seedDefaultLocations,
+  getCityRequestsFirestore,
+  approveCityRequestFirestore,
+  rejectCityRequestFirestore,
 } from "@/lib/firestore";
-import type { LocationState, LocationDistrict, LocationCity } from "@/lib/types";
+import type { LocationState, LocationDistrict, LocationCity, CityRequest } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { AdminShell } from "@/components/admin/AdminShell";
 import {
@@ -44,6 +50,7 @@ import {
   AdminModal,
   AdminEmptyState,
   AdminLoadingBox,
+  AdminSubTabs,
   ADMIN_INPUT_CLASS,
   ADMIN_SELECT_CLASS,
 } from "@/components/admin/AdminConsoleUI";
@@ -56,6 +63,12 @@ export default function AdminLocations() {
   const [states, setStates] = useState<LocationState[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [expandedState, setExpandedState] = useState<string | null>(null);
+  const [activeSection, setActiveSection] = useState<"directory" | "requests">("directory");
+  const [cityRequests, setCityRequests] = useState<CityRequest[]>([]);
+  const [requestsLoading, setRequestsLoading] = useState(false);
+  const [processingRequestId, setProcessingRequestId] = useState<string | null>(null);
+  const [rejectRequestTarget, setRejectRequestTarget] = useState<CityRequest | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
 
   // Loaded map for districts and cities per state
   const [districtsMap, setDistrictsMap] = useState<Record<string, LocationDistrict[]>>({});
@@ -128,8 +141,21 @@ export default function AdminLocations() {
     }
   };
 
+  const loadCityRequests = async () => {
+    setRequestsLoading(true);
+    try {
+      const items = await getCityRequestsFirestore();
+      setCityRequests(items);
+    } catch {
+      toast.error("Failed to load city requests");
+    } finally {
+      setRequestsLoading(false);
+    }
+  };
+
   useEffect(() => {
     loadStates();
+    void loadCityRequests();
   }, []);
 
   // Expand state & load its districts & cities from Firestore
@@ -376,6 +402,39 @@ export default function AdminLocations() {
   );
 
   const disabledCount = states.filter((s) => !s.enabled).length;
+  const pendingRequestsCount = cityRequests.filter((r) => r.status === "pending").length;
+
+  const handleApproveCityRequest = async (req: CityRequest) => {
+    setProcessingRequestId(req.id);
+    try {
+      await approveCityRequestFirestore(req, actorUid, actorEmail);
+      toast.success(`Approved and added "${req.cityName}" (${req.district}, ${req.state}).`);
+      await loadCityRequests();
+      if (expandedState === req.state) {
+        await reloadStateDetails(req.state);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to approve city request.");
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
+
+  const handleConfirmRejectCityRequest = async () => {
+    if (!rejectRequestTarget) return;
+    setProcessingRequestId(rejectRequestTarget.id);
+    try {
+      await rejectCityRequestFirestore(rejectRequestTarget, rejectReason, actorUid, actorEmail);
+      toast.success(`Rejected request for "${rejectRequestTarget.cityName}".`);
+      setRejectRequestTarget(null);
+      setRejectReason("");
+      await loadCityRequests();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to reject city request.");
+    } finally {
+      setProcessingRequestId(null);
+    }
+  };
 
   return (
     <AdminShell
@@ -405,7 +464,7 @@ export default function AdminLocations() {
       }
     >
       {/* Overview Stats */}
-      <div className="grid grid-cols-3 gap-3">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <AdminStatCard
           icon={MapPin}
           label="Total States"
@@ -426,9 +485,127 @@ export default function AdminLocations() {
           tone="danger"
           loading={loading && states.length === 0}
         />
+        <AdminStatCard
+          icon={Clock}
+          label="Pending City Requests"
+          value={pendingRequestsCount}
+          tone={pendingRequestsCount > 0 ? "warning" : "neutral"}
+          loading={requestsLoading && cityRequests.length === 0}
+        />
       </div>
 
+      <AdminSubTabs
+        activeKey={activeSection}
+        onSelect={setActiveSection}
+        items={[
+          { key: "directory", label: "States, Districts & Cities", icon: MapPin },
+          {
+            key: "requests",
+            label:
+              pendingRequestsCount > 0
+                ? `City Requests (${pendingRequestsCount})`
+                : "City Requests",
+            icon: Clock,
+          },
+        ]}
+      />
+
+      {activeSection === "requests" && (
+        <AdminCard className="space-y-4">
+          <div className="flex items-center justify-between gap-2 flex-wrap">
+            <div>
+              <h2 className="text-sm font-bold text-foreground">Custom City Approval Queue</h2>
+              <p className="text-xs text-muted-foreground">
+                Approve a request to add and activate that city under its selected State and District.
+              </p>
+            </div>
+            <AdminActionButton
+              variant="secondary"
+              size="sm"
+              icon={RefreshCw}
+              loading={requestsLoading}
+              onClick={() => void loadCityRequests()}
+            >
+              Refresh Queue
+            </AdminActionButton>
+          </div>
+          {requestsLoading && cityRequests.length === 0 ? (
+            <AdminLoadingBox label="Loading city requests..." />
+          ) : cityRequests.length === 0 ? (
+            <AdminEmptyState
+              icon={Clock}
+              message="No custom city requests yet."
+              helper="When visitors or members suggest a missing city, it will appear here for review."
+            />
+          ) : (
+            <div className="space-y-2.5">
+              {cityRequests.map((req) => (
+                <div
+                  key={req.id}
+                  className="rounded-xl border border-border bg-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                >
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <p className="text-sm font-semibold text-foreground">{req.cityName}</p>
+                      <AdminBadge
+                        variant={
+                          req.status === "approved"
+                            ? "success"
+                            : req.status === "rejected"
+                            ? "danger"
+                            : "warning"
+                        }
+                      >
+                        {req.status}
+                      </AdminBadge>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {req.district}, {req.state}
+                      {req.requestedByEmail
+                        ? ` · Requested by ${req.requestedByEmail}`
+                        : req.requestedBy === "visitor"
+                        ? " · Requested by visitor"
+                        : ""}
+                    </p>
+                    {req.rejectionReason && (
+                      <p className="text-xs text-destructive">Reason: {req.rejectionReason}</p>
+                    )}
+                  </div>
+                  {req.status === "pending" && (
+                    <div className="flex items-center gap-2 shrink-0">
+                      <AdminActionButton
+                        variant="success-ghost"
+                        size="sm"
+                        icon={CheckCircle2}
+                        loading={processingRequestId === req.id}
+                        disabled={processingRequestId !== null}
+                        onClick={() => void handleApproveCityRequest(req)}
+                      >
+                        Approve &amp; Add
+                      </AdminActionButton>
+                      <AdminActionButton
+                        variant="danger-ghost"
+                        size="sm"
+                        icon={XCircle}
+                        disabled={processingRequestId !== null}
+                        onClick={() => {
+                          setRejectRequestTarget(req);
+                          setRejectReason("");
+                        }}
+                      >
+                        Reject
+                      </AdminActionButton>
+                    </div>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </AdminCard>
+      )}
+
       {/* Directory List Card */}
+      {activeSection === "directory" && (
       <AdminCard className="space-y-4">
         <div className="relative w-full">
           <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
@@ -696,6 +873,7 @@ export default function AdminLocations() {
           </div>
         )}
       </AdminCard>
+      )}
 
       {/* Modal: Add State */}
       <AdminModal
@@ -937,6 +1115,50 @@ export default function AdminLocations() {
                 onClick={handleConfirmDelete}
               >
                 Confirm Delete
+              </AdminActionButton>
+            </div>
+          </>
+        )}
+      </AdminModal>
+
+      {/* Modal: Reject City Request */}
+      <AdminModal
+        open={!!rejectRequestTarget}
+        onClose={() => !processingRequestId && setRejectRequestTarget(null)}
+        title="Reject City Request"
+        icon={XCircle}
+        maxWidthClass="max-w-md"
+      >
+        {rejectRequestTarget && (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Reject request for{" "}
+              <strong className="text-foreground">{rejectRequestTarget.cityName}</strong> (
+              {rejectRequestTarget.district}, {rejectRequestTarget.state})?
+            </p>
+            <AdminField label="Reason (Optional)">
+              <input
+                value={rejectReason}
+                onChange={(e) => setRejectReason(e.target.value)}
+                maxLength={300}
+                placeholder="e.g. Duplicate or misspelled city name"
+                className={ADMIN_INPUT_CLASS}
+              />
+            </AdminField>
+            <div className="flex justify-end gap-2 pt-2 border-t border-border">
+              <AdminActionButton
+                variant="secondary"
+                disabled={processingRequestId !== null}
+                onClick={() => setRejectRequestTarget(null)}
+              >
+                Cancel
+              </AdminActionButton>
+              <AdminActionButton
+                variant="danger"
+                loading={processingRequestId === rejectRequestTarget.id}
+                onClick={() => void handleConfirmRejectCityRequest()}
+              >
+                Reject Request
               </AdminActionButton>
             </div>
           </>

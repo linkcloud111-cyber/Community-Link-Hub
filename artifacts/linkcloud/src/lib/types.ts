@@ -115,6 +115,7 @@ export interface Group {
   tags: string[];
   joinUrl: string;
   logoUrl: string;
+  logoPublicId?: string;
   submittedBy: string;
   submittedByName: string;
   submittedByEmail: string;
@@ -155,6 +156,7 @@ export interface UserProfile {
   phone: string;
   dob?: string;
   photoURL: string;
+  avatarPublicId?: string;
 
   // Location
   state?: string;
@@ -267,6 +269,23 @@ export interface LocationCity {
   updatedAt?: Timestamp;
   createdBy?: string;
   updatedBy?: string;
+}
+
+export interface CityRequest {
+  id: string;
+  state: string;
+  district: string;
+  cityName: string;
+  normalizedKey?: string;
+  requestedBy: string;
+  requestedByEmail?: string;
+  status: "pending" | "approved" | "rejected";
+  createdAt?: string | Timestamp;
+  updatedAt?: string | Timestamp;
+  reviewedAt?: string | Timestamp;
+  reviewedBy?: string;
+  reviewedByEmail?: string;
+  rejectionReason?: string;
 }
 
 export interface DeletionRequest {
@@ -480,6 +499,12 @@ export interface SiteSettings {
     assetFolder?: string;
     maxFileSizeMb?: number;
     allowedFormats?: string[];
+    uploadsPaused?: boolean;
+    uploadsPausedReason?: string;
+    uploadsPausedAt?: string;
+    warningThresholdPct?: number;
+    criticalThresholdPct?: number;
+    autoPauseThresholdPct?: number;
   };
 
   // Transactional Email Provider & Free-Tier Quota Settings (F2)

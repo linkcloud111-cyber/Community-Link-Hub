@@ -257,7 +257,7 @@ async function main() {
 
     assert(!cfCheck.includes("emailIndex"), "CF check-registration must not query emailIndex");
     assert(!cfCheck.includes("registered:"), "CF check-registration must not return registered flag");
-    const existingPhoneIdx = cfPhone.indexOf("mobileIndex/${encodeURIComponent(phoneNumber)}");
+    const existingPhoneIdx = cfPhone.indexOf("mobileIndex/${encodeURIComponent(");
     const webmasterIdx = cfPhone.indexOf("resolveServerWebmasterUid(env)");
     const regGuardIdx = cfPhone.indexOf("siteSettings.userRegistrationEnabled !== true");
     assert(existingPhoneIdx > 0 && webmasterIdx > existingPhoneIdx && regGuardIdx > webmasterIdx,

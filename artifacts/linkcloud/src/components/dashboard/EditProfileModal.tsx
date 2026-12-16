@@ -24,8 +24,13 @@ import {
   validateProfileDetails,
 } from "@/lib/utils";
 import { FullNameInput } from "@/components/ui/full-name-input";
-import { uploadToCloudinary } from "@/lib/cloudinary";
+import {
+  deleteMediaFromCloudinary,
+  uploadMediaToCloudinary,
+  validateImageFile,
+} from "@/lib/cloudinary";
 import { isLocationOptionDisabled } from "@/lib/location-utils";
+import { CityRequestInline } from "@/components/CityRequestInline";
 import type { UserProfile } from "@/lib/types";
 
 const makeAvatarSvg = (bg1: string, bg2: string, label: string) =>
@@ -58,6 +63,9 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
   const [fullName, setFullName] = useState("");
   const [dob, setDob] = useState("");
   const [photoURL, setPhotoURL] = useState("");
+  const [avatarPublicId, setAvatarPublicId] = useState("");
+  const [pendingAvatarFile, setPendingAvatarFile] = useState<File | null>(null);
+  const [pendingAvatarPreview, setPendingAvatarPreview] = useState("");
   const [selectedState, setSelectedState] = useState("");
   const [selectedDistrict, setSelectedDistrict] = useState("");
   const [city, setCity] = useState("");
@@ -84,6 +92,12 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
       setFullName(formatFullName(profile.displayName || ""));
       setDob(profile.dob || "");
       setPhotoURL(profile.photoURL || "");
+      setAvatarPublicId(profile.avatarPublicId || "");
+      setPendingAvatarFile(null);
+      setPendingAvatarPreview((prev) => {
+        if (prev) URL.revokeObjectURL(prev);
+        return "";
+      });
       setSelectedState(profile.state || "");
       setSelectedDistrict(profile.district || "");
       setCity(profile.city || "");
@@ -104,12 +118,19 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
+  useEffect(() => {
+    return () => {
+      if (pendingAvatarPreview) URL.revokeObjectURL(pendingAvatarPreview);
+    };
+  }, [pendingAvatarPreview]);
+
   if (!isOpen) return null;
 
   const currentDistricts = selectedState ? getDistrictsForState(selectedState, true) : [];
-  const currentCities = selectedState
-    ? getCitiesForDistrict(selectedState, selectedDistrict, true)
-    : [];
+  const currentCities =
+    selectedState && selectedDistrict
+      ? getCitiesForDistrict(selectedState, selectedDistrict, true)
+      : [];
 
   // ─── 1. Full Name Validation ──────────────────────────────────────────────
   const normalizedName = formatFullName(fullName.trim());
@@ -182,7 +203,8 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
       : null;
 
   // ─── 7, 8, 9. Details Validation (Address, Bio, Photo) ────────────────────
-  const detailsValidation = validateProfileDetails(address, bio, photoURL);
+  const effectivePhotoPreview = pendingAvatarPreview || photoURL;
+  const detailsValidation = validateProfileDetails(address, bio, effectivePhotoPreview);
 
   const isAddressInteractive = addressTouched || submitAttempted;
   const addressState: "neutral" | "valid" | "invalid" = !address.trim()
@@ -215,7 +237,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
       : null;
 
   const isPhotoInteractive = photoTouched || submitAttempted;
-  const photoState: "neutral" | "valid" | "invalid" = !photoURL.trim()
+  const photoState: "neutral" | "valid" | "invalid" = !effectivePhotoPreview.trim()
     ? isPhotoInteractive
       ? "invalid"
       : "neutral"
@@ -239,36 +261,44 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
     return "border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white";
   };
 
-  const handleImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const clearPendingAvatar = () => {
+    setPendingAvatarPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return "";
+    });
+    setPendingAvatarFile(null);
+  };
+
+  const handleImageUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
 
-    if (!file.type.startsWith("image/")) {
-      toast.error("Please choose a valid image file (PNG, JPG, WEBP).");
+    if (settings?.cloudinarySettings?.uploadsPaused) {
+      toast.error(
+        settings.cloudinarySettings.uploadsPausedReason ||
+          "Image uploads are temporarily paused to protect free-tier media quota."
+      );
       return;
     }
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error("Image size must be less than 2MB.");
+    if (settings?.cloudinarySettings?.enabled === false) {
+      toast.error("Image uploads are currently disabled by the Webmaster.");
       return;
     }
 
-    setUploadingImage(true);
-    setPhotoTouched(true);
-    try {
-      const url = await uploadToCloudinary(
-        file,
-        settings?.cloudinarySettings?.uploadPreset,
-        settings?.cloudinarySettings?.cloudName,
-        settings?.cloudinarySettings?.enabled !== false
-      );
-      setPhotoURL(url);
-      toast.success("Profile photo uploaded successfully!");
-    } catch (err: any) {
-      toast.error(err.message || "Failed to upload photo.");
-    } finally {
-      setUploadingImage(false);
-      e.target.value = "";
+    const validation = validateImageFile(file, { kind: "avatar" });
+    if (!validation.valid) {
+      toast.error(validation.error || "Please choose a valid JPG, PNG, or WEBP image under 1 MB.");
+      return;
     }
+
+    setPhotoTouched(true);
+    setPendingAvatarPreview((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return URL.createObjectURL(file);
+    });
+    setPendingAvatarFile(file);
+    toast.success("Photo selected. Click Save Changes to upload.");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -314,7 +344,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
     }
 
     // 6, 7, 8. Details
-    const detailsCheck = validateProfileDetails(address, bio, photoURL);
+    const detailsCheck = validateProfileDetails(address, bio, effectivePhotoPreview);
     if (!detailsCheck.valid) {
       const firstDetErr = detailsCheck.errors.address || detailsCheck.errors.bio || detailsCheck.errors.photoURL;
       toast.error(firstDetErr || "Please complete all profile details.");
@@ -322,20 +352,54 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
     }
 
     setSaving(true);
+    let newlyUploadedPublicId = "";
+    const previousAvatarTarget = profile?.avatarPublicId || profile?.photoURL || "";
     try {
+      let finalPhotoURL = photoURL.trim();
+      let finalAvatarPublicId = avatarPublicId.trim();
+
+      if (pendingAvatarFile) {
+        setUploadingImage(true);
+        try {
+          const uploaded = await uploadMediaToCloudinary(pendingAvatarFile, {
+            kind: "avatar",
+            cloudinarySettings: settings?.cloudinarySettings,
+          });
+          finalPhotoURL = uploaded.url;
+          finalAvatarPublicId = uploaded.publicId;
+          newlyUploadedPublicId = uploaded.publicId;
+        } finally {
+          setUploadingImage(false);
+        }
+      }
+
       await onSave({
         displayName: cleanName,
         dob: dob.trim(),
-        photoURL: photoURL.trim(),
+        photoURL: finalPhotoURL,
+        avatarPublicId: finalAvatarPublicId,
         state: selectedState.trim(),
         district: selectedDistrict.trim(),
         city: city.trim(),
         address: address.trim(),
         bio: bio.trim(),
       });
+
+      const avatarChanged =
+        Boolean(previousAvatarTarget) &&
+        previousAvatarTarget !== finalAvatarPublicId &&
+        previousAvatarTarget !== finalPhotoURL;
+      if (avatarChanged) {
+        void deleteMediaFromCloudinary(previousAvatarTarget);
+      }
+
+      clearPendingAvatar();
       toast.success("Profile updated successfully.");
       onClose();
     } catch (err: any) {
+      if (newlyUploadedPublicId) {
+        void deleteMediaFromCloudinary(newlyUploadedPublicId);
+      }
       toast.error(err?.message || "Unable to update profile. Please try again.");
     } finally {
       setSaving(false);
@@ -413,8 +477,8 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
               >
                 {uploadingImage ? (
                   <Loader2 className="w-6 h-6 animate-spin text-purple-600" />
-                ) : photoURL ? (
-                  <img src={photoURL} alt="Profile" className="w-full h-full object-cover" />
+                ) : effectivePhotoPreview ? (
+                  <img src={effectivePhotoPreview} alt="Profile" className="w-full h-full object-cover" />
                 ) : (
                   fullName.slice(0, 2).toUpperCase() || <Camera className="w-6 h-6 text-slate-400" />
                 )}
@@ -426,7 +490,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
                     type="file"
                     ref={fileInputRef}
                     onChange={handleImageUpload}
-                    accept="image/*"
+                    accept="image/jpeg,image/jpg,image/png,image/webp"
                     className="hidden"
                   />
                   <button
@@ -436,14 +500,16 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
                     className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 transition shadow-sm min-h-[36px]"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Upload Image</span>
+                    <span>{pendingAvatarFile ? "Change Photo" : "Upload Image"}</span>
                   </button>
 
-                  {photoURL && (
+                  {effectivePhotoPreview && (
                     <button
                       type="button"
                       onClick={() => {
+                        clearPendingAvatar();
                         setPhotoURL("");
+                        setAvatarPublicId("");
                         setPhotoTouched(true);
                       }}
                       disabled={saving}
@@ -454,6 +520,11 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
                     </button>
                   )}
                 </div>
+                <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                  {pendingAvatarFile
+                    ? `Selected: ${pendingAvatarFile.name} (${Math.round(pendingAvatarFile.size / 1024)} KB) — uploaded on Save.`
+                    : "JPG, PNG, or WEBP • Max 1 MB (uploaded via signed Cloudinary)."}
+                </p>
 
                 <div className="flex items-center justify-center sm:justify-start gap-1.5">
                   <span className="text-[11px] text-slate-400">Or pick preset:</span>
@@ -462,7 +533,9 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
                       key={idx}
                       type="button"
                       onClick={() => {
+                        clearPendingAvatar();
                         setPhotoURL(url);
+                        setAvatarPublicId("");
                         setPhotoTouched(true);
                       }}
                       aria-label={`Select avatar preset ${idx + 1}`}
@@ -698,13 +771,15 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
                       setCityTouched(true);
                     }}
                     onBlur={() => setCityTouched(true)}
-                    disabled={!selectedState}
+                    disabled={!selectedState || !selectedDistrict}
                     aria-invalid={cityState === "invalid"}
-                    className={`w-full px-3 pr-8 py-2 rounded-xl text-sm border focus:ring-2 focus:ring-purple-600 focus:outline-none min-h-[44px] disabled:opacity-50 transition ${getFieldBorderClass(
+                    className={`w-full px-3 pr-8 py-2 rounded-xl text-sm border focus:ring-2 focus:ring-purple-600 focus:outline-none min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed transition ${getFieldBorderClass(
                       cityState
                     )}`}
                   >
-                    <option value="">Select City / Town</option>
+                    <option value="">
+                      {selectedDistrict ? "Select City / Town" : "Select District First"}
+                    </option>
                     {currentCities.map((c) => (
                       <option key={c.id} value={c.name}>
                         {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
@@ -718,19 +793,29 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
                   <input
                     type="text"
                     required
+                    disabled={!selectedState || !selectedDistrict}
                     value={city}
                     onChange={(e) => {
                       setCity(e.target.value);
                       setCityTouched(true);
                     }}
                     onBlur={() => setCityTouched(true)}
-                    placeholder="e.g. Mumbai"
+                    placeholder={selectedDistrict ? "e.g. Mumbai" : "Select District First"}
                     aria-invalid={cityState === "invalid"}
-                    className={`w-full px-3 pr-8 py-2 rounded-xl text-sm border focus:ring-2 focus:ring-purple-600 focus:outline-none min-h-[44px] transition ${getFieldBorderClass(
+                    className={`w-full px-3 pr-8 py-2 rounded-xl text-sm border focus:ring-2 focus:ring-purple-600 focus:outline-none min-h-[44px] disabled:opacity-50 disabled:cursor-not-allowed transition ${getFieldBorderClass(
                       cityState
                     )}`}
                   />
                 )}
+                <CityRequestInline
+                  state={selectedState}
+                  district={selectedDistrict}
+                  currentCity={city}
+                  onApplyCity={(name) => {
+                    setCity(name);
+                    setCityTouched(true);
+                  }}
+                />
                 {cityState === "valid" && (
                   <CheckCircle2 className="w-4 h-4 text-emerald-500 absolute right-2.5 top-3 pointer-events-none" />
                 )}

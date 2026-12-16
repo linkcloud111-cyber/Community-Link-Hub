@@ -11,9 +11,10 @@ import {
   getGroupLimits,
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
-import { uploadToCloudinary } from "@/lib/cloudinary";
+import { deleteMediaFromCloudinary, uploadMediaToCloudinary } from "@/lib/cloudinary";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
+import { CityRequestInline } from "@/components/CityRequestInline";
 import { toast } from "sonner";
 import {
   Loader2,
@@ -129,7 +130,7 @@ export default function DashboardSubmit() {
 
   const { states, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
   const districts = state ? getDistrictsForState(state, true) : [];
-  const cities = state ? getCitiesForDistrict(state, district, true) : [];
+  const cities = state && district ? getCitiesForDistrict(state, district, true) : [];
 
   const activePlatform = platforms.find(
     (p) =>
@@ -342,19 +343,21 @@ export default function DashboardSubmit() {
     }
 
     setIsSubmitting(true);
+    let logoPublicId = "";
     try {
       let logoUrl = "";
       if (logoFile) {
-        logoUrl = await uploadToCloudinary(
-          logoFile,
-          settings?.cloudinarySettings?.uploadPreset,
-          settings?.cloudinarySettings?.cloudName,
-          settings?.cloudinarySettings?.enabled !== false
-        );
+        const uploaded = await uploadMediaToCloudinary(logoFile, {
+          kind: "group_logo",
+          cloudinarySettings: settings?.cloudinarySettings,
+        });
+        logoUrl = uploaded.url;
+        logoPublicId = uploaded.publicId;
       }
 
       const tagCheck = parseAndValidateTags(tagsInput, { required: true, maxTags: groupLimits.maxTags });
       if (!tagCheck.valid) {
+        if (logoPublicId) void deleteMediaFromCloudinary(logoPublicId);
         toast.error(tagCheck.error || "Please enter valid tags.");
         setIsSubmitting(false);
         return;
@@ -370,6 +373,7 @@ export default function DashboardSubmit() {
         categoryName,
         contentType,
         logoUrl,
+        ...(logoPublicId ? { logoPublicId } : {}),
         description: description.trim(),
         language,
         state,
@@ -392,6 +396,9 @@ export default function DashboardSubmit() {
       setSubmittedSuccess(true);
       toast.success("Group submitted successfully!");
     } catch (err: any) {
+      if (logoPublicId) {
+        void deleteMediaFromCloudinary(logoPublicId);
+      }
       console.error(err);
       toast.error(err.message || "Failed to submit group. Please try again.");
     } finally {
@@ -926,11 +933,12 @@ export default function DashboardSubmit() {
               {cities.length > 0 ? (
                 <select
                   required
+                  disabled={!state || !district}
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className={`${inputClass} cursor-pointer`}
+                  className={`${inputClass} cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
-                  <option value="">Select City</option>
+                  <option value="">{district ? "Select City" : "Select District First"}</option>
                   {cities.map((c) => (
                     <option key={c.id} value={c.name}>
                       {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
@@ -943,12 +951,19 @@ export default function DashboardSubmit() {
               ) : (
                 <input
                   required
+                  disabled={!state || !district}
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className={inputClass}
-                  placeholder="e.g. Mumbai, Bengaluru, Jaipur"
+                  className={`${inputClass} disabled:opacity-50 disabled:cursor-not-allowed`}
+                  placeholder={district ? "e.g. Mumbai, Bengaluru, Jaipur" : "Select District First"}
                 />
               )}
+              <CityRequestInline
+                state={state}
+                district={district}
+                currentCity={city}
+                onApplyCity={(name) => setCity(name)}
+              />
             </div>
           </div>
         </div>

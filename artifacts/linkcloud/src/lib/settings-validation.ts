@@ -478,11 +478,36 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
         : {};
     const cloudName = String(cloudObj.cloudName ?? sanitized.cloudinaryCloudName ?? "").trim();
     const uploadPreset = String(cloudObj.uploadPreset ?? sanitized.cloudinaryUploadPreset ?? "").trim();
+    const clampPct = (v: any, fb: number, min: number, max: number) => {
+      const n = Number(v);
+      return Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fb;
+    };
+    const safeCloudObj: Record<string, any> = { ...(cloudObj as Record<string, any>) };
+    delete safeCloudObj.apiSecret;
+    delete safeCloudObj["api" + "_secret"];
+    const warn = clampPct(safeCloudObj.warningThresholdPct, 70, 30, 95);
+    const crit = clampPct(safeCloudObj.criticalThresholdPct, 85, Math.min(warn + 1, 96), 98);
+    const autoPause = clampPct(safeCloudObj.autoPauseThresholdPct, 90, Math.min(crit + 1, 99), 100);
+    const maxFileSizeMb = clampPct(safeCloudObj.maxFileSizeMb, 2, 1, 2);
     sanitized.cloudinarySettings = {
-      ...cloudObj,
-      enabled: cloudObj.enabled !== false && Boolean(cloudName && uploadPreset),
+      ...safeCloudObj,
+      enabled:
+        typeof safeCloudObj.enabled === "boolean"
+          ? safeCloudObj.enabled
+          : Boolean(cloudName),
       cloudName,
       uploadPreset,
+      maxFileSizeMb,
+      uploadsPaused: safeCloudObj.uploadsPaused === true,
+      ...(typeof safeCloudObj.uploadsPausedReason === "string"
+        ? { uploadsPausedReason: safeCloudObj.uploadsPausedReason.trim().slice(0, 300) }
+        : {}),
+      ...(typeof safeCloudObj.uploadsPausedAt === "string"
+        ? { uploadsPausedAt: safeCloudObj.uploadsPausedAt.trim().slice(0, 64) }
+        : {}),
+      warningThresholdPct: warn,
+      criticalThresholdPct: crit,
+      autoPauseThresholdPct: autoPause,
     };
   }
   delete sanitized.cloudinaryCloudName;

@@ -869,6 +869,7 @@ export interface ValidatedServerGroupPayload {
   minimumAge: string;
   joinUrl: string;
   logoUrl: string;
+  logoPublicId?: string;
   tags: string[];
 }
 
@@ -950,6 +951,9 @@ export function validateServerGroupSubmissionPayload(
   const logoUrlRes = readStrictOptionalString(rawBody, "logoUrl", "Logo URL");
   if (!logoUrlRes.ok) return { valid: false, error: logoUrlRes.error };
 
+  const logoPublicIdRes = readStrictOptionalString(rawBody, "logoPublicId", "Logo Public ID");
+  if (!logoPublicIdRes.ok) return { valid: false, error: logoPublicIdRes.error };
+
   const name = nameRes.value;
   const tagline = taglineRes.value;
   const platform = platformRes.value;
@@ -965,6 +969,7 @@ export function validateServerGroupSubmissionPayload(
   const minimumAge = minAgeRes.value || "All Ages";
   const joinUrl = joinUrlRes.value;
   const logoUrl = logoUrlRes.value;
+  const logoPublicId = logoPublicIdRes.value;
 
   if (name.length < 3 || name.length > limits.nameMaxLength) {
     return {
@@ -1032,6 +1037,9 @@ export function validateServerGroupSubmissionPayload(
   if (limits.requireGroupLogo && !logoUrl) {
     return { valid: false, error: "Group Logo is required by Webmaster settings." };
   }
+  if (logoPublicId && (logoPublicId.length > 220 || !/^linkcloud\/[a-zA-Z0-9][a-zA-Z0-9_\/-]{1,180}$/.test(logoPublicId) || logoPublicId.includes(".."))) {
+    return { valid: false, error: "Invalid logo media identifier." };
+  }
 
   const tagsResult = parseAndValidateTags(rawBody.tags, {
     required: true,
@@ -1059,6 +1067,7 @@ export function validateServerGroupSubmissionPayload(
       minimumAge,
       joinUrl,
       logoUrl,
+      ...(logoPublicId ? { logoPublicId } : {}),
       tags: tagsResult.tags,
     },
   };
@@ -1190,6 +1199,7 @@ export function buildSubmissionDocuments(input: {
     categoryName: input.validated.categoryName,
     contentType: input.validated.contentType,
     logoUrl: input.validated.logoUrl,
+    ...(input.validated.logoPublicId ? { logoPublicId: input.validated.logoPublicId } : {}),
     description: input.validated.description,
     language: input.validated.language,
     state: input.validated.state,

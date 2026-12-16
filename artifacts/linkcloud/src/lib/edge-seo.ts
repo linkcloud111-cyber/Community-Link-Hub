@@ -30,6 +30,7 @@ import {
   type ResolvedDocumentHead,
   type SEOProps,
 } from "./seo-head-core";
+import { formatPublicGroupLocation } from "./location-utils";
 import type { CmsPageSlug, SiteSettings } from "./types";
 
 export type TaxonomyLandingKind = "category" | "platform" | "state" | "district";
@@ -938,9 +939,26 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
         }),
       };
 
-      const metaParts = [group.platform, group.categoryName, group.language, group.state].filter(
-        Boolean
+      const visibleStateLabel = formatPublicGroupLocation(
+        { state: group.state },
+        {
+          showGroupLocation:
+            settings.showGroupLocation !== false &&
+            (group as any).showGroupLocation !== false,
+          filterSettings,
+        },
+        {
+          isStateEnabled: (st) => !disabledStateSet.has(st.trim().toLowerCase()),
+          isDistrictEnabled: () => true,
+          isCityEnabled: () => true,
+        }
       );
+      const metaParts = [
+        group.platform,
+        group.categoryName,
+        group.language,
+        visibleStateLabel,
+      ].filter(Boolean);
       fallbackHtml = renderFallbackShell(
         [
           `<h1>${escapeHtmlText(group.name || "Community Group")}</h1>`,

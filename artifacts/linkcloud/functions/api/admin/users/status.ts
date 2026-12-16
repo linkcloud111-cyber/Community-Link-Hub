@@ -1,7 +1,7 @@
-import { clearLoginLockout } from "../../../src/lib/auth-throttle";
-import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
-import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
-import { createCfMailStore } from "../_mail-store";
+import { clearLoginLockout } from "../../../../src/lib/auth-throttle";
+import { dispatchManagedTemplateEmail } from "../../../../src/lib/managed-email-dispatch";
+import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
+import { createCfMailStore } from "../../_mail-store";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../../email-change/_common";
 import { getGoogleAccessToken, getServiceAccount } from "../../email-change/_firebase-admin";
 import { firestoreListCollection, firestoreGetDoc, firestoreSetDoc } from "../../email-change/_firestore";

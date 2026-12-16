@@ -23,6 +23,7 @@ import { dispatchManagedTemplateEmail } from "../lib/managed-email-dispatch";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
 import { buildCorsHeaders } from "../lib/cors-config";
 import { invalidateNodeSeoCaches } from "./seo-endpoints";
+import { destroyCloudinaryPublicIdServer } from "./media-core";
 import { evaluateServerReadiness } from "../lib/readiness";
 import { createNodeMailStore } from "./mail-store-node";
 import { processEmailRetryQueue } from "../lib/mail-core";
@@ -1029,8 +1030,16 @@ export async function handleAdminUserDeleteRequest(
       timestamp: nowIso,
     });
 
+    const targetAvatar =
+      (typeof userData.avatarPublicId === "string" && userData.avatarPublicId) ||
+      (typeof userData.photoURL === "string" && userData.photoURL) ||
+      "";
+
     await batch.commit();
     webmasterRoleCache.delete(targetUid);
+    if (targetAvatar) {
+      await destroyCloudinaryPublicIdServer({ publicIdOrUrl: targetAvatar, env: process.env as any }).catch(() => {});
+    }
 
     let emailDispatched = false;
     if (targetEmail && targetEmail.includes("@")) {

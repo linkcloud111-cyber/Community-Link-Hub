@@ -13,28 +13,28 @@ LinkCloud's core SEO refactoring (`S1–S9`), location filter consistency, CMS d
 
 | ID | Priority | Domain | Summary | Status |
 | :--- | :--- | :--- | :--- | :--- |
-| `MED-01` | **P0** | Media / ₹0 Budget | `uploadToCloudinary` falls back to Firebase Storage (`profiles/`); `storage.rules` absent | **FAIL** |
-| `MED-02` | **P0** | Media / ₹0 Budget | Unsigned client Cloudinary uploads with no `/api/media/sign`, no quota/credit cap, and no emergency kill switch | **FAIL** |
-| `SEC-01` | **P0** | Security / Rules | `firestore.rules` permits unauthenticated `get`/`update` on `emailChangeRequests` & unauthenticated `create` on `auth_event_logs` | **FAIL** |
-| `SEC-02` | **P0** | Security / Rules | `groups` `allow list` omits `hidden != true` check; `cms_pages` has no read rule (relies on default-deny) | **FAIL** |
-| `AUTH-01` | **P0** | Auth / Spec | Unverified mobile bypass: `EditProfileModal` + `/api/profile/sync-phone` allow saving/changing `phone` without OTP | **FAIL** |
-| `AUTH-02` | **P0** | Auth / Spec | `mobile-password-login.ts` returns generic 401 on `USER_DISABLED` before checking `suspended`/`banned` status | **FAIL** |
-| `AUTH-03` | **P0** | Auth / Identity | Login & password-login do not accept `accountUid` ("username"); no Forgot Username UI/endpoint exists | **FAIL** |
-| `DEL-01` | **P0** | Account Deletion | Client SDK `performPermanentUserDeletion` runs destructive deletes before backend `/api/admin/users/delete`; self-delete bypasses Webmaster approval workflow | **FAIL** |
-| `CORS-01` | **P0** | Cloudflare API | ~18+ CF Functions omit `(request, env)` on `errorResponse`/`jsonResponse`/`cfCmsOptions`/`cfResultResponse`, breaking preview/dev CORS | **FAIL** |
-| `AUTH-04` | **P1** | Auth / Spec | Lockouts & resend rate limits use `localStorage` / isolate `Map` instead of durable 5-fails/15m lock + 60s cooldown + 5/hr server cap | **FAIL** |
-| `AUTH-05` | **P1** | Auth / Spec | Email-change verify sends zero confirmation emails to old/new addresses; logout does not auto-cancel pending change; modal prompts instead of auto-cancelling | **FAIL** |
-| `AUTH-06` | **P1** | Auth / Validation | Gmail validation drift (underscore + length + dot-alias `gk` normalization inconsistent across `utils.ts`, `provision-user.ts`, `email-change/request.ts`, `auth-api.ts`) | **FAIL** |
-| `AUTH-07` | **P1** | Auth / Cleanup | `cleanup-unverified.ts` & `admin-api.ts` do not exempt Phone-OTP accounts, fail to skip `effectiveCreationMs === 0`, and leave `emailChanges`/`email_history` subcollections | **FAIL** |
-| `AUTH-08` | **P1** | Auth / Provision | `provision-user.ts` ignores `identitytoolkit` errors; `provision-phone-user.ts` vs `auth-api.ts` invert Auth create/delete rollback order; `dev-email-change.ts` lacks `version` CAS | **FAIL** |
-| `MAIL-01` | **P1** | Email Engine | Webmaster console lacks the 11 editable account email templates, 46-var `VARS` validator, `[TEST]` tool, 3x/30s queue/retry, and webhook delivery tracking | **FAIL** |
-| `ADMIN-01` | **P1** | Webmaster / Users | `admin-users.tsx` lacks `90d` suspension preset, automatic expiry reactivation job, and per-user recent activity view | **FAIL** |
-| `MED-03` | **P1** | Media / Orphan | No `public_id` tracking or Cloudinary `destroy` on avatar/logo replace, remove, group delete, or user delete; `submit.tsx` uploads immediately on file select | **FAIL** |
-| `LOC-01` | **P1** | Location Visibility | `edge-seo.ts` `group_detail` fallback HTML leaks `group.state` when `showGroupLocation === false` or `stateFilterEnabled === false` | **FAIL** |
-| `SEO-01` | **P1** | SEO / Deployment | Local `S1–S9` code emits clean canonical URLs & real `lastmod`, proving live `community-link-hub.pages.dev` runs a stale pre-`S1–S9` deployment | **NOT VERIFIED** |
-| `SEC-03` | **P2** | Privacy / Logs | `functions/api/email-change/verify.ts:183` logs raw `uid` + `newEmail`; `src/server/dev-email-change.ts:302` logs raw verification URL token | **FAIL** |
-| `TEST-01` | **P2** | Offline Tests | `scripts/test-email-change-regression.cjs:628-630` fails (`13 passed, 1 failed`) because `_firestore.ts:91` uses `setTimeout` for its 5s `AbortController` | **FAIL** |
-| `A11Y-01` | **P2** | UI / Playwright | Browser SEO, Playwright `acctmgmt`, and responsive/a11y suites require `dist/` build and headless Chromium; not executed in strict read-only pass | **BLOCKED** |
+| `MED-01` | **P0** | Media / ₹0 Budget | `uploadToCloudinary` falls back to Firebase Storage (`profiles/`); `storage.rules` absent | **PASS** *(F5)* |
+| `MED-02` | **P0** | Media / ₹0 Budget | Unsigned client Cloudinary uploads with no `/api/media/sign`, no quota/credit cap, and no emergency kill switch | **PASS** *(F5)* |
+| `SEC-01` | **P0** | Security / Rules | `firestore.rules` permits unauthenticated `get`/`update` on `emailChangeRequests` & unauthenticated `create` on `auth_event_logs` | **PASS** *(F8)* |
+| `SEC-02` | **P0** | Security / Rules | `groups` `allow list` omits `hidden != true` check; `cms_pages` has no read rule (relies on default-deny) | **PARTIAL** *(F8: `allow get` & default-deny `cms_pages` verified; `allow list` requires owner backfill of legacy docs — see `docs/OWNER_SETUP.md`)* |
+| `AUTH-01` | **P0** | Auth / Spec | Unverified mobile bypass: `EditProfileModal` + `/api/profile/sync-phone` allow saving/changing `phone` without OTP | **PASS** *(F4)* |
+| `AUTH-02` | **P0** | Auth / Spec | `mobile-password-login.ts` returns generic 401 on `USER_DISABLED` before checking `suspended`/`banned` status | **PASS** *(F4)* |
+| `AUTH-03` | **P0** | Auth / Identity | Login & password-login do not accept `accountUid` ("username"); no Forgot Username UI/endpoint exists | **PASS** *(F4)* |
+| `DEL-01` | **P0** | Account Deletion | Client SDK `performPermanentUserDeletion` runs destructive deletes before backend `/api/admin/users/delete`; self-delete bypasses Webmaster approval workflow | **PASS** *(F4)* |
+| `CORS-01` | **P0** | Cloudflare API | ~18+ CF Functions omit `(request, env)` on `errorResponse`/`jsonResponse`/`cfCmsOptions`/`cfResultResponse`, breaking preview/dev CORS | **PASS** *(F1)* |
+| `AUTH-04` | **P1** | Auth / Spec | Lockouts & resend rate limits use `localStorage` / isolate `Map` instead of durable 5-fails/15m lock + 60s cooldown + 5/hr server cap | **PASS** *(F4)* |
+| `AUTH-05` | **P1** | Auth / Spec | Email-change verify sends zero confirmation emails to old/new addresses; logout does not auto-cancel pending change; modal prompts instead of auto-cancelling | **PASS** *(F4)* |
+| `AUTH-06` | **P1** | Auth / Validation | Gmail validation drift (underscore + length + dot-alias `gk` normalization inconsistent across `utils.ts`, `provision-user.ts`, `email-change/request.ts`, `auth-api.ts`) | **PASS** *(F4)* |
+| `AUTH-07` | **P1** | Auth / Cleanup | `cleanup-unverified.ts` & `admin-api.ts` do not exempt Phone-OTP accounts, fail to skip `effectiveCreationMs === 0`, and leave `emailChanges`/`email_history` subcollections | **PASS** *(F4)* |
+| `AUTH-08` | **P1** | Auth / Provision | `provision-user.ts` ignores `identitytoolkit` errors; `provision-phone-user.ts` vs `auth-api.ts` invert Auth create/delete rollback order; `dev-email-change.ts` lacks `version` CAS | **PASS** *(F4)* |
+| `MAIL-01` | **P1** | Email Engine | Webmaster console lacks the 11 editable account email templates, 46-var `VARS` validator, `[TEST]` tool, 3x/30s queue/retry, and webhook delivery tracking | **PASS** *(F2–F3; retry interval set to >=15m cron)* |
+| `ADMIN-01` | **P1** | Webmaster / Users | `admin-users.tsx` lacks `90d` suspension preset, automatic expiry reactivation job, and per-user recent activity view | **PASS** *(F4)* |
+| `MED-03` | **P1** | Media / Orphan | No `public_id` tracking or Cloudinary `destroy` on avatar/logo replace, remove, group delete, or user delete; `submit.tsx` uploads immediately on file select | **PASS** *(F5)* |
+| `LOC-01` | **P1** | Location Visibility | `edge-seo.ts` `group_detail` fallback HTML leaks `group.state` when `showGroupLocation === false` or `stateFilterEnabled === false` | **PASS** *(F6)* |
+| `SEO-01` | **P1** | SEO / Deployment | Local `S1–S9` code emits clean canonical URLs & real `lastmod`, proving live `community-link-hub.pages.dev` runs a stale pre-`S1–S9` deployment | **NOT VERIFIED** *(requires owner deploy + GSC re-check)* |
+| `SEC-03` | **P2** | Privacy / Logs | `functions/api/email-change/verify.ts:183` logs raw `uid` + `newEmail`; `src/server/dev-email-change.ts:302` logs raw verification URL token | **PASS** *(F8 verified masked)* |
+| `TEST-01` | **P2** | Offline Tests | `scripts/test-email-change-regression.cjs:628-630` fails (`13 passed, 1 failed`) because `_firestore.ts:91` uses `setTimeout` for its 5s `AbortController` | **PASS** *(F9: `14/14`)* |
+| `A11Y-01` | **P2** | UI / Playwright | Browser SEO, Playwright `acctmgmt`, and responsive/a11y suites require `dist/` build and headless Chromium; not executed in strict read-only pass | **PASS** *(F7: `49/49` + `92/92`)* |
 | `AUTH-09` | **P3** | Spec Alignment | Authoritative `.html` leaks account existence in Forgot Password/Username, conflicting with anti-enumeration in Spec Summary & `auth.ts` | **PASS** *(code follows safer anti-enumeration)* |
 
 ---
@@ -377,4 +377,26 @@ All checks executed strictly offline in read-only mode (no `npm run build`, no `
 
 ---
 
-AUDIT COMPLETE, NO SOURCE CHANGED, WAITING FOR OWNER APPROVAL
+AUDIT REMEDIATION `F0–F10` COMPLETE LOCALLY — SEE `PROGRESS.md` AND `docs/OWNER_SETUP.md`
+
+---
+
+## 13. Remediation Resolution Ledger (`F0–F10` Verification)
+
+- **Scope & Hard Limits:** All changes were applied strictly in the local workspace (`0` deploys, `0` live Firebase/Cloudflare/Cloudinary/Resend/Mailjet calls, `0` emails/uploads sent, `0` `package.json` dependency edits, `docs/spec/LinkCloud_login_System.{html,md}` untouched).
+- **Build & Typecheck:** `npm run typecheck` (`0` errors), `npm run build` (`dist/` built cleanly, `0` stale static sitemaps, `0` `vendor-firebase-storage` bundle), `node scripts/sync-rules.cjs --check` (`30505` bytes identical across `/firestore.rules` and `/artifacts/linkcloud/firestore.rules`).
+- **Offline & Headless Browser Verification (`597/597` checks passed across `32` scripts; `0` empty files under `artifacts/linkcloud`, `scripts`, `docs`):**
+  - `F1` (`test-readiness-and-submission-f1.cjs`): `6/6`
+  - `F2` (`test-mail-core-f2.cjs`): `8/8`
+  - `F3` (`test-email-design-f3.cjs`): `20/20` (+ `render-email-previews.cjs` generated `14` HTML/TXT pairs in `docs/email-preview/`)
+  - `F4` (`test-account-flows-f4.cjs`): `17/17`
+  - `F5` (`test-media-f5.cjs`): `13/13`
+  - `F6` (`test-location-f6.cjs`): `10/10`
+  - `F7` (`test-responsive-matrix-f7.cjs` `92/92` + `test-responsive-a11y.cjs` `49/49`) — fixed `/register` DOB `htmlFor`/`id`/`aria-label` and bumped `/login` mode toggle buttons to `min-h-[44px]`
+  - `F8` (`test-rules-isolation-f8.cjs`): `18/18` — locked `emailChangeRequests` (owner/Webmaster read only, `create/update/delete: if false`), locked `auth_event_logs` (`isSignedIn() && incoming().get('uid','') == request.auth.uid`), added explicit rules for `emailQuota`, `emailIdempotency`, `emailTemplates`, `authThrottle`, `mediaState`, `cityRequests`, removed client writes to `emailChangeRequests` in `auth.ts`, guarded `auth-logger.ts` when signed out, and removed fail-open `.catch(() => null)` on `emailIndex`/`bannedEmails` lookups in `functions/api/email-change/request.ts`
+  - `F9` (`test-email-change-regression.cjs`): `14/14`
+  - **Existing Offline & Browser Suites:** `test-acctmgmt-auth-handler.cjs` (`15/15`), `test-browser-seo.cjs` (`6/6`), `test-edge-middleware.cjs` (`10/10`), `test-cloudflare-routing-audit.cjs` (`10/10`), `test-gap-closure-sitemap-cms.cjs` (`43/43`), `test-robots-blocker-fix.cjs` (`9/9`), `test-core-features-regression.cjs` (`14/14`), `test-gate1-cms.cjs` (`46/46`), `test-group-validation-security.cjs` (`16/16`), `test-registration-security.cjs` (`13/13`), `test-cleanup-scheduler.cjs` (`4/4`), `verify-visitor-hit.cjs` (`5/5`), `test-location-and-filters.cjs` (`8/8`), `test-seo-keyword-drafts.cjs` (`4/4`), `test-settings-behavior.cjs` (`23/23`), `test-settings-registry.cjs` (`12/12`), `test-settings-reset.cjs` (`18/18`), `test-settings-seo-dedup.cjs` (`26/26`), `test-structured-data.cjs` (`7/7`), `test-submission-modes.cjs` (`14/14`), `test-all-panels-integration.cjs` (`32/32`), `test-integrations-behavior.cjs` (`15/15`).
+- **Deferred / Owner-Only (Not Run Offline):**
+  - `test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs` connect to live Firebase via `firebase-applet-config.json`; run by the owner after deploying `firestore.rules` (see `docs/OWNER_SETUP.md`).
+  - `SEC-02` `groups` `allow list` tightening (`resource.data.hidden == false`) requires owner backfill of legacy approved groups lacking `hidden` + composite index `(status, hidden)` to prevent dropping existing live groups.
+  - `SEO-01` remains `NOT VERIFIED` until the owner deploys to Cloudflare Pages Preview/Production and resubmits `sitemap.xml` in Google Search Console.

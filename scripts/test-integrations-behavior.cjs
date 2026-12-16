@@ -132,18 +132,25 @@ test("Handles falsy or empty URL gracefully", () => {
 });
 
 // 3. Secret Leakage Audit
-test("Confirms zero CLOUDINARY_API_SECRET in frontend source code", () => {
+test("Confirms zero CLOUDINARY_API_SECRET or firebase/storage in client source code", () => {
   const srcDir = path.resolve(__dirname, "../artifacts/linkcloud/src");
+  const serverDir = path.join(srcDir, "server");
+  const serverOnlyFiles = new Set([path.join(srcDir, "lib", "readiness.ts")]);
   function scan(dir) {
     const files = fs.readdirSync(dir);
     for (const f of files) {
       const full = path.join(dir, f);
       if (fs.statSync(full).isDirectory()) {
+        if (full === serverDir) continue;
         scan(full);
       } else if (f.endsWith(".ts") || f.endsWith(".tsx")) {
         const content = fs.readFileSync(full, "utf8");
+        assert(!content.includes("firebase/storage"), `Found forbidden firebase/storage import in ${full}`);
+        if (serverOnlyFiles.has(full)) continue;
         assert(!content.includes("api_secret"), `Found api_secret reference in ${full}`);
         assert(!content.includes("CLOUDINARY_API_SECRET"), `Found CLOUDINARY_API_SECRET in ${full}`);
+        assert(!/from\s+["']@\/server\//.test(content), `Client file imports server module: ${full}`);
+        assert(!/import\s*\{[^}]*\bevaluateServerReadiness\b/.test(content), `Client file imports evaluateServerReadiness: ${full}`);
       }
     }
   }

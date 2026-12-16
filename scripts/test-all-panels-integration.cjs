@@ -489,17 +489,19 @@ test("Webmaster toggles announcementsEnabled, searchEnabled, publicDirectoryEnab
   assert(adminSettings.includes("profileEditingEnabled") && profileTab.includes("profileEditingEnabled") && editProfile.includes("profileEditingEnabled"), "profileEditingEnabled not wired");
 });
 
-test("Cloudinary configuration is centralized through SiteSettings across submit, dashboard-submit, dashboard-edit, and EditProfileModal", () => {
+test("Cloudinary signed upload is centralized through SiteSettings across submit, dashboard-submit, dashboard-edit, EditProfileModal, and admin-groups", () => {
   const files = [
     "../artifacts/linkcloud/src/pages/submit.tsx",
     "../artifacts/linkcloud/src/pages/dashboard-submit.tsx",
     "../artifacts/linkcloud/src/pages/dashboard-edit.tsx",
     "../artifacts/linkcloud/src/components/dashboard/EditProfileModal.tsx",
+    "../artifacts/linkcloud/src/pages/admin-groups.tsx",
   ];
   for (const rel of files) {
     const content = fs.readFileSync(path.resolve(__dirname, rel), "utf8");
-    assert(content.includes("cloudinarySettings?.cloudName"), `${rel} missing centralized cloudinarySettings.cloudName`);
-    assert(content.includes("cloudinarySettings?.uploadPreset"), `${rel} missing centralized cloudinarySettings.uploadPreset`);
+    assert(content.includes("uploadMediaToCloudinary"), `${rel} missing signed uploadMediaToCloudinary`);
+    assert(content.includes("cloudinarySettings"), `${rel} missing centralized cloudinarySettings`);
+    assert(!content.includes("cloudinarySettings?.uploadPreset"), `${rel} still passes deprecated unsigned uploadPreset`);
   }
 });
 

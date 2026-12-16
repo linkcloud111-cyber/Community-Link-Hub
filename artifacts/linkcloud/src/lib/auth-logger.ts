@@ -261,6 +261,12 @@ export async function logAuthEvent(params: {
       params.portal ||
       (route.startsWith("/webmaster") ? "webmaster" : "user");
 
+    const currentUid = auth?.currentUser?.uid || null;
+    if (!currentUid) {
+      // Signed-out auth events are recorded server-side; direct client writes require authentication (SEC-01).
+      return;
+    }
+
     const record: Omit<AuthEventLogRecord, "id"> = {
       event: params.event.slice(0, 100),
       method: params.method,
@@ -269,7 +275,7 @@ export async function logAuthEvent(params: {
       failureType,
       errorCode: extractedCode ? extractedCode.slice(0, 100) : null,
       errorMessage: sanitizedMsg,
-      uid: params.uid || auth?.currentUser?.uid || null,
+      uid: currentUid,
       maskedIdentifier: maskAuthIdentifier(params.identifier),
       portal,
       route: route.slice(0, 120),

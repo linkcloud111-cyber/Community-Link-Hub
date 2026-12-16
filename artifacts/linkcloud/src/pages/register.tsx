@@ -297,13 +297,18 @@ export default function Register() {
 
               {/* Date of Birth */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1 flex justify-between">
+                <label
+                  htmlFor="register-dob"
+                  className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1 flex justify-between"
+                >
                   <span>Date of Birth *</span>
                   <span className="text-[10px] text-muted-foreground lowercase font-normal">(Min 18 yrs)</span>
                 </label>
                 <div className="relative">
                   <Calendar className="absolute left-3.5 top-3.5 w-5 h-5 text-muted-foreground" />
                   <input
+                    id="register-dob"
+                    aria-label="Date of Birth"
                     type="date"
                     value={dob}
                     onChange={(e) => setDob(e.target.value)}

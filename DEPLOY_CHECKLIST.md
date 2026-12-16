@@ -44,26 +44,29 @@ In **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settings
   - `FIREBASE_WEB_API_KEY`
   - `WEBMASTER_UID`
   - `BOOTSTRAP_ACCOUNT_UID`
-  - `CRON_SECRET` *(authenticates scheduled `cleanup-unverified` jobs; separate `CLEANUP_CRON_SECRET` is optional and not required)*
+  - `CRON_SECRET` *(reuse existing secret shared with Cleanup Scheduler Worker; no separate `CLEANUP_CRON_SECRET` needed)*
+  - `ALLOW_DEV_VERIFICATION_LINK` *(set to `false` or omit in production)*
 - **Canonical Origin & Routing:**
-  - `APP_URL`
-  - `SITE_URL`
-  - `VITE_APP_URL`
+  - `APP_URL` (`https://community-link-hub.pages.dev`)
+  - `SITE_URL` (`https://community-link-hub.pages.dev`)
+  - `VITE_APP_URL` (`https://community-link-hub.pages.dev`)
 - **Public Client Firebase Build Vars (`VITE_*`):**
   - `VITE_FIREBASE_API_KEY`
   - `VITE_FIREBASE_AUTH_DOMAIN`
   - `VITE_FIREBASE_PROJECT_ID`
-  - `VITE_FIREBASE_STORAGE_BUCKET`
   - `VITE_FIREBASE_MESSAGING_SENDER_ID`
   - `VITE_FIREBASE_APP_ID`
   - `VITE_WEBMASTER_UID` *(optional build-time client hint)*
-- **Cloudinary Build Vars (`VITE_*`):**
-  - `VITE_CLOUDINARY_CLOUD_NAME`
-  - `VITE_CLOUDINARY_UPLOAD_PRESET`
-- **Resend Email Delivery:**
-  - `RESEND_API_KEY`
-  - `RESEND_FROM_EMAIL`
-  - `MAIL_FROM`
+- **Cloudinary Signed Media (Server-Only Secrets — ₹0 Free Tier; Firebase Storage removed):**
+  - `CLOUDINARY_CLOUD_NAME`
+  - `CLOUDINARY_API_KEY`
+  - `CLOUDINARY_API_SECRET` *(server secret only; never place in `VITE_*`)*
+  - `VITE_CLOUDINARY_CLOUD_NAME` *(optional public hint)*
+  - *(Disable legacy unsigned `VITE_CLOUDINARY_UPLOAD_PRESET` in Cloudinary Console after signed upload cutover — see `docs/OWNER_SETUP.md`.)*
+- **Transactional Email Delivery (strict single provider selected in Settings: `resend` | `mailjet` | `off`):**
+  - Resend: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `RESEND_WEBHOOK_SECRET`
+  - Mailjet: `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME`, `MAILJET_WEBHOOK_SECRET`
+  - `MAIL_FROM` *(optional fallback sender)*
 - **Cloudflare Turnstile:**
   - `TURNSTILE_SITE_KEY`
   - `VITE_TURNSTILE_SITE_KEY`
@@ -82,11 +85,11 @@ In **Cloudflare Dashboard -> Security -> WAF -> Rate limiting rules**, add an ed
 - **Threshold:** e.g. `5` requests per `10 minutes` (or `10` per `10 minutes` for shared NATs)
 - **Mitigation action:** Block (HTTP `429`) or Managed Challenge
 
-### 6. Resend Domain Verification & Sender Setup
-1. In **Resend Dashboard -> Domains**, add your sending domain and verify the DNS records (`SPF`, `DKIM`, and `DMARC`).
-2. Set `RESEND_API_KEY` in Cloudflare Pages secrets.
-3. Set `RESEND_FROM_EMAIL` and `MAIL_FROM` using a verified sender identity matching your Resend domain (e.g., `LinkCloud <noreply@your-verified-domain>`).
-4. Verify transactional mail delivery creates masked entries in Firestore `mail_logs` (`recipientMasked`) with zero plaintext email leakage.
+### 6. Transactional Email Domain & Webhook Setup (Resend or Mailjet)
+1. Verify your sending domain (`SPF`, `DKIM`, `DMARC`) and sender identity in **Resend** or **Mailjet** (only one provider runs at a time; zero fallback). Keep Firebase Auth custom SMTP **OFF**.
+2. Set the matching API keys, sender address, and webhook secret (`RESEND_WEBHOOK_SECRET` or `MAILJET_WEBHOOK_SECRET`) in Cloudflare Pages secrets.
+3. Point the provider webhook to `https://community-link-hub.pages.dev/api/email/webhook`.
+4. Send a test email from **Settings & SEO -> Email** (capped at `3/day`) and verify masked entries appear in `mail_logs` (`recipientMasked`).
 
 ### 7. Deploy Firestore Security Rules
 Confirm byte-identity first, then deploy from the project directory (`artifacts/linkcloud` or root matching `firebase.json`):
@@ -94,6 +97,7 @@ Confirm byte-identity first, then deploy from the project directory (`artifacts/
 node scripts/sync-rules.cjs --check
 firebase deploy --only firestore:rules --project <YOUR_FIREBASE_PROJECT_ID>
 ```
+*(See `docs/OWNER_SETUP.md` for the optional `SEC-02` `groups` `hidden: false` legacy backfill + composite index step before tightening `groups` `allow list`.)*
 
 ### 8. Verify Preview First, Then Deploy to Cloudflare Pages
 Trigger a fresh build & preview check before promoting to production (either via connected Git push or Wrangler CLI after `npm run build`):

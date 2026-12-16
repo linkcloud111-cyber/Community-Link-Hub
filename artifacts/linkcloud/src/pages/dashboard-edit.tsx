@@ -14,9 +14,10 @@ import {
   trimTagsInputToMax,
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
-import { uploadToCloudinary } from "@/lib/cloudinary";
+import { deleteMediaFromCloudinary, uploadMediaToCloudinary } from "@/lib/cloudinary";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
 import { isLocationOptionDisabled } from "@/lib/location-utils";
+import { CityRequestInline } from "@/components/CityRequestInline";
 import type { Group } from "@/lib/types";
 import { toast } from "sonner";
 import {
@@ -110,7 +111,7 @@ export default function DashboardEdit() {
   }, [id]);
 
   const districts = state ? getDistrictsForState(state, true) : [];
-  const cities = state ? getCitiesForDistrict(state, district, true) : [];
+  const cities = state && district ? getCitiesForDistrict(state, district, true) : [];
   const activePlatform = platforms.find(
     (p) =>
       p.name.toLowerCase() === (platform || "").toLowerCase() ||
@@ -213,13 +214,17 @@ export default function DashboardEdit() {
       }
 
       let logoUrl = group.logoUrl || "";
+      let logoPublicId = group.logoPublicId || "";
+      const previousMedia = group.logoPublicId || group.logoUrl || "";
+      let newlyUploadedPublicId = "";
       if (logoFile) {
-        logoUrl = await uploadToCloudinary(
-          logoFile,
-          settings?.cloudinarySettings?.uploadPreset,
-          settings?.cloudinarySettings?.cloudName,
-          settings?.cloudinarySettings?.enabled !== false
-        );
+        const uploaded = await uploadMediaToCloudinary(logoFile, {
+          kind: "group_logo",
+          cloudinarySettings: settings?.cloudinarySettings,
+        });
+        logoUrl = uploaded.url;
+        logoPublicId = uploaded.publicId;
+        newlyUploadedPublicId = uploaded.publicId;
       }
 
       const categoryName = categories.find((c) => c.id === categoryId)?.name || "";
@@ -228,28 +233,40 @@ export default function DashboardEdit() {
       const isWebmasterUser = Boolean(isWebmaster || profile?.role === "webmaster");
       const nextStatus = isWebmasterUser && group.status === "approved" ? "approved" : "pending";
 
-      await updateGroup(group.id, {
-        name: name.trim(),
-        tagline: tagline.trim(),
-        platform,
-        categoryId,
-        categoryName,
-        contentType,
-        logoUrl,
-        state,
-        district,
-        city: city.trim(),
-        language,
-        description: description.trim(),
-        rules: rules.trim(),
-        minimumAge: minimumAge || "All Ages",
-        tags,
-        joinUrl: joinUrl.trim(),
-        status: nextStatus,
-        changesRequested: false,
-        changesRequestedMessage: "",
-        ...(isWebmasterUser ? {} : { allowResubmit: false }),
-      });
+      try {
+        await updateGroup(group.id, {
+          name: name.trim(),
+          tagline: tagline.trim(),
+          platform,
+          categoryId,
+          categoryName,
+          contentType,
+          logoUrl,
+          logoPublicId,
+          state,
+          district,
+          city: city.trim(),
+          language,
+          description: description.trim(),
+          rules: rules.trim(),
+          minimumAge: minimumAge || "All Ages",
+          tags,
+          joinUrl: joinUrl.trim(),
+          status: nextStatus,
+          changesRequested: false,
+          changesRequestedMessage: "",
+          ...(isWebmasterUser ? {} : { allowResubmit: false }),
+        });
+      } catch (updateErr) {
+        if (newlyUploadedPublicId) {
+          void deleteMediaFromCloudinary(newlyUploadedPublicId, { groupId: group.id });
+        }
+        throw updateErr;
+      }
+
+      if (newlyUploadedPublicId && previousMedia && previousMedia !== newlyUploadedPublicId && previousMedia !== logoUrl) {
+        void deleteMediaFromCloudinary(previousMedia, { groupId: group.id });
+      }
 
       toast.success(
         nextStatus === "approved"
@@ -530,11 +547,12 @@ export default function DashboardEdit() {
               {cities.length > 0 ? (
                 <select
                   required
+                  disabled={!state || !district}
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className={`${inputClass} cursor-pointer`}
+                  className={`${inputClass} cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
-                  <option value="">Select City</option>
+                  <option value="">{district ? "Select City" : "Select District First"}</option>
                   {cities.map((c) => (
                     <option key={c.id} value={c.name}>
                       {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
@@ -547,12 +565,19 @@ export default function DashboardEdit() {
               ) : (
                 <input
                   required
+                  disabled={!state || !district}
                   value={city}
                   onChange={(e) => setCity(e.target.value)}
-                  className={inputClass}
-                  placeholder="e.g. Mumbai, Bengaluru, Jaipur"
+                  className={`${inputClass} disabled:opacity-50 disabled:cursor-not-allowed`}
+                  placeholder={district ? "e.g. Mumbai, Bengaluru, Jaipur" : "Select District First"}
                 />
               )}
+              <CityRequestInline
+                state={state}
+                district={district}
+                currentCity={city}
+                onApplyCity={(name) => setCity(name)}
+              />
             </div>
 
             {/* Rules */}

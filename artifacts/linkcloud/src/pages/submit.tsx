@@ -16,9 +16,14 @@ import {
   validateVisitorEmail,
   MAX_TAG_LENGTH,
 } from "@/lib/group-validation";
-import { uploadToCloudinary } from "@/lib/cloudinary";
+import {
+  deleteMediaFromCloudinary,
+  uploadMediaToCloudinary,
+  validateImageFile,
+} from "@/lib/cloudinary";
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
+import { CityRequestInline } from "@/components/CityRequestInline";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
@@ -103,6 +108,16 @@ export default function Submit() {
   const [turnstileToken, setTurnstileToken] = useState("");
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
+  const [pendingLogoFile, setPendingLogoFile] = useState<File | null>(null);
+  const [pendingLogoPreview, setPendingLogoPreview] = useState<string>("");
+
+  useEffect(() => {
+    return () => {
+      if (pendingLogoPreview) {
+        URL.revokeObjectURL(pendingLogoPreview);
+      }
+    };
+  }, [pendingLogoPreview]);
 
   const [form, setForm] = useState<FormData>({
     name: "",
@@ -123,7 +138,8 @@ export default function Submit() {
   });
 
   const districts = form.state ? getDistrictsForState(form.state, true) : [];
-  const cities = form.state ? getCitiesForDistrict(form.state, form.district, true) : [];
+  const cities =
+    form.state && form.district ? getCitiesForDistrict(form.state, form.district, true) : [];
   const activePlatform = platforms.find(
     (p) =>
       p.name.toLowerCase() === (form.platform || "").toLowerCase() ||
@@ -266,33 +282,42 @@ export default function Submit() {
   const update = (key: keyof FormData, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
 
-  const handleLogoFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const clearPendingLogo = () => {
+    if (pendingLogoPreview) {
+      URL.revokeObjectURL(pendingLogoPreview);
+    }
+    setPendingLogoFile(null);
+    setPendingLogoPreview("");
+  };
+
+  const handleLogoFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
+    e.target.value = "";
     if (!file) return;
-    if (!["image/jpeg", "image/jpg", "image/png", "image/webp"].includes(file.type)) {
-      toast.error("Invalid file format. Please upload JPG, JPEG, PNG, or WEBP image.");
-      return;
-    }
-    if (file.size > 2 * 1024 * 1024) {
-      toast.error("Logo file size must be less than 2 MB.");
-      return;
-    }
-    setLogoUploading(true);
-    try {
-      const uploadedUrl = await uploadToCloudinary(
-        file,
-        settings?.cloudinarySettings?.uploadPreset,
-        settings?.cloudinarySettings?.cloudName,
-        settings?.cloudinarySettings?.enabled !== false
+    if (settings?.cloudinarySettings?.uploadsPaused) {
+      toast.error(
+        settings.cloudinarySettings.uploadsPausedReason ||
+          "Image uploads are temporarily paused to protect free-tier media quota."
       );
-      update("logoUrl", uploadedUrl);
-      toast.success("Logo uploaded successfully!");
-    } catch (err: any) {
-      toast.error(err?.message || "Failed to upload logo image.");
-    } finally {
-      setLogoUploading(false);
-      e.target.value = "";
+      return;
     }
+    if (settings?.cloudinarySettings?.enabled === false) {
+      toast.error("Image uploads are currently disabled by the Webmaster.");
+      return;
+    }
+    const validation = validateImageFile(file, { kind: "group_logo" });
+    if (!validation.valid) {
+      toast.error(validation.error || "Invalid logo image file.");
+      return;
+    }
+    if (pendingLogoPreview) {
+      URL.revokeObjectURL(pendingLogoPreview);
+    }
+    const previewUrl = URL.createObjectURL(file);
+    setPendingLogoFile(file);
+    setPendingLogoPreview(previewUrl);
+    update("logoUrl", "");
+    toast.success("Logo selected. It will upload when you submit your community.");
   };
 
   const validate = (): string | null => {
@@ -326,7 +351,7 @@ export default function Submit() {
       maxTags: groupLimits.maxTags,
     });
     if (!tagCheck.valid) return tagCheck.error || "7. Enter valid comma-separated tags.";
-    if (groupLimits.requireGroupLogo && !form.logoUrl.trim()) {
+    if (groupLimits.requireGroupLogo && !form.logoUrl.trim() && !pendingLogoFile) {
       return "8. Group Logo is required by Webmaster settings.";
     }
     if (!form.state) return "9. State is required";
@@ -394,7 +419,27 @@ export default function Submit() {
     }
 
     setSubmitting(true);
+    let uploadedPublicId = "";
     try {
+      let finalLogoUrl = form.logoUrl.trim();
+      let visitorTurnstileGrant: string | undefined;
+
+      if (pendingLogoFile) {
+        setLogoUploading(true);
+        try {
+          const uploaded = await uploadMediaToCloudinary(pendingLogoFile, {
+            kind: "group_logo",
+            cloudinarySettings: settings?.cloudinarySettings,
+            turnstileToken: !user ? turnstileToken : undefined,
+          });
+          finalLogoUrl = uploaded.url;
+          uploadedPublicId = uploaded.publicId;
+          visitorTurnstileGrant = uploaded.visitorTurnstileGrant;
+        } finally {
+          setLogoUploading(false);
+        }
+      }
+
       const categoryName = categories.find((c) => c.id === form.categoryId)?.name || "";
 
       if (user) {
@@ -414,7 +459,8 @@ export default function Submit() {
           minimumAge: form.minimumAge || "All Ages",
           tags: tagCheck.tags,
           joinUrl: form.joinUrl.trim(),
-          logoUrl: form.logoUrl.trim(),
+          logoUrl: finalLogoUrl,
+          ...(uploadedPublicId ? { logoPublicId: uploadedPublicId } : {}),
           submittedBy: user.uid,
           submittedByName: profile?.displayName || user.displayName || user.email || "User",
           submittedByEmail: user.email || "",
@@ -442,18 +488,24 @@ export default function Submit() {
           minimumAge: form.minimumAge || "All Ages",
           tags: tagCheck.tags,
           joinUrl: form.joinUrl.trim(),
-          logoUrl: form.logoUrl.trim(),
+          logoUrl: finalLogoUrl,
+          ...(uploadedPublicId ? { logoPublicId: uploadedPublicId } : {}),
           submitterName: validateFullName(submitterName).formatted,
           submitterEmail: validateVisitorEmail(submitterEmail).cleanEmail,
           visitorConsent: termsAccepted,
           website: honeypot,
           turnstileToken,
+          ...(visitorTurnstileGrant ? { turnstileGrant: visitorTurnstileGrant } : {}),
         });
       }
 
+      clearPendingLogo();
       setPreviewOpen(false);
       setSubmitted(true);
     } catch (err: any) {
+      if (uploadedPublicId && user) {
+        void deleteMediaFromCloudinary(uploadedPublicId);
+      }
       console.error(err);
       if (err?.code === "VISITOR_VERIFICATION_UNAVAILABLE" || err?.status === 503) {
         setTurnstileStatus("unavailable");
@@ -995,26 +1047,58 @@ export default function Submit() {
               <div className="flex flex-col sm:flex-row gap-3">
                 <input
                   type="url"
-                  required={groupLimits.requireGroupLogo}
+                  required={groupLimits.requireGroupLogo && !pendingLogoFile}
                   value={form.logoUrl}
-                  onChange={(e) => update("logoUrl", e.target.value)}
+                  onChange={(e) => {
+                    if (e.target.value && pendingLogoFile) clearPendingLogo();
+                    update("logoUrl", e.target.value);
+                  }}
                   className={inputClass}
                   placeholder="https://yourdomain.com/logo.png"
                 />
-                <label className="px-4 py-3 bg-primary text-primary-foreground text-xs font-bold rounded-xl cursor-pointer hover:bg-primary/90 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap flex-shrink-0">
+                <label className="px-4 py-3 bg-primary text-primary-foreground text-xs font-bold rounded-xl cursor-pointer hover:bg-primary/90 transition inline-flex items-center justify-center gap-1.5 whitespace-nowrap flex-shrink-0 min-h-[44px]">
                   {logoUploading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CloudUpload className="w-4 h-4" />}
-                  {logoUploading ? "Uploading..." : "Upload Logo"}
+                  {logoUploading ? "Uploading..." : pendingLogoFile ? "Change Logo" : "Choose Logo"}
                   <input
                     type="file"
                     accept="image/jpeg,image/jpg,image/png,image/webp"
                     onChange={handleLogoFileUpload}
-                    disabled={logoUploading}
+                    disabled={logoUploading || submitting}
                     className="hidden"
                   />
                 </label>
               </div>
+              {(pendingLogoPreview || form.logoUrl.trim()) && (
+                <div className="mt-2.5 flex items-center gap-3 p-2.5 rounded-xl border border-border bg-muted/30">
+                  <img
+                    src={pendingLogoPreview || form.logoUrl.trim()}
+                    alt="Selected group logo preview"
+                    className="w-12 h-12 rounded-xl object-cover border border-border flex-shrink-0"
+                  />
+                  <div className="text-xs min-w-0 flex-1">
+                    <p className="font-semibold text-foreground truncate">
+                      {pendingLogoFile ? pendingLogoFile.name : "External logo URL preview"}
+                    </p>
+                    <p className="text-muted-foreground">
+                      {pendingLogoFile
+                        ? `${Math.round(pendingLogoFile.size / 1024)} KB • Uploads on final submit`
+                        : "Ready for submission"}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      clearPendingLogo();
+                      update("logoUrl", "");
+                    }}
+                    className="px-2.5 py-1.5 text-xs font-semibold text-destructive hover:bg-destructive/10 rounded-lg transition"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
               <p className="text-[11px] text-muted-foreground mt-1">
-                Paste an image URL or upload JPG/PNG/WEBP (max 2MB).{" "}
+                Paste an image URL or choose JPG/PNG/WEBP (max 2MB; uploaded securely via Cloudinary when you submit).{" "}
                 {groupLimits.requireGroupLogo
                   ? "A group logo is required."
                   : `Otherwise, LinkCloud shows the official ${form.platform} icon.`}
@@ -1086,10 +1170,11 @@ export default function Submit() {
                 <select
                   required
                   value={form.city}
+                  disabled={!form.state || !form.district}
                   onChange={(e) => update("city", e.target.value)}
-                  className={`${inputClass} cursor-pointer`}
+                  className={`${inputClass} cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed`}
                 >
-                  <option value="">Select City</option>
+                  <option value="">{form.district ? "Select City" : "Select District First"}</option>
                   {cities.map((c) => (
                     <option key={c.id} value={c.name}>
                       {isLocationOptionDisabled(c) ? `${c.name} (Disabled)` : c.name}
@@ -1102,12 +1187,19 @@ export default function Submit() {
               ) : (
                 <input
                   required
+                  disabled={!form.state || !form.district}
                   value={form.city}
                   onChange={(e) => update("city", e.target.value)}
-                  className={inputClass}
-                  placeholder="e.g. Mumbai, Bengaluru, Jaipur"
+                  className={`${inputClass} disabled:opacity-50 disabled:cursor-not-allowed`}
+                  placeholder={form.district ? "e.g. Mumbai, Bengaluru, Jaipur" : "Select District First"}
                 />
               )}
+              <CityRequestInline
+                state={form.state}
+                district={form.district}
+                currentCity={form.city}
+                onApplyCity={(name) => update("city", name)}
+              />
             </div>
           </div>
         </div>
@@ -1355,8 +1447,8 @@ export default function Submit() {
             <div className="p-5 bg-background border border-border rounded-2xl space-y-4 shadow-sm">
               <div className="flex items-center gap-4">
                 <div className="w-16 h-16 rounded-2xl bg-muted border border-border overflow-hidden flex-shrink-0 flex items-center justify-center font-bold text-xl uppercase text-muted-foreground">
-                  {form.logoUrl ? (
-                    <img src={form.logoUrl} alt="" className="w-full h-full object-cover" />
+                  {pendingLogoPreview || form.logoUrl ? (
+                    <img src={pendingLogoPreview || form.logoUrl} alt="" className="w-full h-full object-cover" />
                   ) : (
                     <PlatformIcon platform={form.platform} className="w-8 h-8" />
                   )}

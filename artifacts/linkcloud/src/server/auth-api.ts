@@ -23,6 +23,7 @@ import {
 import { maskEmailAddress } from "../lib/email-templates.ts";
 import { normalizeIndianMobileNumber, validateFullName } from "../lib/group-validation.ts";
 import { dispatchManagedTemplateEmail } from "../lib/managed-email-dispatch.ts";
+import { destroyCloudinaryPublicIdServer } from "./media-core.ts";
 import {
   isConfiguredServerWebmasterUid,
   resolveBootstrapAccountUid,
@@ -1623,6 +1624,14 @@ export async function handleAuthDeleteAccount(
 
     await batch.commit();
 
+    const selfAvatar =
+      (typeof userData?.avatarPublicId === "string" && userData.avatarPublicId) ||
+      (typeof userData?.photoURL === "string" && userData.photoURL) ||
+      "";
+    if (selfAvatar) {
+      await destroyCloudinaryPublicIdServer({ publicIdOrUrl: selfAvatar, env: process.env as any }).catch(() => {});
+    }
+
     try {
       await adminAuth.deleteUser(uid);
     } catch (authErr: any) {
@@ -2041,7 +2050,7 @@ export async function handleAuthRecoverUsername(
       req
     );
   } catch (err: any) {
-    console.error("[Auth API] Recover username error:", err?.message || "unexpected");
+    console.error("[Auth API] Recover username error:", err?.code || err?.name || "unexpected");
     sendJson(res, { error: "Unable to process recovery request right now." }, 500, req);
   }
 }
@@ -2261,7 +2270,7 @@ export async function handleAuthSecurityEvent(
 
     sendJson(res, { error: "Unsupported security event action." }, 400, req);
   } catch (err: any) {
-    console.error("[Auth API] Security event error:", err?.message || "unexpected");
+    console.error("[Auth API] Security event error:", err?.code || err?.name || "unexpected");
     sendJson(res, { error: "Failed to process security event." }, 500, req);
   }
 }

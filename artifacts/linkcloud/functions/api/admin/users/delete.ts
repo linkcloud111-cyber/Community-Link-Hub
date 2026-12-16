@@ -1,9 +1,10 @@
-import { canonicalGmailKey } from "../../../src/lib/auth-policy";
-import { maskEmailAddress } from "../../../src/lib/email-templates";
-import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
-import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
-import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
-import { createCfMailStore } from "../_mail-store";
+import { canonicalGmailKey } from "../../../../src/lib/auth-policy";
+import { maskEmailAddress } from "../../../../src/lib/email-templates";
+import { normalizeIndianMobileNumber } from "../../../../src/lib/group-validation";
+import { dispatchManagedTemplateEmail } from "../../../../src/lib/managed-email-dispatch";
+import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
+import { createCfMailStore } from "../../_mail-store";
+import { destroyCloudinaryPublicIdServer } from "../../../../src/server/media-core";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../../email-change/_common";
 import { getGoogleAccessToken, getServiceAccount } from "../../email-change/_firebase-admin";
 import {
@@ -235,6 +236,13 @@ export async function onRequestPost(context: {
 
     // 5. Remove user document, pendingRegistrations, authThrottle, and identity indexes
     await firestoreDeleteDoc(`users/${encodedTargetUid}`, env);
+    const targetAvatar =
+      (typeof targetUserDoc?.avatarPublicId === "string" && targetUserDoc.avatarPublicId) ||
+      (typeof targetUserDoc?.photoURL === "string" && targetUserDoc.photoURL) ||
+      "";
+    if (targetAvatar) {
+      await destroyCloudinaryPublicIdServer({ publicIdOrUrl: targetAvatar, env }).catch(() => {});
+    }
     await firestoreDeleteDoc(`pendingRegistrations/${encodedTargetUid}`, env).catch(() => {});
     await firestoreDeleteDoc(`authThrottle/lock_${encodedTargetUid}`, env).catch(() => {});
     for (const ek of Array.from(new Set([targetEmail, targetCanonicalEmail].filter(Boolean)))) {

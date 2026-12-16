@@ -4,6 +4,7 @@ import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
 import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { createCfMailStore } from "../_mail-store";
+import { destroyCloudinaryPublicIdServer } from "../../../src/server/media-core";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
 import {
   getGoogleAccessToken,
@@ -187,6 +188,14 @@ export async function onRequestPost(context: {
     await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env).catch(() => {});
     await firestoreDeleteDoc(`authThrottle/lock_${encodedUid}`, env).catch(() => {});
     await firestoreDeleteDoc(`users/${encodedUid}`, env).catch(() => {});
+
+    const avatarTarget =
+      (typeof userDoc?.avatarPublicId === "string" && userDoc.avatarPublicId) ||
+      (typeof userDoc?.photoURL === "string" && userDoc.photoURL) ||
+      "";
+    if (avatarTarget) {
+      await destroyCloudinaryPublicIdServer({ publicIdOrUrl: avatarTarget, env }).catch(() => {});
+    }
 
     // 6. Delete Firebase Auth user (MUST succeed before dispatching confirmation)
     const accessToken = await getGoogleAccessToken(serviceAccount);

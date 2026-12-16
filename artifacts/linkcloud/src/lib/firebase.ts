@@ -18,7 +18,6 @@ import {
   memoryLruGarbageCollector,
   type Firestore,
 } from "firebase/firestore";
-import { getStorage, type FirebaseStorage } from "firebase/storage";
 
 // Suppress internal transport-level WebChannel reconnect warnings while preserving real error logging
 setLogLevel("silent");
@@ -57,7 +56,6 @@ const firebaseConfig = {
 let app: FirebaseApp;
 let auth: Auth;
 let db: Firestore;
-let storage: FirebaseStorage;
 
 const isNewApp = getApps().length === 0;
 try {
@@ -105,7 +103,6 @@ try {
       db = getFirestore(app);
     }
   }
-  storage = getStorage(app);
 } catch (err) {
   console.warn("[Firebase] Initialization issue, creating safe fallback instance:", err);
   app = (getApps()[0] || {}) as FirebaseApp;
@@ -119,14 +116,9 @@ try {
   } catch {
     db = {} as Firestore;
   }
-  try {
-    storage = getStorage(app);
-  } catch {
-    storage = {} as FirebaseStorage;
-  }
 }
 
-export { app, auth, db, storage };
+export { app, auth, db };
 
 // Google Authentication Provider
 export const googleProvider = new GoogleAuthProvider();

@@ -49,6 +49,7 @@ import {
 import { invalidateNodeSeoCaches } from "./seo-endpoints.ts";
 import { resolveServerWebmasterUid, isConfiguredServerWebmasterUid } from "../lib/webmaster-config.ts";
 import { buildCorsHeaders } from "../lib/cors-config.ts";
+import { consumeVisitorTurnstileGrant } from "./media-core.ts";
 
 const TURNSTILE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FRIENDLY_VISITOR_UNAVAILABLE_MSG =
@@ -430,37 +431,48 @@ export async function handleGroupSubmitRequest(
         );
         return;
       }
-      const tsCheck = await verifyTurnstileToken({
-        secretKey: turnstileCfg.secretKey,
-        token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
-        remoteIp: clientIp,
-      });
-      if (!tsCheck.ok) {
-        if (tsCheck.misconfigured || tsCheck.serviceUnavailable) {
-          await notifyNodeWebmasterTurnstileUnavailableOnce24h(
-            firestore,
-            tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable"
-          );
+      const grantRaw = typeof body.turnstileGrant === "string" ? body.turnstileGrant.trim() : "";
+      let grantedByMediaSign = false;
+      if (grantRaw) {
+        grantedByMediaSign = await consumeVisitorTurnstileGrant({
+          store: createNodeMailStore(firestore),
+          grant: grantRaw,
+          clientIp,
+        });
+      }
+      if (!grantedByMediaSign) {
+        const tsCheck = await verifyTurnstileToken({
+          secretKey: turnstileCfg.secretKey,
+          token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
+          remoteIp: clientIp,
+        });
+        if (!tsCheck.ok) {
+          if (tsCheck.misconfigured || tsCheck.serviceUnavailable) {
+            await notifyNodeWebmasterTurnstileUnavailableOnce24h(
+              firestore,
+              tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable"
+            );
+            sendJson(
+              res,
+              {
+                success: false,
+                error: FRIENDLY_VISITOR_UNAVAILABLE_MSG,
+                code: "VISITOR_VERIFICATION_UNAVAILABLE",
+                signInUrl: "/login?redirect=%2Fsubmit",
+              },
+              503,
+              req
+            );
+            return;
+          }
           sendJson(
             res,
-            {
-              success: false,
-              error: FRIENDLY_VISITOR_UNAVAILABLE_MSG,
-              code: "VISITOR_VERIFICATION_UNAVAILABLE",
-              signInUrl: "/login?redirect=%2Fsubmit",
-            },
-            503,
+            { success: false, error: tsCheck.error || "Verification check did not pass. Please retry." },
+            400,
             req
           );
           return;
         }
-        sendJson(
-          res,
-          { success: false, error: tsCheck.error || "Verification check did not pass. Please retry." },
-          400,
-          req
-        );
-        return;
       }
 
       const nowMs = Date.now();
