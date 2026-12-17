@@ -1,4 +1,5 @@
-import { checkAndConsumeHourlyRate } from "../../../src/lib/auth-throttle";
+import { formatBlockedAccountMessage } from "../../../src/lib/auth-policy";
+import { checkAndConsumeDualHourlyRate } from "../../../src/lib/auth-throttle";
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
 import {
   isConfiguredServerWebmasterUid,
@@ -6,6 +7,8 @@ import {
   resolveServerWebmasterUid,
 } from "../../../src/lib/webmaster-config";
 import { createCfMailStore } from "../_mail-store";
+import { createCfUsernameStore } from "../_username-store";
+import { reserveUniqueUsername } from "../../../src/server/username-core";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
 import {
   adminCreateCustomToken,
@@ -68,8 +71,12 @@ export async function onRequestPost(context: {
     return errorResponse("Phone number not verified in authentication token.", 400, undefined, {}, request, env);
   }
 
+  const clientIp =
+    request.headers.get("cf-connecting-ip") ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "edge-unknown";
   const store = createCfMailStore(env);
-  const otpRate = await checkAndConsumeHourlyRate(store, "lotp", phoneNumber);
+  const otpRate = await checkAndConsumeDualHourlyRate(store, "lotp", phoneNumber, clientIp);
   if (!otpRate.allowed) {
     return errorResponse(
       otpRate.error || "Too many mobile OTP sign-in requests. Please try again later.",
@@ -82,6 +89,7 @@ export async function onRequestPost(context: {
   }
 
   let createdAuthUid = "";
+  let reservedUsername = "";
   let accessToken = "";
 
   try {
@@ -116,10 +124,31 @@ export async function onRequestPost(context: {
         userDoc?.suspended === true ||
         userDoc?.banned === true
       ) {
+        const isDeleted = status === "deleted";
+        const isBanned = status === "banned" || userDoc?.banned === true;
+        const kind = isDeleted ? "deleted" : isBanned ? "banned" : "suspended";
+        const reason = isBanned
+          ? userDoc?.banReason || userDoc?.moderationReason || "Policy violation"
+          : userDoc?.suspensionReason || userDoc?.moderationReason || "Temporary moderation hold";
+        const blocked = formatBlockedAccountMessage(kind, {
+          decisionId: userDoc?.decisionId || null,
+          appealReference: userDoc?.appealReference || null,
+          suspendedUntil: userDoc?.suspendedUntil || null,
+          suspensionDuration: userDoc?.suspensionDuration || null,
+          reason,
+        });
         return errorResponse(
-          userDoc?.moderationReason || "Your account has been suspended or disabled. Please contact support.",
+          blocked.message,
           403,
-          { code: status === "banned" ? "ACCOUNT_BANNED" : "ACCOUNT_SUSPENDED", suspendedUntil: userDoc?.suspendedUntil || null },
+          {
+            code: isDeleted ? "ACCOUNT_DELETED" : isBanned ? "ACCOUNT_BANNED" : "ACCOUNT_SUSPENDED",
+            title: blocked.title,
+            reason: isDeleted ? undefined : reason,
+            suspendedUntil: isBanned || isDeleted ? null : userDoc?.suspendedUntil || null,
+            suspensionDuration: isBanned || isDeleted ? null : userDoc?.suspensionDuration || null,
+            decisionId: isBanned ? userDoc?.decisionId || null : null,
+            appealReference: isBanned ? userDoc?.appealReference || null : null,
+          },
           {},
           request,
           env
@@ -154,6 +183,7 @@ export async function onRequestPost(context: {
           success: true,
           uid: existingUid,
           accountUid: existingIndex.accountUid || existingUid,
+          username: userDoc?.username || undefined,
           customToken,
           isNew: false,
         },
@@ -243,12 +273,20 @@ export async function onRequestPost(context: {
       throw new Error(`IdentityToolkit phone signUp failed: ${errText || signUpRes.status}`);
     }
     createdAuthUid = candidateUid;
+    const usernameAdapter = createCfUsernameStore(env);
+    reservedUsername = await reserveUniqueUsername(
+      usernameAdapter,
+      `User ${phoneNumber.slice(-4)}`,
+      candidateUid,
+      candidateUid
+    );
 
     await firestoreSetDoc(
       `users/${encodeURIComponent(candidateUid)}`,
       {
         uid: candidateUid,
         accountUid: candidateUid,
+        username: reservedUsername,
         displayName: `User ${phoneNumber.slice(-4)}`,
         email: "",
         phone: phoneNumber,
@@ -298,6 +336,7 @@ export async function onRequestPost(context: {
         success: true,
         uid: candidateUid,
         accountUid: candidateUid,
+        username: reservedUsername,
         customToken,
         isNew: true,
       },
@@ -319,6 +358,9 @@ export async function onRequestPost(context: {
       await Promise.allSettled([
         firestoreDeleteDoc(`users/${encodeURIComponent(createdAuthUid)}`, env),
         firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(phoneNumber)}`, env),
+        reservedUsername
+          ? firestoreDeleteDoc(`usernameRegistry/${encodeURIComponent(reservedUsername)}`, env)
+          : Promise.resolve(),
       ]);
     }
     const msg = String(err?.message || "");

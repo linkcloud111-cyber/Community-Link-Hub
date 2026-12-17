@@ -16,9 +16,22 @@ import {
   FileWarning,
   RefreshCw,
   Info,
+  Eye,
+  EyeOff,
+  AlertCircle,
 } from "lucide-react";
+import { EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
+import { auth } from "@/lib/firebase";
 import { toast } from "sonner";
 import type { UserProfile } from "@/lib/types";
+import {
+  DELETION_REASON_MAX_LENGTH,
+  DELETION_REJECT_COOLDOWN_DAYS,
+  DELETION_REJECT_COOLDOWN_MS,
+  MS_PER_DAY,
+  MS_PER_HOUR,
+  MS_PER_MINUTE,
+} from "@/lib/auth-policy";
 
 interface AccountSecuritySectionProps {
   profile: UserProfile | null;
@@ -42,8 +55,27 @@ export function AccountSecuritySection({
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [confirmedCheck, setConfirmedCheck] = useState(false);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [passwordError, setPasswordError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
+
+  const activeAuthUser = auth.currentUser;
+  const isPasswordUser = Boolean(
+    activeAuthUser?.providerData?.some((p) => p.providerId === "password") &&
+      activeAuthUser?.email
+  );
+
+  const closeDeletionModal = () => {
+    if (submitting) return;
+    setDeletionModalOpen(false);
+    setReason("");
+    setConfirmedCheck(false);
+    setCurrentPassword("");
+    setShowCurrentPassword(false);
+    setPasswordError(null);
+  };
 
   // Time ticker for countdown
   const [currentTime, setCurrentTime] = useState(Date.now());
@@ -118,7 +150,7 @@ export function AccountSecuritySection({
           : typeof profile.deletionRejectedAt === "number"
           ? profile.deletionRejectedAt
           : new Date(profile.deletionRejectedAt as any).getTime();
-      cooldownEndMs = rejectedTime + 7 * 24 * 60 * 60 * 1000;
+      cooldownEndMs = rejectedTime + DELETION_REJECT_COOLDOWN_MS;
     }
 
     const remainingMs = cooldownEndMs - currentTime;
@@ -126,9 +158,9 @@ export function AccountSecuritySection({
       return { active: false, days: 0, hours: 0, minutes: 0, text: "Cooldown period expired." };
     }
 
-    const days = Math.floor(remainingMs / (24 * 60 * 60 * 1000));
-    const hours = Math.floor((remainingMs % (24 * 60 * 60 * 1000)) / (60 * 60 * 1000));
-    const minutes = Math.floor((remainingMs % (60 * 60 * 1000)) / (60 * 1000));
+    const days = Math.floor(remainingMs / MS_PER_DAY);
+    const hours = Math.floor((remainingMs % MS_PER_DAY) / MS_PER_HOUR);
+    const minutes = Math.floor((remainingMs % MS_PER_HOUR) / MS_PER_MINUTE);
 
     let text = "";
     if (days > 0) text = `${days} day${days > 1 ? "s" : ""} ${hours} hour${hours !== 1 ? "s" : ""}`;
@@ -142,23 +174,46 @@ export function AccountSecuritySection({
 
   const handleSubmitRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!reason.trim()) {
-      toast.error("Please provide a reason for your deletion request.");
-      return;
-    }
+    setPasswordError(null);
     if (!confirmedCheck) {
       toast.error("Please check the confirmation box to proceed.");
+      return;
+    }
+    if (isPasswordUser && !currentPassword) {
+      setPasswordError("Please enter your current password to confirm.");
       return;
     }
 
     setSubmitting(true);
     try {
-      await onRequestDeletion(reason.trim());
+      if (isPasswordUser && activeAuthUser?.email) {
+        const credential = EmailAuthProvider.credential(
+          activeAuthUser.email,
+          currentPassword
+        );
+        await reauthenticateWithCredential(activeAuthUser, credential);
+      }
+      await onRequestDeletion(reason.trim().slice(0, DELETION_REASON_MAX_LENGTH));
       setDeletionModalOpen(false);
       setReason("");
       setConfirmedCheck(false);
+      setCurrentPassword("");
+      setShowCurrentPassword(false);
+      setPasswordError(null);
     } catch (err: any) {
-      toast.error(err.message || "Failed to submit deletion request.");
+      const code = err?.code || "";
+      if (
+        code === "auth/wrong-password" ||
+        code === "auth/invalid-credential" ||
+        code === "auth/invalid-login-credentials"
+      ) {
+        setPasswordError("Incorrect current password. Please try again.");
+        toast.error("Incorrect current password.");
+      } else if (code === "auth/too-many-requests") {
+        toast.error("Too many attempts. Please wait a few minutes and try again.");
+      } else {
+        toast.error(err?.message || "Failed to submit deletion request.");
+      }
     } finally {
       setSubmitting(false);
     }
@@ -227,14 +282,21 @@ export function AccountSecuritySection({
               Account UID (Permanent)
             </span>
             <div className="flex items-center justify-between gap-2 min-w-0">
-              <span className="font-mono text-sm font-bold text-purple-700 dark:text-purple-300 truncate">
-                {accountUid}
-              </span>
+              <div className="min-w-0">
+                <span className="font-mono text-sm font-bold text-purple-700 dark:text-purple-300 truncate block">
+                  {accountUid}
+                </span>
+                {profile?.username && (
+                  <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 truncate block">
+                    @{profile.username}
+                  </span>
+                )}
+              </div>
               <button
                 type="button"
                 id="copy-account-uid-btn"
                 onClick={handleCopyUid}
-                className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-lg text-slate-400 hover:text-purple-600 dark:hover:text-purple-300 hover:bg-purple-100/50 dark:hover:bg-purple-900/30 transition flex-shrink-0"
+                className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-lg text-slate-400 hover:text-purple-600 dark:hover:text-purple-300 hover:bg-purple-100/50 dark:hover:bg-purple-900/30 transition flex-shrink-0"
                 title="Copy Account UID"
                 aria-label="Copy Account UID"
               >
@@ -358,7 +420,7 @@ export function AccountSecuritySection({
                   type="button"
                   id="open-deletion-modal-btn"
                   onClick={() => setDeletionModalOpen(true)}
-                  className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200 dark:border-rose-800 transition flex-shrink-0"
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200 dark:border-rose-800 transition flex-shrink-0"
                 >
                   <Trash2 className="w-4 h-4" />
                   <span>Request Account Deletion</span>
@@ -416,7 +478,7 @@ export function AccountSecuritySection({
                 type="button"
                 id="cancel-deletion-request-btn"
                 onClick={() => setCancelModalOpen(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 transition flex-shrink-0"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-600 transition flex-shrink-0"
               >
                 <span>Cancel Request</span>
               </button>
@@ -435,7 +497,7 @@ export function AccountSecuritySection({
                     Deletion Request Rejected by Webmaster
                   </h4>
                   <p className="text-xs text-rose-800/90 dark:text-rose-300/90 leading-relaxed">
-                    Your previous request for account deletion was reviewed and rejected. An exact 7-day security cooldown is enforced before a new request can be submitted.
+                    Your previous request for account deletion was reviewed and rejected. A {DELETION_REJECT_COOLDOWN_DAYS}-day security cooldown is enforced before a new request can be submitted.
                   </p>
                 </div>
               </div>
@@ -462,6 +524,14 @@ export function AccountSecuritySection({
                     </p>
                   </div>
                 )}
+                {profile?.deletionRejectionNextSteps && (
+                  <div className="sm:col-span-2">
+                    <span className="text-rose-700/80 dark:text-rose-400/80 font-medium">Next Steps:</span>
+                    <p className="mt-0.5 p-2.5 rounded-lg bg-white/80 dark:bg-slate-900/50 border border-rose-200/60 dark:border-rose-800/40 text-rose-900 dark:text-rose-200">
+                      {profile.deletionRejectionNextSteps}
+                    </p>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -472,7 +542,7 @@ export function AccountSecuritySection({
                 <span>
                   {cooldownInfo?.active
                     ? `New deletion requests can be submitted after ${cooldownInfo.text}.`
-                    : "The 7-day cooldown period has ended. You may now submit a new request if needed."}
+                    : `The ${DELETION_REJECT_COOLDOWN_DAYS}-day cooldown period has ended. You may now submit a new request if needed.`}
                 </span>
               </div>
 
@@ -481,7 +551,7 @@ export function AccountSecuritySection({
                 id="request-deletion-again-btn"
                 onClick={() => setDeletionModalOpen(true)}
                 disabled={Boolean(cooldownInfo?.active)}
-                className={`inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition flex-shrink-0 ${
+                className={`min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition flex-shrink-0 ${
                   cooldownInfo?.active
                     ? "bg-slate-200 dark:bg-slate-800 text-slate-400 cursor-not-allowed border border-slate-300 dark:border-slate-700"
                     : "text-rose-700 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 hover:bg-rose-100 dark:hover:bg-rose-900/60 border border-rose-200 dark:border-rose-800"
@@ -503,20 +573,26 @@ export function AccountSecuritySection({
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
           <div
             className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
-            onClick={() => !submitting && setDeletionModalOpen(false)}
+            onClick={closeDeletionModal}
           />
-          <div className="relative w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-150">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="deletion-modal-title"
+            className="relative w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden z-10 max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150"
+          >
             {/* Modal Header */}
             <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3 bg-rose-50/50 dark:bg-rose-950/20">
               <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-900/60 flex items-center justify-center text-rose-600 dark:text-rose-300 flex-shrink-0">
                 <FileWarning className="w-5 h-5" />
               </div>
               <div>
-                <h3 className="text-lg font-bold text-slate-900 dark:text-white">
+                <h3 id="deletion-modal-title" className="text-lg font-bold text-slate-900 dark:text-white">
                   Request Permanent Account Deletion
                 </h3>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   LinkCloud Account UID: <span className="font-mono font-bold text-purple-600">{accountUid}</span>
+                  {profile?.username ? <span className="ml-1.5 font-mono">(@{profile.username})</span> : null}
                 </p>
               </div>
             </div>
@@ -534,24 +610,87 @@ export function AccountSecuritySection({
                 </p>
               </div>
 
-              {/* Reason Field */}
+              {/* Reason Field (Optional) */}
               <div className="space-y-1.5">
-                <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
-                  Reason for Account Deletion <span className="text-rose-500">*</span>
-                </label>
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="deletion-reason-input"
+                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+                  >
+                    Reason for Account Deletion{" "}
+                    <span className="text-slate-400 font-medium normal-case">(Optional)</span>
+                  </label>
+                  <span className="text-[11px] font-mono text-slate-400">
+                    {reason.length}/{DELETION_REASON_MAX_LENGTH}
+                  </span>
+                </div>
                 <textarea
                   id="deletion-reason-input"
-                  required
                   rows={3}
+                  maxLength={DELETION_REASON_MAX_LENGTH}
                   value={reason}
-                  onChange={(e) => setReason(e.target.value)}
-                  placeholder="Please specify why you wish to delete your LinkCloud account..."
+                  onChange={(e) => setReason(e.target.value.slice(0, DELETION_REASON_MAX_LENGTH))}
+                  placeholder="Optional: tell us why you wish to delete your account..."
                   className="w-full px-3.5 py-2.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-600 focus:outline-none resize-none"
                 />
               </div>
 
+              {/* Current Password Re-auth (password-linked users) */}
+              {isPasswordUser && (
+                <div className="space-y-1.5">
+                  <label
+                    htmlFor="deletion-current-password"
+                    className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+                  >
+                    Current Password <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="deletion-current-password"
+                      type={showCurrentPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      required
+                      value={currentPassword}
+                      onChange={(e) => {
+                        setCurrentPassword(e.target.value);
+                        if (passwordError) setPasswordError(null);
+                      }}
+                      placeholder="Enter your current password to confirm"
+                      aria-invalid={Boolean(passwordError)}
+                      aria-describedby={passwordError ? "deletion-password-error" : undefined}
+                      className={`w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-xl text-sm border bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:outline-none focus:ring-2 ${
+                        passwordError
+                          ? "border-rose-500 focus:ring-rose-500"
+                          : "border-slate-200 dark:border-slate-700 focus:ring-purple-600"
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCurrentPassword((prev) => !prev)}
+                      className="absolute right-0 top-0 min-h-[44px] min-w-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 dark:hover:text-slate-300 rounded-lg"
+                      aria-label={showCurrentPassword ? "Hide current password" : "Show current password"}
+                    >
+                      {showCurrentPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                  {passwordError && (
+                    <p
+                      id="deletion-password-error"
+                      role="alert"
+                      className="text-[11px] font-medium text-rose-600 dark:text-rose-400 flex items-center gap-1"
+                    >
+                      <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" />
+                      <span>{passwordError}</span>
+                    </p>
+                  )}
+                </div>
+              )}
+
               {/* Confirmation Checkbox */}
-              <label className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 cursor-pointer select-none">
+              <label
+                htmlFor="confirm-deletion-checkbox"
+                className="flex items-start gap-3 p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 cursor-pointer select-none"
+              >
                 <input
                   type="checkbox"
                   id="confirm-deletion-checkbox"
@@ -560,17 +699,17 @@ export function AccountSecuritySection({
                   className="mt-0.5 rounded border-slate-300 text-purple-600 focus:ring-purple-600 w-4 h-4"
                 />
                 <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 leading-tight">
-                  I understand that account deletion is permanent and cannot be undone once approved by the Webmaster.
+                  I understand that an approved deletion is permanent.
                 </span>
               </label>
 
               {/* Action Buttons */}
-              <div className="flex items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
+              <div className="flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-3 pt-3 border-t border-slate-100 dark:border-slate-800">
                 <button
                   type="button"
                   disabled={submitting}
-                  onClick={() => setDeletionModalOpen(false)}
-                  className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition"
+                  onClick={closeDeletionModal}
+                  className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition"
                 >
                   Cancel
                 </button>
@@ -578,8 +717,8 @@ export function AccountSecuritySection({
                 <button
                   type="submit"
                   id="submit-deletion-request-btn"
-                  disabled={submitting || !confirmedCheck || !reason.trim()}
-                  className="inline-flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 transition shadow-sm"
+                  disabled={submitting || !confirmedCheck || (isPasswordUser && !currentPassword)}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2 rounded-xl text-xs font-bold text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm"
                 >
                   {submitting ? (
                     <>
@@ -630,7 +769,7 @@ export function AccountSecuritySection({
                 type="button"
                 disabled={cancelling}
                 onClick={() => setCancelModalOpen(false)}
-                className="px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition"
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition"
               >
                 Back
               </button>
@@ -640,7 +779,7 @@ export function AccountSecuritySection({
                 id="confirm-cancel-deletion-btn"
                 disabled={cancelling}
                 onClick={handleExecuteCancel}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-50 transition shadow-sm"
+                className="min-h-[44px] inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-50 transition shadow-sm"
               >
                 {cancelling ? (
                   <>

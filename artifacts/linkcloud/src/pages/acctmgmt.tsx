@@ -17,10 +17,18 @@ import {
   HelpCircle,
   RotateCcw,
   Cloud,
-  Check,
 } from "lucide-react";
 import { toast } from "sonner";
 import { auth } from "@/lib/firebase";
+import { resendVerificationEmail } from "@/lib/auth";
+import {
+  FIREBASE_NATIVE_LINK_VALIDITY_TEXT,
+  HOURLY_RATE_LIMIT_MAX,
+  HOURLY_RATE_LIMIT_WINDOW_MS,
+  PASSWORD_MIN_LENGTH,
+  RESEND_COOLDOWN_SEC,
+} from "@/lib/auth-policy";
+import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePageSEO } from "@/lib/page-meta";
 import {
@@ -38,6 +46,37 @@ import {
   type AccountActionMode,
   type ActionHandlerDeps,
 } from "@/lib/firebase-action-handler";
+
+const RESET_REQ_STORAGE_KEY = "acctmgmt_reset_req_ts";
+const VERIFY_REQ_STORAGE_KEY = "acctmgmt_verify_req_ts";
+
+function readHourlyTimestamps(key: string): number[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const cutoff = Date.now() - HOURLY_RATE_LIMIT_WINDOW_MS;
+    return parsed
+      .map((n) => Number(n))
+      .filter((n) => Number.isFinite(n) && n > cutoff);
+  } catch {
+    return [];
+  }
+}
+
+function recordHourlyTimestamp(key: string): number[] {
+  const next = [...readHourlyTimestamps(key), Date.now()];
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(key, JSON.stringify(next));
+    } catch {
+      // ignore storage quota errors
+    }
+  }
+  return next;
+}
 
 export default function AcctMgmtPage() {
   usePageSEO({
@@ -76,13 +115,21 @@ export default function AcctMgmtPage() {
   const [resetInlineError, setResetInlineError] = useState<string | null>(null);
   const [submittingAction, setSubmittingAction] = useState<boolean>(false);
 
-  // Expired Reset -> Request New Link form
+  // Expired / Invalid -> Send a new link state (60s cooldown + 5/hr cap)
   const [requestResetEmail, setRequestResetEmail] = useState<string>("");
   const [requestResetPending, setRequestResetPending] = useState<boolean>(false);
   const [requestResetFeedback, setRequestResetFeedback] = useState<{
     ok: boolean;
     text: string;
   } | null>(null);
+  const [resetCooldownSec, setResetCooldownSec] = useState<number>(0);
+
+  const [requestVerifyPending, setRequestVerifyPending] = useState<boolean>(false);
+  const [requestVerifyFeedback, setRequestVerifyFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [verifyCooldownSec, setVerifyCooldownSec] = useState<number>(0);
 
   const inspectingRef = useRef(false);
   const hasAutoInspectedRef = useRef(false);
@@ -191,6 +238,22 @@ export default function AcctMgmtPage() {
     hasAutoInspectedRef.current = true;
     runInspection();
   }, [runInspection]);
+
+  useEffect(() => {
+    if (resetCooldownSec <= 0) return;
+    const id = setInterval(() => {
+      setResetCooldownSec((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [resetCooldownSec]);
+
+  useEffect(() => {
+    if (verifyCooldownSec <= 0) return;
+    const id = setInterval(() => {
+      setVerifyCooldownSec((s) => (s > 1 ? s - 1 : 0));
+    }, 1000);
+    return () => clearInterval(id);
+  }, [verifyCooldownSec]);
 
   const handleContinueNavigation = () => {
     if (safeContinueUrl) {
@@ -303,17 +366,38 @@ export default function AcctMgmtPage() {
     }
   };
 
+  const resetHourlyRemaining = Math.max(
+    0,
+    HOURLY_RATE_LIMIT_MAX - readHourlyTimestamps(RESET_REQ_STORAGE_KEY).length
+  );
+  const verifyHourlyRemaining = Math.max(
+    0,
+    HOURLY_RATE_LIMIT_MAX - readHourlyTimestamps(VERIFY_REQ_STORAGE_KEY).length
+  );
+
   const handleRequestFreshResetLink = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (requestResetPending) return;
+    if (requestResetPending || resetCooldownSec > 0) return;
+    const recent = readHourlyTimestamps(RESET_REQ_STORAGE_KEY);
+    if (recent.length >= HOURLY_RATE_LIMIT_MAX) {
+      const msg = `You have reached the hourly limit of ${HOURLY_RATE_LIMIT_MAX} reset link requests. Please try again later.`;
+      setRequestResetFeedback({ ok: false, text: msg });
+      toast.error(msg);
+      return;
+    }
     setRequestResetPending(true);
     setRequestResetFeedback(null);
     try {
       const res = await requestFreshResetLink(requestResetEmail, buildDeps());
       setRequestResetFeedback({ ok: res.ok, text: res.message });
       if (res.ok) {
+        recordHourlyTimestamp(RESET_REQ_STORAGE_KEY);
+        setResetCooldownSec(RESEND_COOLDOWN_SEC);
         toast.success("Reset link request processed.");
       } else {
+        if (typeof res.retryAfter === "number" && res.retryAfter > 0) {
+          setResetCooldownSec(Math.ceil(res.retryAfter));
+        }
         toast.error(res.message);
       }
     } finally {
@@ -321,15 +405,184 @@ export default function AcctMgmtPage() {
     }
   };
 
+  const handleRequestFreshVerifyLink = async () => {
+    const activeUser = user || auth.currentUser;
+    if (!activeUser || requestVerifyPending || verifyCooldownSec > 0) return;
+    const recent = readHourlyTimestamps(VERIFY_REQ_STORAGE_KEY);
+    if (recent.length >= HOURLY_RATE_LIMIT_MAX) {
+      const msg = `You have reached the hourly limit of ${HOURLY_RATE_LIMIT_MAX} verification link requests. Please try again later.`;
+      setRequestVerifyFeedback({ ok: false, text: msg });
+      toast.error(msg);
+      return;
+    }
+    setRequestVerifyPending(true);
+    setRequestVerifyFeedback(null);
+    try {
+      await resendVerificationEmail(activeUser);
+      recordHourlyTimestamp(VERIFY_REQ_STORAGE_KEY);
+      setVerifyCooldownSec(RESEND_COOLDOWN_SEC);
+      const okMsg = `A new verification link has been sent to your email. The link is ${FIREBASE_NATIVE_LINK_VALIDITY_TEXT}.`;
+      setRequestVerifyFeedback({ ok: true, text: okMsg });
+      toast.success("Verification link sent.");
+    } catch (err: any) {
+      const retryAfter =
+        typeof err?.retryAfter === "number" && err.retryAfter > 0
+          ? Math.ceil(err.retryAfter)
+          : 0;
+      if (retryAfter > 0) {
+        setVerifyCooldownSec(retryAfter);
+      }
+      const errMsg =
+        err?.message || "We could not send a new verification link right now. Please try again shortly.";
+      setRequestVerifyFeedback({ ok: false, text: errMsg });
+      toast.error(errMsg);
+    } finally {
+      setRequestVerifyPending(false);
+    }
+  };
+
   const passwordPolicy = evaluatePasswordPolicy(newPassword, confirmPassword);
   const isSignedIn = Boolean(user || auth.currentUser);
-  const strengthColors = [
-    "bg-muted",
-    "bg-rose-500",
-    "bg-amber-500",
-    "bg-blue-500",
-    "bg-emerald-500",
-  ];
+
+  const renderResendNewLinkPanel = () => {
+    if (mode === "resetPassword") {
+      return (
+        <form
+          onSubmit={handleRequestFreshResetLink}
+          className="p-4 rounded-lg border border-border bg-muted/30 space-y-3"
+        >
+          <div className="space-y-1">
+            <label
+              htmlFor="acctmgmt-reset-request-email"
+              className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground"
+            >
+              Registered Email Address
+            </label>
+            <p className="text-xs text-muted-foreground">
+              Each password reset link is {FIREBASE_NATIVE_LINK_VALIDITY_TEXT}.
+            </p>
+          </div>
+          <input
+            id="acctmgmt-reset-request-email"
+            type="email"
+            autoComplete="email"
+            required
+            value={requestResetEmail}
+            onChange={(e) => setRequestResetEmail(e.target.value)}
+            placeholder="name@gmail.com"
+            className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
+          />
+          {requestResetFeedback && (
+            <p
+              role="status"
+              aria-live="polite"
+              className={`text-xs ${
+                requestResetFeedback.ok
+                  ? "text-emerald-600 dark:text-emerald-400"
+                  : "text-destructive"
+              }`}
+            >
+              {requestResetFeedback.text}
+            </p>
+          )}
+          <button
+            type="submit"
+            disabled={
+              requestResetPending ||
+              resetCooldownSec > 0 ||
+              resetHourlyRemaining <= 0
+            }
+            className="w-full min-h-[44px] py-2.5 px-5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+          >
+            {requestResetPending ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Sending...</span>
+              </>
+            ) : resetCooldownSec > 0 ? (
+              <span>Send a new link in {resetCooldownSec}s</span>
+            ) : resetHourlyRemaining <= 0 ? (
+              <span>Hourly limit reached</span>
+            ) : (
+              <>
+                <Mail className="w-4 h-4" />
+                <span>Send a new link</span>
+              </>
+            )}
+          </button>
+        </form>
+      );
+    }
+
+    if (mode === "verifyEmail") {
+      if (isSignedIn) {
+        return (
+          <div className="p-4 rounded-lg border border-border bg-muted/30 space-y-3">
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Need a fresh confirmation email? Each verification link is {FIREBASE_NATIVE_LINK_VALIDITY_TEXT}.
+            </p>
+            {requestVerifyFeedback && (
+              <p
+                role="status"
+                aria-live="polite"
+                className={`text-xs ${
+                  requestVerifyFeedback.ok
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-destructive"
+                }`}
+              >
+                {requestVerifyFeedback.text}
+              </p>
+            )}
+            <button
+              type="button"
+              onClick={handleRequestFreshVerifyLink}
+              disabled={
+                requestVerifyPending ||
+                verifyCooldownSec > 0 ||
+                verifyHourlyRemaining <= 0
+              }
+              className="w-full min-h-[44px] py-2.5 px-5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
+            >
+              {requestVerifyPending ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Sending...</span>
+                </>
+              ) : verifyCooldownSec > 0 ? (
+                <span>Send a new link in {verifyCooldownSec}s</span>
+              ) : verifyHourlyRemaining <= 0 ? (
+                <span>Hourly limit reached</span>
+              ) : (
+                <>
+                  <Mail className="w-4 h-4" />
+                  <span>Send a new link</span>
+                </>
+              )}
+            </button>
+          </div>
+        );
+      }
+
+      return (
+        <div className="p-4 rounded-lg border border-border bg-muted/30 space-y-3">
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            Sign in to your account to request a new verification link.
+          </p>
+          <button
+            type="button"
+            onClick={() => setLocation("/login")}
+            className="w-full min-h-[44px] py-2.5 px-5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <span>Sign In</span>
+            <ArrowRight className="w-4 h-4" />
+          </button>
+        </div>
+      );
+    }
+
+    return null;
+  };
 
   return (
     <div
@@ -439,7 +692,7 @@ export default function AcctMgmtPage() {
                           setNewPassword(e.target.value);
                           if (resetInlineError) setResetInlineError(null);
                         }}
-                        placeholder="Minimum 8 characters"
+                        placeholder={`Minimum ${PASSWORD_MIN_LENGTH} characters`}
                         className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-lg border border-input bg-background text-sm text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary"
                       />
                       <button
@@ -450,7 +703,7 @@ export default function AcctMgmtPage() {
                             ? "Hide new password"
                             : "Show new password"
                         }
-                        className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       >
                         {showNewPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -461,70 +714,10 @@ export default function AcctMgmtPage() {
                     </div>
                   </div>
 
-                  {/* Strength Meter */}
-                  <div className="space-y-2">
-                    <div className="flex items-center justify-between text-xs">
-                      <span className="font-semibold uppercase tracking-wide text-muted-foreground">
-                        Password Strength
-                      </span>
-                      <span
-                        className={
-                          passwordPolicy.score >= 4
-                            ? "font-semibold text-emerald-600 dark:text-emerald-400"
-                            : passwordPolicy.score === 3
-                            ? "font-semibold text-blue-600 dark:text-blue-400"
-                            : "font-semibold text-muted-foreground"
-                        }
-                      >
-                        {newPassword.length > 0
-                          ? passwordPolicy.strengthLabel
-                          : "Enter password"}
-                      </span>
-                    </div>
-                    <div
-                      className="grid grid-cols-4 gap-1.5"
-                      aria-hidden="true"
-                    >
-                      {[1, 2, 3, 4].map((level) => (
-                        <div
-                          key={level}
-                          className={`h-1.5 rounded-full transition-colors ${
-                            passwordPolicy.score >= level
-                              ? strengthColors[passwordPolicy.score]
-                              : "bg-muted"
-                          }`}
-                        />
-                      ))}
-                    </div>
-                  </div>
-
-                  {/* Live Requirements Checklist */}
-                  <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 p-3.5 rounded-lg border border-border bg-muted/30 text-xs">
-                    {[
-                      { ok: passwordPolicy.minLength, label: "At least 8 characters" },
-                      { ok: passwordPolicy.hasUpper, label: "One uppercase letter (A-Z)" },
-                      { ok: passwordPolicy.hasLower, label: "One lowercase letter (a-z)" },
-                      { ok: passwordPolicy.hasNumber, label: "One number (0-9)" },
-                      { ok: passwordPolicy.hasSpecial, label: "One special character" },
-                      { ok: passwordPolicy.matchesConfirm, label: "Passwords match" },
-                    ].map((rule) => (
-                      <li
-                        key={rule.label}
-                        className={`flex items-center gap-2 ${
-                          rule.ok
-                            ? "text-emerald-600 dark:text-emerald-400 font-medium"
-                            : "text-muted-foreground"
-                        }`}
-                      >
-                        <Check
-                          className={`w-3.5 h-3.5 shrink-0 ${
-                            rule.ok ? "opacity-100" : "opacity-30"
-                          }`}
-                        />
-                        <span>{rule.label}</span>
-                      </li>
-                    ))}
-                  </ul>
+                  <PasswordStrengthMeter
+                    password={newPassword}
+                    className="p-3.5 rounded-lg border border-border bg-muted/30"
+                  />
 
                   <div className="space-y-1.5">
                     <label
@@ -556,7 +749,7 @@ export default function AcctMgmtPage() {
                             ? "Hide confirmation password"
                             : "Show confirmation password"
                         }
-                        className="absolute right-1 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                        className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-md text-muted-foreground hover:text-foreground focus:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                       >
                         {showConfirmPassword ? (
                           <EyeOff className="w-4 h-4" />
@@ -565,6 +758,19 @@ export default function AcctMgmtPage() {
                         )}
                       </button>
                     </div>
+                    {confirmPassword.length > 0 && (
+                      <p
+                        className={`text-xs font-medium ${
+                          passwordPolicy.matchesConfirm
+                            ? "text-emerald-600 dark:text-emerald-400"
+                            : "text-destructive"
+                        }`}
+                      >
+                        {passwordPolicy.matchesConfirm
+                          ? "Passwords match."
+                          : "Passwords do not match."}
+                      </p>
+                    )}
                   </div>
 
                   <button
@@ -877,6 +1083,8 @@ export default function AcctMgmtPage() {
                   </p>
                 </div>
 
+                {renderResendNewLinkPanel()}
+
                 <div className="space-y-2.5 pt-1">
                   <button
                     type="button"
@@ -885,7 +1093,11 @@ export default function AcctMgmtPage() {
                         isSignedIn ? "/dashboard?tab=profile" : "/login"
                       )
                     }
-                    className="w-full min-h-[44px] py-2.5 px-5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition flex items-center justify-center gap-2 cursor-pointer"
+                    className={`w-full min-h-[44px] py-2.5 px-5 rounded-lg text-sm transition flex items-center justify-center gap-2 cursor-pointer ${
+                      mode === "resetPassword" || mode === "verifyEmail"
+                        ? "border border-border bg-background font-medium text-foreground hover:bg-muted/40"
+                        : "bg-primary text-primary-foreground font-semibold hover:bg-primary/90"
+                    }`}
                   >
                     <span>
                       {isSignedIn ? "Go to Dashboard" : "Return to Sign In"}
@@ -911,56 +1123,7 @@ export default function AcctMgmtPage() {
                   </p>
                 </div>
 
-                {mode === "resetPassword" && (
-                  <form
-                    onSubmit={handleRequestFreshResetLink}
-                    className="p-4 rounded-lg border border-border bg-muted/30 space-y-3"
-                  >
-                    <label
-                      htmlFor="acctmgmt-reset-request-email"
-                      className="block text-xs font-semibold uppercase tracking-wide text-muted-foreground"
-                    >
-                      Registered Email Address
-                    </label>
-                    <input
-                      id="acctmgmt-reset-request-email"
-                      type="email"
-                      required
-                      value={requestResetEmail}
-                      onChange={(e) => setRequestResetEmail(e.target.value)}
-                      placeholder="name@gmail.com"
-                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-lg border border-input bg-background text-sm text-foreground focus:outline-none focus:ring-2 focus:ring-primary/40"
-                    />
-                    {requestResetFeedback && (
-                      <p
-                        className={`text-xs ${
-                          requestResetFeedback.ok
-                            ? "text-emerald-600 dark:text-emerald-400"
-                            : "text-destructive"
-                        }`}
-                      >
-                        {requestResetFeedback.text}
-                      </p>
-                    )}
-                    <button
-                      type="submit"
-                      disabled={requestResetPending}
-                      className="w-full min-h-[44px] py-2.5 px-5 rounded-lg bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
-                    >
-                      {requestResetPending ? (
-                        <>
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                          <span>Sending Reset Link...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Mail className="w-4 h-4" />
-                          <span>Request New Reset Link</span>
-                        </>
-                      )}
-                    </button>
-                  </form>
-                )}
+                {renderResendNewLinkPanel()}
 
                 <button
                   type="button"

@@ -60,7 +60,10 @@ async function main() {
   const throttle = loadTs("src/lib/auth-throttle.ts");
 
   // 1. Canonical policy constants
-  check(policy.EMAIL_ACTION_LINK_TTL_MS === 5 * 60 * 1000, "Link/OTP TTL is 5 minutes");
+  check(
+    policy.TOKEN_TTL_MS === 5 * 60 * 1000 && policy.EMAIL_ACTION_LINK_TTL_MS === undefined,
+    "Own token/OTP TTL is 5 minutes (TOKEN_TTL_MS) and no Firebase-native link TTL constant exists"
+  );
   check(policy.RESEND_COOLDOWN_MS === 60 * 1000, "Resend cooldown is 60 seconds");
   check(policy.LOGIN_LOCKOUT_MAX_FAILS === 5, "Login lockout threshold is 5 failed attempts");
   check(policy.LOGIN_LOCKOUT_WINDOW_MS === 15 * 60 * 1000, "Login lockout window is 15 minutes");

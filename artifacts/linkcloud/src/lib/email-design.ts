@@ -11,6 +11,12 @@
  * - EN + Devanagari-capable font stack
  */
 
+import {
+  DEFAULT_APP_URL,
+  EMAIL_BODY_MAX_LENGTH,
+  EMAIL_SUBJECT_MAX_LENGTH,
+} from "./auth-policy";
+
 export type EmailDesignTone = "ok" | "sec" | "neu" | "warn" | "err";
 
 export type EmailTemplateKey =
@@ -102,7 +108,7 @@ export const ICON_GLYPHS: Record<EmailDesignIcon, string> = {
   x: "&#10005;",
 };
 
-export const OFFICIAL_SITE_ORIGIN = "https://community-link-hub.pages.dev";
+export const OFFICIAL_SITE_ORIGIN = DEFAULT_APP_URL;
 
 export const EMAIL_FONT_STACK =
   "'Noto Sans Devanagari', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif";
@@ -163,8 +169,8 @@ export type EmailTemplateVarName = (typeof EMAIL_TEMPLATE_VARS)[number];
 
 const VARS_ALLOWLIST = new Set<string>(EMAIL_TEMPLATE_VARS);
 
-export const EMAIL_TEMPLATE_SUBJECT_MAX_LENGTH = 150;
-export const EMAIL_TEMPLATE_BODY_MAX_LENGTH = 6000;
+export const EMAIL_TEMPLATE_SUBJECT_MAX_LENGTH = EMAIL_SUBJECT_MAX_LENGTH;
+export const EMAIL_TEMPLATE_BODY_MAX_LENGTH = EMAIL_BODY_MAX_LENGTH;
 
 export interface EmailTemplateDefinition {
   key: EmailTemplateKey;
@@ -229,8 +235,6 @@ This is an automated notification. Please do not reply directly to this email.`,
     tone: "ok",
     icon: "mail",
     forced: true,
-    ctaLabel: "Open Dashboard",
-    ctaPath: "/dashboard",
     requiredVars: ["userfullName", "userId", "oldEmail", "newEmail"],
     defaultSubject: "Your LinkCloud Email Address Has Been Updated Successfully",
     defaultBody: `Dear {{userfullName}},
@@ -302,8 +306,6 @@ This is an automated notification. Please do not reply directly.`,
     tone: "sec",
     icon: "key",
     forced: true,
-    ctaLabel: "Sign in to LinkCloud",
-    ctaPath: "/login",
     requiredVars: ["userfullName", "userId", "userEmail"],
     defaultSubject: "Your LinkCloud Account Password Has Been Reset Successfully",
     defaultBody: `Dear {{userfullName}},
@@ -342,8 +344,6 @@ This is an automated security notification. Please do not reply directly.`,
     tone: "sec",
     icon: "user",
     forced: true,
-    ctaLabel: "Sign in to LinkCloud",
-    ctaPath: "/login",
     requiredVars: ["userfullName", "userName", "userId"],
     defaultSubject: "Your LinkCloud Username Recovery Request",
     defaultBody: `Dear {{userfullName}},
@@ -424,8 +424,6 @@ This is an automated account notification. Replies to this email are not monitor
     tone: "sec",
     icon: "shield",
     forced: true,
-    ctaLabel: "Reset Password if Unauthorized",
-    ctaPath: "/login",
     requiredVars: ["userfullName", "userId"],
     defaultSubject: "Security Alert: Your LinkCloud Password Has Been Updated Successfully",
     defaultBody: `Dear {{userfullName}},
@@ -464,7 +462,7 @@ Thank you for being a valued member of LinkCloud.
 
 ${SIGN_BLOCK("LinkCloud Security Team")}
 
-This is an automated security notification. Please do not reply directly.`,
+This is an automated security notification. Please do not reply directly to this email.`,
   },
   {
     key: "delrej",
@@ -472,8 +470,6 @@ This is an automated security notification. Please do not reply directly.`,
     tone: "warn",
     icon: "alert",
     forced: true,
-    ctaLabel: "Contact LinkCloud Support",
-    ctaPath: "/contact",
     requiredVars: ["userfullName", "userId", "requestId", "rejectionReason"],
     defaultSubject: "Update Regarding Your LinkCloud Account Deletion Request",
     defaultBody: `Dear {{userfullName}},
@@ -513,8 +509,6 @@ This is an automated account notification.`,
     tone: "warn",
     icon: "alert",
     forced: true,
-    ctaLabel: "Contact LinkCloud Support",
-    ctaPath: "/contact",
     requiredVars: ["userfullName", "userId", "suspensionReason"],
     defaultSubject: "Important: Your LinkCloud Account Has Been Temporarily Suspended",
     defaultBody: `Dear {{userfullName}},
@@ -553,8 +547,6 @@ This is an automated account status notification.`,
     tone: "err",
     icon: "x",
     forced: true,
-    ctaLabel: "Contact Support for Appeal",
-    ctaPath: "/contact",
     requiredVars: ["userfullName", "userId", "banReason"],
     defaultSubject: "Important: Your LinkCloud Account Has Been Permanently Banned",
     defaultBody: `Dear {{userfullName}},
@@ -597,8 +589,6 @@ This is an automated account status notification.`,
     tone: "ok",
     icon: "check",
     forced: true,
-    ctaLabel: "Sign in to LinkCloud",
-    ctaPath: "/login",
     requiredVars: ["userfullName", "userId"],
     defaultSubject: "Good News! Your LinkCloud Account Has Been Reactivated",
     defaultBody: `Dear {{userfullName}},
@@ -659,6 +649,7 @@ export function getDefaultEmailTemplateRecord(key: EmailTemplateKey): EmailTempl
 }
 
 export interface EmailUserContext {
+  fullName?: string;
   name?: string;
   displayName?: string;
   username?: string;
@@ -813,7 +804,7 @@ export function resolveTemplateVariable(
   const ua = typeof extra.userAgent === "string" ? extra.userAgent : "";
   switch (varName) {
     case "userfullName":
-      return (user.name || user.displayName || "").trim() || "LinkCloud member";
+      return (user.fullName || user.name || user.displayName || "").trim() || "LinkCloud member";
     case "userName":
       return (user.username || user.accountUid || "").trim();
     case "userEmail":
@@ -943,7 +934,7 @@ function buildFooterLines(brand: EmailBrandOptions, tsMs: number): { lines: stri
     "This mailbox is not monitored and replies to this address will not be received.",
     supportEmail
       ? `For assistance, contact ${supportEmail} or visit our Help Center at ${appUrl}/help.`
-      : `For assistance, visit our official website and use the Help Center or Contact page.`,
+      : `For assistance, visit our official website and use the available Help Center or Support facilities.`,
     `Website: ${appUrl}`,
     "Privacy Policy | Terms of Service | Help Center",
     `© ${year} ${siteName}. All rights reserved.`,

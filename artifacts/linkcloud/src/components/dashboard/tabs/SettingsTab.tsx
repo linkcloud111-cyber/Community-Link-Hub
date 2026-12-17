@@ -23,9 +23,14 @@ import { formatIndianMobileDisplay } from "@/lib/utils";
 import {
   resendVerificationEmail,
   resendPendingEmailVerification,
-  EMAIL_RESEND_COOLDOWN_MS,
-  EMAIL_CHANGE_TTL_MS,
 } from "@/lib/auth";
+import {
+  FIREBASE_NATIVE_LINK_VALIDITY_TEXT,
+  MS_PER_SECOND,
+  RESEND_COOLDOWN_MS,
+  RESEND_COOLDOWN_SEC,
+  TOKEN_TTL_MINUTES,
+} from "@/lib/auth-policy";
 
 interface SettingsTabProps {
   profile: UserProfile | null;
@@ -39,7 +44,7 @@ interface SettingsTabProps {
 interface ResendFeedbackInfo {
   sentAt: number;
   targetEmail: string;
-  expiresInMins: number;
+  isEmailChange: boolean;
 }
 
 export function SettingsTab({
@@ -83,8 +88,8 @@ export function SettingsTab({
     const now = Date.now();
     if (storedVal > now) {
       setCooldown(Math.ceil((storedVal - now) / 1000));
-    } else if (storedVal > 0 && now - storedVal < EMAIL_RESEND_COOLDOWN_MS) {
-      setCooldown(Math.ceil((EMAIL_RESEND_COOLDOWN_MS - (now - storedVal)) / 1000));
+    } else if (storedVal > 0 && now - storedVal < RESEND_COOLDOWN_MS) {
+      setCooldown(Math.ceil((RESEND_COOLDOWN_MS - (now - storedVal)) / MS_PER_SECOND));
     }
   }, [currentUser?.uid]);
 
@@ -129,7 +134,7 @@ export function SettingsTab({
 
     setResending(true);
     try {
-      let nextAllowed = Date.now() + EMAIL_RESEND_COOLDOWN_MS;
+      let nextAllowed = Date.now() + RESEND_COOLDOWN_MS;
       if (effectivePendingEmail) {
         const res = await resendPendingEmailVerification(currentUser, effectivePendingEmail);
         if (res?.nextAllowedAt) {
@@ -147,7 +152,7 @@ export function SettingsTab({
       setResendFeedback({
         sentAt: Date.now(),
         targetEmail: targetEmailForVerification,
-        expiresInMins: Math.round(EMAIL_CHANGE_TTL_MS / 60000), // 5 minutes
+        isEmailChange: Boolean(effectivePendingEmail),
       });
 
       toast.success(`Verification email sent to ${targetEmailForVerification}!`, {
@@ -159,7 +164,7 @@ export function SettingsTab({
         const match = rawMsg.match(/(\d+)\s*(?:s|sec|seconds?)/i);
         const retrySec =
           err?.retryAfter ||
-          (match ? parseInt(match[1], 10) : Math.round(EMAIL_RESEND_COOLDOWN_MS / 1000));
+          (match ? parseInt(match[1], 10) : RESEND_COOLDOWN_SEC);
         const targetNext = Date.now() + retrySec * 1000;
         setCooldown(retrySec);
         if (typeof window !== "undefined" && currentUser?.uid) {
@@ -336,8 +341,15 @@ export function SettingsTab({
                       minute: "2-digit",
                       second: "2-digit",
                     })}
-                    . The link will remain active for{" "}
-                    <strong>{resendFeedback.expiresInMins} minutes</strong>.
+                    .{" "}
+                    {resendFeedback.isEmailChange ? (
+                      <>
+                        The link will remain active for{" "}
+                        <strong>{TOKEN_TTL_MINUTES} minutes</strong>.
+                      </>
+                    ) : (
+                      <>The link is {FIREBASE_NATIVE_LINK_VALIDITY_TEXT}.</>
+                    )}
                   </p>
                 </div>
               </div>

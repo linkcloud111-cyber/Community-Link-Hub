@@ -11,6 +11,8 @@ import {
 import { formatIndianMobileDisplay } from "@/lib/utils";
 import type { Notification, UserProfile, MailLog } from "@/lib/types";
 import { AdminShell } from "@/components/admin/AdminShell";
+import { auth } from "@/lib/firebase";
+import { MAIL_MAX_ATTEMPTS } from "@/lib/auth-policy";
 import {
   AdminActionButton,
   AdminCard,
@@ -19,6 +21,7 @@ import {
   AdminSubTabs,
   AdminFilterPills,
   AdminRow,
+  AdminStatCard,
   AdminEmptyState,
   AdminBadge,
   AdminLoadingBox,
@@ -28,10 +31,42 @@ import {
 } from "@/components/admin/AdminConsoleUI";
 import EmailTemplatesStudio from "@/components/admin/EmailTemplatesStudio";
 import { toast } from "sonner";
-import { Bell, Send, Trash2, User, Megaphone, RefreshCw, Mail, FileText } from "lucide-react";
+import {
+  Bell,
+  Send,
+  Trash2,
+  User,
+  Megaphone,
+  RefreshCw,
+  Mail,
+  FileText,
+  Clock,
+  CheckCircle2,
+  AlertTriangle,
+  RotateCw,
+  Loader2,
+  Ban,
+} from "lucide-react";
 
 type NotificationTab = "dispatch" | "mail_logs" | "templates";
-type MailLogFilter = "all" | "sent" | "skipped" | "failed";
+type MailLogFilter =
+  | "all"
+  | "queued"
+  | "processing"
+  | "retry"
+  | "sent"
+  | "failed"
+  | "disabled"
+  | "skipped";
+
+function matchesMailFilter(status: string, filter: MailLogFilter): boolean {
+  if (filter === "all") return true;
+  if (filter === "sent") return status === "sent" || status === "delivered" || status === "accepted";
+  if (filter === "failed") return status === "failed" || status === "bounced" || status === "blocked";
+  if (filter === "disabled") return status === "disabled";
+  if (filter === "skipped") return status === "skipped" || status === "skipped_quota";
+  return status === filter;
+}
 
 function formatMailTimestamp(raw: any): string {
   if (!raw) return "Unknown time";
@@ -64,6 +99,8 @@ export default function AdminNotifications() {
   const [mailLogs, setMailLogs] = useState<MailLog[]>([]);
   const [mailFilter, setMailFilter] = useState<MailLogFilter>("all");
   const [loading, setLoading] = useState(true);
+  const [retryingId, setRetryingId] = useState<string | null>(null);
+  const [retryingQueue, setRetryingQueue] = useState(false);
 
   // Broadcast Form
   const [broadcastTitle, setBroadcastTitle] = useState("");
@@ -165,8 +202,59 @@ export default function AdminNotifications() {
     }
   };
 
-  const filteredMailLogs = mailLogs.filter(
-    (entry) => mailFilter === "all" || entry.status === mailFilter
+  const handleRetryMail = async (mailLogId?: string) => {
+    const currentUser = auth.currentUser;
+    if (!currentUser) {
+      toast.error("Webmaster authentication session missing.");
+      return;
+    }
+    if (mailLogId) {
+      setRetryingId(mailLogId);
+    } else {
+      setRetryingQueue(true);
+    }
+    try {
+      const idToken = await currentUser.getIdToken();
+      const res = await fetch("/api/admin/mail/retry", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify(mailLogId ? { mailLogId } : {}),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok || !payload?.success) {
+        throw new Error(payload?.error || `Retry request failed (${res.status}).`);
+      }
+      if (mailLogId) {
+        toast.success("Retry attempt processed for email log entry.");
+      } else {
+        toast.success(
+          `Retry queue processed (${Number(payload.sent || payload.processed || 0)} updated).`
+        );
+      }
+      await loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to retry transactional email.");
+    } finally {
+      setRetryingId(null);
+      setRetryingQueue(false);
+    }
+  };
+
+  const mailCounts = {
+    queued: mailLogs.filter((m) => matchesMailFilter(m.status, "queued")).length,
+    processing: mailLogs.filter((m) => matchesMailFilter(m.status, "processing")).length,
+    retry: mailLogs.filter((m) => matchesMailFilter(m.status, "retry")).length,
+    sent: mailLogs.filter((m) => matchesMailFilter(m.status, "sent")).length,
+    failed: mailLogs.filter((m) => matchesMailFilter(m.status, "failed")).length,
+    disabled: mailLogs.filter((m) => matchesMailFilter(m.status, "disabled")).length,
+    skipped: mailLogs.filter((m) => matchesMailFilter(m.status, "skipped")).length,
+  };
+
+  const filteredMailLogs = mailLogs.filter((entry) =>
+    matchesMailFilter(entry.status, mailFilter)
   );
 
   return (
@@ -188,7 +276,7 @@ export default function AdminNotifications() {
     >
       <AdminSubTabs
         activeKey={activeTab}
-        onSelect={handleTabChange}
+        onSelect={setActiveTab}
         items={[
           {
             key: "dispatch",
@@ -378,29 +466,46 @@ export default function AdminNotifications() {
             icon={Mail}
             title="Transactional Email Delivery Log"
             helper="Server-recorded delivery outcomes (metadata only; message bodies and provider keys are never stored)."
-            right={<AdminBadge variant="neutral">{mailLogs.length}</AdminBadge>}
+            right={
+              <div className="flex items-center gap-2">
+                {mailCounts.retry + mailCounts.queued > 0 && (
+                  <AdminActionButton
+                    variant="secondary"
+                    size="sm"
+                    icon={RotateCw}
+                    loading={retryingQueue}
+                    disabled={retryingQueue || Boolean(retryingId)}
+                    onClick={() => void handleRetryMail()}
+                  >
+                    Process Retry Queue
+                  </AdminActionButton>
+                )}
+                <AdminBadge variant="neutral">{mailLogs.length}</AdminBadge>
+              </div>
+            }
           />
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <AdminStatCard icon={Clock} label="Queued" value={mailCounts.queued} />
+            <AdminStatCard icon={Loader2} label="Processing" value={mailCounts.processing} />
+            <AdminStatCard icon={RotateCw} label="Retry" value={mailCounts.retry} tone="warning" />
+            <AdminStatCard icon={CheckCircle2} label="Sent" value={mailCounts.sent} tone="success" />
+            <AdminStatCard icon={AlertTriangle} label="Failed" value={mailCounts.failed} tone="danger" />
+            <AdminStatCard icon={Ban} label="Disabled" value={mailCounts.disabled} />
+          </div>
 
           <AdminFilterPills
             activeKey={mailFilter}
             onSelect={setMailFilter}
             items={[
               { key: "all", label: "All", count: mailLogs.length },
-              {
-                key: "sent",
-                label: "Sent",
-                count: mailLogs.filter((m) => m.status === "sent").length,
-              },
-              {
-                key: "skipped",
-                label: "Skipped",
-                count: mailLogs.filter((m) => m.status === "skipped").length,
-              },
-              {
-                key: "failed",
-                label: "Failed",
-                count: mailLogs.filter((m) => m.status === "failed").length,
-              },
+              { key: "queued", label: "Queued", count: mailCounts.queued },
+              { key: "processing", label: "Processing", count: mailCounts.processing },
+              { key: "retry", label: "Retry", count: mailCounts.retry },
+              { key: "sent", label: "Sent", count: mailCounts.sent },
+              { key: "failed", label: "Failed", count: mailCounts.failed },
+              { key: "disabled", label: "Disabled", count: mailCounts.disabled },
+              { key: "skipped", label: "Skipped", count: mailCounts.skipped },
             ]}
           />
 
@@ -413,45 +518,77 @@ export default function AdminNotifications() {
             />
           ) : (
             <div className="space-y-3 max-h-[540px] overflow-y-auto pr-1">
-              {filteredMailLogs.map((entry) => (
-                <AdminRow key={entry.id}>
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <AdminBadge
-                        variant={
-                          entry.status === "sent"
-                            ? "success"
-                            : entry.status === "failed"
-                            ? "danger"
-                            : "warning"
-                        }
-                      >
-                        {entry.status}
-                      </AdminBadge>
-                      <AdminBadge variant="neutral">{entry.event}</AdminBadge>
-                      {entry.isForced ? (
-                        <AdminBadge variant="primary">Forced Security</AdminBadge>
-                      ) : null}
-                      {entry.recipientMasked ? (
-                        <span className="text-xs font-mono text-foreground">
-                          {entry.recipientMasked}
-                        </span>
-                      ) : null}
+              {filteredMailLogs.map((entry) => {
+                const canRetry =
+                  entry.status === "retry" ||
+                  entry.status === "failed" ||
+                  entry.status === "queued";
+                const badgeVariant = matchesMailFilter(entry.status, "sent")
+                  ? "success"
+                  : matchesMailFilter(entry.status, "failed")
+                  ? "danger"
+                  : entry.status === "retry"
+                  ? "warning"
+                  : entry.status === "queued" || entry.status === "processing"
+                  ? "primary"
+                  : "neutral";
+                const maxAttempts = entry.maxAttempts || MAIL_MAX_ATTEMPTS;
+
+                return (
+                  <AdminRow key={entry.id}>
+                    <div className="min-w-0 flex-1 space-y-1">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <AdminBadge variant={badgeVariant}>{entry.status}</AdminBadge>
+                        <AdminBadge variant="neutral">{entry.event}</AdminBadge>
+                        {typeof entry.attempts === "number" && (
+                          <AdminBadge variant="neutral">
+                            {`Attempt ${entry.attempts}/${maxAttempts}`}
+                          </AdminBadge>
+                        )}
+                        {entry.isForced ? (
+                          <AdminBadge variant="primary">Forced Security</AdminBadge>
+                        ) : null}
+                        {entry.recipientMasked ? (
+                          <span className="text-xs font-mono text-foreground">
+                            {entry.recipientMasked}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {entry.errorSummary
+                          ? `Error: ${entry.errorSummary}`
+                          : entry.reason
+                          ? `Outcome: ${entry.reason}`
+                          : "Logged"}
+                        {entry.provider ? ` • Provider: ${entry.provider}` : ""}
+                        {entry.providerMessageId || entry.resendId
+                          ? ` • ID: ${entry.providerMessageId || entry.resendId}`
+                          : ""}
+                        {entry.nextRetryAt
+                          ? ` • Next retry: ${formatMailTimestamp(entry.nextRetryAt)}`
+                          : ""}
+                      </p>
                     </div>
-                    <p className="text-xs text-muted-foreground">
-                      {entry.errorSummary
-                        ? `Error: ${entry.errorSummary}`
-                        : entry.reason
-                        ? `Outcome: ${entry.reason}`
-                        : "Logged"}
-                      {entry.resendId ? ` • Provider ID: ${entry.resendId}` : ""}
-                    </p>
-                  </div>
-                  <div className="text-xs text-muted-foreground font-mono shrink-0 ml-auto">
-                    {formatMailTimestamp(entry.createdAt)}
-                  </div>
-                </AdminRow>
-              ))}
+                    <div className="flex items-center gap-2.5 shrink-0 ml-auto">
+                      {canRetry && (
+                        <AdminActionButton
+                          variant="secondary"
+                          size="sm"
+                          icon={RotateCw}
+                          loading={retryingId === entry.id}
+                          disabled={retryingQueue || (retryingId !== null && retryingId !== entry.id)}
+                          onClick={() => void handleRetryMail(entry.id)}
+                        >
+                          Retry now
+                        </AdminActionButton>
+                      )}
+                      <span className="text-xs text-muted-foreground font-mono">
+                        {formatMailTimestamp(entry.createdAt)}
+                      </span>
+                    </div>
+                  </AdminRow>
+                );
+              })}
             </div>
           )}
         </AdminCard>

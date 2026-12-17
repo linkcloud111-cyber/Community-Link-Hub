@@ -23,13 +23,20 @@ import {
   type TransactionalEmailEvent,
 } from "./email-templates";
 import { resolveServerWebmasterUid } from "./webmaster-config";
+import {
+  MAIL_MAX_ATTEMPTS,
+  MAIL_RETRY_MIN_DELAY_MS,
+  WEBMASTER_TEST_EMAIL_DAILY_LIMIT,
+  TOKEN_TTL_MINUTES,
+  SECONDS_PER_MINUTE,
+} from "./auth-policy";
 import type { EmailProviderMode, EmailQuotaSettings, MailLogStatus } from "./types";
 
-export const EMAIL_RETRY_MIN_DELAY_MS = 15 * 60 * 1000; // 15 minutes
-export const EMAIL_MAX_ATTEMPTS = 3;
-export const WEBMASTER_TEST_EMAIL_DAILY_LIMIT = 3;
+export const EMAIL_RETRY_MIN_DELAY_MS = MAIL_RETRY_MIN_DELAY_MS;
+export const EMAIL_MAX_ATTEMPTS = MAIL_MAX_ATTEMPTS;
+export { WEBMASTER_TEST_EMAIL_DAILY_LIMIT };
 export const EMAIL_PROVIDER_TIMEOUT_MS = 10_000;
-export const RESEND_WEBHOOK_TOLERANCE_SECONDS = 300; // 5 minutes
+export const RESEND_WEBHOOK_TOLERANCE_SECONDS = TOKEN_TTL_MINUTES * SECONDS_PER_MINUTE;
 
 export interface MailEnvBindings {
   RESEND_API_KEY?: string;
@@ -1369,7 +1376,7 @@ export async function getMailStatusSummary(
   };
 }
 
-function constantTimeEqualStrings(a: string, b: string): boolean {
+export function constantTimeEqualStrings(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
   for (let i = 0; i < a.length; i++) {

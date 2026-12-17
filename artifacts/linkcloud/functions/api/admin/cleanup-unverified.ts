@@ -12,6 +12,9 @@
  */
 
 import {
+  EMAIL_CHANGE_RECONCILE_DELAY_MS,
+  MS_PER_MINUTE,
+  UNVERIFIED_CLEANUP_HOURS,
   UNVERIFIED_CLEANUP_MS,
   canonicalGmailKey,
   isWithinUnverifiedGracePeriod,
@@ -20,7 +23,7 @@ import { clearLoginLockout } from "../../../src/lib/auth-throttle";
 import { maskEmailAddress } from "../../../src/lib/email-templates";
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
 import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
-import { processEmailRetryQueue } from "../../../src/lib/mail-core";
+import { constantTimeEqualStrings, processEmailRetryQueue } from "../../../src/lib/mail-core";
 import { createCfMailStore } from "../_mail-store";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
 import { getGoogleAccessToken, getServiceAccount } from "../email-change/_firebase-admin";
@@ -103,7 +106,7 @@ export async function onRequestPost(context: {
         env
       );
     }
-    if (cronSecretHeader !== envCronSecret) {
+    if (!constantTimeEqualStrings(cronSecretHeader, envCronSecret)) {
       return errorResponse("Unauthorized: Invalid Cron secret", 401, undefined, {}, request, env);
     }
     callerActor = "scheduler_cron";
@@ -118,7 +121,7 @@ export async function onRequestPost(context: {
         env
       );
     }
-    if (envCronSecret && authHeader === `Bearer ${envCronSecret}`) {
+    if (envCronSecret && constantTimeEqualStrings(authHeader, `Bearer ${envCronSecret}`)) {
       callerActor = "scheduler_cron";
     } else {
       const webmasterCheck = await requireWebmasterAuth(request, env);
@@ -231,7 +234,7 @@ export async function onRequestPost(context: {
         uid,
         emailMasked: maskEmailAddress(candidate.email),
         status: effectiveCreationMs <= 0 ? "SKIPPED_MISSING_TIMESTAMP" : "SKIPPED_TOO_RECENT",
-        ageMinutes: effectiveCreationMs > 0 ? Math.round((now - effectiveCreationMs) / (60 * 1000)) : null,
+        ageMinutes: effectiveCreationMs > 0 ? Math.round((now - effectiveCreationMs) / MS_PER_MINUTE) : null,
       });
       continue;
     }
@@ -294,9 +297,12 @@ export async function onRequestPost(context: {
       }
     }
 
+    if (typeof userDoc?.username === "string" && userDoc.username.trim()) {
+      await firestoreDeleteDoc(`usernameRegistry/${encodeURIComponent(userDoc.username.trim().toLowerCase())}`, env).catch(() => {});
+    }
     await firestoreDeleteDoc(`accountUidRegistry/${encodedUid}`, env).catch(() => {});
     await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env).catch(() => {});
-    await firestoreDeleteDoc(`authThrottle/lock_${encodedUid}`, env).catch(() => {});
+    await clearLoginLockout(store, uid);
 
     const auditId = `audit_cleanup_${Date.now()}_${Math.random().toString(36).substring(2, 8)}`;
     const cleanedAtIso = new Date().toISOString();
@@ -311,7 +317,7 @@ export async function onRequestPost(context: {
           accountUid: uid,
           registeredAt: regTimestampStr,
           cleanedAt: cleanedAtIso,
-          reason: "Unverified provisional registration expired after 4-hour threshold",
+          reason: `Unverified provisional registration expired after ${UNVERIFIED_CLEANUP_HOURS}-hour threshold`,
         },
         createdAt: cleanedAtIso,
         timestamp: cleanedAtIso,
@@ -338,6 +344,7 @@ export async function onRequestPost(context: {
     if (!uid) continue;
     const encodedUid = encodeURIComponent(uid);
     const nowIso = new Date().toISOString();
+    const autoDecisionId = `AUTO-${now.toString(36).toUpperCase()}`;
 
     if (accessToken) {
       await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
@@ -360,6 +367,9 @@ export async function onRequestPost(context: {
         moderationReason: null,
         suspensionReason: null,
         suspendedUntil: null,
+        violatedPolicy: null,
+        suspensionDuration: null,
+        decisionId: autoDecisionId,
         activatedAt: nowIso,
         activatedBy: "system_expiry",
         updatedAt: nowIso,
@@ -398,12 +408,14 @@ export async function onRequestPost(context: {
         user: {
           fullName: u.displayName || "LinkCloud Member",
           accountUid: u.accountUid || uid,
+          username: u.username || "",
           email: targetEmail,
           phone: u.phone || "",
           createdAt: u.createdAt,
         },
+        extra: { decisionId: autoDecisionId },
         appUrl: origin,
-        idempotencyKey: `react:${uid}:${Math.floor(now / 60000)}`,
+        idempotencyKey: `react:${uid}:${Math.floor(now / MS_PER_MINUTE)}`,
       }).catch(() => {});
     }
 
@@ -427,6 +439,129 @@ export async function onRequestPost(context: {
     reactivatedCount++;
   }
 
+  // Reconcile stuck "processing" email change requests
+  let reconciledEmailChanges = 0;
+  if (accessToken) {
+    try {
+      const reqDocs = await firestoreListCollection("emailChangeRequests", env, 500);
+      for (const reqDoc of reqDocs) {
+        if (String(reqDoc.status || "").toLowerCase() !== "processing") continue;
+        const startedAt = Number(reqDoc.processingStartedAt || reqDoc.updatedAt || 0);
+        if (!Number.isFinite(startedAt) || now - startedAt < EMAIL_CHANGE_RECONCILE_DELAY_MS) continue;
+        const reqId = String(reqDoc.id || "").trim();
+        const targetUid = String(reqDoc.userId || "").trim();
+        const newEmail = String(reqDoc.newEmail || "").trim().toLowerCase();
+        const oldEmail = String(reqDoc.oldEmail || "").trim().toLowerCase();
+        if (!reqId || !targetUid || !newEmail) continue;
+
+        const authUser = await getFirebaseAuthUser(targetUid, accessToken);
+        if (!authUser) continue;
+        const authEmail = String(authUser.email || "").trim().toLowerCase();
+        const encodedUid = encodeURIComponent(targetUid);
+        const nowIso = new Date(now).toISOString();
+
+        if (authEmail === newEmail) {
+          const newCanonical = canonicalGmailKey(newEmail);
+          const oldCanonical = canonicalGmailKey(oldEmail);
+          const uDoc = await firestoreGetDoc(`users/${encodedUid}`, env).catch(() => null);
+
+          await firestoreSetDoc(
+            `emailChangeRequests/${encodeURIComponent(reqId)}`,
+            { status: "completed", verifiedAt: now, completedAt: now, updatedAt: now, reconciledAt: now },
+            env,
+            true
+          ).catch(() => {});
+          await firestoreSetDoc(
+            `users/${encodedUid}/emailChanges/active`,
+            { status: "COMPLETED", targetEmail: newEmail, verifiedAt: now, completedAt: now, updatedAt: now },
+            env,
+            true
+          ).catch(() => {});
+          await firestoreSetDoc(
+            `users/${encodedUid}`,
+            {
+              email: newEmail,
+              canonicalEmail: newCanonical,
+              emailVerified: true,
+              emailIndex: newEmail,
+              pendingEmail: null,
+              activeEmailChangeRequestId: null,
+              updatedAt: nowIso,
+            },
+            env,
+            true
+          ).catch(() => {});
+
+          for (const oldKey of Array.from(new Set([oldEmail, oldCanonical].filter((k) => Boolean(k) && k !== newEmail && k !== newCanonical)))) {
+            const oldIdx = await firestoreGetDoc(`emailIndex/${encodeURIComponent(oldKey)}`, env).catch(() => null);
+            if (oldIdx && (!oldIdx.uid || oldIdx.uid === targetUid)) {
+              await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(oldKey)}`, env).catch(() => {});
+            }
+          }
+          await firestoreSetDoc(
+            `emailIndex/${encodeURIComponent(newEmail)}`,
+            { uid: targetUid, email: newEmail, canonicalEmail: newCanonical, status: "active", updatedAt: nowIso },
+            env,
+            false
+          ).catch(() => {});
+          if (newCanonical && newCanonical !== newEmail) {
+            await firestoreSetDoc(
+              `emailIndex/${encodeURIComponent(newCanonical)}`,
+              { uid: targetUid, email: newEmail, canonicalEmail: newCanonical, isCanonicalAlias: true, status: "active", updatedAt: nowIso },
+              env,
+              false
+            ).catch(() => {});
+          }
+
+          const userCtx = {
+            fullName: uDoc?.displayName || authUser.displayName || "LinkCloud Member",
+            accountUid: uDoc?.accountUid || targetUid,
+            username: uDoc?.username || "",
+            email: newEmail,
+            phone: uDoc?.phone || "",
+            createdAt: uDoc?.createdAt,
+          };
+          for (const [recipient, tag] of [
+            [newEmail, "new"],
+            ...(oldEmail && oldEmail !== newEmail ? [[oldEmail, "old"]] : []),
+          ] as Array<[string, string]>) {
+            await dispatchManagedTemplateEmail({
+              store,
+              env,
+              key: "email",
+              event: "email_changed_notice",
+              to: recipient,
+              uid: targetUid,
+              actorUid: callerActor,
+              actorEmail: newEmail,
+              userData: uDoc,
+              user: userCtx,
+              extra: { newEmail, oldEmail },
+              appUrl: origin,
+              idempotencyKey: `email:${reqId}:${tag}`,
+            }).catch(() => {});
+          }
+          reconciledEmailChanges++;
+        } else {
+          const expiresAt = Number(reqDoc.expiresAt || 0);
+          await firestoreSetDoc(
+            `emailChangeRequests/${encodeURIComponent(reqId)}`,
+            {
+              status: expiresAt > 0 && expiresAt < now ? "expired" : "pending",
+              processingStartedAt: null,
+              updatedAt: now,
+            },
+            env,
+            true
+          ).catch(() => {});
+          reconciledEmailChanges++;
+        }
+      }
+    } catch (rErr: any) {
+      console.warn("[Cleanup] Email-change reconciliation notice:", rErr?.message || rErr);
+    }
+  }
+
   let emailQueueProcessed: any = null;
   try {
     emailQueueProcessed = await processEmailRetryQueue(store, env, 25);
@@ -436,11 +571,12 @@ export async function onRequestPost(context: {
 
   return jsonResponse({
     success: true,
-    message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}, Auto-reactivated: ${reactivatedCount}`,
+    message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}, Auto-reactivated: ${reactivatedCount}, Reconciled email changes: ${reconciledEmailChanges}`,
     cutoffIso,
     totalCandidates: candidateUids.size,
     cleanedCount,
     reactivatedCount,
+    reconciledEmailChanges,
     skippedVerifiedCount,
     skippedRecentCount,
     skippedProtectedCount,

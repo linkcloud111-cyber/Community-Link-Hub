@@ -1,6 +1,10 @@
 import { DEFAULT_APP_URL } from "./auth-policy";
-import type { EmailTemplateKey, EmailUserContext } from "./email-design";
-import { resolveAndRenderManagedTemplate } from "./email-templates";
+import {
+  EMAIL_TEMPLATE_DEFS_BY_KEY,
+  type EmailTemplateKey,
+  type EmailUserContext,
+} from "./email-design";
+import { maskEmailAddress, resolveAndRenderManagedTemplate } from "./email-templates";
 import {
   sendMail,
   type MailEnvBindings,
@@ -50,26 +54,60 @@ export async function dispatchManagedTemplateEmail(
     opts.env.VITE_APP_URL ||
     DEFAULT_APP_URL;
 
+  const resolvedName =
+    (opts.user.fullName || opts.user.name || opts.user.displayName || "").trim() ||
+    "LinkCloud Member";
+  const resolvedUsername =
+    (opts.user.username || opts.userData?.username || "").trim();
+
   const rendered = await resolveAndRenderManagedTemplate(opts.store, {
     key: opts.key,
     user: {
-      fullName: opts.user.fullName || "LinkCloud Member",
-      accountUid: opts.user.accountUid || opts.uid || "",
+      fullName: resolvedName,
+      name: resolvedName,
+      displayName: resolvedName,
+      username: resolvedUsername || undefined,
+      accountUid: opts.user.accountUid || opts.userData?.accountUid || opts.uid || "",
+      uid: opts.user.uid || opts.uid || "",
       email: opts.user.email || recipient,
       phone: opts.user.phone || "",
       createdAt: opts.user.createdAt,
+      status: opts.user.status || opts.userData?.status,
+      phoneVerified: opts.user.phoneVerified ?? opts.userData?.phoneVerified,
     },
     extra: opts.extra,
     appUrl: resolvedAppUrl,
   });
 
   if (!rendered.enabled) {
+    const defName = EMAIL_TEMPLATE_DEFS_BY_KEY[opts.key]?.name || opts.key;
+    const reasonText = `Notification "${defName}" is turned off by the Webmaster. Email not sent.`;
+    const nowIso = new Date().toISOString();
+    await opts.store
+      .addDoc("mail_logs", {
+        event: opts.event,
+        templateKey: opts.key,
+        toMasked: maskEmailAddress(recipient),
+        toEmail: recipient.toLowerCase(),
+        uid: opts.uid ?? null,
+        subject: rendered.subject || defName,
+        status: "disabled",
+        reason: reasonText,
+        attempts: 0,
+        actorUid: opts.actorUid || "system",
+        actorEmail: opts.actorEmail || "",
+        idempotencyKey: opts.idempotencyKey || null,
+        createdAt: nowIso,
+        updatedAt: nowIso,
+      })
+      .catch(() => {});
+
     return {
       success: true,
       sent: false,
       skipped: true,
-      status: "skipped",
-      reason: "template_disabled",
+      status: "disabled" as any,
+      reason: reasonText,
     };
   }
 
@@ -80,7 +118,7 @@ export async function dispatchManagedTemplateEmail(
     html: rendered.html,
     text: rendered.text,
     uid: opts.uid ?? null,
-    recipientName: opts.user.fullName,
+    recipientName: resolvedName,
     actorUid: opts.actorUid || "system",
     actorEmail: opts.actorEmail || "",
     isForced: opts.isForced ?? true,

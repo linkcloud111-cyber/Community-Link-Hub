@@ -73,12 +73,18 @@ Point your active provider's webhook endpoint to:
 ## 4. Firebase Console & `firestore.rules` Deployment
 
 1. Confirm **Authentication -> Settings -> Authorized domains** includes `community-link-hub.pages.dev`.
-2. Confirm **Authentication -> Templates** action URL is `https://community-link-hub.pages.dev/acctmgmt` and **SMTP settings remain OFF**.
-3. Deploy the hardened, synced rules (locks `emailChangeRequests` writes/anonymous reads, requires authenticated `uid` on `auth_event_logs`, and locks `emailQuota`, `emailIdempotency`, `authThrottle`, `mediaState`, `emailTemplates`, and `cityRequests`):
+2. Confirm **Authentication -> Templates** action URL is `https://community-link-hub.pages.dev/acctmgmt` and **SMTP settings remain OFF**. Update the two Firebase-native template bodies so they never state a fixed minute or hour lifetime for the link itself (Firebase controls native link expiry):
+   - **Email address verification:** state that the link is **`valid for a limited time and works once`**, and include the exact notice: **`Please verify within 4 hours. Unverified accounts are removed automatically after 4 hours.`**
+   - **Password reset:** state that the link is **`valid for a limited time and works once`**.
+3. Deploy the hardened, synced rules (locks `emailChangeRequests` writes/anonymous reads, protects immutable `username` alongside `accountUid`, restricts `usernameRegistry/{username}` to Webmaster reads with all client writes denied, requires authenticated `uid` on `auth_event_logs`, and locks `emailQuota`, `emailIdempotency`, `authThrottle`, `mediaState`, `emailTemplates`, and `cityRequests`):
    ```bash
    node scripts/sync-rules.cjs --check
    firebase deploy --only firestore:rules --project linkcloud-5bb2f
    ```
+
+### Firebase Phone Auth SMS Quota & Billing
+- Mobile sign-in OTP and mobile number update OTP use **Firebase Phone Auth**.
+- On the free **Spark** plan, Firebase includes up to **10 SMS/day** shared across all phone OTP flows. Upgrade to **Blaze** (pay-as-you-go) if higher daily volume is required; you can also toggle mobile OTP sign-in off anytime in **Webmaster Console -> Settings & SEO**.
 
 ### Optional Follow-Up for `SEC-02` (`groups` `allow list` Hidden Filter)
 `groups` `allow get` already blocks hidden groups (`existing().get('hidden', false) != true`), all new groups write `hidden: false`, and public client feeds filter `g.hidden !== true`. `groups` `allow list` was intentionally left as `resource.data.status == 'approved'` so live legacy groups missing a `hidden` field do not vanish on cutover. Once you are ready to tighten `allow list` as well:
@@ -93,14 +99,21 @@ Point your active provider's webhook endpoint to:
 1. Deploy first to a **Cloudflare Pages Preview** URL and verify:
    - `/robots.txt` (`200 text/plain`) and `/sitemap.xml` (`200 application/xml`, clean canonical URLs & real `<lastmod>` dates, zero `?category=` query URLs).
    - `/`, `/groups`, `/category/*`, `/nonexistent-test-url-404` (`404`), and `/acctmgmt` (`Referrer-Policy: no-referrer`).
-   - `/api/admin/readiness` (signed in as Webmaster) reports all expected `true` readiness flags.
-   - Sign in with User ID (`accountUid`), Gmail, and `+91` mobile; test Forgot User ID, custom city request in `/submit`, and signed avatar/logo upload.
+   - `/api/admin/readiness` (signed in as Webmaster) reports all expected `true` readiness flags and shows the Firebase Phone Auth SMS quota notice.
+   - Sign in with `@username` (or legacy `accountUid`), Gmail, and `+91` mobile; test Forgot Password, Forgot Username, expired `/acctmgmt` inline `"Send a new link"` form, the dashboard **Activity** tab, custom city request in `/submit`, and signed avatar/logo upload.
 2. Confirm **Webmaster Console -> Broadcasts** has no unintended `"Website Under Maintenance"` banner (`SEO-06`).
 3. Promote to **Production**, purge Cloudflare edge cache if needed, then follow `docs/SEARCH_CONSOLE_CHECKLIST.md` to resubmit `sitemap.xml` and request indexing in Google Search Console.
-4. Confirm the Cloudflare **Cleanup Scheduler Worker** invokes `/api/admin/cleanup-unverified` with your existing `CRON_SECRET` (`*/15 * * * *` handles unverified 4h cleanup, expired suspension auto-reactivation, and queued email retries >= 15m).
-5. Run the 3 live-Firebase boundary suites against the deployed project from your workstation:
+4. **Backfill `@username` for existing accounts:** Open **Webmaster Console -> Users -> Username Backfill**, run **Dry Run** first to review the counts (accounts needing a username, already assigned, deleted/skipped), then click **Apply**. Existing `accountUid` values remain visible as `UID: <accountUid>` and continue to work as a sign-in fallback.
+5. **Cleanup Scheduler Worker (free Cloudflare Cron Trigger, `*/15 * * * *`):** Confirm the worker at `artifacts/linkcloud/workers/cleanup-scheduler/wrangler.toml` is deployed and invokes `/api/admin/cleanup-unverified` using your **existing `CRON_SECRET`** (shared with Cloudflare Pages Production; no `CLEANUP_CRON_SECRET` needed). Every 15 minutes it handles:
+   - Deleting unverified accounts older than 4 hours (including `usernameRegistry` entries).
+   - Auto-reactivating expired suspensions (with `AUTO-<id>` reference and `react` email).
+   - Reconciling email-change requests stuck in `processing` longer than 30 seconds.
+   - Processing queued email retries spaced at least 15 minutes apart (up to 3 total attempts; manual **Retry now** is available in **Webmaster Console -> Broadcasts**).
+6. Run the 3 live-Firebase boundary suites (plus the local port-3000 Phase 1 HTTP probe suite if desired) against the deployed project from your workstation:
    ```bash
    node scripts/test-3-identity-authorization.cjs
    node scripts/test-firestore-security-behavior.cjs
    node scripts/test-webmaster-panel-behavior.cjs
+   # Optional with local dev server pointed at a test environment:
+   node scripts/test-phase1-remediation.cjs
    ```

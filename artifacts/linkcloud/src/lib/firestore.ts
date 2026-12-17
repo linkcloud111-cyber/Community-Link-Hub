@@ -77,6 +77,12 @@ import {
 import { SYSTEM_WEBMASTER_ACTOR } from "./webmaster-config";
 import { invalidateLocationSessionCache } from "../contexts/LocationContext";
 import { formatIndianMobileE164 } from "./utils";
+import {
+  DELETION_REJECT_COOLDOWN_DAYS,
+  DELETION_REJECT_COOLDOWN_MS,
+  MS_PER_DAY,
+  MS_PER_HOUR,
+} from "./auth-policy";
 
 export {
   DEFAULT_CATEGORIES,
@@ -1314,7 +1320,12 @@ async function syncAuthStatusBackend(
   status: AccountStatus,
   webmasterEmail: string,
   webmasterUid: string,
-  options?: { reason?: string; suspendedUntil?: string | null }
+  options?: {
+    reason?: string;
+    suspendedUntil?: string | null;
+    violatedPolicy?: string | null;
+    suspensionDuration?: string | null;
+  }
 ) {
   const token = await auth?.currentUser?.getIdToken();
   if (!token) {
@@ -1333,6 +1344,8 @@ async function syncAuthStatusBackend(
       webmasterUid,
       reason: options?.reason || "",
       suspendedUntil: options?.suspendedUntil || null,
+      violatedPolicy: options?.violatedPolicy || null,
+      suspensionDuration: options?.suspensionDuration || null,
     }),
   });
   const data: any = await res.json().catch(() => ({}));
@@ -1409,10 +1422,18 @@ export async function updateUserStatus(
   status: AccountStatus,
   adminEmail = SYSTEM_WEBMASTER_ACTOR,
   adminUid = "webmaster",
-  options?: { reason?: string; suspendedUntil?: string | null }
+  options?: {
+    reason?: string;
+    suspendedUntil?: string | null;
+    violatedPolicy?: string | null;
+    suspensionDuration?: string | null;
+  }
 ): Promise<void> {
   const cleanReason = typeof options?.reason === "string" ? options.reason.trim() : "";
   const suspendedUntil = options?.suspendedUntil || null;
+  const violatedPolicy = typeof options?.violatedPolicy === "string" ? options.violatedPolicy.trim() || null : null;
+  const suspensionDuration =
+    typeof options?.suspensionDuration === "string" ? options.suspensionDuration.trim() || null : null;
 
   if ((status === "suspended" || status === "banned") && cleanReason.length < 10) {
     throw new Error("A moderation reason of at least 10 characters is required.");
@@ -1431,6 +1452,8 @@ export async function updateUserStatus(
   await syncAuthStatusBackend(uid, status, adminEmail, adminUid, {
     reason: cleanReason,
     suspendedUntil,
+    violatedPolicy,
+    suspensionDuration,
   });
 }
 
@@ -1778,15 +1801,15 @@ export async function requestAccountDeletion(
     } else if (userProfile.deletionRejectedAt) {
       const rj: any = userProfile.deletionRejectedAt;
       const rejectedTime = typeof rj?.toMillis === "function" ? rj.toMillis() : (typeof rj === "number" ? rj : new Date(rj?.toDate ? rj.toDate() : rj).getTime());
-      cooldownEndMs = rejectedTime + 7 * 24 * 60 * 60 * 1000;
+      cooldownEndMs = rejectedTime + DELETION_REJECT_COOLDOWN_MS;
     }
 
     if (cooldownEndMs > Date.now()) {
       const remainingMs = cooldownEndMs - Date.now();
-      const remainingDays = Math.ceil(remainingMs / (24 * 60 * 60 * 1000));
-      const remainingHours = Math.ceil(remainingMs / (60 * 60 * 1000));
+      const remainingDays = Math.ceil(remainingMs / MS_PER_DAY);
+      const remainingHours = Math.ceil(remainingMs / MS_PER_HOUR);
       const timeStr = remainingDays > 1 ? `${remainingDays} days` : `${remainingHours} hours`;
-      throw new Error(`A new account deletion request can only be submitted after the 7-day cooldown expires (${timeStr} remaining).`);
+      throw new Error(`A new account deletion request can only be submitted after the ${DELETION_REJECT_COOLDOWN_DAYS}-day cooldown expires (${timeStr} remaining).`);
     }
   }
 
@@ -1875,12 +1898,14 @@ export async function rejectDeletionRequest(
   uid: string,
   _adminEmail = SYSTEM_WEBMASTER_ACTOR,
   _adminUid = "webmaster",
-  rejectionReason = "Rejected by Webmaster"
+  rejectionReason = "Rejected by Webmaster",
+  nextSteps?: string
 ): Promise<void> {
   const cleanReason = (rejectionReason || "").trim();
   if (cleanReason.length < 10) {
     throw new Error("Please provide a rejection reason of at least 10 characters.");
   }
+  const cleanNextSteps = typeof nextSteps === "string" ? nextSteps.trim().slice(0, 500) : "";
 
   const token = await auth?.currentUser?.getIdToken();
   if (!token) {
@@ -1897,6 +1922,7 @@ export async function rejectDeletionRequest(
       requestId,
       uid,
       reason: cleanReason,
+      ...(cleanNextSteps ? { nextSteps: cleanNextSteps } : {}),
     }),
   });
 

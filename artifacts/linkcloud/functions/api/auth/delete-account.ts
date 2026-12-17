@@ -172,7 +172,11 @@ export async function onRequestPost(context: {
       true
     ).catch(() => {});
 
-    // 4. Clean up identity indexes server-side (canonical + exact + mobile variations)
+    // 4. Clean up identity indexes server-side (canonical + exact + mobile variations + username)
+    const selfUsername = typeof userDoc?.username === "string" ? userDoc.username.trim().toLowerCase() : "";
+    if (selfUsername) {
+      await firestoreDeleteDoc(`usernameRegistry/${encodeURIComponent(selfUsername)}`, env).catch(() => {});
+    }
     for (const ek of Array.from(new Set([email, canonicalEmail].filter(Boolean)))) {
       await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(ek)}`, env).catch(() => {});
     }
@@ -187,7 +191,7 @@ export async function onRequestPost(context: {
     // 5. Delete user profile, pending registrations, & throttle docs
     await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env).catch(() => {});
     await firestoreDeleteDoc(`authThrottle/lock_${encodedUid}`, env).catch(() => {});
-    await firestoreDeleteDoc(`users/${encodedUid}`, env).catch(() => {});
+    await firestoreDeleteDoc(`users/${encodedUid}`, env);
 
     const avatarTarget =
       (typeof userDoc?.avatarPublicId === "string" && userDoc.avatarPublicId) ||
@@ -229,6 +233,7 @@ export async function onRequestPost(context: {
         user: {
           fullName: userDoc?.displayName || "Former Member",
           accountUid,
+          username: userDoc?.username || "",
           email,
           phone,
           createdAt: userDoc?.createdAt,

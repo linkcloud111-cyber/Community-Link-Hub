@@ -11,6 +11,7 @@ import {
 } from "firebase/firestore";
 import { db, auth } from "./firebase";
 import type { AuthErrorContext } from "./auth-errors";
+import { getClientDeviceInfo } from "./auth-policy";
 
 export type AuthEventOutcome = "success" | "failure";
 
@@ -59,6 +60,8 @@ export interface AuthEventLogRecord {
   maskedIdentifier: string | null;
   portal: "user" | "webmaster" | "system";
   route: string;
+  deviceName?: string;
+  browserName?: string;
   createdAt?: Timestamp | any;
   timestampIso: string;
 }
@@ -279,6 +282,7 @@ export async function logAuthEvent(params: {
       maskedIdentifier: maskAuthIdentifier(params.identifier),
       portal,
       route: route.slice(0, 120),
+      ...getClientDeviceInfo(),
       createdAt: serverTimestamp(),
       timestampIso: new Date().toISOString(),
     };

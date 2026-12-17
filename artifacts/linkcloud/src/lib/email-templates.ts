@@ -14,6 +14,7 @@ import {
   type EmailTemplateRecord,
   type EmailUserContext,
 } from "./email-design";
+import { DEFAULT_APP_URL, TOKEN_TTL_MINUTES } from "./auth-policy";
 
 export type ForcedEmailEvent =
   | "suspension"
@@ -102,6 +103,7 @@ export interface TransactionalEmailPayloadInput {
   recipientEmail?: string;
   recipientPhone?: string;
   recipientUid?: string;
+  recipientUsername?: string;
   recipientAccountUid?: string;
   groupName?: string;
   reason?: string;
@@ -192,10 +194,12 @@ export function buildTransactionalEmail(input: TransactionalEmailPayloadInput): 
   if (managedKey) {
     const tsMs = Date.now();
     const userCtx: EmailUserContext = {
+      fullName: name,
       name,
       email: input.recipientEmail || "",
       phone: input.recipientPhone || "",
       uid: input.recipientUid || "",
+      username: input.recipientUsername || "",
       accountUid: input.recipientAccountUid || input.recipientUid || "Member",
       status: input.event === "suspension" ? "suspended" : input.event === "ban" ? "banned" : "active",
     };
@@ -474,8 +478,8 @@ export function buildEmailChangeVerificationEmail(opts: {
   appUrl?: string;
   brand?: EmailBrandOptions;
 }): { subject: string; html: string; text: string } {
-  const expires = opts.expiresInMinutes ?? 5;
-  const appUrl = (opts.appUrl || opts.brand?.appUrl || "https://community-link-hub.pages.dev").replace(/\/+$/, "");
+  const expires = opts.expiresInMinutes ?? TOKEN_TTL_MINUTES;
+  const appUrl = (opts.appUrl || opts.brand?.appUrl || DEFAULT_APP_URL).replace(/\/+$/, "");
   const safeNewEmail = escapeHtml(opts.newEmail);
 
   const bodyHtml = `<p style="margin:0 0 12px;font-weight:600;font-size:15px;color:#0f172a;">Hello,</p>

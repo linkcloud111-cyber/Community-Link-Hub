@@ -150,42 +150,6 @@ export async function onRequestPost(context: {
     ]);
     for (const f of favs) await firestoreDeleteDoc(`favorites/${f.id}`, env).catch(() => {});
     for (const n of notifs) await firestoreDeleteDoc(`notifications/${n.id}`, env).catch(() => {});
-    for (const r of delReqs) {
-      await firestoreSetDoc(
-        `deletionRequests/${r.id}`,
-        {
-          status: "completed",
-          completedAt: nowIso,
-          approvedAt: nowIso,
-          approvedBy: callerUid,
-          approvedByEmail: callerEmail,
-          reviewedAt: nowIso,
-          reviewedBy: callerUid,
-          reviewedByEmail: callerEmail,
-          updatedAt: nowIso,
-        },
-        env,
-        true
-      ).catch(() => {});
-    }
-    if (requestId && !delReqs.some((r) => r.id === requestId)) {
-      await firestoreSetDoc(
-        `deletionRequests/${encodeURIComponent(requestId)}`,
-        {
-          status: "completed",
-          completedAt: nowIso,
-          approvedAt: nowIso,
-          approvedBy: callerUid,
-          approvedByEmail: callerEmail,
-          reviewedAt: nowIso,
-          reviewedBy: callerUid,
-          reviewedByEmail: callerEmail,
-          updatedAt: nowIso,
-        },
-        env,
-        true
-      ).catch(() => {});
-    }
 
     if (targetEmail) {
       const [comps, conts] = await Promise.all([
@@ -236,6 +200,45 @@ export async function onRequestPost(context: {
 
     // 5. Remove user document, pendingRegistrations, authThrottle, and identity indexes
     await firestoreDeleteDoc(`users/${encodedTargetUid}`, env);
+
+    // Mark deletionRequests completed ONLY after Auth and primary Firestore user deletion succeed
+    for (const r of delReqs) {
+      await firestoreSetDoc(
+        `deletionRequests/${r.id}`,
+        {
+          status: "completed",
+          completedAt: nowIso,
+          approvedAt: nowIso,
+          approvedBy: callerUid,
+          approvedByEmail: callerEmail,
+          reviewedAt: nowIso,
+          reviewedBy: callerUid,
+          reviewedByEmail: callerEmail,
+          updatedAt: nowIso,
+        },
+        env,
+        true
+      ).catch(() => {});
+    }
+    if (requestId && !delReqs.some((r) => r.id === requestId)) {
+      await firestoreSetDoc(
+        `deletionRequests/${encodeURIComponent(requestId)}`,
+        {
+          status: "completed",
+          completedAt: nowIso,
+          approvedAt: nowIso,
+          approvedBy: callerUid,
+          approvedByEmail: callerEmail,
+          reviewedAt: nowIso,
+          reviewedBy: callerUid,
+          reviewedByEmail: callerEmail,
+          updatedAt: nowIso,
+        },
+        env,
+        true
+      ).catch(() => {});
+    }
+
     const targetAvatar =
       (typeof targetUserDoc?.avatarPublicId === "string" && targetUserDoc.avatarPublicId) ||
       (typeof targetUserDoc?.photoURL === "string" && targetUserDoc.photoURL) ||
@@ -245,6 +248,10 @@ export async function onRequestPost(context: {
     }
     await firestoreDeleteDoc(`pendingRegistrations/${encodedTargetUid}`, env).catch(() => {});
     await firestoreDeleteDoc(`authThrottle/lock_${encodedTargetUid}`, env).catch(() => {});
+    const targetUsername = typeof targetUserDoc?.username === "string" ? targetUserDoc.username.trim().toLowerCase() : "";
+    if (targetUsername) {
+      await firestoreDeleteDoc(`usernameRegistry/${encodeURIComponent(targetUsername)}`, env).catch(() => {});
+    }
     for (const ek of Array.from(new Set([targetEmail, targetCanonicalEmail].filter(Boolean)))) {
       await firestoreDeleteDoc(`emailIndex/${encodeURIComponent(ek)}`, env).catch(() => {});
     }
@@ -294,6 +301,7 @@ export async function onRequestPost(context: {
         user: {
           fullName: targetUserDoc?.displayName || "Former Member",
           accountUid: targetAccountUid,
+          username: targetUserDoc?.username || "",
           email: targetEmail,
           phone: targetPhone,
           createdAt: targetUserDoc?.createdAt,

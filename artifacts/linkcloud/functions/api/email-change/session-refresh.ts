@@ -7,10 +7,14 @@ import {
 import { adminCreateCustomToken, verifyFirebaseIdToken } from "./_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc } from "./_firestore";
 import { filterWindowTimestamps, sha256Hex } from "../../../src/lib/group-validation";
+import {
+  RESEND_COOLDOWN_SEC,
+  SESSION_REFRESH_MAX_AGE_MS,
+  SESSION_REFRESH_MAX_PER_IP,
+  SESSION_REFRESH_MAX_PER_UID,
+  SESSION_REFRESH_WINDOW_MS,
+} from "../../../src/lib/auth-policy";
 
-const SESSION_REFRESH_WINDOW_MS = 10 * 60 * 1000;
-const MAX_REFRESH_PER_UID = 5;
-const MAX_REFRESH_PER_IP = 10;
 const refreshRateMap = new Map<string, number[]>();
 
 function checkIsolateRefreshLimit(key: string, max: number, now: number): boolean {
@@ -78,14 +82,14 @@ export async function onRequestPost(context: {
       "local";
 
     if (
-      !checkIsolateRefreshLimit(`uid:${uid}`, MAX_REFRESH_PER_UID, now) ||
-      !checkIsolateRefreshLimit(`ip:${clientIp}`, MAX_REFRESH_PER_IP, now)
+      !checkIsolateRefreshLimit(`uid:${uid}`, SESSION_REFRESH_MAX_PER_UID, now) ||
+      !checkIsolateRefreshLimit(`ip:${clientIp}`, SESSION_REFRESH_MAX_PER_IP, now)
     ) {
       return errorResponse(
         "Too many session refresh requests. Please wait a few minutes before retrying.",
         429,
         undefined,
-        { "Retry-After": "60" },
+        { "Retry-After": String(RESEND_COOLDOWN_SEC) },
         request,
         env
       );
@@ -99,12 +103,12 @@ export async function onRequestPost(context: {
       SESSION_REFRESH_WINDOW_MS,
       now
     );
-    if (recentRefreshes.length >= MAX_REFRESH_PER_UID) {
+    if (recentRefreshes.length >= SESSION_REFRESH_MAX_PER_UID) {
       return errorResponse(
         "Too many session refresh requests. Please wait a few minutes before retrying.",
         429,
         undefined,
-        { "Retry-After": "60" },
+        { "Retry-After": String(RESEND_COOLDOWN_SEC) },
         request,
         env
       );
@@ -112,7 +116,7 @@ export async function onRequestPost(context: {
 
     let isCompleted = false;
     let newEmail = "";
-    const MAX_REFRESH_WINDOW_MS = 24 * 60 * 60 * 1000;
+    const MAX_REFRESH_WINDOW_MS = SESSION_REFRESH_MAX_AGE_MS;
 
     // 1. Check reqId if provided
     if (reqId) {

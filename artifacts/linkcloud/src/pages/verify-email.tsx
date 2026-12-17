@@ -4,6 +4,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import { auth, db } from "@/lib/firebase";
 import { doc, updateDoc } from "firebase/firestore";
 import { resendVerificationEmail, signOut } from "@/lib/auth";
+import {
+  FIREBASE_NATIVE_LINK_VALIDITY_TEXT,
+  RESEND_COOLDOWN_SEC,
+  UNVERIFIED_VERIFY_NOTICE,
+} from "@/lib/auth-policy";
 import { upsertUserProfile } from "@/lib/firestore";
 import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
@@ -114,7 +119,7 @@ export default function VerifyEmailPage() {
     setResending(true);
     try {
       await resendVerificationEmail(targetUser);
-      setCooldown(60);
+      setCooldown(RESEND_COOLDOWN_SEC);
       toast.success(`Verification email sent to ${targetUser.email}! Please check your inbox and spam folder.`);
     } catch (err: any) {
       console.error(err);
@@ -214,11 +219,28 @@ export default function VerifyEmailPage() {
           </div>
 
           <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight mb-2">
-            Verify Your Email Address
+            Verify your email
           </h1>
           <p className="text-sm text-muted-foreground max-w-md mx-auto mb-6">
-            We sent a verification link to activate your account.
+            We sent a link to{" "}
+            <strong className="text-foreground font-semibold break-all">
+              {user?.email || profile?.email || "your email address"}
+            </strong>
+            . Your dashboard unlocks after you confirm it.
           </p>
+
+          {/* 3-Step Tracker */}
+          <ol className="grid grid-cols-3 gap-2 text-left mb-6" aria-label="Verification steps">
+            <li className="rounded-xl bg-emerald-500/10 border border-emerald-500/30 p-2.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+              1. Account created
+            </li>
+            <li className="rounded-xl bg-primary/10 border border-primary/30 p-2.5 text-[11px] font-semibold text-primary">
+              2. Open the link in your email
+            </li>
+            <li className="rounded-xl bg-muted/60 border border-border p-2.5 text-[11px] font-medium text-muted-foreground">
+              3. Tap Refresh verification status
+            </li>
+          </ol>
 
           {/* Check Your Inbox Banner */}
           <div className="bg-amber-500/10 border border-amber-500/30 rounded-2xl p-4 sm:p-5 text-left mb-8 space-y-2">
@@ -227,14 +249,14 @@ export default function VerifyEmailPage() {
               <span>Check your inbox</span>
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              A verification email was sent to{" "}
-              <strong className="text-foreground font-semibold break-all">
-                {user?.email || profile?.email || "your email address"}
-              </strong>
-              . Open the email and click the verification link to unlock full access to LinkCloud.
+              Open the email and click the verification link to unlock full access to LinkCloud. This link is{" "}
+              <strong className="text-foreground font-semibold">{FIREBASE_NATIVE_LINK_VALIDITY_TEXT}</strong>.
+            </p>
+            <p className="text-xs text-amber-800 dark:text-amber-300 font-medium leading-relaxed">
+              {UNVERIFIED_VERIFY_NOTICE}
             </p>
             <p className="text-[11px] text-muted-foreground/80 italic pt-1">
-              Didn't find it? Make sure to check your spam or junk folder.
+              Didn&apos;t find it? Make sure to check your spam or junk folder. Verified accounts are never removed.
             </p>
           </div>
 
@@ -244,7 +266,7 @@ export default function VerifyEmailPage() {
               type="button"
               onClick={handleRefreshStatus}
               disabled={checking}
-              className="w-full py-3.5 px-6 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition shadow-lg shadow-primary/20 flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[44px] py-3.5 px-6 rounded-xl bg-primary text-primary-foreground font-semibold text-sm hover:bg-primary/90 transition shadow-lg shadow-primary/20 flex items-center justify-center gap-2 disabled:opacity-60"
             >
               {checking ? (
                 <>
@@ -261,7 +283,7 @@ export default function VerifyEmailPage() {
               type="button"
               onClick={handleResend}
               disabled={resending || cooldown > 0}
-              className="w-full py-3.5 px-6 rounded-xl bg-secondary text-secondary-foreground font-semibold text-sm hover:bg-secondary/80 transition border border-border flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full min-h-[44px] py-3.5 px-6 rounded-xl bg-secondary text-secondary-foreground font-semibold text-sm hover:bg-secondary/80 transition border border-border flex items-center justify-center gap-2 disabled:opacity-60"
             >
               {resending ? (
                 <>
@@ -281,7 +303,7 @@ export default function VerifyEmailPage() {
             <button
               type="button"
               onClick={handleLogout}
-              className="w-full py-3 px-6 rounded-xl bg-background border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 font-medium text-xs transition flex items-center justify-center gap-2 pt-3"
+              className="w-full min-h-[44px] py-3 px-6 rounded-xl bg-background border border-border text-muted-foreground hover:text-foreground hover:bg-muted/50 font-medium text-xs transition flex items-center justify-center gap-2"
             >
               <LogOut className="w-3.5 h-3.5" /> Logout & Sign in with another account
             </button>

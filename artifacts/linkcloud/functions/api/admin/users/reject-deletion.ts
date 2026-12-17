@@ -38,6 +38,7 @@ export async function onRequestPost(context: {
   const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
   const targetUid = typeof body.uid === "string" ? body.uid.trim() : "";
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  const nextSteps = typeof body.nextSteps === "string" ? body.nextSteps.trim().slice(0, 500) : "";
 
   if (!requestId || !targetUid) {
     return errorResponse("Missing requestId or uid.", 400, undefined, {}, request, env);
@@ -73,6 +74,7 @@ export async function onRequestPost(context: {
         reviewedBy: callerUid,
         reviewedByEmail: callerEmail,
         rejectionReason: reason,
+        nextSteps: nextSteps || null,
         cooldownUntil: cooldownUntilIso,
         updatedAt: nowIso,
       },
@@ -88,6 +90,7 @@ export async function onRequestPost(context: {
           deletionStatus: "rejected",
           deletionRejectedAt: nowIso,
           deletionRejectionReason: reason,
+          deletionRejectionNextSteps: nextSteps || null,
           deletionCooldownUntil: cooldownUntilIso,
           updatedAt: nowIso,
         },
@@ -128,11 +131,12 @@ export async function onRequestPost(context: {
         user: {
           fullName: userDoc?.displayName || "LinkCloud Member",
           accountUid: userDoc?.accountUid || targetUid,
+          username: userDoc?.username || "",
           email: targetEmail,
           phone: userDoc?.phone || "",
           createdAt: userDoc?.createdAt,
         },
-        extra: { reason, requestId, reviewedBy: callerEmail },
+        extra: { reason, nextSteps: nextSteps || undefined, requestId, reviewedBy: callerEmail },
         appUrl: origin,
         idempotencyKey: `delrej:${requestId}`,
       }).catch(() => null);

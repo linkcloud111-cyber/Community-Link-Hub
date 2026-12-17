@@ -3,6 +3,8 @@ import { Link, useLocation } from "wouter";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { registerWithEmail, formatAuthError } from "@/lib/auth";
+import { MIN_ACCOUNT_AGE_YEARS, PASSWORD_MIN_LENGTH } from "@/lib/auth-policy";
+import { usePublishedCmsPage } from "@/lib/cms-client";
 import {
   validateGmailAddress,
   validatePasswordStrength,
@@ -10,6 +12,8 @@ import {
   validateDob,
   validateIndianMobile,
 } from "@/lib/utils";
+import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
+import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { usePageSEO } from "@/lib/page-meta";
@@ -25,7 +29,92 @@ import {
   EyeOff,
   AlertCircle,
   CheckCircle2,
+  X,
 } from "lucide-react";
+
+function LegalDocumentModal({
+  slug,
+  onClose,
+}: {
+  slug: "privacy" | "terms";
+  onClose: () => void;
+}) {
+  const { page, published, loading } = usePublishedCmsPage(slug);
+  const fallbackTitle = slug === "privacy" ? "Privacy Policy" : "Terms & Conditions";
+  const pageHref = slug === "privacy" ? "/privacy" : "/terms";
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="legal-modal-title"
+    >
+      <div className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
+        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-border">
+          <h2 id="legal-modal-title" className="text-lg font-bold text-foreground">
+            {published && page?.title ? page.title : fallbackTitle}
+          </h2>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label={`Close ${fallbackTitle}`}
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="p-5 overflow-y-auto flex-1 space-y-4 text-sm">
+          {loading ? (
+            <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+              <Loader2 className="w-6 h-6 animate-spin text-primary" />
+              <span className="text-xs">Loading {fallbackTitle}...</span>
+            </div>
+          ) : published && page ? (
+            <>
+              {page.description && (
+                <p className="text-xs text-muted-foreground leading-relaxed border-b border-border pb-3">
+                  {page.description}
+                </p>
+              )}
+              <CmsBlockRenderer blocks={page.blocks} />
+            </>
+          ) : (
+            <div className="p-4 rounded-xl border border-border bg-muted/40 space-y-2 text-xs text-muted-foreground">
+              <p className="font-semibold text-foreground">
+                {fallbackTitle} is currently unavailable.
+              </p>
+              <p className="leading-relaxed">
+                This published document could not be loaded right now. You can also view it directly on the{" "}
+                <Link href={pageHref} className="text-primary font-semibold hover:underline">
+                  {fallbackTitle} page
+                </Link>
+                .
+              </p>
+            </div>
+          )}
+        </div>
+
+        <div className="px-5 py-3 border-t border-border flex items-center justify-between gap-3 bg-muted/20">
+          <Link
+            href={pageHref}
+            className="min-h-[44px] inline-flex items-center text-xs font-semibold text-primary hover:underline"
+          >
+            Open full page
+          </Link>
+          <button
+            type="button"
+            onClick={onClose}
+            className="min-h-[44px] px-5 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition"
+          >
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
 
 function getSafeRedirectTarget(): string {
   if (typeof window === "undefined") return "/dashboard";
@@ -70,6 +159,7 @@ export default function Register() {
     agreeTerms: false,
   });
   const [submitted, setSubmitted] = useState(false);
+  const [legalModalSlug, setLegalModalSlug] = useState<"privacy" | "terms" | null>(null);
 
   const [loading, setLoading] = useState(false);
   const [, setLocation] = useLocation();
@@ -155,21 +245,6 @@ export default function Register() {
     passVal.valid &&
     confirmMatch &&
     agreeTerms;
-
-  // Password Strength Visual Indicator
-  const getPasswordStrength = (pass: string) => {
-    if (!pass) return { score: 0, label: "None", color: "bg-muted" };
-    let score = 0;
-    if (pass.length >= 8) score++;
-    if (/[A-Z]/.test(pass) && /[a-z]/.test(pass)) score++;
-    if (/[0-9]/.test(pass) && /[^A-Za-z0-9]/.test(pass)) score++;
-
-    if (score <= 1) return { score: 1, label: "Weak", color: "bg-destructive" };
-    if (score === 2) return { score: 2, label: "Medium", color: "bg-amber-500" };
-    return { score: 3, label: "Strong", color: "bg-emerald-500" };
-  };
-
-  const strength = getPasswordStrength(password);
 
   const handleBlur = (field: keyof typeof touched) => {
     setTouched((prev) => ({ ...prev, [field]: true }));
@@ -302,7 +377,7 @@ export default function Register() {
                   className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1 flex justify-between"
                 >
                   <span>Date of Birth *</span>
-                  <span className="text-[10px] text-muted-foreground lowercase font-normal">(Min 18 yrs)</span>
+                  <span className="text-[10px] text-muted-foreground lowercase font-normal">(Min {MIN_ACCOUNT_AGE_YEARS} yrs)</span>
                 </label>
                 <div className="relative">
                   <Calendar className="absolute left-3.5 top-3.5 w-5 h-5 text-muted-foreground" />
@@ -310,10 +385,11 @@ export default function Register() {
                     id="register-dob"
                     aria-label="Date of Birth"
                     type="date"
+                    autoComplete="bday"
                     value={dob}
                     onChange={(e) => setDob(e.target.value)}
                     onBlur={() => handleBlur("dob")}
-                    className={`w-full pl-11 pr-4 py-3 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
+                    className={`w-full min-h-[44px] pl-11 pr-4 py-2.5 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
                       dobError
                         ? "border-destructive focus:ring-destructive"
                         : touched.dob && dobVal.valid
@@ -337,21 +413,26 @@ export default function Register() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Gmail Address */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1 flex justify-between">
+                <label
+                  htmlFor="register-email"
+                  className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1 flex justify-between"
+                >
                   <span>Gmail Address *</span>
                   <span className="text-[10px] text-primary font-medium">@gmail.com only</span>
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3.5 top-3.5 w-5 h-5 text-muted-foreground" />
                   <input
+                    id="register-email"
                     type="email"
+                    autoComplete="email"
                     value={email}
                     onChange={(e) => {
                       setEmail(e.target.value);
                       setCustomEmailError(null);
                     }}
                     onBlur={() => handleBlur("email")}
-                    className={`w-full pl-11 pr-4 py-3 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
+                    className={`w-full min-h-[44px] pl-11 pr-4 py-2.5 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
                       emailError
                         ? "border-destructive focus:ring-destructive"
                         : touched.email && emailVal.valid
@@ -380,11 +461,15 @@ export default function Register() {
 
               {/* Mobile Number */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1 flex justify-between">
+                <label
+                  htmlFor="register-phone"
+                  className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1 flex justify-between"
+                >
                   <span>Mobile Number *</span>
                   <span className="text-[10px] text-muted-foreground font-medium">10 Digits (India)</span>
                 </label>
                 <PhoneInput
+                  id="register-phone"
                   required
                   value={phone}
                   onChange={(val) => {
@@ -416,30 +501,35 @@ export default function Register() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {/* Password */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
+                <label
+                  htmlFor="register-password"
+                  className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1"
+                >
                   Password *
                 </label>
                 <div className="relative">
                   <Lock className="absolute left-3.5 top-3.5 w-5 h-5 text-muted-foreground" />
                   <input
+                    id="register-password"
                     type={showPassword ? "text" : "password"}
+                    autoComplete="new-password"
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     onBlur={() => handleBlur("password")}
-                    className={`w-full pl-11 pr-11 py-3 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
+                    className={`w-full min-h-[44px] pl-11 pr-12 py-2.5 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
                       passwordError
                         ? "border-destructive focus:ring-destructive"
                         : touched.password && passVal.valid
                         ? "border-emerald-500 focus:ring-emerald-500"
                         : "border-border focus:ring-primary"
                     }`}
-                    placeholder="Min 8 characters"
+                    placeholder={`Min ${PASSWORD_MIN_LENGTH} characters`}
                   />
                   <button
                     type="button"
                     aria-label={showPassword ? "Hide password" : "Show password"}
                     onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                    className="absolute right-0.5 top-1/2 -translate-y-1/2 min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                   >
                     {showPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                   </button>
@@ -453,17 +543,22 @@ export default function Register() {
 
               {/* Confirm Password */}
               <div className="space-y-1.5">
-                <label className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1">
+                <label
+                  htmlFor="register-confirm-password"
+                  className="text-xs font-semibold uppercase tracking-wider text-muted-foreground px-1"
+                >
                   Confirm Password *
                 </label>
                 <div className="relative">
                   <Lock className="absolute left-3.5 top-3.5 w-5 h-5 text-muted-foreground" />
                   <input
+                    id="register-confirm-password"
                     type={showConfirmPassword ? "text" : "password"}
+                    autoComplete="new-password"
                     value={confirmPassword}
                     onChange={(e) => setConfirmPassword(e.target.value)}
                     onBlur={() => handleBlur("confirmPassword")}
-                    className={`w-full pl-11 pr-16 py-3 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
+                    className={`w-full min-h-[44px] pl-11 pr-16 py-2.5 bg-background/50 border rounded-xl text-sm focus:ring-2 outline-none transition ${
                       confirmPasswordError
                         ? "border-destructive focus:ring-destructive"
                         : touched.confirmPassword && confirmMatch
@@ -472,7 +567,7 @@ export default function Register() {
                     }`}
                     placeholder="Repeat password"
                   />
-                  <div className="absolute right-1.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+                  <div className="absolute right-0.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
                     {touched.confirmPassword && confirmMatch && (
                       <CheckCircle2 className="w-5 h-5 text-emerald-500" />
                     )}
@@ -480,7 +575,7 @@ export default function Register() {
                       type="button"
                       aria-label={showConfirmPassword ? "Hide confirm password" : "Show confirm password"}
                       onClick={() => setShowConfirmPassword(!showConfirmPassword)}
-                      className="min-h-[40px] min-w-[40px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                      className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
                     >
                       {showConfirmPassword ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
                     </button>
@@ -496,45 +591,56 @@ export default function Register() {
 
             {/* Password Strength Visual Indicator */}
             {password && (
-              <div className="space-y-1.5 px-1 bg-muted/30 p-3 rounded-xl border border-border">
-                <div className="flex justify-between items-center text-xs text-muted-foreground">
-                  <span>Strength: <strong className="text-foreground font-semibold">{strength.label}</strong></span>
-                  <span className="text-[11px]">8+ chars, 1 uppercase, 1 lowercase, 1 number, 1 special</span>
-                </div>
-                <div className="h-1.5 w-full bg-muted rounded-full overflow-hidden flex gap-1">
-                  <div className={`h-full flex-1 rounded-full ${strength.score >= 1 ? strength.color : "bg-muted"}`} />
-                  <div className={`h-full flex-1 rounded-full ${strength.score >= 2 ? strength.color : "bg-muted"}`} />
-                  <div className={`h-full flex-1 rounded-full ${strength.score >= 3 ? strength.color : "bg-muted"}`} />
-                </div>
-              </div>
+              <PasswordStrengthMeter
+                password={password}
+                className="bg-muted/30 p-3.5 rounded-xl border border-border"
+              />
             )}
 
             {/* Terms & Privacy Checkbox */}
             <div className="pt-2 px-1 space-y-1">
-              <label className="flex items-start gap-3 cursor-pointer text-xs font-medium text-muted-foreground select-none">
+              <label
+                htmlFor="register-agree-terms"
+                className="flex items-start gap-3 cursor-pointer text-xs font-medium text-muted-foreground select-none min-h-[44px] py-1"
+              >
                 <input
+                  id="register-agree-terms"
                   type="checkbox"
                   checked={agreeTerms}
                   onChange={(e) => {
                     setAgreeTerms(e.target.checked);
                     setTouched((prev) => ({ ...prev, agreeTerms: true }));
                   }}
-                  className="mt-0.5 w-4 h-4 rounded border-border text-primary focus:ring-primary"
+                  className="mt-1 w-4 h-4 rounded border-border text-primary focus:ring-primary shrink-0"
                 />
-                <span>
+                <span className="leading-relaxed">
                   I agree to the{" "}
-                  <Link href="/privacy" className="text-primary font-semibold hover:underline">
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setLegalModalSlug("privacy");
+                    }}
+                    className="text-primary font-semibold hover:underline inline-flex items-center min-h-[28px]"
+                  >
                     Privacy Policy
-                  </Link>{" "}
+                  </button>{" "}
                   and{" "}
-                  <Link href="/terms" className="text-primary font-semibold hover:underline">
-                    Terms & Conditions
-                  </Link>{" "}
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.preventDefault();
+                      setLegalModalSlug("terms");
+                    }}
+                    className="text-primary font-semibold hover:underline inline-flex items-center min-h-[28px]"
+                  >
+                    Terms &amp; Conditions
+                  </button>{" "}
                   of LinkCloud.
                 </span>
               </label>
               {termsError && (
-                <p className="text-xs text-destructive font-medium px-1 flex items-center gap-1.5 mt-1">
+                <p role="alert" className="text-xs text-destructive font-medium px-1 flex items-center gap-1.5 mt-1">
                   <AlertCircle className="w-3.5 h-3.5 flex-shrink-0" /> {termsError}
                 </p>
               )}
@@ -544,12 +650,12 @@ export default function Register() {
             <button
               type="submit"
               disabled={loading || !isFormValid}
-              className="w-full py-3.5 px-4 bg-primary text-primary-foreground font-semibold text-sm rounded-xl hover:bg-primary/90 transition-all flex items-center justify-center gap-2 shadow-lg shadow-primary/20 disabled:opacity-60 disabled:cursor-not-allowed"
+              className="w-full min-h-[44px] py-3 px-4 bg-primary text-primary-foreground font-semibold text-sm rounded-xl hover:bg-primary/90 transition-all flex items-center justify-center gap-2 shadow-lg shadow-primary/20 disabled:opacity-60 disabled:cursor-not-allowed"
             >
               {loading ? (
                 <>
                   <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>Validating & Creating Account...</span>
+                  <span>Validating &amp; Creating Account...</span>
                 </>
               ) : (
                 <>
@@ -564,7 +670,7 @@ export default function Register() {
               Already have an account?{" "}
               <Link
                 href={getSafeRedirectTarget() !== "/dashboard" ? `/login?redirect=${encodeURIComponent(getSafeRedirectTarget())}` : "/login"}
-                className="font-semibold text-primary hover:underline"
+                className="font-semibold text-primary hover:underline inline-flex items-center min-h-[44px]"
               >
                 Sign In
               </Link>
@@ -572,6 +678,13 @@ export default function Register() {
           </form>
         </div>
       </div>
+
+      {legalModalSlug && (
+        <LegalDocumentModal
+          slug={legalModalSlug}
+          onClose={() => setLegalModalSlug(null)}
+        />
+      )}
     </div>
   );
 }

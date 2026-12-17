@@ -400,3 +400,29 @@ AUDIT REMEDIATION `F0–F10` COMPLETE LOCALLY — SEE `PROGRESS.md` AND `docs/OW
   - `test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs` connect to live Firebase via `firebase-applet-config.json`; run by the owner after deploying `firestore.rules` (see `docs/OWNER_SETUP.md`).
   - `SEC-02` `groups` `allow list` tightening (`resource.data.hidden == false`) requires owner backfill of legacy approved groups lacking `hidden` + composite index `(status, hidden)` to prevent dropping existing live groups.
   - `SEO-01` remains `NOT VERIFIED` until the owner deploys to Cloudflare Pages Preview/Production and resubmits `sitemap.xml` in Google Search Console.
+
+---
+
+## 14. Account System Spec Parity Ledger (`L0–L9` Verification)
+
+- **Scope & Hard Limits:** Implemented parity with `docs/spec/LinkCloud_login_System.html` and `docs/spec/LinkCloud_login_System.md` strictly in the local workspace (`0` deploys, `0` live Firebase/Cloudflare/Cloudinary/Mailjet/Resend calls, `0` emails/SMS/uploads sent, `0` `package.json` dependency edits, `docs/spec/LinkCloud_login_System.{html,md}` untouched, `0` secrets printed).
+- **Owner Overrides & Approved Deviations (`docs/LOGIN_SPEC_MATRIX.md`):**
+  - `OVR-01`–`OVR-03` enforced: Firebase-native verify-email and reset-password links stay on Firebase with `"valid for a limited time and works once"` (zero minute/hour counts); verify screen & template guidance state `"Please verify within 4 hours. Unverified accounts are removed automatically after 4 hours."` (`UNVERIFIED_CLEANUP_HOURS = 4`); `/acctmgmt` expired/invalid links expose an inline `"Send a new link"` form with `60s` cooldown and `5/hr` cap.
+  - `DEV-01`–`DEV-07` applied (incl. immutable `@username` + atomic `usernameRegistry` alongside `accountUid`, removal of client-side fake `localStorage` lockout in favor of Firebase `auth/too-many-requests` + durable IP-bucketed server lockouts, anti-enumeration forgot flows with no partial email, `*/15` worker retry cadence, strict Gmail `6–30` no-`..`/no-`+tag` validation with `canonicalGmailKey`, and `MODERATION_REASON_MIN_LENGTH = 10`).
+  - `SKP-01`–`SKP-12` skipped without faking (no dual-phone simulator, test panel, sample users, `"Demo text"`, or simulated provider failures).
+- **Security Hardening Verified:** Constant-time `CRON_SECRET` checks (`constantTimeEqualStrings`) across both Cloudflare Functions and Node dev cleanup/mail-retry handlers (reusing existing `CRON_SECRET`; no `CLEANUP_CRON_SECRET` required); IP-bucketed login lockout isolation + `clearLoginLockout` cleanup across indexed buckets; dual identifier+IP hourly rate limits + `60s` cooldowns; self-only `GET /api/auth/activity` (ignores caller-supplied `uid`); password re-authentication for mobile change and deletion request; `validSince` / `revokeRefreshTokens` revocation on suspension, ban, and post-reset confirmation (gated by 2-min `passwordUpdatedAt` window); `usernameRegistry` client-write-denied and Webmaster-read-only in `firestore.rules`.
+- **Build, Rules & Bundle Checks:**
+  - `compile_applet` & `lint_applet` (`tsc --build`): **PASS** (`0` errors).
+  - Cloudflare Functions `esbuild` dry-bundle (`browser`/`esm`/`es2022`): **74/74 ok, 0 fail**.
+  - `node scripts/sync-rules.cjs --check`: **PASS** (`30903` bytes identical across `/firestore.rules` and `/artifacts/linkcloud/firestore.rules`).
+  - `node scripts/render-email-previews.cjs`: **PASS** (`14` HTML/TXT pairs in `docs/email-preview/`).
+- **Offline & Headless Browser Verification (`782/782` checks passed across `38` scripts; `0` failed; `0` stray `.tmp*` files):**
+  - `L1` (`test-policy-l1.cjs`): `17/17`
+  - `L2` (`test-identity-l2.cjs`): `16/16`
+  - `L3–L6` (`test-auth-flows-l3-l6.cjs`): `20/20`
+  - `L7–L8` (`test-account-webmaster-l7-l8.cjs`): `21/21`
+  - `L9` (`test-auth-responsive-a11y-l9.cjs`): `104/104` (5 viewports `360/390/768/1024/1440` × 4 auth routes + offline interactive checks)
+  - Existing 33 offline/browser suites: `604/604` (`test-acctmgmt-auth-handler.cjs` `15/15`, `test-email-change-regression.cjs` `14/14`, `test-account-flows-f4.cjs` `17/17`, `test-email-design-f3.cjs` `20/20`, `test-mail-core-f2.cjs` `8/8`, `test-readiness-and-submission-f1.cjs` `6/6`, `test-media-f5.cjs` `13/13`, `test-location-f6.cjs` `10/10`, `test-responsive-matrix-f7.cjs` `92/92`, `test-rules-isolation-f8.cjs` `18/18`, `test-responsive-a11y.cjs` `49/49`, `test-browser-seo.cjs` `6/6`, `test-edge-middleware.cjs` `10/10`, `test-cloudflare-routing-audit.cjs` `10/10`, `test-gap-closure-sitemap-cms.cjs` `43/43`, `test-robots-blocker-fix.cjs` `9/9`, `test-core-features-regression.cjs` `14/14`, `test-gate1-cms.cjs` `46/46`, `test-group-validation-security.cjs` `16/16`, `test-registration-security.cjs` `13/13`, `test-cleanup-scheduler.cjs` `4/4`, `verify-visitor-hit.cjs` `5/5`, `test-location-and-filters.cjs` `8/8`, `test-seo-keyword-drafts.cjs` `4/4`, `test-settings-behavior.cjs` `23/23`, `test-settings-registry.cjs` `12/12`, `test-settings-reset.cjs` `18/18`, `test-settings-seo-dedup.cjs` `26/26`, `test-structured-data.cjs` `7/7`, `test-submission-modes.cjs` `14/14`, `test-telemetry-behavior.cjs` `7/7`, `test-all-panels-integration.cjs` `32/32`, `test-integrations-behavior.cjs` `15/15`).
+- **Blocked / Owner-Only (Not Run Offline — Zero Live Delivery Claimed):**
+  - Live Firebase suites (`test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs`) and live port-3000 Firestore probe suite (`test-phase1-remediation.cjs`).
+  - Live Firebase Console template updates, `firestore.rules` deployment, Cloudflare Pages + Cleanup Scheduler Worker cutover, production username backfill (`dryRun` -> `apply`), and real email/SMS delivery. See `docs/OWNER_SETUP.md`.

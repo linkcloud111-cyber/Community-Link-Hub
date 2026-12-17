@@ -5,8 +5,13 @@ import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 
 import {
-  EMAIL_ACTION_LINK_TTL_MS,
+  MS_PER_SECOND,
   RESEND_COOLDOWN_MS,
+  SESSION_REFRESH_MAX_AGE_MS,
+  SESSION_REFRESH_MAX_PER_UID,
+  SESSION_REFRESH_WINDOW_MS,
+  TOKEN_TTL_MINUTES,
+  TOKEN_TTL_MS,
   canonicalGmailKey,
   validateNewGmailStrict,
 } from "../lib/auth-policy.ts";
@@ -20,16 +25,13 @@ import { dispatchManagedTemplateEmail } from "../lib/managed-email-dispatch.ts";
 import { createNodeMailStore } from "./mail-store-node.ts";
 import { sendMail } from "../lib/mail-core.ts";
 
-export const EMAIL_CHANGE_TTL_MS = EMAIL_ACTION_LINK_TTL_MS; // 5 minutes
-export const EMAIL_RESEND_COOLDOWN_MS = RESEND_COOLDOWN_MS; // 60 seconds
-const SESSION_REFRESH_WINDOW_MS = 10 * 60 * 1000;
-const MAX_REFRESH_PER_UID = 5;
+export { TOKEN_TTL_MS, RESEND_COOLDOWN_MS };
 const nodeRefreshRateMap = new Map<string, number[]>();
 
 function checkNodeRefreshLimit(key: string, now: number): boolean {
   const cutoff = now - SESSION_REFRESH_WINDOW_MS;
   const recent = (nodeRefreshRateMap.get(key) || []).filter((ts) => ts >= cutoff);
-  if (recent.length >= MAX_REFRESH_PER_UID) {
+  if (recent.length >= SESSION_REFRESH_MAX_PER_UID) {
     nodeRefreshRateMap.set(key, recent);
     return false;
   }
@@ -190,7 +192,7 @@ export async function handleDevEmailChangeRequest(
 
       // Check durable 60s cooldown + 5/hr chg:{uid} rate cap
       const chgRate = await checkAndConsumeHourlyRate(createNodeThrottleStore(firestore), "chg", uid, {
-        cooldownMs: EMAIL_RESEND_COOLDOWN_MS,
+        cooldownMs: RESEND_COOLDOWN_MS,
         nowMs: now,
       });
       if (!chgRate.allowed) {
@@ -216,8 +218,8 @@ export async function handleDevEmailChangeRequest(
 
       if (!recentReqs.empty) {
         const lastCreated = recentReqs.docs[0].data().createdAtMs || recentReqs.docs[0].data().createdAt || 0;
-        if (now - lastCreated < EMAIL_RESEND_COOLDOWN_MS) {
-          const waitSec = Math.ceil((EMAIL_RESEND_COOLDOWN_MS - (now - lastCreated)) / 1000);
+        if (now - lastCreated < RESEND_COOLDOWN_MS) {
+          const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - lastCreated)) / MS_PER_SECOND);
           res.setHeader("Retry-After", String(waitSec));
           sendJson(
             res,
@@ -244,7 +246,7 @@ export async function handleDevEmailChangeRequest(
   const rawToken = crypto.randomBytes(32).toString("hex");
   const tokenHash = hashToken(rawToken);
   const requestId = `req_${uid}_${now}`;
-  const expiresAt = now + EMAIL_CHANGE_TTL_MS;
+  const expiresAt = now + TOKEN_TTL_MS;
 
   if (firestore) {
     try {
@@ -290,7 +292,7 @@ export async function handleDevEmailChangeRequest(
       batch.set(notifRef, {
         userId: uid,
         title: "Email Change Requested",
-        message: `A verification link has been sent to ${newEmail}. Please verify within 5 minutes to finalize your email change.`,
+        message: `A verification link has been sent to ${newEmail}. Please verify within ${TOKEN_TTL_MINUTES} minutes to finalize your email change.`,
         type: "system",
         read: false,
         createdAt: FieldValue.serverTimestamp(),
@@ -335,7 +337,7 @@ export async function handleDevEmailChangeRequest(
   const built = buildEmailChangeVerificationEmail({
     verificationLink,
     newEmail,
-    expiresInMinutes: 5,
+    expiresInMinutes: TOKEN_TTL_MINUTES,
     appUrl: origin,
   });
 
@@ -364,9 +366,9 @@ export async function handleDevEmailChangeRequest(
     requestId,
     expiresAt,
     newEmail,
-    nextAllowedAt: now + EMAIL_RESEND_COOLDOWN_MS,
+    nextAllowedAt: now + RESEND_COOLDOWN_MS,
     ...(allowDevLink ? { devVerificationLink: verificationLink } : {}),
-    message: "Verification email sent. Link is valid for 5 minutes.",
+    message: `Verification email sent. Link is valid for ${TOKEN_TTL_MINUTES} minutes.`,
   });
 }
 
@@ -497,7 +499,13 @@ export async function handleDevEmailChangeVerify(
     const newCanonical = canonicalGmailKey(newEmail);
     const oldCanonical = canonicalGmailKey(oldEmail);
 
-    // 1. Update Firebase Auth user
+    // 1. Mark processing checkpoint before updating Firebase Auth user
+    await reqDoc.ref.update({
+      status: "processing",
+      processingStartedAt: now,
+      updatedAt: now,
+    }).catch(() => {});
+
     let customToken = "";
     try {
       const auth = getAuth(app);
@@ -509,7 +517,12 @@ export async function handleDevEmailChangeVerify(
     } catch (authErr: any) {
       console.error("[Dev Server] Auth updateUser error:", authErr?.message || authErr);
       if (authErr?.code === "auth/email-already-exists") {
-        sendJson(res, { error: "This Gmail address is already linked to another account." }, 409);
+        await reqDoc.ref.update({
+          status: "failed",
+          error: "address_taken",
+          updatedAt: Date.now(),
+        }).catch(() => {});
+        sendJson(res, { error: "This Gmail address is already linked to another account.", details: { code: "address_taken" } }, 409, req);
         return;
       }
       const transient = isTransientFirestoreError(authErr);
@@ -623,6 +636,7 @@ export async function handleDevEmailChangeVerify(
     const userCtx = {
       fullName: userData?.displayName || "LinkCloud Member",
       accountUid: userData?.accountUid || targetUid,
+      username: userData?.username || "",
       email: newEmail,
       phone: userData?.phone || "",
       createdAt: userData?.createdAt,
@@ -739,7 +753,7 @@ export async function handleDevEmailChangeSessionRefresh(
       sendJson(res, { error: "Too many session refresh requests. Please wait a few minutes before retrying." }, 429, req);
       return;
     }
-    const MAX_REFRESH_WINDOW_MS = 24 * 60 * 60 * 1000;
+    const MAX_REFRESH_WINDOW_MS = SESSION_REFRESH_MAX_AGE_MS;
 
     if (reqId) {
       const reqSnap = await firestore.collection("emailChangeRequests").doc(reqId).get();

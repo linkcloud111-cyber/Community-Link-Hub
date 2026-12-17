@@ -172,6 +172,17 @@ async function processVerification({
     const newCanonical = canonicalGmailKey(newEmail);
     const oldCanonical = canonicalGmailKey(oldEmail);
 
+    // Write processing checkpoint before mutating Firebase Auth so scheduled reconcile can recover mid-flight crashes
+    await firestoreSetDoc(
+      `emailChangeRequests/${reqId}`,
+      {
+        status: "processing",
+        processingStartedAt: now,
+        updatedAt: now,
+      },
+      env
+    );
+
     try {
       await adminUpdateUserEmail(effectiveUid, newEmail, env);
       console.log(`[VERIFY SUCCESS] Auth email updated for UID ${effectiveUid} -> ${maskEmailAddress(newEmail)}`);
@@ -179,7 +190,32 @@ async function processVerification({
       const msg = String(adminAuthErr?.message || "");
       console.error("[VERIFY ADMIN AUTH UPDATE ERROR]", msg || "unexpected");
       if (msg.includes("EMAIL_EXISTS") || msg.includes("email-already-exists")) {
-        return errorResponse("This Gmail address is already linked to another account.", 409, undefined, {}, request, env);
+        await firestoreSetDoc(
+          `emailChangeRequests/${reqId}`,
+          {
+            status: "failed",
+            error: "address_taken",
+            updatedAt: Date.now(),
+          },
+          env
+        ).catch(() => {});
+        await firestoreSetDoc(
+          `users/${effectiveUid}/emailChanges/active`,
+          {
+            status: "FAILED",
+            error: "address_taken",
+            updatedAt: Date.now(),
+          },
+          env
+        ).catch(() => {});
+        return errorResponse(
+          "This Gmail address is already linked to another account.",
+          409,
+          { code: "address_taken" },
+          {},
+          request,
+          env
+        );
       }
       const isTransient = msg.includes("RESOURCE_EXHAUSTED") || msg.includes("UNAVAILABLE") || msg.includes("429") || msg.includes("503");
       return errorResponse(
@@ -294,6 +330,7 @@ async function processVerification({
     const userCtx = {
       fullName: userDoc?.displayName || "LinkCloud Member",
       accountUid: userDoc?.accountUid || effectiveUid,
+      username: userDoc?.username || "",
       email: newEmail,
       phone: userDoc?.phone || "",
       createdAt: userDoc?.createdAt,

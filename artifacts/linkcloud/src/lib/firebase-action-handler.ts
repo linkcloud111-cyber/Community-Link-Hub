@@ -4,6 +4,7 @@ import {
   confirmPasswordReset,
   verifyPasswordResetCode,
   signInWithCustomToken,
+  signOut as firebaseSignOut,
   reload,
   type Auth,
   type User,
@@ -19,10 +20,15 @@ import {
 import { auth, db } from "./firebase";
 import {
   commitEmailChangeInFirestore,
-  EMAIL_CHANGE_TTL_MS,
   logAuthEvent,
   sendPasswordResetLink,
 } from "./auth";
+import {
+  FIREBASE_NATIVE_LINK_VALIDITY_TEXT,
+  TOKEN_TTL_MINUTES,
+  TOKEN_TTL_MS,
+  getClientDeviceInfo,
+} from "./auth-policy";
 import { upsertUserProfile } from "./firestore";
 import type { EmailChangeRequest } from "./types";
 import { hasDisallowedUrlScheme } from "./settings-validation";
@@ -159,6 +165,8 @@ export interface ActionHandlerDeps {
   }>;
   clearLocalPendingKeysFn?: (uid: string) => void;
   notifySecurityEventFn?: (action: "registration_verified" | "password_reset_completed") => Promise<void>;
+  notifyPasswordResetConfirmedFn?: (email: string) => Promise<void>;
+  signOutFn?: () => Promise<void>;
   runtimeOrigin?: string;
 }
 
@@ -378,11 +386,11 @@ export function mapActionError(
       resetPassword:
         "This password reset link has expired. Request a fresh link below to set a new password.",
       verifyEmail:
-        "This email verification link has expired. Sign in to your account to send a new verification link.",
+        "This email verification link has expired. Use the option below to send a new verification link.",
       recoverEmail:
         "This email recovery link has expired. Sign in or contact LinkCloud support if your email was changed unexpectedly.",
       verifyAndChangeEmail:
-        "This verification link has expired (email change links are valid for 5 minutes). Request a new one from your Profile Settings.",
+        `This verification link has expired (email change links are valid for ${TOKEN_TTL_MINUTES} minutes). Request a new one from your Profile Settings.`,
       signIn: "This link has expired.",
       unknown: "This action link has expired.",
     };
@@ -457,9 +465,9 @@ export function mapActionError(
   ) {
     const invalidMessages: Record<AccountActionMode, string> = {
       resetPassword:
-        "This password reset link is invalid or has already been used. Request a new password reset link to continue.",
+        "This password reset link is invalid or has already been used. Request a fresh link below to continue.",
       verifyEmail:
-        "This email verification link is invalid or has already been used.",
+        "This email verification link is invalid or has already been used. Use the option below to send a new verification link.",
       recoverEmail:
         "This email recovery link is invalid or has already been used.",
       verifyAndChangeEmail:
@@ -520,7 +528,7 @@ async function defaultLookupEmailChangeRequest(
             ? "expired"
             : "pending") as EmailChangeRequest["status"],
           createdAt: uData.createdAt || Date.now(),
-          expiresAt: uData.expiresAt || Date.now() + EMAIL_CHANGE_TTL_MS,
+          expiresAt: uData.expiresAt || Date.now() + TOKEN_TTL_MS,
           version: uData.version || 1,
           updatedAt: uData.updatedAt || Date.now(),
         };
@@ -633,6 +641,26 @@ function createDefaultDeps(overrides?: ActionHandlerDeps): Required<ActionHandle
         } catch {
           // best-effort security notification
         }
+      }),
+    notifyPasswordResetConfirmedFn:
+      overrides?.notifyPasswordResetConfirmedFn ||
+      (async (email: string) => {
+        try {
+          const clean = String(email || "").trim().toLowerCase();
+          if (!clean) return;
+          await fetch("/api/auth/password-reset-confirmed", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ email: clean, ...getClientDeviceInfo() }),
+          }).catch(() => {});
+        } catch {
+          // best-effort security notification
+        }
+      }),
+    signOutFn:
+      overrides?.signOutFn ||
+      (async () => {
+        await firebaseSignOut(activeAuth);
       }),
     runtimeOrigin:
       overrides?.runtimeOrigin ??
@@ -970,13 +998,31 @@ export async function inspectAccountAction(
           safeContinueUrl,
         };
       }
+      if ((reqDoc.status as string) === "failed") {
+        const failureReason = String((reqDoc as any).failureReason || "");
+        return {
+          screen: "invalid",
+          mode: "verifyAndChangeEmail",
+          title:
+            failureReason === "address_taken"
+              ? "Email Address Already Registered"
+              : "Email Change Could Not Be Completed",
+          message:
+            failureReason === "address_taken"
+              ? "This Gmail is already registered to another account. Please choose a different Gmail address in Profile Settings."
+              : "This email change could not be completed. Please submit a new request from Profile Settings.",
+          oldEmail: reqDoc.oldEmail,
+          newEmail: reqDoc.newEmail,
+          safeContinueUrl,
+        };
+      }
       if (reqDoc.status === "expired" || (reqDoc.expiresAt && now > reqDoc.expiresAt)) {
         return {
           screen: "expired",
           mode: "verifyAndChangeEmail",
           title: "Verification Link Expired",
           message:
-            "This email change verification link has expired (links are valid for 5 minutes). Request a new link from Profile Settings.",
+            `This email change verification link has expired (links are valid for ${TOKEN_TTL_MINUTES} minutes). Request a new link from Profile Settings.`,
           oldEmail: reqDoc.oldEmail,
           newEmail: reqDoc.newEmail,
           safeContinueUrl,
@@ -1056,6 +1102,12 @@ export async function submitPasswordReset(
 
   try {
     await deps.confirmPasswordResetFn(oobCode, newPassword);
+    if (email && (overrides?.notifyPasswordResetConfirmedFn || typeof window !== "undefined")) {
+      void Promise.resolve(deps.notifyPasswordResetConfirmedFn(email)).catch(() => {});
+    }
+    if (deps.getCurrentUser()) {
+      await Promise.resolve(deps.signOutFn()).catch(() => {});
+    }
     void Promise.resolve(
       deps.logAuthEventFn({
         event: "ACCTMGMT_PASSWORD_RESET_COMPLETED",
@@ -1071,7 +1123,7 @@ export async function submitPasswordReset(
       mode: "resetPassword",
       title: "Password Updated Successfully",
       message:
-        "Your LinkCloud password has been reset. You can now sign in with your new password.",
+        "For your security you were signed out. Sign in with your new password.",
       email,
       safeContinueUrl: continueUrl,
     };
@@ -1321,7 +1373,18 @@ export async function confirmEmailChangeAction(
       const data = result.data || {};
 
       if (!result.ok) {
-        const errCode = data?.details?.code || "";
+        const errCode = data?.details?.code || data?.code || "";
+        if (errCode === "address_taken" || result.status === 409) {
+          return {
+            screen: "invalid",
+            mode: "verifyAndChangeEmail",
+            title: "Email Address Already Registered",
+            message:
+              data?.error ||
+              "This Gmail is already registered to another account.",
+            safeContinueUrl: inspection.safeContinueUrl,
+          };
+        }
         if (errCode === "cancelled") {
           return {
             screen: "already_completed",
@@ -1489,23 +1552,55 @@ export async function confirmEmailChangeAction(
 export async function requestFreshResetLink(
   email: string,
   overrides?: ActionHandlerDeps
-): Promise<{ ok: boolean; message: string }> {
-  const deps = createDefaultDeps(overrides);
+): Promise<{ ok: boolean; message: string; retryAfter?: number }> {
   const clean = String(email || "").trim();
   if (!clean) {
     return { ok: false, message: "Please enter your registered email address." };
   }
+  const genericSuccess = `If an active account exists for that email address, a new password reset link has been sent. The link is ${FIREBASE_NATIVE_LINK_VALIDITY_TEXT}.`;
+
+  if (overrides?.sendPasswordResetLinkFn) {
+    try {
+      await overrides.sendPasswordResetLinkFn(clean);
+      return { ok: true, message: genericSuccess };
+    } catch (err: any) {
+      const mapped = mapActionError(err, "resetPassword");
+      return {
+        ok: false,
+        message: err?.message || mapped.message,
+      };
+    }
+  }
+
   try {
-    await deps.sendPasswordResetLinkFn(clean);
-    return {
-      ok: true,
-      message: "If an account exists for that email address, a new password reset link has been sent.",
-    };
+    const res = await fetch("/api/auth/request-password-reset", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ identifier: clean }),
+    });
+    const data: Record<string, any> = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const retryAfter =
+        typeof data?.retryAfter === "number" && data.retryAfter > 0
+          ? Math.ceil(data.retryAfter)
+          : undefined;
+      return {
+        ok: false,
+        message:
+          typeof data?.error === "string" && data.error.trim()
+            ? data.error
+            : res.status === 429 && retryAfter
+            ? `Please wait ${retryAfter} seconds before requesting another reset link.`
+            : "We could not send a new reset link right now. Please try again shortly.",
+        retryAfter,
+      };
+    }
+    return { ok: true, message: genericSuccess };
   } catch (err: any) {
     const mapped = mapActionError(err, "resetPassword");
     return {
       ok: false,
-      message: err?.message || mapped.message,
+      message: mapped.message,
     };
   }
 }

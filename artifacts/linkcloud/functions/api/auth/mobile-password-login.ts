@@ -1,5 +1,11 @@
 import appletConfig from "../../../firebase-applet-config.json";
-import { detectLoginIdentifier } from "../../../src/lib/auth-policy";
+import {
+  IP_BURST_MAX_ATTEMPTS,
+  IP_BURST_WINDOW_MS,
+  MS_PER_MINUTE,
+  detectLoginIdentifier,
+  formatBlockedAccountMessage,
+} from "../../../src/lib/auth-policy";
 import {
   checkLoginLockout,
   clearLoginLockout,
@@ -7,7 +13,9 @@ import {
 } from "../../../src/lib/auth-throttle";
 import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
+import { ensureUserUsername } from "../../../src/server/username-core";
 import { createCfMailStore } from "../_mail-store";
+import { createCfUsernameStore } from "../_username-store";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
 import {
   adminCreateCustomToken,
@@ -24,14 +32,12 @@ export async function onRequestOptions(context?: {
 }
 
 const ipRateLimitMap = new Map<string, { count: number; resetAt: number }>();
-const IP_WINDOW_MS = 60 * 1000;
-const IP_MAX_ATTEMPTS = 30;
 
 function isIpRateLimited(ip: string): boolean {
   const now = Date.now();
   const entry = ipRateLimitMap.get(ip);
   if (!entry || entry.resetAt <= now) {
-    ipRateLimitMap.set(ip, { count: 1, resetAt: now + IP_WINDOW_MS });
+    ipRateLimitMap.set(ip, { count: 1, resetAt: now + IP_BURST_WINDOW_MS });
     if (ipRateLimitMap.size > 2000) {
       for (const [k, v] of ipRateLimitMap.entries()) {
         if (v.resetAt <= now) ipRateLimitMap.delete(k);
@@ -40,7 +46,7 @@ function isIpRateLimited(ip: string): boolean {
     return false;
   }
   entry.count++;
-  return entry.count > IP_MAX_ATTEMPTS;
+  return entry.count > IP_BURST_MAX_ATTEMPTS;
 }
 
 const GENERIC_AUTH_FAILURE_MSG = "Invalid credentials. Please check your User ID, Gmail, or mobile number and password.";
@@ -153,14 +159,29 @@ export async function onRequestPost(context: {
         }
       }
     } else if (detected.kind === "username") {
+      const lowerHandle = detected.normalized.toLowerCase();
+      const unameReg = await firestoreGetDoc(`usernameRegistry/${encodeURIComponent(lowerHandle)}`, env).catch(() => null);
+      if (unameReg && unameReg.status === "active" && unameReg.uid) {
+        resolvedUid = String(unameReg.uid).trim();
+      }
+      if (!resolvedUid) {
+        const matchedByUsername = await firestoreRunQueryField("users", "username", "EQUAL", lowerHandle, env, 3).catch(() => []);
+        const activeUnameMatch = matchedByUsername.find((u) => u && u.status !== "deleted");
+        if (activeUnameMatch) {
+          resolvedUid = String(activeUnameMatch.uid || activeUnameMatch.id).trim();
+          prefetchedUserDoc = activeUnameMatch;
+        }
+      }
       const candidates = Array.from(
-        new Set([detected.normalized, detected.normalized.toLowerCase(), detected.normalized.toUpperCase()])
+        new Set([detected.normalized, lowerHandle, detected.normalized.toUpperCase()])
       );
-      for (const candidate of candidates) {
-        const regDoc = await firestoreGetDoc(`accountUidRegistry/${encodeURIComponent(candidate)}`, env).catch(() => null);
-        if (regDoc && regDoc.status !== "deleted") {
-          resolvedUid = String(regDoc.firebaseUid || regDoc.uid || candidate).trim();
-          break;
+      if (!resolvedUid) {
+        for (const candidate of candidates) {
+          const regDoc = await firestoreGetDoc(`accountUidRegistry/${encodeURIComponent(candidate)}`, env).catch(() => null);
+          if (regDoc && regDoc.status !== "deleted") {
+            resolvedUid = String(regDoc.firebaseUid || regDoc.uid || candidate).trim();
+            break;
+          }
         }
       }
       if (!resolvedUid) {
@@ -184,13 +205,15 @@ export async function onRequestPost(context: {
       return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
     }
 
-    // 2. Enforce durable 15-minute lockout if >= 5 wrong passwords in last 15m
-    const lockCheck = await checkLoginLockout(store, resolvedUid);
+    // 2. Enforce durable 15-minute IP-bucketed lockout if >= 5 wrong passwords in last 15m
+    const lockOpts = { ip: clientIp, identifier: detected.normalized };
+    const lockCheck = await checkLoginLockout(store, resolvedUid, Date.now(), lockOpts);
     if (lockCheck.locked) {
+      const blocked = formatBlockedAccountMessage("locked", { retryAfterSec: lockCheck.retryAfterSec });
       return errorResponse(
-        `Too many incorrect password attempts. Your account sign-in is locked for ${Math.ceil(lockCheck.retryAfterSec / 60)} minute(s). Please reset your password or try again later.`,
+        blocked.message,
         423,
-        { code: "ACCOUNT_LOCKED", retryAfter: lockCheck.retryAfterSec },
+        { code: "ACCOUNT_LOCKED", title: blocked.title, retryAfter: lockCheck.retryAfterSec },
         { "Retry-After": String(lockCheck.retryAfterSec) },
         request,
         env
@@ -225,7 +248,9 @@ export async function onRequestPost(context: {
     if (currentStatus === "suspended" && userDoc?.suspendedUntil) {
       const expMs = Date.parse(String(userDoc.suspendedUntil));
       if (Number.isFinite(expMs) && expMs <= Date.now()) {
-        const nowIso = new Date().toISOString();
+        const autoNow = Date.now();
+        const nowIso = new Date(autoNow).toISOString();
+        const autoDecisionId = `AUTO-${autoNow.toString(36).toUpperCase()}`;
         await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
           method: "POST",
           headers: {
@@ -248,6 +273,9 @@ export async function onRequestPost(context: {
             moderationReason: null,
             suspensionReason: null,
             suspendedUntil: null,
+            violatedPolicy: null,
+            suspensionDuration: null,
+            decisionId: autoDecisionId,
             activatedAt: nowIso,
             activatedBy: "system_expiry",
             updatedAt: nowIso,
@@ -256,7 +284,7 @@ export async function onRequestPost(context: {
           true
         ).catch(() => {});
 
-        await clearLoginLockout(store, resolvedUid);
+        await clearLoginLockout(store, resolvedUid, lockOpts);
         if (authRecord) authRecord.disabled = false;
         userDoc = {
           ...(userDoc || {}),
@@ -266,6 +294,9 @@ export async function onRequestPost(context: {
           banned: false,
           suspendedUntil: null,
           moderationReason: null,
+          violatedPolicy: null,
+          suspensionDuration: null,
+          decisionId: autoDecisionId,
         };
 
         if (authEmail) {
@@ -282,12 +313,14 @@ export async function onRequestPost(context: {
             user: {
               fullName: userDoc?.displayName || "LinkCloud Member",
               accountUid: userDoc?.accountUid || resolvedUid,
+              username: userDoc?.username || "",
               email: authEmail,
               phone: userDoc?.phone || "",
               createdAt: userDoc?.createdAt,
             },
+            extra: { decisionId: autoDecisionId },
             appUrl: origin,
-            idempotencyKey: `react:${resolvedUid}:${Math.floor(Date.now() / 60000)}`,
+            idempotencyKey: `react:${resolvedUid}:${Math.floor(autoNow / MS_PER_MINUTE)}`,
           }).catch(() => {});
         }
       }
@@ -319,11 +352,16 @@ export async function onRequestPost(context: {
 
       if (errMsg.includes("USER_DISABLED")) {
         if (effectiveStatus === "banned" || userDoc?.banned === true) {
+          const blocked = formatBlockedAccountMessage("banned", {
+            decisionId: userDoc?.decisionId || null,
+            appealReference: userDoc?.appealReference || null,
+          });
           return errorResponse(
-            userDoc?.banReason || userDoc?.moderationReason || "Your account has been permanently banned. Please contact support.",
+            blocked.message,
             403,
             {
               code: "ACCOUNT_BANNED",
+              title: blocked.title,
               reason: userDoc?.banReason || userDoc?.moderationReason || "Policy violation",
               decisionId: userDoc?.decisionId || null,
               appealReference: userDoc?.appealReference || null,
@@ -334,13 +372,21 @@ export async function onRequestPost(context: {
           );
         }
         if (effectiveStatus === "suspended" || userDoc?.suspended === true) {
+          const reason = userDoc?.suspensionReason || userDoc?.moderationReason || "Temporary moderation hold";
+          const blocked = formatBlockedAccountMessage("suspended", {
+            suspendedUntil: userDoc?.suspendedUntil || null,
+            suspensionDuration: userDoc?.suspensionDuration || null,
+            reason,
+          });
           return errorResponse(
-            userDoc?.suspensionReason || userDoc?.moderationReason || "Your account is currently suspended. Please check your email for details.",
+            blocked.message,
             403,
             {
               code: "ACCOUNT_SUSPENDED",
-              reason: userDoc?.suspensionReason || userDoc?.moderationReason || "Temporary moderation hold",
+              title: blocked.title,
+              reason,
               suspendedUntil: userDoc?.suspendedUntil || null,
+              suspensionDuration: userDoc?.suspensionDuration || null,
             },
             {},
             request,
@@ -354,12 +400,13 @@ export async function onRequestPost(context: {
         return errorResponse("Too many login attempts. Please try again later.", 429, undefined, {}, request, env);
       }
 
-      const failRes = await recordLoginFailure(store, resolvedUid);
+      const failRes = await recordLoginFailure(store, resolvedUid, Date.now(), lockOpts);
       if (failRes.locked) {
+        const blocked = formatBlockedAccountMessage("locked", { retryAfterSec: failRes.retryAfterSec });
         return errorResponse(
-          `Too many incorrect password attempts. Sign-in locked for ${Math.ceil(failRes.retryAfterSec / 60)} minutes. Reset your password or try again later.`,
+          blocked.message,
           423,
-          { code: "ACCOUNT_LOCKED", retryAfter: failRes.retryAfterSec },
+          { code: "ACCOUNT_LOCKED", title: blocked.title, retryAfter: failRes.retryAfterSec },
           { "Retry-After": String(failRes.retryAfterSec) },
           request,
           env
@@ -370,14 +417,20 @@ export async function onRequestPost(context: {
 
     // 6. Enforce account status after credentials verified
     if (effectiveStatus === "deleted") {
-      return errorResponse(GENERIC_AUTH_FAILURE_MSG, 401, undefined, {}, request, env);
+      const blocked = formatBlockedAccountMessage("deleted");
+      return errorResponse(blocked.message, 403, { code: "ACCOUNT_DELETED", title: blocked.title }, {}, request, env);
     }
     if (effectiveStatus === "banned" || userDoc?.banned === true) {
+      const blocked = formatBlockedAccountMessage("banned", {
+        decisionId: userDoc?.decisionId || null,
+        appealReference: userDoc?.appealReference || null,
+      });
       return errorResponse(
-        userDoc?.banReason || userDoc?.moderationReason || "Your account has been permanently banned. Please contact support.",
+        blocked.message,
         403,
         {
           code: "ACCOUNT_BANNED",
+          title: blocked.title,
           reason: userDoc?.banReason || userDoc?.moderationReason || "Policy violation",
           decisionId: userDoc?.decisionId || null,
           appealReference: userDoc?.appealReference || null,
@@ -388,13 +441,21 @@ export async function onRequestPost(context: {
       );
     }
     if (effectiveStatus === "suspended" || userDoc?.suspended === true || authRecord?.disabled === true) {
+      const reason = userDoc?.suspensionReason || userDoc?.moderationReason || "Temporary moderation hold";
+      const blocked = formatBlockedAccountMessage("suspended", {
+        suspendedUntil: userDoc?.suspendedUntil || null,
+        suspensionDuration: userDoc?.suspensionDuration || null,
+        reason,
+      });
       return errorResponse(
-        userDoc?.suspensionReason || userDoc?.moderationReason || "Your account is temporarily suspended.",
+        blocked.message,
         403,
         {
           code: "ACCOUNT_SUSPENDED",
-          reason: userDoc?.suspensionReason || userDoc?.moderationReason || "Temporary moderation hold",
+          title: blocked.title,
+          reason,
           suspendedUntil: userDoc?.suspendedUntil || null,
+          suspensionDuration: userDoc?.suspensionDuration || null,
         },
         {},
         request,
@@ -446,7 +507,15 @@ export async function onRequestPost(context: {
     }
 
     // 9. Clear lockout on successful authentication & issue Custom Token
-    await clearLoginLockout(store, resolvedUid);
+    await clearLoginLockout(store, resolvedUid, lockOpts);
+
+    let resolvedUsername = typeof userDoc?.username === "string" ? userDoc.username.trim().toLowerCase() : "";
+    if (!resolvedUsername && userDoc) {
+      const ensured = await ensureUserUsername(createCfUsernameStore(env), resolvedUid, userDoc).catch(() => null);
+      if (ensured?.username) {
+        resolvedUsername = ensured.username;
+      }
+    }
 
     const customToken = await adminCreateCustomToken(env, resolvedUid, {
       accountUid: userDoc?.accountUid || resolvedUid,
@@ -459,6 +528,7 @@ export async function onRequestPost(context: {
         customToken,
         uid: resolvedUid,
         accountUid: userDoc?.accountUid || resolvedUid,
+        username: resolvedUsername || undefined,
       },
       200,
       {},

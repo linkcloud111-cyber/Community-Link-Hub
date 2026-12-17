@@ -674,9 +674,12 @@ async function runTests() {
       check(
         devSrc.includes("isTransientFirestoreError") &&
           devSrc.includes("503") &&
-          authSrc.includes("EMAIL_RESEND_COOLDOWN_MS = RESEND_COOLDOWN_MS") &&
-          policySrc.includes("RESEND_COOLDOWN_MS = 60 * 1000"),
-        "Dev & Service Parity: dev-email-change.ts handles transient quota 503 across all handlers & auth.ts enforces 60s cooldown"
+          authSrc.includes("RESEND_COOLDOWN_MS") &&
+          authSrc.includes("TOKEN_TTL_MS") &&
+          authSrc.includes('from "./auth-policy"') &&
+          policySrc.includes("export const RESEND_COOLDOWN_SEC = 60;") &&
+          policySrc.includes("export const RESEND_COOLDOWN_MS = RESEND_COOLDOWN_SEC * MS_PER_SECOND;"),
+        "Dev & Service Parity: dev-email-change.ts handles transient quota 503 across all handlers & auth.ts uses single auth-policy 60s cooldown"
       );
     }
   } finally {

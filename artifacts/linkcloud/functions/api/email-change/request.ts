@@ -1,6 +1,8 @@
 import {
-  EMAIL_ACTION_LINK_TTL_MS,
+  MS_PER_SECOND,
   RESEND_COOLDOWN_MS,
+  TOKEN_TTL_MINUTES,
+  TOKEN_TTL_MS,
   validateNewGmailStrict,
 } from "../../../src/lib/auth-policy";
 import { checkAndConsumeHourlyRate } from "../../../src/lib/auth-throttle";
@@ -19,8 +21,6 @@ import {
 import { verifyFirebaseIdToken } from "./_firebase-admin";
 import { firestoreGetDoc, firestoreSetDoc } from "./_firestore";
 
-const COOLDOWN_MS = RESEND_COOLDOWN_MS; // 60 seconds
-const EXPIRY_MS = EMAIL_ACTION_LINK_TTL_MS; // 5 minutes
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -102,7 +102,7 @@ export async function onRequestPost(context: {
 
     // Rate-limit: 60s cooldown + 5/hr chg:{uid} cap
     const chgRate = await checkAndConsumeHourlyRate(store, "chg", uid, {
-      cooldownMs: COOLDOWN_MS,
+      cooldownMs: RESEND_COOLDOWN_MS,
       nowMs: now,
     });
     if (!chgRate.allowed) {
@@ -118,8 +118,8 @@ export async function onRequestPost(context: {
 
     if (activeDoc) {
       const lastRequestedAt = activeDoc.createdAt || activeDoc.lastRequestedAt || activeDoc.updatedAt || 0;
-      if (now - lastRequestedAt < COOLDOWN_MS) {
-        const waitSec = Math.ceil((COOLDOWN_MS - (now - lastRequestedAt)) / 1000);
+      if (now - lastRequestedAt < RESEND_COOLDOWN_MS) {
+        const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - lastRequestedAt)) / MS_PER_SECOND);
         return errorResponse(
           `Please wait ${waitSec}s before requesting another verification email.`,
           429,
@@ -140,7 +140,7 @@ export async function onRequestPost(context: {
 
     const rawToken = generateSecureToken();
     const tokenHash = await hashToken(rawToken);
-    const expiresAt = now + EXPIRY_MS;
+    const expiresAt = now + TOKEN_TTL_MS;
     const requestId = `req_${uid}_${now}`;
     const nextVersion = Number(activeDoc?.version || 0) + 1;
 
@@ -182,7 +182,7 @@ export async function onRequestPost(context: {
     const built = buildEmailChangeVerificationEmail({
       verificationLink,
       newEmail,
-      expiresInMinutes: 5,
+      expiresInMinutes: TOKEN_TTL_MINUTES,
       appUrl: origin,
     });
 
@@ -242,7 +242,7 @@ export async function onRequestPost(context: {
       {
         userId: uid,
         title: "Email Change Requested",
-        message: `A verification link has been sent to ${newEmail}. Please verify within 5 minutes to finalize your email change.`,
+        message: `A verification link has been sent to ${newEmail}. Please verify within ${TOKEN_TTL_MINUTES} minutes to finalize your email change.`,
         type: "system",
         read: false,
         createdAt: new Date(now).toISOString(),
@@ -256,8 +256,8 @@ export async function onRequestPost(context: {
         requestId,
         expiresAt,
         newEmail,
-        nextAllowedAt: now + COOLDOWN_MS,
-        message: "Verification email sent. Link is valid for 5 minutes.",
+        nextAllowedAt: now + RESEND_COOLDOWN_MS,
+        message: `Verification email sent. Link is valid for ${TOKEN_TTL_MINUTES} minutes.`,
       },
       200,
       {},

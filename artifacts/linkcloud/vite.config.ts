@@ -30,6 +30,9 @@ function adminApiPlugin(): Plugin {
             handleAdminUserUpdateRequest: adminMod.handleAdminUserUpdateRequest,
             handleAdminUserDeleteRequest: adminMod.handleAdminUserDeleteRequest,
             handleAdminUserRejectDeletionRequest: adminMod.handleAdminUserRejectDeletionRequest,
+            handleAdminBackfillUsernamesRequest: adminMod.handleAdminBackfillUsernamesRequest,
+            handleAdminReissueUsernameRequest: adminMod.handleAdminReissueUsernameRequest,
+            handleAdminUnlockThrottleRequest: adminMod.handleAdminUnlockThrottleRequest,
             handleAdminStatsRequest: adminMod.handleAdminStatsRequest,
             handleAdminReadinessRequest: adminMod.handleAdminReadinessRequest,
             handleAdminMigrationDryRunRequest: adminMod.handleAdminMigrationDryRunRequest,
@@ -53,6 +56,10 @@ function adminApiPlugin(): Plugin {
             handleAuthCheckRegistration: authMod.handleAuthCheckRegistration,
             handleAuthMobilePasswordLogin: authMod.handleAuthMobilePasswordLogin,
             handleAuthRecoverUsername: authMod.handleAuthRecoverUsername,
+            handleAuthEnsureUsername: authMod.handleAuthEnsureUsername,
+            handleAuthRequestPasswordReset: authMod.handleAuthRequestPasswordReset,
+            handleAuthPasswordResetConfirmed: authMod.handleAuthPasswordResetConfirmed,
+            handleAuthActivity: authMod.handleAuthActivity,
             handleAuthSecurityEvent: authMod.handleAuthSecurityEvent,
             handleAuthDeleteAccount: authMod.handleAuthDeleteAccount,
             handleProfileSyncPhoneRequest: authMod.handleProfileSyncPhoneRequest,
@@ -189,6 +196,15 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/users/reject-deletion') {
               return h.handleAdminUserRejectDeletionRequest(req, res);
             }
+            if (url === '/api/admin/users/backfill-usernames') {
+              return h.handleAdminBackfillUsernamesRequest(req, res);
+            }
+            if (url === '/api/admin/users/reissue-username') {
+              return h.handleAdminReissueUsernameRequest(req, res);
+            }
+            if (url === '/api/admin/users/unlock-throttle') {
+              return h.handleAdminUnlockThrottleRequest(req, res);
+            }
             if (url === '/api/admin/notify-user') {
               return h.handleAdminNotifyUserRequest(req, res);
             }
@@ -242,6 +258,18 @@ function adminApiPlugin(): Plugin {
             }
             if (url === '/api/auth/recover-username') {
               return h.handleAuthRecoverUsername(req, res);
+            }
+            if (url === '/api/auth/ensure-username') {
+              return h.handleAuthEnsureUsername(req, res);
+            }
+            if (url === '/api/auth/request-password-reset') {
+              return h.handleAuthRequestPasswordReset(req, res);
+            }
+            if (url === '/api/auth/password-reset-confirmed') {
+              return h.handleAuthPasswordResetConfirmed(req, res);
+            }
+            if (url === '/api/auth/activity') {
+              return h.handleAuthActivity(req, res);
             }
             if (url === '/api/auth/security-event') {
               return h.handleAuthSecurityEvent(req, res);

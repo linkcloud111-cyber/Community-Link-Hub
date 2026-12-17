@@ -12,9 +12,13 @@ import {
 } from "../lib/reset-manifest";
 import {
   DELETION_REJECT_COOLDOWN_MS,
+  EMAIL_CHANGE_RECONCILE_DELAY_MS,
+  MS_PER_MINUTE,
+  UNVERIFIED_CLEANUP_HOURS,
   UNVERIFIED_CLEANUP_MS,
   canonicalGmailKey,
   isWithinUnverifiedGracePeriod,
+  parseSuspensionDurationLabel,
 } from "../lib/auth-policy";
 import { clearLoginLockout, createNodeThrottleStore } from "../lib/auth-throttle";
 import { maskEmailAddress } from "../lib/email-templates";
@@ -26,7 +30,9 @@ import { invalidateNodeSeoCaches } from "./seo-endpoints";
 import { destroyCloudinaryPublicIdServer } from "./media-core";
 import { evaluateServerReadiness } from "../lib/readiness";
 import { createNodeMailStore } from "./mail-store-node";
-import { processEmailRetryQueue } from "../lib/mail-core";
+import { constantTimeEqualStrings, processEmailRetryQueue } from "../lib/mail-core";
+import { backfillUsernames, reissueUsername } from "./username-core";
+import { createNodeUsernameStore } from "./username-store-node";
 
 let adminApp: App | null = null;
 
@@ -337,6 +343,8 @@ export async function handleAdminUserStatusRequest(
   const data = await parseBody(req);
   const { uid: targetUid, status } = data;
   const rawReason = typeof data.reason === "string" ? data.reason.trim() : "";
+  const rawPolicy = typeof data.violatedPolicy === "string" ? data.violatedPolicy.trim().slice(0, 120) : "";
+  const rawDuration = typeof data.suspensionDuration === "string" ? data.suspensionDuration.trim().slice(0, 60) : "";
   const rawSuspendedUntil =
     typeof data.suspendedUntil === "string" && data.suspendedUntil.trim()
       ? data.suspendedUntil.trim()
@@ -404,9 +412,15 @@ export async function handleAdminUserStatusRequest(
       return;
     }
 
-    const nowIso = new Date().toISOString();
-    const decisionId = status === "banned" ? `ban_${targetUid}_${Date.now()}` : undefined;
-    const appealReference = status === "banned" ? `APL-${targetUid.slice(0, 8).toUpperCase()}-${String(Date.now()).slice(-4)}` : undefined;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const refStamp = `${targetUid.slice(0, 8).toUpperCase()}-${String(nowMs).slice(-6)}`;
+    const decisionId =
+      status === "banned" || status === "suspended"
+        ? `DEC-${refStamp}`
+        : undefined;
+    const appealReference = status === "banned" ? `APL-${refStamp}` : undefined;
+    const durationLabel = rawDuration ? parseSuspensionDurationLabel(rawDuration) : "";
 
     let authUpdated = false;
 
@@ -433,26 +447,93 @@ export async function handleAdminUserStatusRequest(
     };
 
     const throttleStore = createNodeThrottleStore(firestore);
+    const targetUserData = targetUserDoc.exists ? targetUserDoc.data() || {} : null;
+    const targetEmail = typeof targetUserData?.email === "string" ? targetUserData.email.trim().toLowerCase() : "";
+    const targetCanonicalEmail = targetEmail ? canonicalGmailKey(targetEmail) : "";
+    const targetPhone = typeof targetUserData?.phone === "string" ? targetUserData.phone.trim() : "";
 
     if (status === "suspended") {
       updateFields.moderationReason = rawReason;
       updateFields.suspensionReason = rawReason;
+      updateFields.violatedPolicy = rawPolicy || null;
+      updateFields.suspensionDuration = rawDuration || null;
       updateFields.suspendedUntil = rawSuspendedUntil;
       updateFields.suspendedAt = nowIso;
+      updateFields.decisionId = decisionId;
+      updateFields.pendingEmail = null;
+      updateFields.activeEmailChangeRequestId = null;
     } else if (status === "banned") {
       updateFields.moderationReason = rawReason;
       updateFields.banReason = rawReason;
+      updateFields.violatedPolicy = rawPolicy || null;
+      updateFields.suspensionDuration = null;
       updateFields.suspendedUntil = null;
       updateFields.bannedAt = nowIso;
       updateFields.decisionId = decisionId;
       updateFields.appealReference = appealReference;
+      updateFields.pendingEmail = null;
+      updateFields.activeEmailChangeRequestId = null;
+
+      for (const ek of Array.from(new Set([targetEmail, targetCanonicalEmail].filter(Boolean)))) {
+        await firestore
+          .collection("bannedEmails")
+          .doc(ek)
+          .set({ uid: targetUid, email: targetEmail, decisionId, bannedAt: nowIso, reason: rawReason }, { merge: true })
+          .catch(() => {});
+      }
+      if (targetPhone) {
+        const pNorm = normalizeIndianMobileNumber(targetPhone);
+        const pKey = pNorm.valid ? pNorm.canonical : targetPhone;
+        await firestore
+          .collection("bannedPhones")
+          .doc(pKey)
+          .set({ uid: targetUid, phone: pKey, decisionId, bannedAt: nowIso, reason: rawReason }, { merge: true })
+          .catch(() => {});
+      }
     } else if (status === "active") {
       updateFields.moderationReason = null;
       updateFields.suspensionReason = null;
       updateFields.banReason = null;
+      updateFields.violatedPolicy = null;
+      updateFields.suspensionDuration = null;
       updateFields.suspendedUntil = null;
       updateFields.activatedAt = nowIso;
       await clearLoginLockout(throttleStore, targetUid);
+
+      for (const ek of Array.from(new Set([targetEmail, targetCanonicalEmail].filter(Boolean)))) {
+        await firestore.collection("bannedEmails").doc(ek).delete().catch(() => {});
+      }
+      if (targetPhone) {
+        const pNorm = normalizeIndianMobileNumber(targetPhone);
+        const pKeys = pNorm.valid ? pNorm.variations : [targetPhone];
+        for (const pk of Array.from(new Set([targetPhone, ...pKeys]))) {
+          await firestore.collection("bannedPhones").doc(pk).delete().catch(() => {});
+        }
+      }
+    }
+
+    if (shouldDisable) {
+      await firestore
+        .collection("users")
+        .doc(targetUid)
+        .collection("emailChanges")
+        .doc("active")
+        .set({ status: "CANCELLED", cancelledReason: `account_${status}`, updatedAt: nowMs }, { merge: true })
+        .catch(() => {});
+      const pendingReqsSnap = await firestore
+        .collection("emailChangeRequests")
+        .where("userId", "==", targetUid)
+        .limit(10)
+        .get()
+        .catch(() => null);
+      if (pendingReqsSnap) {
+        for (const reqDoc of pendingReqsSnap.docs) {
+          const reqData = reqDoc.data();
+          if (reqData?.status === "pending" || reqData?.status === "processing") {
+            await reqDoc.ref.set({ status: "cancelled", updatedAt: nowMs }, { merge: true }).catch(() => {});
+          }
+        }
+      }
     }
 
     await userRef.set(updateFields, { merge: true });
@@ -496,8 +577,6 @@ export async function handleAdminUserStatusRequest(
       timestamp: nowIso,
     });
 
-    const targetUserData = targetUserDoc.exists ? targetUserDoc.data() || {} : null;
-    const targetEmail = typeof targetUserData?.email === "string" ? targetUserData.email.trim().toLowerCase() : "";
     let emailDispatched = false;
     if (targetEmail && (status === "suspended" || status === "banned" || status === "active")) {
       const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
@@ -516,18 +595,21 @@ export async function handleAdminUserStatusRequest(
         user: {
           fullName: targetUserData?.displayName || "LinkCloud Member",
           accountUid: targetUserData?.accountUid || targetUid,
+          username: targetUserData?.username || "",
           email: targetEmail,
           phone: targetUserData?.phone || "",
           createdAt: targetUserData?.createdAt,
         },
         extra: {
           reason: rawReason,
+          violatedPolicy: rawPolicy,
+          suspensionDuration: durationLabel,
           suspendedUntil: rawSuspendedUntil || "",
           decisionId: decisionId || "",
           appealReference: appealReference || "",
         },
         appUrl: origin,
-        idempotencyKey: `${event}:${targetUid}:${Math.floor(Date.now() / 60000)}`,
+        idempotencyKey: `${event}:${targetUid}:${Math.floor(nowMs / MS_PER_MINUTE)}`,
       }).catch(() => null);
       emailDispatched = Boolean(mailRes?.sent || mailRes?.queued);
     }
@@ -539,6 +621,8 @@ export async function handleAdminUserStatusRequest(
       disabled: shouldDisable,
       authUpdated,
       emailDispatched,
+      decisionId,
+      appealReference,
       timestamp: nowIso,
     });
   } catch (err: any) {
@@ -1012,6 +1096,10 @@ export async function handleAdminUserDeleteRequest(
       }
     }
 
+    const targetUsername = typeof userData.username === "string" ? userData.username.trim().toLowerCase() : "";
+    if (targetUsername) {
+      batch.delete(firestore.collection("usernameRegistry").doc(targetUsername));
+    }
     batch.delete(userDocRef);
     batch.delete(firestore.collection("pendingRegistrations").doc(targetUid));
     batch.delete(firestore.collection("authThrottle").doc(`lock_${targetUid}`));
@@ -1036,6 +1124,7 @@ export async function handleAdminUserDeleteRequest(
       "";
 
     await batch.commit();
+    await clearLoginLockout(createNodeThrottleStore(firestore), targetUid).catch(() => {});
     webmasterRoleCache.delete(targetUid);
     if (targetAvatar) {
       await destroyCloudinaryPublicIdServer({ publicIdOrUrl: targetAvatar, env: process.env as any }).catch(() => {});
@@ -1057,6 +1146,7 @@ export async function handleAdminUserDeleteRequest(
         user: {
           fullName: userData.displayName || "Former Member",
           accountUid: targetAccountUid,
+          username: userData.username || "",
           email: targetEmail,
           phone: targetPhone,
           createdAt: userData.createdAt,
@@ -1106,6 +1196,7 @@ export async function handleAdminUserRejectDeletionRequest(
   const requestId = typeof body.requestId === "string" ? body.requestId.trim() : "";
   const targetUid = typeof body.uid === "string" ? body.uid.trim() : "";
   const reason = typeof body.reason === "string" ? body.reason.trim() : "";
+  const nextSteps = typeof body.nextSteps === "string" ? body.nextSteps.trim().slice(0, 500) : "";
 
   if (!requestId || !targetUid) {
     sendJson(res, { error: "Missing requestId or uid." }, 400, req);
@@ -1147,6 +1238,7 @@ export async function handleAdminUserRejectDeletionRequest(
         reviewedBy: callerUid,
         reviewedByEmail: callerEmail,
         rejectionReason: reason,
+        nextSteps: nextSteps || null,
         cooldownUntil: cooldownUntilIso,
         updatedAt: nowIso,
       },
@@ -1161,6 +1253,7 @@ export async function handleAdminUserRejectDeletionRequest(
           deletionStatus: "rejected",
           deletionRejectedAt: nowIso,
           deletionRejectionReason: reason,
+          deletionRejectionNextSteps: nextSteps || null,
           deletionCooldownUntil: cooldownUntilIso,
           updatedAt: nowIso,
         },
@@ -1209,11 +1302,12 @@ export async function handleAdminUserRejectDeletionRequest(
         user: {
           fullName: userData?.displayName || "LinkCloud Member",
           accountUid: userData?.accountUid || targetUid,
+          username: userData?.username || "",
           email: targetEmail,
           phone: userData?.phone || "",
           createdAt: userData?.createdAt,
         },
-        extra: { reason, requestId, reviewedBy: callerEmail },
+        extra: { reason, nextSteps, requestId, reviewedBy: callerEmail },
         appUrl: origin,
         idempotencyKey: `delrej:${requestId}`,
       }).catch(() => null);
@@ -1471,7 +1565,7 @@ export async function handleAdminCleanupUnverifiedRequest(
         return;
       }
 
-      if (cronSecretHeader !== envCronSecret) {
+      if (!constantTimeEqualStrings(cronSecretHeader, envCronSecret)) {
         sendJson(res, { error: "Unauthorized: Invalid Cron secret" }, 401, req);
         return;
       }
@@ -1483,7 +1577,7 @@ export async function handleAdminCleanupUnverifiedRequest(
         return;
       }
 
-      if (envCronSecret && authHeader === `Bearer ${envCronSecret}`) {
+      if (envCronSecret && constantTimeEqualStrings(authHeader, `Bearer ${envCronSecret}`)) {
         callerActor = "scheduler_cron";
       } else {
         const auth = await verifyWebmasterToken(req);
@@ -1588,7 +1682,7 @@ export async function handleAdminCleanupUnverifiedRequest(
           uid,
           emailMasked: maskEmailAddress(candidate.email),
           status: effectiveCreationMs <= 0 ? "SKIPPED_MISSING_TIMESTAMP" : "SKIPPED_TOO_RECENT",
-          ageMinutes: effectiveCreationMs > 0 ? Math.round((now - effectiveCreationMs) / (60 * 1000)) : null,
+          ageMinutes: effectiveCreationMs > 0 ? Math.round((now - effectiveCreationMs) / MS_PER_MINUTE) : null,
         });
         continue;
       }
@@ -1642,6 +1736,10 @@ export async function handleAdminCleanupUnverifiedRequest(
           batch.delete(firestore.collection("mobileIndex").doc(pk));
         }
       }
+      const cleanUsername = typeof userData?.username === "string" ? userData.username.trim().toLowerCase() : "";
+      if (cleanUsername) {
+        batch.delete(firestore.collection("usernameRegistry").doc(cleanUsername));
+      }
       batch.delete(firestore.collection("accountUidRegistry").doc(uid));
       batch.delete(firestore.collection("pendingRegistrations").doc(uid));
       batch.delete(firestore.collection("authThrottle").doc(`lock_${uid}`));
@@ -1657,13 +1755,14 @@ export async function handleAdminCleanupUnverifiedRequest(
           accountUid: uid,
           registeredAt: regTimestampStr,
           cleanedAt: cleanedNowIso,
-          reason: "Unverified provisional registration expired after 4-hour threshold",
+          reason: `Unverified provisional registration expired after ${UNVERIFIED_CLEANUP_HOURS}-hour threshold`,
         },
         createdAt: cleanedNowIso,
         timestamp: cleanedNowIso,
       });
 
       await batch.commit();
+      await clearLoginLockout(throttleStore, uid).catch(() => {});
 
       cleanedCount++;
       results.push({ uid, emailMasked: maskEmailAddress(cleanEmail), status: "CLEANED_SUCCESSFULLY" });
@@ -1680,6 +1779,7 @@ export async function handleAdminCleanupUnverifiedRequest(
 
         const uid = String(u.uid || docSnap.id).trim();
         const nowIso = new Date().toISOString();
+        const autoDecisionId = `AUTO-${now.toString(36).toUpperCase()}`;
         await auth.updateUser(uid, { disabled: false }).catch(() => {});
         await docSnap.ref.set(
           {
@@ -1689,7 +1789,10 @@ export async function handleAdminCleanupUnverifiedRequest(
             banned: false,
             moderationReason: null,
             suspensionReason: null,
+            violatedPolicy: null,
+            suspensionDuration: null,
             suspendedUntil: null,
+            decisionId: autoDecisionId,
             activatedAt: nowIso,
             activatedBy: "system_expiry",
             updatedAt: nowIso,
@@ -1721,12 +1824,14 @@ export async function handleAdminCleanupUnverifiedRequest(
             user: {
               fullName: u.displayName || "LinkCloud Member",
               accountUid: u.accountUid || uid,
+              username: u.username || "",
               email: targetEmail,
               phone: u.phone || "",
               createdAt: u.createdAt,
             },
+            extra: { decisionId: autoDecisionId },
             appUrl: origin,
-            idempotencyKey: `react:${uid}:${Math.floor(now / 60000)}`,
+            idempotencyKey: `react:${uid}:${Math.floor(now / MS_PER_MINUTE)}`,
           }).catch(() => {});
         }
 
@@ -1737,6 +1842,7 @@ export async function handleAdminCleanupUnverifiedRequest(
           details: {
             emailMasked: maskEmailAddress(targetEmail),
             suspendedUntil: u.suspendedUntil,
+            decisionId: autoDecisionId,
           },
           createdAt: nowIso,
           timestamp: nowIso,
@@ -1746,6 +1852,137 @@ export async function handleAdminCleanupUnverifiedRequest(
       }
     } catch (reactErr) {
       console.warn("[Admin API] Expired suspension sweep note:", reactErr);
+    }
+
+    // Reconcile stuck "processing" email change requests
+    let reconciledEmailChanges = 0;
+    try {
+      const reqSnap = await firestore
+        .collection("emailChangeRequests")
+        .where("status", "==", "processing")
+        .limit(500)
+        .get();
+      for (const reqDocSnap of reqSnap.docs) {
+        const reqDoc = reqDocSnap.data() || {};
+        const startedAt = Number(reqDoc.processingStartedAt || reqDoc.updatedAt || 0);
+        if (!Number.isFinite(startedAt) || now - startedAt < EMAIL_CHANGE_RECONCILE_DELAY_MS) continue;
+        const reqId = reqDocSnap.id;
+        const targetUid = String(reqDoc.userId || "").trim();
+        const newEmail = String(reqDoc.newEmail || "").trim().toLowerCase();
+        const oldEmail = String(reqDoc.oldEmail || "").trim().toLowerCase();
+        if (!reqId || !targetUid || !newEmail) continue;
+
+        let authUser: any = null;
+        try {
+          authUser = await auth.getUser(targetUid);
+        } catch {
+          continue;
+        }
+        const authEmail = String(authUser?.email || "").trim().toLowerCase();
+        const nowIso = new Date(now).toISOString();
+
+        if (authEmail === newEmail) {
+          const newCanonical = canonicalGmailKey(newEmail);
+          const oldCanonical = canonicalGmailKey(oldEmail);
+          const uSnap = await firestore.collection("users").doc(targetUid).get().catch(() => null);
+          const uDoc = uSnap?.exists ? uSnap.data() || {} : null;
+
+          const rBatch = firestore.batch();
+          rBatch.set(
+            reqDocSnap.ref,
+            { status: "completed", verifiedAt: now, completedAt: now, updatedAt: now, reconciledAt: now },
+            { merge: true }
+          );
+          rBatch.set(
+            firestore.collection("users").doc(targetUid).collection("emailChanges").doc("active"),
+            { status: "COMPLETED", targetEmail: newEmail, verifiedAt: now, completedAt: now, updatedAt: now },
+            { merge: true }
+          );
+          rBatch.set(
+            firestore.collection("users").doc(targetUid),
+            {
+              email: newEmail,
+              canonicalEmail: newCanonical,
+              emailVerified: true,
+              emailIndex: newEmail,
+              pendingEmail: null,
+              activeEmailChangeRequestId: null,
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          );
+          for (const oldKey of Array.from(new Set([oldEmail, oldCanonical].filter((k) => Boolean(k) && k !== newEmail && k !== newCanonical)))) {
+            const oldIdxSnap = await firestore.collection("emailIndex").doc(oldKey).get().catch(() => null);
+            const oldIdx = oldIdxSnap?.exists ? oldIdxSnap.data() : null;
+            if (oldIdx && (!oldIdx.uid || oldIdx.uid === targetUid)) {
+              rBatch.delete(firestore.collection("emailIndex").doc(oldKey));
+            }
+          }
+          rBatch.set(firestore.collection("emailIndex").doc(newEmail), {
+            uid: targetUid,
+            email: newEmail,
+            canonicalEmail: newCanonical,
+            status: "active",
+            updatedAt: nowIso,
+          });
+          if (newCanonical && newCanonical !== newEmail) {
+            rBatch.set(firestore.collection("emailIndex").doc(newCanonical), {
+              uid: targetUid,
+              email: newEmail,
+              canonicalEmail: newCanonical,
+              isCanonicalAlias: true,
+              status: "active",
+              updatedAt: nowIso,
+            });
+          }
+          await rBatch.commit().catch(() => {});
+
+          const userCtx = {
+            fullName: uDoc?.displayName || authUser.displayName || "LinkCloud Member",
+            accountUid: uDoc?.accountUid || targetUid,
+            username: uDoc?.username || "",
+            email: newEmail,
+            phone: uDoc?.phone || "",
+            createdAt: uDoc?.createdAt,
+          };
+          for (const [recipient, tag] of [
+            [newEmail, "new"],
+            ...(oldEmail && oldEmail !== newEmail ? [[oldEmail, "old"]] : []),
+          ] as Array<[string, string]>) {
+            await dispatchManagedTemplateEmail({
+              store: mailStore,
+              env: process.env as any,
+              key: "email",
+              event: "email_changed_notice",
+              to: recipient,
+              uid: targetUid,
+              actorUid: callerActor,
+              actorEmail: newEmail,
+              userData: uDoc,
+              user: userCtx,
+              extra: { newEmail, oldEmail },
+              appUrl: origin,
+              idempotencyKey: `email:${reqId}:${tag}`,
+            }).catch(() => {});
+          }
+          reconciledEmailChanges++;
+        } else {
+          const expiresAt = Number(reqDoc.expiresAt || 0);
+          await reqDocSnap.ref
+            .set(
+              {
+                status: expiresAt > 0 && expiresAt < now ? "expired" : "pending",
+                processingStartedAt: null,
+                updatedAt: now,
+              },
+              { merge: true }
+            )
+            .catch(() => {});
+          reconciledEmailChanges++;
+        }
+      }
+    } catch (rErr: any) {
+      console.warn("[Admin API] Email-change reconciliation notice:", rErr?.message || rErr);
     }
 
     let emailQueueProcessed: any = null;
@@ -1761,11 +1998,12 @@ export async function handleAdminCleanupUnverifiedRequest(
 
     sendJson(res, {
       success: true,
-      message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}, Auto-reactivated: ${reactivatedCount}`,
+      message: `Cleanup completed. Evaluated: ${candidateUids.size}, Cleaned: ${cleanedCount}, Auto-reactivated: ${reactivatedCount}, Reconciled email changes: ${reconciledEmailChanges}`,
       cutoffIso,
       totalCandidates: candidateUids.size,
       cleanedCount,
       reactivatedCount,
+      reconciledEmailChanges,
       skippedVerifiedCount,
       skippedRecentCount,
       skippedProtectedCount,
@@ -2620,6 +2858,151 @@ export async function handleAdminAnnouncementDeleteRequest(
   } catch (err: any) {
     console.error("[Admin API] Delete announcement error:", err);
     sendAdminError(res, err, "Failed to delete announcement.");
+  }
+}
+
+export async function handleAdminBackfillUsernamesRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore unavailable." }, 503, req);
+    return;
+  }
+  const body = await parseBody(req);
+  const dryRun = body?.dryRun !== false;
+  const limit = Number.isFinite(Number(body?.limit)) ? Number(body.limit) : 500;
+  try {
+    const adapter = createNodeUsernameStore(app);
+    const summary = await backfillUsernames(adapter, {
+      dryRun,
+      actorUid: authResult.uid!,
+      actorEmail: resolveWebmasterActorEmail(authResult.email),
+      limit,
+    });
+    sendJson(res, { success: true, ...summary }, 200, req);
+  } catch (err: any) {
+    console.error("[Admin API] Backfill usernames error:", err);
+    sendAdminError(res, err, "Failed to backfill usernames.");
+  }
+}
+
+export async function handleAdminReissueUsernameRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore unavailable." }, 503, req);
+    return;
+  }
+  const body = await parseBody(req);
+  const targetUid = typeof body?.uid === "string" ? body.uid.trim() : "";
+  const reason = typeof body?.reason === "string" ? body.reason.trim().slice(0, 200) : "";
+  if (!targetUid) {
+    sendJson(res, { error: "Missing or invalid 'uid' parameter." }, 400, req);
+    return;
+  }
+  try {
+    const adapter = createNodeUsernameStore(app);
+    const result = await reissueUsername(adapter, {
+      uid: targetUid,
+      actorUid: authResult.uid!,
+      actorEmail: resolveWebmasterActorEmail(authResult.email),
+      reason,
+    });
+    sendJson(res, { success: true, ...result }, 200, req);
+  } catch (err: any) {
+    const msg = String(err?.message || "");
+    if (msg.includes("not found")) {
+      sendJson(res, { error: msg }, 404, req);
+      return;
+    }
+    console.error("[Admin API] Reissue username error:", err);
+    sendAdminError(res, err, "Failed to reissue username.");
+  }
+}
+
+export async function handleAdminUnlockThrottleRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore unavailable." }, 503, req);
+    return;
+  }
+  const body = await parseBody(req);
+  const targetUid = typeof body?.uid === "string" ? body.uid.trim() : "";
+  if (!targetUid) {
+    sendJson(res, { error: "Missing or invalid 'uid' parameter." }, 400, req);
+    return;
+  }
+  try {
+    const firestore = getFirestore(app);
+    const userSnap = await firestore.collection("users").doc(targetUid).get();
+    if (!userSnap.exists) {
+      sendJson(res, { error: "User account not found." }, 404, req);
+      return;
+    }
+    const userData = userSnap.data() || {};
+    await clearLoginLockout(createNodeThrottleStore(firestore), targetUid);
+    const nowIso = new Date().toISOString();
+    await firestore.collection("audit_logs").add({
+      action: "USER_LOGIN_THROTTLE_UNLOCKED",
+      targetUid,
+      actorUid: authResult.uid!,
+      details: {
+        actorEmail: resolveWebmasterActorEmail(authResult.email),
+        accountUid: userData.accountUid || targetUid,
+      },
+      createdAt: nowIso,
+      timestamp: nowIso,
+    }).catch(() => {});
+    sendJson(res, { success: true, uid: targetUid, unlocked: true }, 200, req);
+  } catch (err: any) {
+    console.error("[Admin API] Unlock throttle error:", err);
+    sendAdminError(res, err, "Failed to unlock login throttle.");
   }
 }
 

@@ -1,10 +1,23 @@
+import {
+  MS_PER_MINUTE,
+  MS_PER_SECOND,
+  canonicalGmailKey,
+  parseSuspensionDurationLabel,
+} from "../../../../src/lib/auth-policy";
 import { clearLoginLockout } from "../../../../src/lib/auth-throttle";
+import { normalizeIndianMobileNumber } from "../../../../src/lib/group-validation";
 import { dispatchManagedTemplateEmail } from "../../../../src/lib/managed-email-dispatch";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
 import { createCfMailStore } from "../../_mail-store";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../../email-change/_common";
 import { getGoogleAccessToken, getServiceAccount } from "../../email-change/_firebase-admin";
-import { firestoreListCollection, firestoreGetDoc, firestoreSetDoc } from "../../email-change/_firestore";
+import {
+  firestoreDeleteDoc,
+  firestoreGetDoc,
+  firestoreListCollection,
+  firestoreRunQueryField,
+  firestoreSetDoc,
+} from "../../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-common";
 
 export async function onRequestOptions(context?: {
@@ -38,6 +51,8 @@ export async function onRequestPost(context: {
   const targetUid = (body.uid || "").trim();
   const status = (body.status || "").trim();
   const rawReason = typeof body.reason === "string" ? body.reason.trim() : "";
+  const rawPolicy = typeof body.violatedPolicy === "string" ? body.violatedPolicy.trim().slice(0, 120) : "";
+  const rawDuration = typeof body.suspensionDuration === "string" ? body.suspensionDuration.trim().slice(0, 40) : "";
   const rawSuspendedUntil =
     typeof body.suspendedUntil === "string" && body.suspendedUntil.trim()
       ? body.suspendedUntil.trim()
@@ -82,26 +97,36 @@ export async function onRequestPost(context: {
       return errorResponse("Security Protection: You cannot alter the status of a protected Webmaster account.", 403, undefined, {}, request, env);
     }
 
-    const nowIso = new Date().toISOString();
-    const decisionId = status === "banned" ? `ban_${targetUid}_${Date.now()}` : undefined;
-    const appealReference = status === "banned" ? `APL-${targetUid.slice(0, 8).toUpperCase()}-${String(Date.now()).slice(-4)}` : undefined;
+    const nowMs = Date.now();
+    const nowIso = new Date(nowMs).toISOString();
+    const refStamp = `${targetUid.slice(0, 8).toUpperCase()}-${String(nowMs).slice(-6)}`;
+    const decisionId =
+      status === "banned" || status === "suspended"
+        ? `DEC-${refStamp}`
+        : undefined;
+    const appealReference = status === "banned" ? `APL-${refStamp}` : undefined;
+    const durationLabel = rawDuration ? parseSuspensionDurationLabel(rawDuration) : "";
 
-    // 1. Update Firebase Auth user state
+    // 1. Update Firebase Auth user state & revoke refresh tokens when disabling
     const sa = getServiceAccount(env);
     let authUpdated = false;
     if (sa) {
       try {
         const accessToken = await getGoogleAccessToken(sa);
+        const updatePayload: Record<string, any> = {
+          localId: targetUid,
+          disableUser: shouldDisable,
+        };
+        if (shouldDisable) {
+          updatePayload.validSince = Math.floor(nowMs / MS_PER_SECOND);
+        }
         await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
           method: "POST",
           headers: {
             Authorization: `Bearer ${accessToken}`,
             "Content-Type": "application/json",
           },
-          body: JSON.stringify({
-            localId: targetUid,
-            disableUser: shouldDisable,
-          }),
+          body: JSON.stringify(updatePayload),
         });
         authUpdated = true;
       } catch (e: any) {
@@ -123,26 +148,91 @@ export async function onRequestPost(context: {
 
     const store = createCfMailStore(env);
 
+    const targetEmail = typeof targetUserDoc?.email === "string" ? targetUserDoc.email.trim().toLowerCase() : "";
+    const targetCanonicalEmail = targetEmail ? canonicalGmailKey(targetEmail) : "";
+    const targetPhone = typeof targetUserDoc?.phone === "string" ? targetUserDoc.phone.trim() : "";
+
     if (status === "suspended") {
       updateFields.moderationReason = rawReason;
       updateFields.suspensionReason = rawReason;
+      updateFields.violatedPolicy = rawPolicy || null;
+      updateFields.suspensionDuration = rawDuration || null;
       updateFields.suspendedUntil = rawSuspendedUntil;
       updateFields.suspendedAt = nowIso;
+      updateFields.decisionId = decisionId;
+      updateFields.pendingEmail = null;
+      updateFields.activeEmailChangeRequestId = null;
     } else if (status === "banned") {
       updateFields.moderationReason = rawReason;
       updateFields.banReason = rawReason;
+      updateFields.violatedPolicy = rawPolicy || null;
+      updateFields.suspensionDuration = null;
       updateFields.suspendedUntil = null;
       updateFields.bannedAt = nowIso;
       updateFields.decisionId = decisionId;
       updateFields.appealReference = appealReference;
+      updateFields.pendingEmail = null;
+      updateFields.activeEmailChangeRequestId = null;
+
+      for (const ek of Array.from(new Set([targetEmail, targetCanonicalEmail].filter(Boolean)))) {
+        await firestoreSetDoc(
+          `bannedEmails/${encodeURIComponent(ek)}`,
+          { uid: targetUid, email: targetEmail, decisionId, bannedAt: nowIso, reason: rawReason },
+          env,
+          true
+        ).catch(() => {});
+      }
+      if (targetPhone) {
+        const pNorm = normalizeIndianMobileNumber(targetPhone);
+        const pKey = pNorm.valid ? pNorm.canonical : targetPhone;
+        await firestoreSetDoc(
+          `bannedPhones/${encodeURIComponent(pKey)}`,
+          { uid: targetUid, phone: pKey, decisionId, bannedAt: nowIso, reason: rawReason },
+          env,
+          true
+        ).catch(() => {});
+      }
     } else if (status === "active") {
       updateFields.moderationReason = null;
       updateFields.suspensionReason = null;
       updateFields.banReason = null;
+      updateFields.violatedPolicy = null;
+      updateFields.suspensionDuration = null;
       updateFields.suspendedUntil = null;
       updateFields.activatedAt = nowIso;
-      // Clear login lockout counter immediately on Webmaster restoration
       await clearLoginLockout(store, targetUid);
+
+      for (const ek of Array.from(new Set([targetEmail, targetCanonicalEmail].filter(Boolean)))) {
+        await firestoreDeleteDoc(`bannedEmails/${encodeURIComponent(ek)}`, env).catch(() => {});
+      }
+      if (targetPhone) {
+        const pNorm = normalizeIndianMobileNumber(targetPhone);
+        const pKeys = pNorm.valid ? pNorm.variations : [targetPhone];
+        for (const pk of Array.from(new Set([targetPhone, ...pKeys]))) {
+          await firestoreDeleteDoc(`bannedPhones/${encodeURIComponent(pk)}`, env).catch(() => {});
+        }
+      }
+    }
+
+    if (shouldDisable) {
+      // Cancel any pending email change requests immediately when restricting account
+      await firestoreSetDoc(
+        `users/${encodedTargetUid}/emailChanges/active`,
+        { status: "CANCELLED", cancelledReason: `account_${status}`, updatedAt: nowMs },
+        env,
+        true
+      ).catch(() => {});
+      const pendingReqs = await firestoreRunQueryField("emailChangeRequests", "userId", "EQUAL", targetUid, env, 10).catch(() => []);
+      for (const reqDoc of pendingReqs) {
+        if (reqDoc && (reqDoc.status === "pending" || reqDoc.status === "processing")) {
+          await firestoreSetDoc(
+            `emailChangeRequests/${encodeURIComponent(reqDoc.id)}`,
+            { status: "cancelled", updatedAt: nowMs },
+            env,
+            true
+          ).catch(() => {});
+        }
+      }
     }
 
     await firestoreSetDoc(`users/${encodedTargetUid}`, updateFields, env, true);
@@ -200,7 +290,6 @@ export async function onRequestPost(context: {
     ).catch(() => {});
 
     // 5. Send managed transactional lifecycle email server-side
-    const targetEmail = typeof targetUserDoc?.email === "string" ? targetUserDoc.email.trim().toLowerCase() : "";
     let emailDispatched = false;
     if (targetEmail && (status === "suspended" || status === "banned" || status === "active")) {
       const origin = env.APP_URL || env.VITE_APP_URL || new URL(request.url).origin;
@@ -219,18 +308,21 @@ export async function onRequestPost(context: {
         user: {
           fullName: targetUserDoc?.displayName || "LinkCloud Member",
           accountUid: targetUserDoc?.accountUid || targetUid,
+          username: targetUserDoc?.username || "",
           email: targetEmail,
-          phone: targetUserDoc?.phone || "",
+          phone: targetPhone,
           createdAt: targetUserDoc?.createdAt,
         },
         extra: {
           reason: rawReason,
+          violatedPolicy: rawPolicy || "",
+          suspensionDuration: durationLabel || "",
           suspendedUntil: rawSuspendedUntil || "",
-          decisionId: decisionId || "",
-          appealReference: appealReference || "",
+          decisionId: decisionId || targetUserDoc?.decisionId || "",
+          appealReference: appealReference || targetUserDoc?.appealReference || "",
         },
         appUrl: origin,
-        idempotencyKey: `${event}:${targetUid}:${Math.floor(Date.now() / 60000)}`,
+        idempotencyKey: `${event}:${targetUid}:${Math.floor(nowMs / MS_PER_MINUTE)}`,
       }).catch(() => null);
       emailDispatched = Boolean(mailRes?.sent || mailRes?.queued);
     }
@@ -242,6 +334,8 @@ export async function onRequestPost(context: {
         status,
         disabled: shouldDisable,
         authUpdated,
+        decisionId: decisionId || null,
+        appealReference: appealReference || null,
         emailDispatched,
         timestamp: nowIso,
       },

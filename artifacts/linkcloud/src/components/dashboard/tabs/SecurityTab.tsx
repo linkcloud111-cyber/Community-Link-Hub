@@ -15,6 +15,8 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { validatePasswordStrength, formatIndianMobileDisplay } from "@/lib/utils";
+import { PASSWORD_MIN_LENGTH } from "@/lib/auth-policy";
+import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 import { AccountSecuritySection } from "@/components/dashboard/AccountSecuritySection";
 import type { UserProfile } from "@/lib/types";
 
@@ -150,7 +152,7 @@ export function SecurityTab({
         <button
           type="button"
           onClick={onOpenPhoneModal}
-          className="min-h-[42px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/60 dark:hover:bg-purple-900/60 border border-purple-200 dark:border-purple-800 transition flex-shrink-0"
+          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 hover:bg-purple-100 dark:bg-purple-950/60 dark:hover:bg-purple-900/60 border border-purple-200 dark:border-purple-800 transition flex-shrink-0"
         >
           <Shield className="w-3.5 h-3.5" />
           <span>{profile?.phoneVerified ? "Update Mobile Number" : "Verify Mobile Number"}</span>
@@ -166,14 +168,17 @@ export function SecurityTab({
           <div>
             <h3 className="text-base font-bold text-slate-900 dark:text-white">Change Password</h3>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Create a strong password with at least 8 characters, uppercase, and digits
+              Create a strong password with at least {PASSWORD_MIN_LENGTH} characters, uppercase, lowercase, and digits
             </p>
           </div>
         </div>
 
         <form onSubmit={handleChangePasswordSubmit} className="space-y-4 max-w-xl">
           {passError && (
-            <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2">
+            <div
+              role="alert"
+              className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-2"
+            >
               <AlertCircle className="w-4 h-4 text-rose-600 flex-shrink-0" />
               <span>{passError}</span>
             </div>
@@ -181,23 +186,28 @@ export function SecurityTab({
 
           {/* Current Password */}
           <div className="space-y-1.5">
-            <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+            <label
+              htmlFor="security-current-password"
+              className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+            >
               Current Password <span className="text-rose-500">*</span>
             </label>
             <div className="relative">
               <input
+                id="security-current-password"
                 type={showCurrentPass ? "text" : "password"}
+                autoComplete="current-password"
                 required
                 value={currentPass}
                 onChange={(e) => setCurrentPass(e.target.value)}
                 placeholder="Enter current password..."
-                className="w-full pl-3.5 pr-10 py-2 rounded-xl text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-600 focus:outline-none"
+                className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-600 focus:outline-none"
               />
               <button
                 type="button"
                 onClick={() => setShowCurrentPass(!showCurrentPass)}
-                className="absolute right-1 top-1 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
-                aria-label={showCurrentPass ? "Hide password" : "Show password"}
+                className="absolute right-0 top-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
+                aria-label={showCurrentPass ? "Hide current password" : "Show current password"}
               >
                 {showCurrentPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
               </button>
@@ -207,23 +217,28 @@ export function SecurityTab({
           {/* New Password & Confirm Password */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              <label
+                htmlFor="security-new-password"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+              >
                 New Password <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
                 <input
+                  id="security-new-password"
                   type={showNewPass ? "text" : "password"}
+                  autoComplete="new-password"
                   required
                   value={newPass}
                   onChange={(e) => setNewPass(e.target.value)}
                   placeholder="New password..."
-                  className="w-full pl-3.5 pr-10 py-2 rounded-xl text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-600 focus:outline-none"
+                  className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-600 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowNewPass(!showNewPass)}
-                  className="absolute right-1 top-1 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
-                  aria-label={showNewPass ? "Hide password" : "Show password"}
+                  className="absolute right-0 top-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
+                  aria-label={showNewPass ? "Hide new password" : "Show new password"}
                 >
                   {showNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -231,29 +246,41 @@ export function SecurityTab({
             </div>
 
             <div className="space-y-1.5">
-              <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
+              <label
+                htmlFor="security-confirm-password"
+                className="block text-xs font-bold text-slate-700 dark:text-slate-300 uppercase tracking-wider"
+              >
                 Confirm New Password <span className="text-rose-500">*</span>
               </label>
               <div className="relative">
                 <input
+                  id="security-confirm-password"
                   type={showConfirmNewPass ? "text" : "password"}
+                  autoComplete="new-password"
                   required
                   value={confirmNewPass}
                   onChange={(e) => setConfirmNewPass(e.target.value)}
                   placeholder="Confirm new password..."
-                  className="w-full pl-3.5 pr-10 py-2 rounded-xl text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-600 focus:outline-none"
+                  className="w-full min-h-[44px] pl-3.5 pr-12 py-2.5 rounded-xl text-sm border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-600 focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => setShowConfirmNewPass(!showConfirmNewPass)}
-                  className="absolute right-1 top-1 min-w-[40px] min-h-[40px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
-                  aria-label={showConfirmNewPass ? "Hide password" : "Show password"}
+                  className="absolute right-0 top-0 min-w-[44px] min-h-[44px] flex items-center justify-center text-slate-400 hover:text-slate-600 rounded-lg"
+                  aria-label={showConfirmNewPass ? "Hide confirm password" : "Show confirm password"}
                 >
                   {showConfirmNewPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
               </div>
             </div>
           </div>
+
+          {newPass && (
+            <PasswordStrengthMeter
+              password={newPass}
+              className="p-3 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40"
+            />
+          )}
 
           <button
             type="submit"

@@ -1,3 +1,4 @@
+import { MS_PER_MINUTE, RESEND_COOLDOWN_MS } from "../../../src/lib/auth-policy";
 import { checkAndConsumeHourlyRate } from "../../../src/lib/auth-throttle";
 import { maskEmailAddress } from "../../../src/lib/email-templates";
 import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
@@ -106,7 +107,9 @@ export async function onRequestPost(context: {
     }
 
     if (!isWebmaster) {
-      const mchgRate = await checkAndConsumeHourlyRate(store, "mchg", uid);
+      const mchgRate = await checkAndConsumeHourlyRate(store, "mchg", uid, {
+        cooldownMs: RESEND_COOLDOWN_MS,
+      });
       if (!mchgRate.allowed) {
         return errorResponse(
           mchgRate.error || "Too many mobile number changes in the past hour. Please try again later.",
@@ -202,6 +205,7 @@ export async function onRequestPost(context: {
         user: {
           fullName: userDoc.displayName || "LinkCloud Member",
           accountUid: userDoc.accountUid || uid,
+          username: userDoc.username || "",
           email: targetEmail,
           phone: norm.canonical,
           createdAt: userDoc.createdAt,
@@ -211,7 +215,7 @@ export async function onRequestPost(context: {
           oldMobile: prevNorm?.canonical || prevPhone || "",
         },
         appUrl: origin,
-        idempotencyKey: `mobile:${uid}:${norm.canonical}:${Math.floor(Date.now() / 60000)}`,
+        idempotencyKey: `mobile:${uid}:${norm.canonical}:${Math.floor(Date.now() / MS_PER_MINUTE)}`,
       }).catch(() => {});
 
       await firestoreSetDoc(

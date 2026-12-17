@@ -14,6 +14,7 @@ import {
   Send,
   Ban,
   Clock,
+  WifiOff,
 } from "lucide-react";
 import { toast } from "sonner";
 import type { User } from "firebase/auth";
@@ -32,9 +33,15 @@ import {
   commitEmailChangeInFirestore,
   getActiveEmailChangeRequest,
   markActiveEmailRequestExpired,
-  EMAIL_CHANGE_TTL_MS,
-  EMAIL_RESEND_COOLDOWN_MS,
 } from "@/lib/auth";
+import {
+  MS_PER_SECOND,
+  RESEND_COOLDOWN_MS,
+  RESEND_COOLDOWN_SEC,
+  TOKEN_TTL_MINUTES,
+  TOKEN_TTL_MS,
+  formatDurationMmSs,
+} from "@/lib/auth-policy";
 import {
   EmailVerificationTooltip,
   EmailVerificationHelperText,
@@ -94,6 +101,22 @@ export function ChangeEmailModal({
   const [cooldown, setCooldown] = useState(0);
   const [nextAllowedAt, setNextAllowedAt] = useState<number | null>(null);
   const [expiresIn, setExpiresIn] = useState<number | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() =>
+    typeof navigator !== "undefined" ? navigator.onLine !== false : true
+  );
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const handleOnline = () => setIsOnline(true);
+    const handleOffline = () => setIsOnline(false);
+    setIsOnline(typeof navigator !== "undefined" ? navigator.onLine !== false : true);
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, []);
 
   // Authoritative cooldown setter updating state and localStorage
   const startCooldown = useCallback((targetTimestamp: number) => {
@@ -130,7 +153,7 @@ export function ChangeEmailModal({
         return parsed;
       }
     }
-    return Math.floor(EMAIL_RESEND_COOLDOWN_MS / 1000);
+    return RESEND_COOLDOWN_SEC;
   }, []);
 
   // Confirmation dialog for Cancel & Close
@@ -199,9 +222,9 @@ export function ChangeEmailModal({
         if (storedVal > now) {
           targetTimestamp = storedVal;
           remainingSec = Math.max(0, Math.ceil((targetTimestamp - now) / 1000));
-        } else if (storedVal > 0 && now - storedVal < EMAIL_RESEND_COOLDOWN_MS) {
-          targetTimestamp = storedVal + EMAIL_RESEND_COOLDOWN_MS;
-          remainingSec = Math.max(0, Math.ceil((targetTimestamp - now) / 1000));
+        } else if (storedVal > 0 && now - storedVal < RESEND_COOLDOWN_MS) {
+          targetTimestamp = storedVal + RESEND_COOLDOWN_MS;
+          remainingSec = Math.max(0, Math.ceil((targetTimestamp - now) / MS_PER_SECOND));
         }
 
         if (remainingSec > 0 && targetTimestamp > 0) {
@@ -222,7 +245,7 @@ export function ChangeEmailModal({
           const remaining = Math.max(0, Math.ceil((expiresTimestamp - Date.now()) / 1000));
           setExpiresIn(remaining);
         } else {
-          setExpiresIn(Math.floor(EMAIL_CHANGE_TTL_MS / 1000));
+          setExpiresIn(Math.floor(TOKEN_TTL_MS / MS_PER_SECOND));
         }
       }
     }
@@ -486,12 +509,12 @@ export function ChangeEmailModal({
       );
 
       setActivePending(check.cleanEmail);
-      const targetCooldown = res?.nextAllowedAt || (Date.now() + EMAIL_RESEND_COOLDOWN_MS);
+      const targetCooldown = res?.nextAllowedAt || (Date.now() + RESEND_COOLDOWN_MS);
       startCooldown(targetCooldown);
-      setExpiresIn(Math.floor(EMAIL_CHANGE_TTL_MS / 1000));
+      setExpiresIn(Math.floor(TOKEN_TTL_MS / MS_PER_SECOND));
       setStatusFeedback({
         type: "info",
-        message: "ℹ Verification link sent. Link is valid for 5 minutes.",
+        message: `Verification link sent. Link is valid for ${TOKEN_TTL_MINUTES} minutes.`,
       });
       toast.info("Verification email sent. Please check your Gmail.");
 
@@ -563,12 +586,12 @@ export function ChangeEmailModal({
     setStatusFeedback(null);
     try {
       const res = await resendPendingEmailVerification(user, activePending);
-      const targetCooldown = res?.nextAllowedAt || (Date.now() + EMAIL_RESEND_COOLDOWN_MS);
+      const targetCooldown = res?.nextAllowedAt || (Date.now() + RESEND_COOLDOWN_MS);
       startCooldown(targetCooldown);
-      setExpiresIn(Math.floor(EMAIL_CHANGE_TTL_MS / 1000));
+      setExpiresIn(Math.floor(TOKEN_TTL_MS / MS_PER_SECOND));
       setStatusFeedback({
         type: "info",
-        message: "ℹ A new verification link has been sent. Link is valid for 5 minutes.",
+        message: `A new verification link has been sent. Link is valid for ${TOKEN_TTL_MINUTES} minutes.`,
       });
       toast.info("Verification link sent again. Please check your Gmail inbox.");
     } catch (err: any) {
@@ -720,6 +743,23 @@ export function ChangeEmailModal({
           message: "× This is an older verification link. Please use the latest link.",
         });
         toast.warning("This is an older verification link. Please use the latest link.");
+      } else if (status === "processing") {
+        setStatusFeedback({
+          type: "info",
+          message: "Updating your email address... Please check again in a moment.",
+        });
+        toast.info("Updating your email address... Please check again in a moment.");
+      } else if (status === "failed") {
+        const failureReason = String((activeReqDoc as any)?.failureReason || "");
+        const failureMessage =
+          failureReason === "address_taken"
+            ? "This Gmail is already registered to another account."
+            : "Email change could not be completed. Please cancel and submit a new request.";
+        setStatusFeedback({
+          type: "error",
+          message: failureMessage,
+        });
+        toast.error(failureMessage);
       } else {
         setStatusFeedback({
           type: "warning",
@@ -825,6 +865,23 @@ export function ChangeEmailModal({
           </span>
         </div>
 
+        {/* Offline Sync Pending Banner */}
+        {!isOnline && (
+          <div
+            id="lc_offline_sync_banner"
+            role="status"
+            className="p-3 rounded-xl border border-amber-400 bg-amber-50 dark:bg-amber-950/50 text-amber-900 dark:text-amber-200 flex items-start gap-2.5 text-xs"
+          >
+            <WifiOff className="w-4 h-4 text-amber-600 dark:text-amber-400 flex-shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="font-bold">Email Sync Pending</p>
+              <p className="text-[11px] leading-relaxed">
+                You are currently offline. Reconnect to submit, resend, or refresh your email verification status.
+              </p>
+            </div>
+          </div>
+        )}
+
         {/* Status Feedback Banner */}
         {statusFeedback && (
           <div
@@ -914,12 +971,19 @@ export function ChangeEmailModal({
                   >
                     <Clock className="w-3 h-3" />
                     {expiresIn !== null && expiresIn <= 0
-                      ? "⏱️ Expired"
+                      ? "Expired"
                       : expiresIn !== null
-                      ? `⏱️ ${String(Math.floor(expiresIn / 60)).padStart(2, "0")}:${String(expiresIn % 60).padStart(2, "0")}`
-                      : "⏱️ 05:00"}
+                      ? formatDurationMmSs(expiresIn)
+                      : formatDurationMmSs(TOKEN_TTL_MS / MS_PER_SECOND)}
                   </span>
                 </div>
+                <progress
+                  id="lc_expiration_progress"
+                  value={expiresIn !== null ? Math.max(0, expiresIn) : Math.floor(TOKEN_TTL_MS / MS_PER_SECOND)}
+                  max={Math.floor(TOKEN_TTL_MS / MS_PER_SECOND)}
+                  aria-label="Verification link time remaining"
+                  className="w-full h-1.5 rounded-full overflow-hidden accent-amber-600 [&::-webkit-progress-bar]:bg-amber-200/70 dark:[&::-webkit-progress-bar]:bg-amber-900/60 [&::-webkit-progress-value]:bg-amber-600 [&::-moz-progress-bar]:bg-amber-600"
+                />
                 <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
                   We sent a verification link to:
                 </p>
@@ -929,7 +993,7 @@ export function ChangeEmailModal({
                   </span>
                 </div>
                 <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed pt-1">
-                  ⏱️ Link is valid for 5 minutes. Please check your Gmail inbox and verify.
+                  Link is valid for {TOKEN_TTL_MINUTES} minutes. Please check your Gmail inbox and verify.
                 </p>
                 <p className="text-[11px] text-amber-700 dark:text-amber-400 leading-relaxed">
                   After clicking the verification link, return here and tap <strong>Refresh Status</strong>.
@@ -945,8 +1009,8 @@ export function ChangeEmailModal({
                   type="button"
                   id="lc_refresh_status_btn"
                   onClick={handleRefreshStatus}
-                  disabled={refreshing}
-                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 transition shadow-sm cursor-pointer"
+                  disabled={refreshing || !isOnline}
+                  className="min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold text-white bg-amber-600 hover:bg-amber-700 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm cursor-pointer"
                 >
                   {refreshing ? (
                     <>
@@ -966,10 +1030,10 @@ export function ChangeEmailModal({
                   type="button"
                   id="lc_resend_verification_btn"
                   onClick={handleResend}
-                  disabled={resending || cooldown > 0}
-                  title={cooldown > 0 ? `Resend available in ${cooldown} seconds` : "Resend Verification Email"}
+                  disabled={resending || cooldown > 0 || !isOnline}
+                  title={!isOnline ? "Reconnect to resend verification email" : cooldown > 0 ? `Resend available in ${cooldown} seconds` : "Resend Verification Email"}
                   className={`min-h-[48px] inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition cursor-pointer ${
-                    cooldown > 0 || resending
+                    cooldown > 0 || resending || !isOnline
                       ? "text-slate-400 dark:text-slate-500 bg-slate-100 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700/60 opacity-70 cursor-not-allowed"
                       : "text-amber-800 dark:text-amber-200 bg-amber-100/80 hover:bg-amber-200/80 dark:bg-amber-900/50 dark:hover:bg-amber-900/70 border border-amber-300 dark:border-amber-700/60 shadow-xs"
                   }`}
@@ -1216,7 +1280,8 @@ export function ChangeEmailModal({
               <button
                 type="submit"
                 id="lc_submit_change_email_btn"
-                disabled={sending}
+                disabled={sending || !isOnline}
+                title={!isOnline ? "Reconnect to submit email change" : undefined}
                 className="min-h-[48px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl text-xs font-bold text-white bg-purple-600 hover:bg-purple-700 disabled:opacity-50 disabled:cursor-not-allowed transition shadow-sm cursor-pointer"
               >
                 {sending ? (

@@ -9,6 +9,8 @@ import { checkAndConsumeHourlyRate } from "../../../src/lib/auth-throttle";
 import { maskEmailAddress } from "../../../src/lib/email-templates";
 import { normalizeIndianMobileNumber, validateFullName } from "../../../src/lib/group-validation";
 import { createCfMailStore } from "../_mail-store";
+import { createCfUsernameStore } from "../_username-store";
+import { reserveUniqueUsername } from "../../../src/server/username-core";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
 import {
   adminCreateCustomToken,
@@ -110,6 +112,7 @@ export async function onRequestPost(context: {
   }
 
   let createdAuthUid = "";
+  let reservedUsername = "";
   let accessToken = "";
 
   try {
@@ -178,12 +181,17 @@ export async function onRequestPost(context: {
 
     createdAuthUid = candidateUid;
 
+    // 3b. Atomically reserve unique immutable username in usernameRegistry
+    const usernameAdapter = createCfUsernameStore(env);
+    reservedUsername = await reserveUniqueUsername(usernameAdapter, cleanName, candidateUid, candidateUid);
+
     // 4. Create Firestore user document and indexes
     await firestoreSetDoc(
       `users/${encodeURIComponent(candidateUid)}`,
       {
         uid: candidateUid,
         accountUid: candidateUid,
+        username: reservedUsername,
         displayName: cleanName,
         dob,
         email: cleanEmail,
@@ -298,6 +306,7 @@ export async function onRequestPost(context: {
         success: true,
         uid: candidateUid,
         accountUid: candidateUid,
+        username: reservedUsername,
         customToken,
         message: "User successfully provisioned with canonical UID.",
       },
@@ -325,6 +334,9 @@ export async function onRequestPost(context: {
           ? firestoreDeleteDoc(`emailIndex/${encodeURIComponent(canonicalEmail)}`, env)
           : Promise.resolve(),
         firestoreDeleteDoc(`mobileIndex/${encodeURIComponent(cleanPhone)}`, env),
+        reservedUsername
+          ? firestoreDeleteDoc(`usernameRegistry/${encodeURIComponent(reservedUsername)}`, env)
+          : Promise.resolve(),
       ]);
     }
 

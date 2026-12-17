@@ -3,6 +3,7 @@ import { getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp, verifyWebmasterToken } from "./admin-api";
 import { createNodeMailStore } from "./mail-store-node";
 import {
+  constantTimeEqualStrings,
   getMailStatusSummary,
   listManagedEmailTemplates,
   processEmailRetryQueue,
@@ -212,12 +213,16 @@ export async function handleAdminMailRetryRequest(req: IncomingMessage, res: Ser
 
   let authorizedByCron = false;
   if (cronSecretHeader) {
-    if (!envCronSecret || cronSecretHeader !== envCronSecret) {
+    if (!envCronSecret || !constantTimeEqualStrings(cronSecretHeader, envCronSecret)) {
       sendJson(res, { error: "Unauthorized: Invalid Cron secret." }, 401, req);
       return;
     }
     authorizedByCron = true;
-  } else if (envCronSecret && authHeader === `Bearer ${envCronSecret}`) {
+  } else if (
+    envCronSecret &&
+    authHeader.startsWith("Bearer ") &&
+    constantTimeEqualStrings(authHeader.slice(7).trim(), envCronSecret)
+  ) {
     authorizedByCron = true;
   }
 

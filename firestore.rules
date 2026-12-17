@@ -160,6 +160,7 @@ service cloud.firestore {
           isActiveUser() &&
           (!('uid' in incoming()) || incoming().uid == existing().uid) &&
           (!('accountUid' in incoming()) || !('accountUid' in existing()) || incoming().accountUid == existing().accountUid) &&
+          (!('username' in incoming()) || ('username' in existing() && incoming().username == existing().username)) &&
           (!('role' in incoming()) || incoming().role == existing().role) &&
           (
             !('status' in incoming()) ||
@@ -438,6 +439,13 @@ service cloud.firestore {
     // ─── Account UID Registry ───
     // Client write is strictly DENIED. Managed server-side only. Read restricted to Webmaster.
     match /accountUidRegistry/{accountUid} {
+      allow read: if isWebmaster();
+      allow write: if false;
+    }
+
+    // ─── Username Registry ───
+    // Client write is strictly DENIED. Managed server-side only via atomic preconditions. Read restricted to Webmaster.
+    match /usernameRegistry/{username} {
       allow read: if isWebmaster();
       allow write: if false;
     }

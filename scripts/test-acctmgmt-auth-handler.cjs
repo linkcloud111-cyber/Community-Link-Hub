@@ -52,12 +52,14 @@ async function runTests() {
               contents: `
                 export const auth = { currentUser: null };
                 export const db = {};
-                export const EMAIL_CHANGE_TTL_MS = 5 * 60 * 1000;
+                export const TOKEN_TTL_MS = 5 * 60 * 1000;
+                export const TOKEN_TTL_MINUTES = 5;
                 export async function applyActionCode() {}
                 export async function checkActionCode() { return {}; }
                 export async function confirmPasswordReset() {}
                 export async function verifyPasswordResetCode() { return ""; }
                 export async function signInWithCustomToken() {}
+                export async function signOut() {}
                 export async function reload() {}
                 export async function commitEmailChangeInFirestore() { return { success: true, newEmail: "" }; }
                 export async function logAuthEvent() {}

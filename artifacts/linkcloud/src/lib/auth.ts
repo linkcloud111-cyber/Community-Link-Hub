@@ -65,10 +65,14 @@ import {
   STRICT_EMAIL_REGEX,
 } from "./utils";
 import {
-  EMAIL_ACTION_LINK_TTL_MS,
+  TOKEN_TTL_MS,
   RESEND_COOLDOWN_MS,
   HOURLY_RATE_LIMIT_MAX,
+  HOURLY_RATE_LIMIT_WINDOW_MS,
+  MS_PER_SECOND,
   detectLoginIdentifier,
+  formatBlockedAccountMessage,
+  getClientDeviceInfo,
 } from "./auth-policy";
 
 const googleProvider = new GoogleAuthProvider();
@@ -830,17 +834,77 @@ export async function loginUser(email: string, password: string): Promise<User> 
     }
 
     if (profile) {
-      if (profile.status === "suspended") {
-        await firebaseSignOut(auth);
-        throw new Error("Your LinkCloud account has been suspended. Please contact the Webmaster.");
+      let activeProfile = profile;
+      if (activeProfile.status === "suspended") {
+        const expRaw = (activeProfile as any).suspendedUntil;
+        const expMs = expRaw ? Date.parse(String(typeof expRaw?.toDate === "function" ? expRaw.toDate().toISOString() : expRaw)) : NaN;
+        let reactivated = false;
+        if (Number.isFinite(expMs) && expMs <= Date.now()) {
+          try {
+            const idToken = await u.getIdToken(true);
+            const checkRes = await fetch("/api/auth/security-event", {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                Authorization: `Bearer ${idToken}`,
+              },
+              body: JSON.stringify({ action: "check_suspension" }),
+            });
+            const checkData: any = await checkRes.json().catch(() => ({}));
+            if (checkRes.ok && checkData?.reactivated === true) {
+              reactivated = true;
+              const refreshedProfile = await getUserProfile(u.uid);
+              if (refreshedProfile) activeProfile = refreshedProfile;
+            }
+          } catch {}
+        }
+        if (!reactivated) {
+          const reason = (activeProfile as any).moderationReason || (activeProfile as any).suspensionReason || "";
+          const suspendedUntil = expRaw ? (typeof expRaw?.toDate === "function" ? expRaw.toDate().toISOString() : String(expRaw)) : null;
+          const suspensionDuration = (activeProfile as any).suspensionDuration || null;
+          const decisionId = (activeProfile as any).decisionId || null;
+          const formatted = formatBlockedAccountMessage("suspended", {
+            reason,
+            suspendedUntil,
+            suspensionDuration,
+            decisionId,
+          });
+          await firebaseSignOut(auth);
+          const blockedErr: any = new Error(formatted.message);
+          blockedErr.code = "ACCOUNT_SUSPENDED";
+          blockedErr.title = formatted.title;
+          blockedErr.reason = reason;
+          blockedErr.suspendedUntil = suspendedUntil;
+          blockedErr.suspensionDuration = suspensionDuration;
+          blockedErr.decisionId = decisionId;
+          throw blockedErr;
+        }
       }
-      if (profile.status === "banned") {
+      if (activeProfile.status === "banned") {
+        const reason = (activeProfile as any).moderationReason || (activeProfile as any).banReason || "";
+        const decisionId = (activeProfile as any).decisionId || null;
+        const appealReference = (activeProfile as any).appealReference || null;
+        const formatted = formatBlockedAccountMessage("banned", {
+          reason,
+          decisionId,
+          appealReference,
+        });
         await firebaseSignOut(auth);
-        throw new Error("Your LinkCloud account has been permanently banned. Please contact the Webmaster.");
+        const blockedErr: any = new Error(formatted.message);
+        blockedErr.code = "ACCOUNT_BANNED";
+        blockedErr.title = formatted.title;
+        blockedErr.reason = reason;
+        blockedErr.decisionId = decisionId;
+        blockedErr.appealReference = appealReference;
+        throw blockedErr;
       }
-      if (profile.status === "deleted") {
+      if (activeProfile.status === "deleted") {
+        const formatted = formatBlockedAccountMessage("deleted");
         await firebaseSignOut(auth);
-        throw new Error("Account not found. Your previous LinkCloud account has been permanently deleted. Please create a new account.");
+        const blockedErr: any = new Error(formatted.message);
+        blockedErr.code = "ACCOUNT_DELETED";
+        blockedErr.title = formatted.title;
+        throw blockedErr;
       }
     }
 
@@ -883,13 +947,16 @@ export async function loginUser(email: string, password: string): Promise<User> 
       portal: "user",
     });
     if (
-      err.message &&
-      (err.message.includes("currently disabled by the webmaster") ||
-        err.message.startsWith("This is a Webmaster account") ||
-        err.message.startsWith("Your LinkCloud account") ||
-        err.message.startsWith("Account not found") ||
-        err.message.startsWith("Your email address is pending verification") ||
-        err.message.includes("Gmail"))
+      err?.code === "ACCOUNT_SUSPENDED" ||
+      err?.code === "ACCOUNT_BANNED" ||
+      err?.code === "ACCOUNT_DELETED" ||
+      (err.message &&
+        (err.message.includes("currently disabled by the webmaster") ||
+          err.message.startsWith("This is a Webmaster account") ||
+          err.message.startsWith("Your LinkCloud account") ||
+          err.message.startsWith("Account not found") ||
+          err.message.startsWith("Your email address is pending verification") ||
+          err.message.includes("Gmail")))
     ) {
       throw err;
     }
@@ -941,8 +1008,10 @@ export async function loginWithIdentifierPassword(
       );
       err.status = res.status;
       if (data?.code) err.code = data.code;
+      if (data?.title) err.title = data.title;
       if (data?.reason) err.reason = data.reason;
       if (data?.suspendedUntil) err.suspendedUntil = data.suspendedUntil;
+      if (data?.suspensionDuration) err.suspensionDuration = data.suspensionDuration;
       if (data?.decisionId) err.decisionId = data.decisionId;
       if (data?.appealReference) err.appealReference = data.appealReference;
       const retryAfter = res.headers.get("Retry-After");
@@ -1398,9 +1467,6 @@ export async function registerWithEmail(data: {
   }
 }
 
-const PASSWORD_RESET_COOLDOWN_MS = RESEND_COOLDOWN_MS; // 60 seconds
-const PASSWORD_RESET_MAX_PER_HOUR = HOURLY_RATE_LIMIT_MAX;
-
 export async function sendPasswordResetLink(email: string): Promise<void> {
   const cleanEmail = email ? email.trim() : "";
   if (!cleanEmail) {
@@ -1421,12 +1487,11 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
     } catch {}
 
     const now = Date.now();
-    const pastHourTimestamps = timestamps.filter((t) => now - t < 3600000); // 1 hour
+    const pastHourTimestamps = timestamps.filter((t) => now - t < HOURLY_RATE_LIMIT_WINDOW_MS);
 
-    // 60-second cooldown check
     const lastSent = pastHourTimestamps[pastHourTimestamps.length - 1];
-    if (lastSent && now - lastSent < PASSWORD_RESET_COOLDOWN_MS) {
-      const waitSec = Math.ceil((PASSWORD_RESET_COOLDOWN_MS - (now - lastSent)) / 1000);
+    if (lastSent && now - lastSent < RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - lastSent)) / MS_PER_SECOND);
       const cooldownErr: any = new Error(
         `Please wait ${waitSec} seconds before requesting another password reset link.`
       );
@@ -1435,10 +1500,9 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
       throw cooldownErr;
     }
 
-    // Max 5 emails per hour check
-    if (pastHourTimestamps.length >= PASSWORD_RESET_MAX_PER_HOUR) {
+    if (pastHourTimestamps.length >= HOURLY_RATE_LIMIT_MAX) {
       const limitErr: any = new Error(
-        "Maximum 5 password reset requests per hour limit reached. Please try again later."
+        `Maximum ${HOURLY_RATE_LIMIT_MAX} password reset requests per hour limit reached. Please try again later.`
       );
       limitErr.status = 429;
       throw limitErr;
@@ -1530,10 +1594,45 @@ export async function sendPasswordResetLink(email: string): Promise<void> {
 
 export async function resendVerificationEmail(user: User): Promise<void> {
   const targetUser = auth.currentUser || user;
+  let idToken = "";
   try {
-    await targetUser.getIdToken(true);
+    idToken = await targetUser.getIdToken(true);
   } catch (tokenErr) {
     console.warn("[EMAIL RESEND] Token force-refresh notice in resendVerificationEmail:", tokenErr);
+  }
+
+  if (idToken) {
+    try {
+      const rateRes = await fetch("/api/auth/security-event", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ action: "verify_rate_check" }),
+      });
+      if (rateRes.status === 429) {
+        const rateData: any = await rateRes.json().catch(() => ({}));
+        const retryHeader = rateRes.headers.get("Retry-After");
+        const retryAfter =
+          typeof rateData?.retryAfter === "number"
+            ? rateData.retryAfter
+            : retryHeader
+            ? parseInt(retryHeader, 10)
+            : undefined;
+        const rateErr: any = new Error(
+          rateData?.error ||
+            `Maximum ${HOURLY_RATE_LIMIT_MAX} verification emails per hour limit reached. Please try again later.`
+        );
+        rateErr.status = 429;
+        if (typeof retryAfter === "number" && Number.isFinite(retryAfter)) {
+          rateErr.retryAfter = retryAfter;
+        }
+        throw rateErr;
+      }
+    } catch (rateErr: any) {
+      if (rateErr?.status === 429) throw rateErr;
+    }
   }
 
   if (typeof window !== "undefined" && window.localStorage) {
@@ -1545,18 +1644,18 @@ export async function resendVerificationEmail(user: User): Promise<void> {
     } catch {}
 
     const now = Date.now();
-    const pastHourTimestamps = timestamps.filter((t) => now - t < 3600000); // 1 hour
+    const pastHourTimestamps = timestamps.filter((t) => now - t < HOURLY_RATE_LIMIT_WINDOW_MS);
 
-    // 30-second cooldown check
     const lastSent = pastHourTimestamps[pastHourTimestamps.length - 1];
-    if (lastSent && now - lastSent < EMAIL_RESEND_COOLDOWN_MS) {
-      const waitSec = Math.ceil((EMAIL_RESEND_COOLDOWN_MS - (now - lastSent)) / 1000);
+    if (lastSent && now - lastSent < RESEND_COOLDOWN_MS) {
+      const waitSec = Math.ceil((RESEND_COOLDOWN_MS - (now - lastSent)) / MS_PER_SECOND);
       throw new Error(`Please wait ${waitSec} seconds before requesting another verification email.`);
     }
 
-    // Max 5 emails per hour check
-    if (pastHourTimestamps.length >= 5) {
-      throw new Error("Maximum 5 verification emails per hour limit reached. Please try again later.");
+    if (pastHourTimestamps.length >= HOURLY_RATE_LIMIT_MAX) {
+      throw new Error(
+        `Maximum ${HOURLY_RATE_LIMIT_MAX} verification emails per hour limit reached. Please try again later.`
+      );
     }
 
     try {
@@ -1622,7 +1721,7 @@ export async function updateUserPassword(
             "Content-Type": "application/json",
             Authorization: `Bearer ${freshToken}`,
           },
-          body: JSON.stringify({ action: "password_updated" }),
+          body: JSON.stringify({ action: "password_updated", ...getClientDeviceInfo() }),
         }).catch(() => {});
       }
     } catch {}
@@ -1684,8 +1783,7 @@ export async function changePassword(
   return updateUserPassword(currentUser, currentPass, newPass, portal);
 }
 
-export const EMAIL_CHANGE_TTL_MS = EMAIL_ACTION_LINK_TTL_MS; // 5 minutes
-export const EMAIL_RESEND_COOLDOWN_MS = RESEND_COOLDOWN_MS; // 60 seconds
+export { TOKEN_TTL_MS, RESEND_COOLDOWN_MS };
 
 export async function getActiveEmailChangeRequest(userId: string): Promise<EmailChangeRequest | null> {
   try {
@@ -1705,7 +1803,7 @@ export async function getActiveEmailChangeRequest(userId: string): Promise<Email
           newEmail: d.targetEmail || d.newEmail || "",
           status: (rawStatus === "verified" ? "verified" : rawStatus === "cancelled" ? "cancelled" : rawStatus === "superseded" ? "superseded" : rawStatus === "expired" ? "expired" : "pending") as any,
           createdAt: d.createdAt || Date.now(),
-          expiresAt: d.expiresAt || (Date.now() + EMAIL_CHANGE_TTL_MS),
+          expiresAt: d.expiresAt || (Date.now() + TOKEN_TTL_MS),
           version: d.version || 1,
           updatedAt: d.updatedAt || Date.now(),
         };
@@ -1907,8 +2005,8 @@ export async function updateUserEmailAddress(
 
   const now = Date.now();
   const finalRequestId = customApiRequestId || `req_${user.uid}_${now}`;
-  const finalExpiresAt = customApiExpiresAt || (now + EMAIL_CHANGE_TTL_MS);
-  const finalNextAllowedAt = customApiNextAllowedAt || (now + EMAIL_RESEND_COOLDOWN_MS);
+  const finalExpiresAt = customApiExpiresAt || (now + TOKEN_TTL_MS);
+  const finalNextAllowedAt = customApiNextAllowedAt || (now + RESEND_COOLDOWN_MS);
 
   // 4. Store pending email & request reference locally and in user profile
   try {
@@ -1987,8 +2085,8 @@ export async function resendPendingEmailVerification(
     let remaining = 0;
     if (storedVal > now) {
       remaining = Math.ceil((storedVal - now) / 1000);
-    } else if (storedVal > 0 && now - storedVal < EMAIL_RESEND_COOLDOWN_MS) {
-      remaining = Math.ceil((EMAIL_RESEND_COOLDOWN_MS - (now - storedVal)) / 1000);
+    } else if (storedVal > 0 && now - storedVal < RESEND_COOLDOWN_MS) {
+      remaining = Math.ceil((RESEND_COOLDOWN_MS - (now - storedVal)) / MS_PER_SECOND);
     }
     if (remaining > 0) {
       const err: any = new Error(`Please wait ${remaining}s before requesting another verification email.`);
@@ -2052,8 +2150,8 @@ export async function resendPendingEmailVerification(
   // Create new active request with 5-minute TTL
   const now = Date.now();
   const requestId = resendRequestId || `req_${user.uid}_${now}`;
-  const expiresAt = resendExpiresAt || (now + EMAIL_CHANGE_TTL_MS); // 5 minutes
-  const finalNextAllowedAt = resendNextAllowedAt || (now + EMAIL_RESEND_COOLDOWN_MS);
+  const expiresAt = resendExpiresAt || (now + TOKEN_TTL_MS);
+  const finalNextAllowedAt = resendNextAllowedAt || (now + RESEND_COOLDOWN_MS);
 
   const newReqDoc: EmailChangeRequest = {
     requestId,

@@ -22,8 +22,11 @@ import {
   type EmailVerificationSyncResult,
 } from "../lib/auth";
 import { isClientConfiguredWebmasterUid } from "../lib/webmaster-config";
+import { formatBlockedAccountMessage } from "../lib/auth-policy";
 import type { RestrictedAccountInfo, UserProfile } from "../lib/types";
 import { toast } from "sonner";
+
+export const BLOCKED_BANNER_STORAGE_KEY = "linkcloud_blocked_banner";
 
 function formatSuspendedUntilValue(raw: any): string | number | null {
   if (!raw) return null;
@@ -66,10 +69,35 @@ export function extractRestrictedAccount(profileData: Partial<UserProfile> | Rec
     (typeof profileData.deletionReason === "string" && profileData.deletionReason.trim()) ||
     fallbackReason;
 
+  const suspendedUntil = status === "suspended" ? formatSuspendedUntilValue(profileData.suspendedUntil) : null;
+  const suspensionDuration =
+    typeof profileData.suspensionDuration === "string" && profileData.suspensionDuration.trim()
+      ? profileData.suspensionDuration.trim()
+      : null;
+  const decisionId =
+    typeof profileData.decisionId === "string" && profileData.decisionId.trim()
+      ? profileData.decisionId.trim()
+      : null;
+  const appealReference =
+    typeof profileData.appealReference === "string" && profileData.appealReference.trim()
+      ? profileData.appealReference.trim()
+      : null;
+  const formatted = formatBlockedAccountMessage(status, {
+    reason,
+    suspendedUntil: suspendedUntil != null ? String(suspendedUntil) : null,
+    suspensionDuration,
+    decisionId,
+    appealReference,
+  });
+
   return {
     status,
+    title: formatted.title,
     reason,
-    suspendedUntil: status === "suspended" ? formatSuspendedUntilValue(profileData.suspendedUntil) : null,
+    suspendedUntil,
+    suspensionDuration,
+    decisionId,
+    appealReference,
   };
 }
 
@@ -169,6 +197,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const pendingHandoffNullRef = React.useRef(false);
   const handoffStartedInTabRef = React.useRef(false);
   const forcingRestrictedSignOutRef = React.useRef(false);
+  const hadProfileForUidRef = React.useRef<string | null>(null);
+  const ensuredUsernameRef = React.useRef<Set<string>>(new Set());
+  const checkedSuspensionExpiryRef = React.useRef<Set<string>>(new Set());
 
   useEffect(() => {
     isSessionHandoffRef.current = isSessionHandoff;
@@ -179,9 +210,55 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setRestrictedAccount(null);
   }, []);
 
+  const cancelPendingEmailChangeBestEffort = useCallback(async () => {
+    try {
+      if (auth && typeof auth === "object" && "app" in auth && auth.currentUser) {
+        const token = await auth.currentUser.getIdToken().catch(() => "");
+        if (token) {
+          await fetch("/api/email-change/cancel", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({}),
+          }).catch(() => {});
+        }
+      }
+    } catch {}
+  }, []);
+
   const enforceRestrictedSignOut = useCallback(async (info: RestrictedAccountInfo) => {
     forcingRestrictedSignOutRef.current = true;
+    hadProfileForUidRef.current = null;
     setRestrictedAccount(info);
+    const formatted = formatBlockedAccountMessage(info.status, {
+      reason: info.reason,
+      suspendedUntil: info.suspendedUntil != null ? String(info.suspendedUntil) : null,
+      suspensionDuration: info.suspensionDuration,
+      decisionId: info.decisionId,
+      appealReference: info.appealReference,
+      retryAfterSec: info.retryAfterSec ?? undefined,
+    });
+    if (typeof window !== "undefined" && window.sessionStorage) {
+      try {
+        window.sessionStorage.setItem(
+          BLOCKED_BANNER_STORAGE_KEY,
+          JSON.stringify({
+            status: info.status,
+            title: info.title || formatted.title,
+            reason: info.reason,
+            message: formatted.message,
+            decisionId: info.decisionId || null,
+            appealReference: info.appealReference || null,
+            suspendedUntil: info.suspendedUntil ?? null,
+            suspensionDuration: info.suspensionDuration || null,
+            retryAfterSec: info.retryAfterSec ?? null,
+          })
+        );
+      } catch {}
+    }
+    await cancelPendingEmailChangeBestEffort();
     setUser(null);
     setProfile(null);
     setPendingEmail(null);
@@ -193,7 +270,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     } catch (err) {
       console.warn("[AUTH ENFORCEMENT] Sign-out error on restricted account:", err);
     }
-  }, []);
+    if (typeof window !== "undefined") {
+      const path = window.location.pathname.replace(/\/+$/, "") || "/";
+      if (path !== "/login" && path !== "/webmaster/login" && path !== "/acctmgmt") {
+        window.location.replace("/login");
+      }
+    }
+  }, [cancelPendingEmailChangeBestEffort]);
 
   const startSessionHandoff = useCallback(() => {
     handoffStartedInTabRef.current = true;
@@ -250,7 +333,28 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const fetchAndCheckProfile = useCallback(async (uid: string, authUserEmail?: string | null, isEmailVerified?: boolean) => {
     try {
       let p = await getUserProfile(uid);
-      const restriction = extractRestrictedAccount(p);
+      let restriction = extractRestrictedAccount(p);
+      if (restriction?.status === "suspended" && restriction.suspendedUntil != null) {
+        const expMs = Date.parse(String(restriction.suspendedUntil));
+        if (Number.isFinite(expMs) && expMs <= Date.now() && !checkedSuspensionExpiryRef.current.has(uid)) {
+          checkedSuspensionExpiryRef.current.add(uid);
+          try {
+            const token = auth?.currentUser?.uid === uid ? await auth.currentUser.getIdToken(true) : "";
+            if (token) {
+              const checkRes = await fetch("/api/auth/security-event", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                body: JSON.stringify({ action: "check_suspension" }),
+              });
+              const checkData: any = await checkRes.json().catch(() => ({}));
+              if (checkRes.ok && checkData?.reactivated === true) {
+                p = await getUserProfile(uid);
+                restriction = extractRestrictedAccount(p);
+              }
+            }
+          } catch {}
+        }
+      }
       if (restriction) {
         console.warn(`[AUTH PROFILE] User ${uid} account status is ${restriction.status}; enforcing signOut.`);
         await enforceRestrictedSignOut(restriction);
@@ -404,20 +508,85 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  // Lazily ensure immutable username for existing accounts that lack one
+  useEffect(() => {
+    if (!user?.uid || !profile || profile.username || profile.status === "deleted") return;
+    if (ensuredUsernameRef.current.has(user.uid)) return;
+    ensuredUsernameRef.current.add(user.uid);
+    let cancelled = false;
+    (async () => {
+      try {
+        const token = auth?.currentUser?.uid === user.uid ? await auth.currentUser.getIdToken() : "";
+        if (!token || cancelled) return;
+        const res = await fetch("/api/auth/ensure-username", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+          body: JSON.stringify({}),
+        });
+        const data: any = await res.json().catch(() => ({}));
+        if (!cancelled && res.ok && typeof data?.username === "string" && data.username.trim()) {
+          const assigned = data.username.trim();
+          setProfile((prev) => (prev && prev.uid === user.uid ? { ...prev, username: assigned } : prev));
+        }
+      } catch {}
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [user?.uid, profile?.username, profile?.status]);
+
   // Live onSnapshot enforcement: immediately sign out active sessions if account gets suspended/banned/deleted
   useEffect(() => {
     const targetDocId = profile?.firestoreDocumentId || user?.uid;
     if (!targetDocId || !db || typeof db !== "object" || !("app" in db)) return;
+    if (profile?.uid === user?.uid) {
+      hadProfileForUidRef.current = targetDocId;
+    }
 
     let unsubscribe = () => {};
     try {
       unsubscribe = onSnapshot(
         doc(db, "users", targetDocId),
         (snap) => {
-          if (!snap.exists()) return;
+          if (!snap.exists()) {
+            if (hadProfileForUidRef.current === targetDocId && !forcingRestrictedSignOutRef.current) {
+              const deletedInfo = extractRestrictedAccount({ status: "deleted" });
+              if (deletedInfo) {
+                toast.error(deletedInfo.reason);
+                void enforceRestrictedSignOut(deletedInfo);
+              }
+            }
+            return;
+          }
+          hadProfileForUidRef.current = targetDocId;
           const liveData = snap.data();
           const restriction = extractRestrictedAccount(liveData);
           if (restriction) {
+            if (restriction.status === "suspended" && restriction.suspendedUntil != null && user?.uid) {
+              const expMs = Date.parse(String(restriction.suspendedUntil));
+              if (Number.isFinite(expMs) && expMs <= Date.now() && !checkedSuspensionExpiryRef.current.has(user.uid)) {
+                checkedSuspensionExpiryRef.current.add(user.uid);
+                void (async () => {
+                  try {
+                    const token = auth?.currentUser ? await auth.currentUser.getIdToken(true) : "";
+                    if (token) {
+                      const checkRes = await fetch("/api/auth/security-event", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+                        body: JSON.stringify({ action: "check_suspension" }),
+                      });
+                      const checkData: any = await checkRes.json().catch(() => ({}));
+                      if (checkRes.ok && checkData?.reactivated === true) {
+                        return;
+                      }
+                    }
+                  } catch {}
+                  toast.error(restriction.reason);
+                  await enforceRestrictedSignOut(restriction);
+                })();
+                return;
+              }
+            }
             toast.error(restriction.reason);
             void enforceRestrictedSignOut(restriction);
           }
@@ -433,7 +602,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         unsubscribe();
       } catch {}
     };
-  }, [user?.uid, profile?.firestoreDocumentId, enforceRestrictedSignOut]);
+  }, [user?.uid, profile?.uid, profile?.firestoreDocumentId, enforceRestrictedSignOut]);
 
   useEffect(() => {
     let unsubscribe = () => {};
@@ -738,6 +907,10 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const activeUid = auth.currentUser?.uid || user?.uid || null;
     const activeIdentifier = auth.currentUser?.email || auth.currentUser?.phoneNumber || user?.email || null;
     clearRestrictedAccount();
+    hadProfileForUidRef.current = null;
+    if (pendingEmail) {
+      await cancelPendingEmailChangeBestEffort();
+    }
     try {
       await logoutAuth();
       setUser(null);
@@ -765,7 +938,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       });
       throw err;
     }
-  }, [user?.uid, user?.email, clearRestrictedAccount]);
+  }, [user?.uid, user?.email, pendingEmail, clearRestrictedAccount, cancelPendingEmailChangeBestEffort]);
 
   const activeUid = user?.uid || auth.currentUser?.uid;
   const checkIsWebmaster =

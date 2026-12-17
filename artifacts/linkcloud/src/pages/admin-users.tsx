@@ -32,7 +32,16 @@ import {
   validateIndianMobile,
 } from "@/lib/utils";
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
-import { computeSuspensionEndIso, type SuspensionPreset } from "@/lib/auth-policy";
+import {
+  DELETION_REJECT_COOLDOWN_DAYS,
+  MODERATION_POLICIES,
+  MODERATION_REASON_MIN_LENGTH,
+  SUSPENSION_DURATION_OPTIONS,
+  computeSuspensionEndIso,
+  parseSuspensionDurationLabel,
+  type ModerationPolicy,
+  type SuspensionPreset,
+} from "@/lib/auth-policy";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { SYSTEM_WEBMASTER_ACTOR } from "@/lib/webmaster-config";
@@ -59,6 +68,9 @@ import {
   UserX,
   RefreshCw,
   Info,
+  AtSign,
+  Unlock,
+  Wrench,
 } from "lucide-react";
 import {
   ADMIN_INPUT_CLASS,
@@ -110,10 +122,35 @@ export default function AdminUsers() {
   const [suspendReasonInput, setSuspendReasonInput] = useState("");
   const [suspendDuration, setSuspendDuration] = useState<SuspensionPreset>("7d");
   const [suspendCustomDate, setSuspendCustomDate] = useState("");
+  const [suspendPolicy, setSuspendPolicy] = useState<ModerationPolicy>(MODERATION_POLICIES[0]);
 
   // Ban confirmation modal
   const [banTargetUser, setBanTargetUser] = useState<UserProfile | null>(null);
   const [banReasonInput, setBanReasonInput] = useState("");
+  const [banPolicy, setBanPolicy] = useState<ModerationPolicy>(MODERATION_POLICIES[0]);
+  const [banConfirmed, setBanConfirmed] = useState(false);
+
+  // Reissue username modal
+  const [reissueTargetUser, setReissueTargetUser] = useState<UserProfile | null>(null);
+  const [reissueReasonInput, setReissueReasonInput] = useState("");
+  const [reissueResult, setReissueResult] = useState<{
+    oldUsername: string | null;
+    username: string;
+  } | null>(null);
+
+  // Username backfill modal (dry-run -> apply)
+  const [backfillModalOpen, setBackfillModalOpen] = useState(false);
+  const [backfillLoading, setBackfillLoading] = useState(false);
+  const [backfillSummary, setBackfillSummary] = useState<{
+    dryRun: boolean;
+    scanned: number;
+    alreadyAssigned: number;
+    missing: number;
+    updated: number;
+    skippedDeleted: number;
+    failed: number;
+    sample?: Array<{ uid?: string; accountUid?: string; username?: string; displayName?: string }>;
+  } | null>(null);
 
   // Role promotion / demotion modal
   const [roleTarget, setRoleTarget] = useState<{
@@ -129,6 +166,7 @@ export default function AdminUsers() {
   const [rejectTargetRequest, setRejectTargetRequest] =
     useState<DeletionRequest | null>(null);
   const [rejectReasonInput, setRejectReasonInput] = useState("");
+  const [rejectNextStepsInput, setRejectNextStepsInput] = useState("");
 
   const loadData = async () => {
     setLoading(true);
@@ -199,11 +237,116 @@ export default function AdminUsers() {
     return computeSuspensionEndIso(suspendDuration, suspendCustomDate || null);
   };
 
+  const callAdminUserPost = async (path: string, body: Record<string, unknown>) => {
+    if (!currentUser) {
+      throw new Error("Webmaster authentication session missing. Please sign in again.");
+    }
+    const idToken = await currentUser.getIdToken();
+    const res = await fetch(path, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${idToken}`,
+      },
+      body: JSON.stringify(body),
+    });
+    const payload = await res.json().catch(() => null);
+    if (!res.ok || !payload?.success) {
+      throw new Error(payload?.error || `Request failed (${res.status}).`);
+    }
+    return payload;
+  };
+
+  const handleUnlockThrottle = async (target: UserProfile) => {
+    setUpdating(target.uid);
+    try {
+      await callAdminUserPost("/api/admin/users/unlock-throttle", { uid: target.uid });
+      toast.success(
+        `Login lockout and throttle counters cleared for ${target.displayName || target.email || target.uid}.`
+      );
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to unlock login throttle.");
+    } finally {
+      setUpdating(null);
+    }
+  };
+
+  const executeReissueUsername = async () => {
+    if (!reissueTargetUser) return;
+    setUpdating(reissueTargetUser.uid);
+    try {
+      const payload = await callAdminUserPost("/api/admin/users/reissue-username", {
+        uid: reissueTargetUser.uid,
+        reason: reissueReasonInput.trim() || undefined,
+      });
+      const nextUsername = String(payload.username || "");
+      const oldUsername = payload.oldUsername ? String(payload.oldUsername) : null;
+      setReissueResult({ oldUsername, username: nextUsername });
+      if (nextUsername) {
+        setUsers((prev) =>
+          prev.map((u) =>
+            u.uid === reissueTargetUser.uid ? { ...u, username: nextUsername } : u
+          )
+        );
+        if (viewUser?.uid === reissueTargetUser.uid) {
+          setViewUser((prev) => (prev ? { ...prev, username: nextUsername } : null));
+        }
+      }
+      toast.success(
+        oldUsername
+          ? `Username reissued: @${oldUsername} → @${nextUsername}`
+          : `Username assigned: @${nextUsername}`
+      );
+      loadData();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to reissue username.");
+    } finally {
+      setUpdating(null);
+    }
+  };
+
+  const handleRunBackfill = async (dryRun: boolean) => {
+    setBackfillLoading(true);
+    try {
+      const payload = await callAdminUserPost("/api/admin/users/backfill-usernames", {
+        dryRun,
+      });
+      setBackfillSummary({
+        dryRun: Boolean(payload.dryRun),
+        scanned: Number(payload.scanned || 0),
+        alreadyAssigned: Number(payload.alreadyAssigned || 0),
+        missing: Number(payload.missing || 0),
+        updated: Number(payload.updated || 0),
+        skippedDeleted: Number(payload.skippedDeleted || 0),
+        failed: Number(payload.failed || 0),
+        sample: Array.isArray(payload.sample) ? payload.sample : [],
+      });
+      if (dryRun) {
+        toast.success(
+          `Dry-run complete: ${Number(payload.missing || 0)} account(s) missing a username.`
+        );
+      } else {
+        toast.success(
+          `Backfill applied: ${Number(payload.updated || 0)} username(s) assigned.`
+        );
+        if (Number(payload.updated || 0) > 0) {
+          loadData();
+        }
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to run username backfill.");
+    } finally {
+      setBackfillLoading(false);
+    }
+  };
+
   const handleSetUserStatus = async (
     uid: string,
     targetStatus: AccountStatus,
     reason?: string,
-    suspendedUntil?: string | null
+    suspendedUntil?: string | null,
+    violatedPolicy?: string | null,
+    suspensionDuration?: string | null
   ) => {
     if (isSelf(uid)) {
       toast.error(
@@ -215,8 +358,11 @@ export default function AdminUsers() {
     }
 
     const cleanReason = typeof reason === "string" ? reason.trim() : "";
-    if ((targetStatus === "suspended" || targetStatus === "banned") && cleanReason.length < 10) {
-      toast.error("Please provide a moderation reason of at least 10 characters.");
+    if (
+      (targetStatus === "suspended" || targetStatus === "banned") &&
+      cleanReason.length < MODERATION_REASON_MIN_LENGTH
+    ) {
+      toast.error("A moderation reason of at least 10 characters is required.");
       return;
     }
     if (targetStatus === "suspended" && suspendDuration === "custom") {
@@ -234,6 +380,8 @@ export default function AdminUsers() {
       await updateUserStatus(uid, targetStatus, webmasterEmail, webmasterUid, {
         reason: cleanReason,
         suspendedUntil: suspendedUntil ?? null,
+        violatedPolicy: targetStatus === "active" ? null : violatedPolicy || null,
+        suspensionDuration: targetStatus === "suspended" ? suspensionDuration || null : null,
       });
       setUsers((prev) =>
         prev.map((u) =>
@@ -246,6 +394,8 @@ export default function AdminUsers() {
                 banned: targetStatus === "banned",
                 moderationReason: targetStatus === "active" ? null : cleanReason,
                 suspendedUntil: targetStatus === "suspended" ? suspendedUntil ?? null : null,
+                violatedPolicy: targetStatus === "active" ? null : violatedPolicy || null,
+                suspensionDuration: targetStatus === "suspended" ? suspensionDuration || null : null,
               }
             : u
         )
@@ -261,14 +411,19 @@ export default function AdminUsers() {
                 banned: targetStatus === "banned",
                 moderationReason: targetStatus === "active" ? null : cleanReason,
                 suspendedUntil: targetStatus === "suspended" ? suspendedUntil ?? null : null,
+                violatedPolicy: targetStatus === "active" ? null : violatedPolicy || null,
+                suspensionDuration: targetStatus === "suspended" ? suspensionDuration || null : null,
               }
             : null
         );
       }
       setSuspendTargetUser(null);
       setSuspendReasonInput("");
+      setSuspendPolicy(MODERATION_POLICIES[0]);
       setBanTargetUser(null);
       setBanReasonInput("");
+      setBanPolicy(MODERATION_POLICIES[0]);
+      setBanConfirmed(false);
       const actionLabel =
         targetStatus === "active"
           ? "activated & unsuspended"
@@ -485,8 +640,10 @@ export default function AdminUsers() {
 
   const executeRejectDeletion = async () => {
     if (!rejectTargetRequest) return;
-    if (rejectReasonInput.trim().length < 10) {
-      toast.error("Please provide a rejection reason of at least 10 characters.");
+    if (rejectReasonInput.trim().length < MODERATION_REASON_MIN_LENGTH) {
+      toast.error(
+        `Please provide a rejection reason of at least ${MODERATION_REASON_MIN_LENGTH} characters.`
+      );
       return;
     }
     const requestId = rejectTargetRequest.id;
@@ -502,7 +659,8 @@ export default function AdminUsers() {
         uid,
         webmasterEmail,
         webmasterUid,
-        rejectReasonInput.trim()
+        rejectReasonInput.trim(),
+        rejectNextStepsInput.trim() || undefined
       );
       setDeletions((prev) => prev.filter((d) => d.id !== requestId));
       setUsers((prev) =>
@@ -517,8 +675,9 @@ export default function AdminUsers() {
       }
       setRejectTargetRequest(null);
       setRejectReasonInput("");
+      setRejectNextStepsInput("");
       toast.success(
-        "Account deletion request rejected. User notified and 7-day cooldown applied."
+        `Account deletion request rejected. User notified and ${DELETION_REJECT_COOLDOWN_DAYS}-day cooldown applied.`
       );
       loadData();
     } catch (err: any) {
@@ -618,6 +777,7 @@ export default function AdminUsers() {
 
     const headers = [
       "Account UID",
+      "Username",
       "Firebase UID",
       "Full Name",
       "Email Address",
@@ -634,6 +794,7 @@ export default function AdminUsers() {
 
     const rows = filteredUsers.map((u) => [
       `"${u.accountUid || ""}"`,
+      `"${u.username ? `@${u.username}` : ""}"`,
       `"${u.uid || ""}"`,
       `"${(u.displayName || "").replace(/"/g, '""')}"`,
       `"${u.email || ""}"`,
@@ -681,8 +842,10 @@ export default function AdminUsers() {
       const matchPhoneDigits =
         sDigits.length >= 3 &&
         (uPhoneDigits.includes(sDigits) || (u.phone || "").replace(/\D/g, "").includes(sDigits));
+      const sNoAt = s.replace(/^@/, "");
       const matchSearch =
         u.displayName?.toLowerCase().includes(s) ||
+        u.username?.toLowerCase().includes(sNoAt) ||
         u.accountUid?.toLowerCase().includes(s) ||
         u.email?.toLowerCase().includes(s) ||
         u.phone?.toLowerCase().includes(s) ||
@@ -737,6 +900,16 @@ export default function AdminUsers() {
       navStats={{ pendingDeletions: pendingDeletions.length }}
       actions={
         <>
+          <AdminActionButton
+            variant="secondary"
+            icon={Wrench}
+            onClick={() => {
+              setBackfillSummary(null);
+              setBackfillModalOpen(true);
+            }}
+          >
+            Username Backfill
+          </AdminActionButton>
           <AdminActionButton
             variant="secondary"
             icon={RefreshCw}
@@ -812,7 +985,7 @@ export default function AdminUsers() {
                 <input
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search name, email, phone, location, UID..."
+                  placeholder="Search name, @username, email, phone, location, UID..."
                   className={`${ADMIN_INPUT_CLASS} pl-10`}
                 />
               </div>
@@ -976,6 +1149,14 @@ export default function AdminUsers() {
                           <span className="truncate">
                             {u.email || (u.phone ? formatIndianMobileDisplay(u.phone) : "No Contact")}
                           </span>
+                          {u.username && (
+                            <span
+                              className="font-mono text-xs bg-primary/10 px-1.5 py-0.5 rounded border border-primary/20 text-primary"
+                              title="Immutable Username"
+                            >
+                              @{u.username}
+                            </span>
+                          )}
                           {u.accountUid && (
                             <span
                               className="font-mono text-xs bg-muted px-1.5 py-0.5 rounded border border-border text-foreground"
@@ -1028,46 +1209,60 @@ export default function AdminUsers() {
                               size="sm"
                               icon={Ban}
                               disabled={updating === u.uid}
-                              onClick={() => {
-                                setSuspendTargetUser(u);
-                                setSuspendReasonInput("");
-                                setSuspendDuration("7d");
-                                setSuspendCustomDate("");
-                              }}
-                              title="Suspend account access temporarily"
-                            >
-                              Suspend
-                            </AdminActionButton>
-                          )}
+                                onClick={() => {
+                                  setSuspendTargetUser(u);
+                                  setSuspendReasonInput("");
+                                  setSuspendDuration("7d");
+                                  setSuspendCustomDate("");
+                                  setSuspendPolicy(MODERATION_POLICIES[0]);
+                                }}
+                                title="Suspend account access temporarily"
+                              >
+                                Suspend
+                              </AdminActionButton>
+                            )}
 
-                          {isBanned ? (
+                            {isBanned ? (
+                              <AdminActionButton
+                                variant="success-ghost"
+                                size="sm"
+                                icon={UserCheck}
+                                loading={updating === u.uid}
+                                onClick={() =>
+                                  handleSetUserStatus(u.uid, "active")
+                                }
+                                title="Unban user account"
+                              >
+                                Unban
+                              </AdminActionButton>
+                            ) : (
+                              <AdminActionButton
+                                variant="danger-ghost"
+                                size="sm"
+                                icon={ShieldAlert}
+                                disabled={updating === u.uid}
+                                onClick={() => {
+                                  setBanTargetUser(u);
+                                  setBanReasonInput("");
+                                  setBanPolicy(MODERATION_POLICIES[0]);
+                                  setBanConfirmed(false);
+                                }}
+                                title="Ban user account from platform"
+                              >
+                                Ban
+                              </AdminActionButton>
+                            )}
+
                             <AdminActionButton
-                              variant="success-ghost"
+                              variant="subtle"
                               size="sm"
-                              icon={UserCheck}
+                              icon={Unlock}
                               loading={updating === u.uid}
-                              onClick={() =>
-                                handleSetUserStatus(u.uid, "active")
-                              }
-                              title="Unban user account"
+                              onClick={() => handleUnlockThrottle(u)}
+                              title="Clear login lockout and throttle counters"
                             >
-                              Unban
+                              Unlock
                             </AdminActionButton>
-                          ) : (
-                            <AdminActionButton
-                              variant="danger-ghost"
-                              size="sm"
-                              icon={ShieldAlert}
-                              disabled={updating === u.uid}
-                              onClick={() => {
-                                setBanTargetUser(u);
-                                setBanReasonInput("");
-                              }}
-                              title="Ban user account from platform"
-                            >
-                              Ban
-                            </AdminActionButton>
-                          )}
                         </>
                       ) : null}
 
@@ -1199,6 +1394,7 @@ export default function AdminUsers() {
                       onClick={() => {
                         setRejectTargetRequest(d);
                         setRejectReasonInput("");
+                        setRejectNextStepsInput("");
                       }}
                     >
                       Reject Request
@@ -1288,6 +1484,14 @@ export default function AdminUsers() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs p-4 bg-muted/20 border border-border rounded-xl">
               <div className="space-y-0.5">
                 <span className="text-muted-foreground font-semibold">
+                  Username (Immutable)
+                </span>
+                <p className="font-mono select-all truncate text-primary font-semibold">
+                  {viewUser.username ? `@${viewUser.username}` : "Not assigned"}
+                </p>
+              </div>
+              <div className="space-y-0.5">
+                <span className="text-muted-foreground font-semibold">
                   Account UID (Immutable)
                 </span>
                 <p className="font-mono select-all truncate text-primary font-semibold">
@@ -1342,6 +1546,16 @@ export default function AdminUsers() {
                   <span className="text-muted-foreground font-semibold">Suspended Until</span>
                   <p className="text-amber-600 dark:text-amber-400 font-semibold">
                     {new Date(viewUser.suspendedUntil as any).toLocaleString()}
+                  </p>
+                </div>
+              )}
+              {(viewUser.violatedPolicy || viewUser.moderationReason) && (
+                <div className="sm:col-span-2 space-y-0.5">
+                  <span className="text-muted-foreground font-semibold">Moderation Details</span>
+                  <p className="text-foreground">
+                    {viewUser.violatedPolicy ? `Policy: ${viewUser.violatedPolicy}` : ""}
+                    {viewUser.violatedPolicy && viewUser.moderationReason ? " · " : ""}
+                    {viewUser.moderationReason || ""}
                   </p>
                 </div>
               )}
@@ -1433,8 +1647,32 @@ export default function AdminUsers() {
                   Edit Profile
                 </AdminActionButton>
 
+                <AdminActionButton
+                  variant="secondary"
+                  size="sm"
+                  icon={AtSign}
+                  disabled={updating === viewUser.uid}
+                  onClick={() => {
+                    setReissueTargetUser(viewUser);
+                    setReissueReasonInput("");
+                    setReissueResult(null);
+                  }}
+                >
+                  Reissue Username
+                </AdminActionButton>
+
                 {!isSelf(viewUser.uid) && (
                   <>
+                    <AdminActionButton
+                      variant="subtle"
+                      size="sm"
+                      icon={Unlock}
+                      loading={updating === viewUser.uid}
+                      onClick={() => handleUnlockThrottle(viewUser)}
+                    >
+                      Unlock Throttle
+                    </AdminActionButton>
+
                     {viewUser.status === "suspended" ? (
                       <AdminActionButton
                         variant="success-ghost"
@@ -1453,7 +1691,13 @@ export default function AdminUsers() {
                         size="sm"
                         icon={Ban}
                         disabled={updating === viewUser.uid}
-                        onClick={() => setSuspendTargetUser(viewUser)}
+                        onClick={() => {
+                          setSuspendTargetUser(viewUser);
+                          setSuspendReasonInput("");
+                          setSuspendDuration("7d");
+                          setSuspendCustomDate("");
+                          setSuspendPolicy(MODERATION_POLICIES[0]);
+                        }}
                       >
                         Suspend
                       </AdminActionButton>
@@ -1477,7 +1721,12 @@ export default function AdminUsers() {
                         size="sm"
                         icon={ShieldAlert}
                         disabled={updating === viewUser.uid}
-                        onClick={() => setBanTargetUser(viewUser)}
+                        onClick={() => {
+                          setBanTargetUser(viewUser);
+                          setBanReasonInput("");
+                          setBanPolicy(MODERATION_POLICIES[0]);
+                          setBanConfirmed(false);
+                        }}
                       >
                         Ban
                       </AdminActionButton>
@@ -1778,6 +2027,7 @@ export default function AdminUsers() {
         onClose={() => {
           setRejectTargetRequest(null);
           setRejectReasonInput("");
+          setRejectNextStepsInput("");
         }}
         title="Reject Account Deletion Request"
         icon={AlertTriangle}
@@ -1796,13 +2046,13 @@ export default function AdminUsers() {
               </p>
               <p>
                 <span className="font-semibold">User Reason: </span>
-                <span>"{rejectTargetRequest.reason}"</span>
+                <span>"{rejectTargetRequest.reason || "None provided"}"</span>
               </p>
             </div>
 
             <AdminField
-              label="Rejection Reason / Notes (min 10 chars)"
-              helper={`${rejectReasonInput.trim().length}/10 minimum characters`}
+              label={`Rejection Reason / Notes (min ${MODERATION_REASON_MIN_LENGTH} chars)`}
+              helper={`${rejectReasonInput.trim().length}/${MODERATION_REASON_MIN_LENGTH} minimum characters`}
             >
               <textarea
                 value={rejectReasonInput}
@@ -1813,12 +2063,27 @@ export default function AdminUsers() {
               />
             </AdminField>
 
+            <AdminField
+              label="Next Steps (Optional)"
+              helper={`${rejectNextStepsInput.length}/500 characters — shown to the user and included in the rejection email.`}
+            >
+              <textarea
+                value={rejectNextStepsInput}
+                onChange={(e) => setRejectNextStepsInput(e.target.value.slice(0, 500))}
+                maxLength={500}
+                rows={2}
+                placeholder="Optional guidance on what the user should complete before re-submitting..."
+                className={ADMIN_TEXTAREA_CLASS}
+              />
+            </AdminField>
+
             <div className="flex justify-end gap-2 pt-2">
               <AdminActionButton
                 variant="secondary"
                 onClick={() => {
                   setRejectTargetRequest(null);
                   setRejectReasonInput("");
+                  setRejectNextStepsInput("");
                 }}
               >
                 Cancel
@@ -1826,7 +2091,7 @@ export default function AdminUsers() {
               <AdminActionButton
                 variant="primary"
                 loading={updating === rejectTargetRequest.id}
-                disabled={rejectReasonInput.trim().length < 10}
+                disabled={rejectReasonInput.trim().length < MODERATION_REASON_MIN_LENGTH}
                 onClick={executeRejectDeletion}
               >
                 Confirm Rejection
@@ -1842,6 +2107,7 @@ export default function AdminUsers() {
         onClose={() => {
           setSuspendTargetUser(null);
           setSuspendReasonInput("");
+          setSuspendPolicy(MODERATION_POLICIES[0]);
         }}
         title="Suspend User Account"
         icon={Ban}
@@ -1853,6 +2119,9 @@ export default function AdminUsers() {
               <p>
                 <span className="font-semibold">User: </span>
                 <span>{suspendTargetUser.displayName || "Unknown"}</span>
+                {suspendTargetUser.username ? (
+                  <span className="ml-1.5 font-mono text-primary">@{suspendTargetUser.username}</span>
+                ) : null}
               </p>
               <p>
                 <span className="font-semibold">Email: </span>
@@ -1875,21 +2144,37 @@ export default function AdminUsers() {
               </p>
             </div>
 
-            <AdminField label="Suspension Duration">
-              <select
-                value={suspendDuration}
-                onChange={(e) => setSuspendDuration(e.target.value as any)}
-                className={ADMIN_SELECT_CLASS}
-              >
-                <option value="24h">24 Hours</option>
-                <option value="3d">3 Days</option>
-                <option value="7d">7 Days</option>
-                <option value="30d">30 Days</option>
-                <option value="90d">90 Days</option>
-                <option value="indefinite">Indefinite (Manual Unsuspend)</option>
-                <option value="custom">Custom End Date &amp; Time</option>
-              </select>
-            </AdminField>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <AdminField label="Suspension Duration">
+                <select
+                  value={suspendDuration}
+                  onChange={(e) => setSuspendDuration(e.target.value as SuspensionPreset)}
+                  className={ADMIN_SELECT_CLASS}
+                >
+                  {SUSPENSION_DURATION_OPTIONS.map((opt) => (
+                    <option key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </option>
+                  ))}
+                  <option value="indefinite">Indefinite (Manual Unsuspend)</option>
+                  <option value="custom">Custom End Date &amp; Time</option>
+                </select>
+              </AdminField>
+
+              <AdminField label="Violated Policy">
+                <select
+                  value={suspendPolicy}
+                  onChange={(e) => setSuspendPolicy(e.target.value as ModerationPolicy)}
+                  className={ADMIN_SELECT_CLASS}
+                >
+                  {MODERATION_POLICIES.map((pol) => (
+                    <option key={pol} value={pol}>
+                      {pol}
+                    </option>
+                  ))}
+                </select>
+              </AdminField>
+            </div>
 
             {suspendDuration === "custom" && (
               <AdminField label="Custom Suspension End Time">
@@ -1903,8 +2188,8 @@ export default function AdminUsers() {
             )}
 
             <AdminField
-              label="Moderation Reason (Required, min 10 chars)"
-              helper={`${suspendReasonInput.trim().length}/10 minimum characters`}
+              label={`Moderation Reason (Required, min ${MODERATION_REASON_MIN_LENGTH} chars)`}
+              helper={`${suspendReasonInput.trim().length}/${MODERATION_REASON_MIN_LENGTH} minimum characters`}
             >
               <div className="flex flex-wrap gap-1.5 mb-2">
                 {MODERATION_PRESETS.map((preset) => (
@@ -1933,6 +2218,7 @@ export default function AdminUsers() {
                 onClick={() => {
                   setSuspendTargetUser(null);
                   setSuspendReasonInput("");
+                  setSuspendPolicy(MODERATION_POLICIES[0]);
                 }}
               >
                 Cancel
@@ -1941,13 +2227,17 @@ export default function AdminUsers() {
                 variant="warning-ghost"
                 icon={Ban}
                 loading={updating === suspendTargetUser.uid}
-                disabled={suspendReasonInput.trim().length < 10}
+                disabled={suspendReasonInput.trim().length < MODERATION_REASON_MIN_LENGTH}
                 onClick={() =>
                   handleSetUserStatus(
                     suspendTargetUser.uid,
                     "suspended",
                     suspendReasonInput.trim(),
-                    computeSuspendedUntil()
+                    computeSuspendedUntil(),
+                    suspendPolicy,
+                    suspendDuration === "custom"
+                      ? "Custom"
+                      : parseSuspensionDurationLabel(suspendDuration)
                   )
                 }
               >
@@ -1964,6 +2254,8 @@ export default function AdminUsers() {
         onClose={() => {
           setBanTargetUser(null);
           setBanReasonInput("");
+          setBanPolicy(MODERATION_POLICIES[0]);
+          setBanConfirmed(false);
         }}
         title="Ban User Account"
         icon={ShieldAlert}
@@ -1975,6 +2267,9 @@ export default function AdminUsers() {
               <p>
                 <span className="font-semibold">User: </span>
                 <span>{banTargetUser.displayName || "Unknown"}</span>
+                {banTargetUser.username ? (
+                  <span className="ml-1.5 font-mono text-primary">@{banTargetUser.username}</span>
+                ) : null}
               </p>
               <p>
                 <span className="font-semibold">Email: </span>
@@ -1998,9 +2293,23 @@ export default function AdminUsers() {
               </p>
             </div>
 
+            <AdminField label="Violated Policy">
+              <select
+                value={banPolicy}
+                onChange={(e) => setBanPolicy(e.target.value as ModerationPolicy)}
+                className={ADMIN_SELECT_CLASS}
+              >
+                {MODERATION_POLICIES.map((pol) => (
+                  <option key={pol} value={pol}>
+                    {pol}
+                  </option>
+                ))}
+              </select>
+            </AdminField>
+
             <AdminField
-              label="Permanent Ban Reason (Required, min 10 chars)"
-              helper={`${banReasonInput.trim().length}/10 minimum characters`}
+              label={`Permanent Ban Reason (Required, min ${MODERATION_REASON_MIN_LENGTH} chars)`}
+              helper={`${banReasonInput.trim().length}/${MODERATION_REASON_MIN_LENGTH} minimum characters`}
             >
               <div className="flex flex-wrap gap-1.5 mb-2">
                 {MODERATION_PRESETS.map((preset) => (
@@ -2023,12 +2332,26 @@ export default function AdminUsers() {
               />
             </AdminField>
 
+            <label className="flex items-start gap-2.5 p-3 rounded-xl border border-destructive/30 bg-destructive/5 text-xs text-foreground cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={banConfirmed}
+                onChange={(e) => setBanConfirmed(e.target.checked)}
+                className="mt-0.5 w-4 h-4 rounded border-border accent-destructive cursor-pointer"
+              />
+              <span>
+                I confirm this permanent ban and understand that all active sessions will be revoked and the account email/mobile will be blocked from re-registration.
+              </span>
+            </label>
+
             <div className="flex justify-end gap-2 pt-2">
               <AdminActionButton
                 variant="secondary"
                 onClick={() => {
                   setBanTargetUser(null);
                   setBanReasonInput("");
+                  setBanPolicy(MODERATION_POLICIES[0]);
+                  setBanConfirmed(false);
                 }}
               >
                 Cancel
@@ -2037,9 +2360,19 @@ export default function AdminUsers() {
                 variant="danger"
                 icon={ShieldAlert}
                 loading={updating === banTargetUser.uid}
-                disabled={banReasonInput.trim().length < 10}
+                disabled={
+                  banReasonInput.trim().length < MODERATION_REASON_MIN_LENGTH ||
+                  !banConfirmed
+                }
                 onClick={() =>
-                  handleSetUserStatus(banTargetUser.uid, "banned", banReasonInput.trim(), null)
+                  handleSetUserStatus(
+                    banTargetUser.uid,
+                    "banned",
+                    banReasonInput.trim(),
+                    null,
+                    banPolicy,
+                    null
+                  )
                 }
               >
                 Confirm Ban
@@ -2159,6 +2492,169 @@ export default function AdminUsers() {
             </div>
           </div>
         )}
+      </AdminModal>
+      {/* Reissue Username Modal */}
+      <AdminModal
+        open={Boolean(reissueTargetUser)}
+        onClose={() => {
+          setReissueTargetUser(null);
+          setReissueReasonInput("");
+          setReissueResult(null);
+        }}
+        title="Reissue Immutable Username"
+        icon={AtSign}
+        maxWidthClass="max-w-md"
+      >
+        {reissueTargetUser && (
+          <div className="space-y-4">
+            <div className="p-3 bg-muted/40 border border-border rounded-xl text-xs space-y-1.5">
+              <p>
+                <span className="font-semibold">User: </span>
+                <span>{reissueTargetUser.displayName || "Unknown"}</span>
+              </p>
+              <p>
+                <span className="font-semibold">Current Username: </span>
+                <span className="font-mono text-primary">
+                  {reissueTargetUser.username ? `@${reissueTargetUser.username}` : "Not assigned"}
+                </span>
+              </p>
+              <p>
+                <span className="font-semibold">Account UID: </span>
+                <span className="font-mono">{reissueTargetUser.accountUid || reissueTargetUser.uid}</span>
+              </p>
+            </div>
+
+            {reissueResult ? (
+              <div className="p-3.5 rounded-xl border border-emerald-500/30 bg-emerald-500/10 text-xs text-emerald-900 dark:text-emerald-200 space-y-1">
+                <p className="font-semibold">Username updated and logged</p>
+                <p className="font-mono">
+                  {reissueResult.oldUsername ? `@${reissueResult.oldUsername}` : "(none)"} →{" "}
+                  <strong>@{reissueResult.username}</strong>
+                </p>
+              </div>
+            ) : (
+              <>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Generating a new username atomically reserves a unique handle in{" "}
+                  <code>usernameRegistry</code>, releases the previous handle, and writes an audit log entry.
+                </p>
+                <AdminField label="Reason (Optional)" helper={`${reissueReasonInput.length}/200 characters`}>
+                  <input
+                    value={reissueReasonInput}
+                    maxLength={200}
+                    onChange={(e) => setReissueReasonInput(e.target.value.slice(0, 200))}
+                    placeholder="Optional audit note (e.g. policy compliance or recovery)"
+                    className={ADMIN_INPUT_CLASS}
+                  />
+                </AdminField>
+              </>
+            )}
+
+            <div className="flex justify-end gap-2 pt-2">
+              <AdminActionButton
+                variant="secondary"
+                onClick={() => {
+                  setReissueTargetUser(null);
+                  setReissueReasonInput("");
+                  setReissueResult(null);
+                }}
+              >
+                {reissueResult ? "Close" : "Cancel"}
+              </AdminActionButton>
+              {!reissueResult && (
+                <AdminActionButton
+                  variant="primary"
+                  icon={AtSign}
+                  loading={updating === reissueTargetUser.uid}
+                  onClick={executeReissueUsername}
+                >
+                  Confirm Reissue
+                </AdminActionButton>
+              )}
+            </div>
+          </div>
+        )}
+      </AdminModal>
+
+      {/* Username Backfill Modal */}
+      <AdminModal
+        open={backfillModalOpen}
+        onClose={() => !backfillLoading && setBackfillModalOpen(false)}
+        title="Username Backfill (Legacy Accounts)"
+        icon={Wrench}
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            Run a dry-run first to inspect how many existing non-deleted accounts are missing an immutable{" "}
+            <code>@username</code>. Existing <code>accountUid</code> values remain untouched.
+          </p>
+
+          {backfillSummary && (
+            <div className="space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-foreground">
+                  {backfillSummary.dryRun ? "Dry-Run Preview Results" : "Backfill Apply Results"}
+                </span>
+                <AdminBadge variant={backfillSummary.dryRun ? "warning" : "success"}>
+                  {backfillSummary.dryRun ? "Dry-Run" : "Applied"}
+                </AdminBadge>
+              </div>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 text-xs">
+                {[
+                  { label: "Scanned", value: backfillSummary.scanned },
+                  { label: "Already Assigned", value: backfillSummary.alreadyAssigned },
+                  { label: "Missing", value: backfillSummary.missing },
+                  { label: "Updated", value: backfillSummary.updated },
+                  { label: "Skipped Deleted", value: backfillSummary.skippedDeleted },
+                  { label: "Failed", value: backfillSummary.failed },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    className="p-2.5 rounded-lg border border-border bg-muted/30"
+                  >
+                    <p className="text-[11px] text-muted-foreground">{stat.label}</p>
+                    <p className="text-base font-bold text-foreground font-mono">{stat.value}</p>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="flex flex-wrap justify-end gap-2 pt-2 border-t border-border">
+            <AdminActionButton
+              variant="secondary"
+              disabled={backfillLoading}
+              onClick={() => setBackfillModalOpen(false)}
+            >
+              Close
+            </AdminActionButton>
+            <AdminActionButton
+              variant="secondary"
+              icon={RefreshCw}
+              loading={backfillLoading}
+              onClick={() => handleRunBackfill(true)}
+            >
+              Run Dry-Run
+            </AdminActionButton>
+            <AdminActionButton
+              variant="primary"
+              icon={Check}
+              loading={backfillLoading}
+              disabled={
+                backfillLoading ||
+                !backfillSummary ||
+                !backfillSummary.dryRun ||
+                backfillSummary.missing <= 0
+              }
+              onClick={() => handleRunBackfill(false)}
+            >
+              {`Apply Backfill${
+                backfillSummary?.dryRun ? ` (${backfillSummary.missing})` : ""
+              }`}
+            </AdminActionButton>
+          </div>
+        </div>
       </AdminModal>
     </AdminShell>
   );

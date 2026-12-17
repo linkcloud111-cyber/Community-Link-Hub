@@ -453,6 +453,9 @@ export default function EmailTemplatesStudio() {
                 Send [TEST] to My Email
               </AdminActionButton>
             </div>
+            <p className="text-[11px] text-muted-foreground">
+              Sent to your signed-in Webmaster email address only (arbitrary recipient addresses are not allowed).
+            </p>
           </div>
         </div>
       </AdminCard>
@@ -518,13 +521,9 @@ export default function EmailTemplatesStudio() {
               title="Email Template Live Preview"
               sandbox=""
               srcDoc={livePreview.html}
-              style={{
-                width: previewMode === "mobile" ? "360px" : "640px",
-                height: "620px",
-                border: "1px solid #cbd5e1",
-                borderRadius: "12px",
-                backgroundColor: "#f1f5f9",
-              }}
+              className={`${
+                previewMode === "mobile" ? "w-[360px]" : "w-[640px]"
+              } h-[620px] border border-slate-300 rounded-xl bg-slate-100`}
             />
           </div>
         )}

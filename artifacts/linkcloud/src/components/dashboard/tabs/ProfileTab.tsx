@@ -10,10 +10,15 @@ import {
   Globe,
   Sparkles,
   Camera,
+  Copy,
+  Check,
 } from "lucide-react";
+import { useState } from "react";
+import { toast } from "sonner";
 import type { UserProfile } from "@/lib/types";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
+import { computeProfileCompletion } from "@/lib/auth-policy";
 import { formatIndianMobileDisplay } from "@/lib/utils";
 import { formatLocation } from "@/lib/location-utils";
 import {
@@ -50,6 +55,22 @@ export function ProfileTab({
   const activePendingEmail = pendingEmail || profile?.pendingEmail;
   const userPhone = profile?.phone || "";
   const isPhoneVerified = Boolean(profile?.phoneVerified);
+  const [copiedUid, setCopiedUid] = useState(false);
+  const accountUid = profile?.accountUid || (profile?.uid ? `linkcloud${profile.uid.slice(0, 5)}` : "");
+  const username = profile?.username ? String(profile.username).trim().toLowerCase() : "";
+  const completion = computeProfileCompletion(profile ? { ...profile, email: userEmail, emailVerified: isEmailVerified } : null);
+
+  const handleCopyAccountUid = async () => {
+    if (!accountUid) return;
+    try {
+      await navigator.clipboard.writeText(accountUid);
+      setCopiedUid(true);
+      toast.success("Account ID copied");
+      window.setTimeout(() => setCopiedUid(false), 2000);
+    } catch {
+      toast.error("Unable to copy Account ID.");
+    }
+  };
 
   return (
     <div className="space-y-6">
@@ -122,10 +143,56 @@ export function ProfileTab({
               {profile?.bio || "No bio added yet. Add a short bio to introduce yourself to communities."}
             </p>
 
-            <div className="flex items-center justify-center sm:justify-start gap-3 pt-1 text-xs text-slate-500">
-              <span className="font-mono text-purple-600 dark:text-purple-400 font-semibold">
-                UID: {profile?.accountUid || (profile?.uid ? `linkcloud${profile.uid.slice(0, 5)}` : "Pending")}
-              </span>
+            <div className="flex flex-col items-center sm:items-start gap-1.5 pt-1 text-xs text-slate-500 dark:text-slate-400">
+              {username && (
+                <div className="flex items-center gap-1.5 flex-wrap justify-center sm:justify-start">
+                  <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                    Username: @{username}
+                  </span>
+                  <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                    — also a sign-in ID
+                  </span>
+                </div>
+              )}
+              <div className="flex items-center gap-2 flex-wrap justify-center sm:justify-start">
+                <span className="font-mono text-purple-600 dark:text-purple-400 font-semibold">
+                  UID: {accountUid || "Pending"}
+                </span>
+                {accountUid && (
+                  <button
+                    type="button"
+                    onClick={handleCopyAccountUid}
+                    className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-2 py-0.5 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700 transition"
+                    aria-label="Copy Account ID"
+                  >
+                    {copiedUid ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600" aria-hidden="true" />
+                        <span>Account ID copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" aria-hidden="true" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                )}
+              </div>
+              <div className="w-full max-w-xs pt-1 space-y-1">
+                <div className="flex items-center justify-between text-[11px]">
+                  <span className="font-medium text-slate-600 dark:text-slate-300">Profile completion</span>
+                  <span className="font-semibold text-slate-800 dark:text-slate-100">
+                    {completion.filled}/{completion.total} complete
+                  </span>
+                </div>
+                <progress
+                  value={completion.filled}
+                  max={completion.total}
+                  aria-label={`Profile completion ${completion.filled} of ${completion.total}`}
+                  className="h-2 w-full overflow-hidden rounded-full [&::-webkit-progress-bar]:rounded-full [&::-webkit-progress-bar]:bg-slate-200 dark:[&::-webkit-progress-bar]:bg-slate-800 [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-purple-600 [&::-moz-progress-bar]:bg-purple-600"
+                />
+              </div>
             </div>
           </div>
         </div>
@@ -151,7 +218,7 @@ export function ProfileTab({
                 </span>
               ) : (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">
-                  <ShieldAlert className="w-3 h-3" /> Unverified
+                  <ShieldAlert className="w-3 h-3" /> Not verified
                 </span>
               )}
             </div>
@@ -206,10 +273,10 @@ export function ProfileTab({
                 </span>
               ) : userPhone ? (
                 <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-md bg-amber-100 dark:bg-amber-950 text-amber-700 dark:text-amber-300">
-                  <ShieldAlert className="w-3 h-3" /> Unverified
+                  <ShieldAlert className="w-3 h-3" /> Not verified
                 </span>
               ) : (
-                <span className="text-[11px] text-slate-400">Not Linked</span>
+                <span className="text-[11px] text-slate-400">Not verified</span>
               )}
             </div>
 

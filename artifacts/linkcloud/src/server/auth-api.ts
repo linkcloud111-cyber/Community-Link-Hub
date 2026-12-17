@@ -5,15 +5,27 @@ import { getFirebaseAdminApp } from "./admin-api.ts";
 import { getAuth } from "firebase-admin/auth";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import {
+  AUTH_CHECK_BURST_MAX_ATTEMPTS,
+  CLOCK_SKEW_TOLERANCE_MS,
+  DEFAULT_APP_URL,
+  IP_BURST_WINDOW_MS,
+  MOBILE_LOGIN_IP_MAX_ATTEMPTS,
+  MOBILE_LOGIN_PHONE_MAX_ATTEMPTS,
+  MOBILE_LOGIN_PHONE_WINDOW_MS,
+  MS_PER_MINUTE,
+  MS_PER_SECOND,
+  PASSWORD_RESET_RECENT_WINDOW_MS,
   RESEND_COOLDOWN_MS,
   UNVERIFIED_CLEANUP_MS,
   canonicalGmailKey,
   detectLoginIdentifier,
+  formatBlockedAccountMessage,
   validateAdultDob,
   validateStrictGmail,
   validateStrongPassword,
 } from "../lib/auth-policy.ts";
 import {
+  checkAndConsumeDualHourlyRate,
   checkAndConsumeHourlyRate,
   checkLoginLockout,
   clearLoginLockout,
@@ -31,14 +43,22 @@ import {
 } from "../lib/webmaster-config.ts";
 import { buildCorsHeaders } from "../lib/cors-config.ts";
 import { createNodeMailStore } from "./mail-store-node.ts";
+import { ensureUserUsername, reserveUniqueUsername } from "./username-core.ts";
+import { createNodeUsernameStore } from "./username-store-node.ts";
 
-function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMessage) {
+function sendJson(
+  res: ServerResponse,
+  data: any,
+  status = 200,
+  req?: IncomingMessage,
+  methods = "POST, OPTIONS"
+) {
   const effectiveReq = req || (res as any).req;
   const cors = buildCorsHeaders({
     requestOrigin: typeof effectiveReq?.headers?.origin === "string" ? effectiveReq.headers.origin : undefined,
     requestUrl: effectiveReq?.url,
     env: process.env as any,
-    methods: "POST, OPTIONS",
+    methods,
     allowHeaders: "Content-Type, Authorization",
   });
   res.statusCode = status;
@@ -254,6 +274,7 @@ export async function handleAuthProvisionUser(
   }
 
   let createdAuthUid = "";
+  let reservedUsername = "";
 
   try {
     // 2. Banned + Duplicate checks in Firestore indexes (unified safe 409 prevents email/phone enumeration)
@@ -318,6 +339,12 @@ export async function handleAuthProvisionUser(
       disabled: false,
     });
     createdAuthUid = canonicalUid;
+    reservedUsername = await reserveUniqueUsername(
+      createNodeUsernameStore(app),
+      cleanName,
+      canonicalUid,
+      canonicalUid
+    );
 
     const nowIso = new Date().toISOString();
 
@@ -329,6 +356,7 @@ export async function handleAuthProvisionUser(
     batch.set(userDocRef, {
       uid: canonicalUid,
       accountUid: canonicalUid,
+      username: reservedUsername,
       displayName: cleanName,
       dob,
       email: cleanEmail,
@@ -425,6 +453,7 @@ export async function handleAuthProvisionUser(
       success: true,
       uid: canonicalUid,
       accountUid: canonicalUid,
+      username: reservedUsername,
       customToken,
       message: "User successfully provisioned with canonical UID.",
     });
@@ -437,6 +466,7 @@ export async function handleAuthProvisionUser(
         firestore.collection("emailIndex").doc(cleanEmail).delete(),
         canonicalEmail !== cleanEmail ? firestore.collection("emailIndex").doc(canonicalEmail).delete() : Promise.resolve(),
         firestore.collection("mobileIndex").doc(cleanPhone).delete(),
+        reservedUsername ? firestore.collection("usernameRegistry").doc(reservedUsername).delete() : Promise.resolve(),
       ]);
     }
     const msg = String(err?.message ?? "");
@@ -524,9 +554,32 @@ export async function handleAuthProvisionGoogleUser(
           userData.suspended === true ||
           userData.banned === true
         ) {
+          const isDeleted = status === "deleted";
+          const isBanned = status === "banned" || userData.banned === true;
+          const kind = isDeleted ? "deleted" : isBanned ? "banned" : "suspended";
+          const reason = isBanned
+            ? userData.banReason || userData.moderationReason || "Policy violation"
+            : userData.suspensionReason || userData.moderationReason || "Temporary moderation hold";
+          const blocked = formatBlockedAccountMessage(kind, {
+            decisionId: userData.decisionId || null,
+            appealReference: userData.appealReference || null,
+            suspendedUntil: userData.suspendedUntil || null,
+            suspensionDuration: userData.suspensionDuration || null,
+            reason,
+          });
           sendJson(
             res,
-            { success: false, error: "Your account has been suspended or disabled. Please contact support." },
+            {
+              success: false,
+              error: blocked.message,
+              code: isDeleted ? "ACCOUNT_DELETED" : isBanned ? "ACCOUNT_BANNED" : "ACCOUNT_SUSPENDED",
+              title: blocked.title,
+              reason: isDeleted ? undefined : reason,
+              suspendedUntil: isBanned || isDeleted ? null : userData.suspendedUntil || null,
+              suspensionDuration: isBanned || isDeleted ? null : userData.suspensionDuration || null,
+              decisionId: isBanned ? userData.decisionId || null : null,
+              appealReference: isBanned ? userData.appealReference || null : null,
+            },
             403
           );
           return;
@@ -633,7 +686,12 @@ export async function handleAuthProvisionPhoneUser(
   const throttleStore = createNodeThrottleStore(firestore);
 
   let createdAuthUid = "";
+  let reservedUsername = "";
   let phoneNumber = "";
+  const clientIp =
+    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+    req.socket?.remoteAddress ||
+    "local";
 
   try {
     const decoded = await auth.verifyIdToken(idToken);
@@ -646,7 +704,7 @@ export async function handleAuthProvisionPhoneUser(
       return;
     }
 
-    const otpRate = await checkAndConsumeHourlyRate(throttleStore, "lotp", phoneNumber);
+    const otpRate = await checkAndConsumeDualHourlyRate(throttleStore, "lotp", phoneNumber, clientIp);
     if (!otpRate.allowed) {
       res.setHeader("Retry-After", String(otpRate.remainingSec));
       sendJson(
@@ -693,13 +751,31 @@ export async function handleAuthProvisionPhoneUser(
         userData.suspended === true ||
         userData.banned === true
       ) {
+        const isDeleted = status === "deleted";
+        const isBanned = status === "banned" || userData.banned === true;
+        const kind = isDeleted ? "deleted" : isBanned ? "banned" : "suspended";
+        const reason = isBanned
+          ? userData.banReason || userData.moderationReason || "Policy violation"
+          : userData.suspensionReason || userData.moderationReason || "Temporary moderation hold";
+        const blocked = formatBlockedAccountMessage(kind, {
+          decisionId: userData.decisionId || null,
+          appealReference: userData.appealReference || null,
+          suspendedUntil: userData.suspendedUntil || null,
+          suspensionDuration: userData.suspensionDuration || null,
+          reason,
+        });
         sendJson(
           res,
           {
             success: false,
-            error: userData.moderationReason || "Your account has been suspended or disabled. Please contact support.",
-            code: status === "banned" ? "ACCOUNT_BANNED" : "ACCOUNT_SUSPENDED",
-            suspendedUntil: userData.suspendedUntil || null,
+            error: blocked.message,
+            code: isDeleted ? "ACCOUNT_DELETED" : isBanned ? "ACCOUNT_BANNED" : "ACCOUNT_SUSPENDED",
+            title: blocked.title,
+            reason: isDeleted ? undefined : reason,
+            suspendedUntil: isBanned || isDeleted ? null : userData.suspendedUntil || null,
+            suspensionDuration: isBanned || isDeleted ? null : userData.suspensionDuration || null,
+            decisionId: isBanned ? userData.decisionId || null : null,
+            appealReference: isBanned ? userData.appealReference || null : null,
           },
           403
         );
@@ -734,6 +810,7 @@ export async function handleAuthProvisionPhoneUser(
         success: true,
         uid: existingUid,
         accountUid: existingIndexData.accountUid || userData.accountUid || existingUid,
+        username: userData.username || undefined,
         customToken,
         isNew: false,
       });
@@ -808,6 +885,12 @@ export async function handleAuthProvisionPhoneUser(
       disabled: false,
     });
     createdAuthUid = canonicalUid;
+    reservedUsername = await reserveUniqueUsername(
+      createNodeUsernameStore(app),
+      `User ${phoneNumber.slice(-4)}`,
+      canonicalUid,
+      canonicalUid
+    );
 
     const batch = firestore.batch();
 
@@ -816,6 +899,7 @@ export async function handleAuthProvisionPhoneUser(
     batch.set(userDocRef, {
       uid: canonicalUid,
       accountUid: canonicalUid,
+      username: reservedUsername,
       displayName: `User ${phoneNumber.slice(-4)}`,
       email: "",
       phone: phoneNumber,
@@ -872,6 +956,7 @@ export async function handleAuthProvisionPhoneUser(
       success: true,
       uid: canonicalUid,
       accountUid: canonicalUid,
+      username: reservedUsername,
       customToken,
       isNew: true,
     });
@@ -881,6 +966,7 @@ export async function handleAuthProvisionPhoneUser(
       await Promise.allSettled([
         firestore.collection("users").doc(createdAuthUid).delete(),
         phoneNumber ? firestore.collection("mobileIndex").doc(phoneNumber).delete() : Promise.resolve(),
+        reservedUsername ? firestore.collection("usernameRegistry").doc(reservedUsername).delete() : Promise.resolve(),
       ]);
     }
     const msg = String(err?.message ?? "");
@@ -912,8 +998,8 @@ interface RateLimitRecord {
   resetAt: number;
 }
 const devRateLimitMap = new Map<string, RateLimitRecord>();
-const DEV_RATE_LIMIT_WINDOW_MS = 60 * 1000;
-const DEV_MAX_REQUESTS_PER_WINDOW = 20;
+const DEV_RATE_LIMIT_WINDOW_MS = IP_BURST_WINDOW_MS;
+const DEV_MAX_REQUESTS_PER_WINDOW = AUTH_CHECK_BURST_MAX_ATTEMPTS;
 
 function isDevRateLimited(ip: string): boolean {
   const now = Date.now();
@@ -972,10 +1058,10 @@ export async function handleAuthCheckRegistration(
 
 const mobileIpRateLimitMap = new Map<string, { count: number; resetAt: number }>();
 const mobilePhoneIpRateLimitMap = new Map<string, { count: number; resetAt: number }>();
-const MOBILE_IP_WINDOW_MS = 60 * 1000;
-const MOBILE_IP_MAX = 25;
-const MOBILE_PHONE_WINDOW_MS = 5 * 60 * 1000;
-const MOBILE_PHONE_MAX = 10;
+const MOBILE_IP_WINDOW_MS = IP_BURST_WINDOW_MS;
+const MOBILE_IP_MAX = MOBILE_LOGIN_IP_MAX_ATTEMPTS;
+const MOBILE_PHONE_WINDOW_MS = MOBILE_LOGIN_PHONE_WINDOW_MS;
+const MOBILE_PHONE_MAX = MOBILE_LOGIN_PHONE_MAX_ATTEMPTS;
 
 function isMobileRateLimited(
   map: Map<string, { count: number; resetAt: number }>,
@@ -1122,14 +1208,29 @@ export async function handleAuthMobilePasswordLogin(
         }
       }
     } else if (detected.kind === "username") {
+      const lowerHandle = detected.normalized.toLowerCase();
+      const unameSnap = await firestore.collection("usernameRegistry").doc(lowerHandle).get().catch(() => null);
+      if (unameSnap?.exists && unameSnap.data()?.status === "active" && unameSnap.data()?.uid) {
+        resolvedUid = String(unameSnap.data()!.uid).trim();
+      }
+      if (!resolvedUid) {
+        const byUname = await firestore.collection("users").where("username", "==", lowerHandle).limit(3).get().catch(() => null);
+        const activeUname = byUname?.docs.find((d) => d.data()?.status !== "deleted");
+        if (activeUname) {
+          resolvedUid = String(activeUname.data()?.uid || activeUname.id).trim();
+          prefetchedUserData = activeUname.data() || null;
+        }
+      }
       const candidates = Array.from(
-        new Set([detected.normalized, detected.normalized.toLowerCase(), detected.normalized.toUpperCase()])
+        new Set([detected.normalized, lowerHandle, detected.normalized.toUpperCase()])
       );
-      for (const candidate of candidates) {
-        const regSnap = await firestore.collection("accountUidRegistry").doc(candidate).get();
-        if (regSnap.exists && regSnap.data()?.status !== "deleted") {
-          resolvedUid = String(regSnap.data()?.firebaseUid || regSnap.data()?.uid || candidate).trim();
-          break;
+      if (!resolvedUid) {
+        for (const candidate of candidates) {
+          const regSnap = await firestore.collection("accountUidRegistry").doc(candidate).get();
+          if (regSnap.exists && regSnap.data()?.status !== "deleted") {
+            resolvedUid = String(regSnap.data()?.firebaseUid || regSnap.data()?.uid || candidate).trim();
+            break;
+          }
         }
       }
       if (!resolvedUid) {
@@ -1158,15 +1259,18 @@ export async function handleAuthMobilePasswordLogin(
       return;
     }
 
-    // 2. Enforce durable 15-minute lockout if >= 5 wrong passwords in last 15m
-    const lockCheck = await checkLoginLockout(throttleStore, resolvedUid);
+    // 2. Enforce durable 15-minute IP-bucketed lockout if >= 5 wrong passwords in last 15m
+    const lockOpts = { ip: clientIp, identifier: detected.normalized };
+    const lockCheck = await checkLoginLockout(throttleStore, resolvedUid, Date.now(), lockOpts);
     if (lockCheck.locked) {
+      const blocked = formatBlockedAccountMessage("locked", { retryAfterSec: lockCheck.retryAfterSec });
       res.setHeader("Retry-After", String(lockCheck.retryAfterSec));
       sendJson(
         res,
         {
           success: false,
-          error: `Too many incorrect password attempts. Your account sign-in is locked for ${Math.ceil(lockCheck.retryAfterSec / 60)} minute(s). Please reset your password or try again later.`,
+          error: blocked.message,
+          title: blocked.title,
           code: "ACCOUNT_LOCKED",
           retryAfter: lockCheck.retryAfterSec,
         },
@@ -1200,7 +1304,9 @@ export async function handleAuthMobilePasswordLogin(
     if (currentStatus === "suspended" && userData?.suspendedUntil) {
       const expMs = Date.parse(String(userData.suspendedUntil));
       if (Number.isFinite(expMs) && expMs <= Date.now()) {
-        const nowIso = new Date().toISOString();
+        const autoNow = Date.now();
+        const nowIso = new Date(autoNow).toISOString();
+        const autoDecisionId = `AUTO-${autoNow.toString(36).toUpperCase()}`;
         await adminAuth.updateUser(resolvedUid, { disabled: false }).catch(() => {});
         await firestore
           .collection("users")
@@ -1214,6 +1320,9 @@ export async function handleAuthMobilePasswordLogin(
               moderationReason: null,
               suspensionReason: null,
               suspendedUntil: null,
+              violatedPolicy: null,
+              suspensionDuration: null,
+              decisionId: autoDecisionId,
               activatedAt: nowIso,
               activatedBy: "system_expiry",
               updatedAt: nowIso,
@@ -1221,7 +1330,7 @@ export async function handleAuthMobilePasswordLogin(
             { merge: true }
           )
           .catch(() => {});
-        await clearLoginLockout(throttleStore, resolvedUid);
+        await clearLoginLockout(throttleStore, resolvedUid, lockOpts);
         if (authRecord) authRecord.disabled = false;
         userData = {
           ...(userData || {}),
@@ -1231,6 +1340,9 @@ export async function handleAuthMobilePasswordLogin(
           banned: false,
           suspendedUntil: null,
           moderationReason: null,
+          violatedPolicy: null,
+          suspensionDuration: null,
+          decisionId: autoDecisionId,
         };
         if (authEmail) {
           const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
@@ -1246,12 +1358,14 @@ export async function handleAuthMobilePasswordLogin(
             user: {
               fullName: userData?.displayName || "LinkCloud Member",
               accountUid: userData?.accountUid || resolvedUid,
+              username: userData?.username || "",
               email: authEmail,
               phone: userData?.phone || "",
               createdAt: userData?.createdAt,
             },
+            extra: { decisionId: autoDecisionId },
             appUrl: origin,
-            idempotencyKey: `react:${resolvedUid}:${Math.floor(Date.now() / 60000)}`,
+            idempotencyKey: `react:${resolvedUid}:${Math.floor(autoNow / MS_PER_MINUTE)}`,
           }).catch(() => {});
         }
       }
@@ -1283,11 +1397,16 @@ export async function handleAuthMobilePasswordLogin(
       const errMsg = String(errData?.error?.message || "");
       if (errMsg.includes("USER_DISABLED")) {
         if (effectiveStatus === "banned" || userData?.banned === true) {
+          const blocked = formatBlockedAccountMessage("banned", {
+            decisionId: userData?.decisionId || null,
+            appealReference: userData?.appealReference || null,
+          });
           sendJson(
             res,
             {
               success: false,
-              error: userData?.banReason || userData?.moderationReason || "Your account has been permanently banned. Please contact support.",
+              error: blocked.message,
+              title: blocked.title,
               code: "ACCOUNT_BANNED",
               reason: userData?.banReason || userData?.moderationReason || "Policy violation",
               decisionId: userData?.decisionId || null,
@@ -1298,14 +1417,22 @@ export async function handleAuthMobilePasswordLogin(
           return;
         }
         if (effectiveStatus === "suspended" || userData?.suspended === true) {
+          const reason = userData?.suspensionReason || userData?.moderationReason || "Temporary moderation hold";
+          const blocked = formatBlockedAccountMessage("suspended", {
+            suspendedUntil: userData?.suspendedUntil || null,
+            suspensionDuration: userData?.suspensionDuration || null,
+            reason,
+          });
           sendJson(
             res,
             {
               success: false,
-              error: userData?.suspensionReason || userData?.moderationReason || "Your account is currently suspended.",
+              error: blocked.message,
+              title: blocked.title,
               code: "ACCOUNT_SUSPENDED",
-              reason: userData?.suspensionReason || userData?.moderationReason || "Temporary moderation hold",
+              reason,
               suspendedUntil: userData?.suspendedUntil || null,
+              suspensionDuration: userData?.suspensionDuration || null,
             },
             403
           );
@@ -1319,14 +1446,16 @@ export async function handleAuthMobilePasswordLogin(
         return;
       }
 
-      const failRes = await recordLoginFailure(throttleStore, resolvedUid);
+      const failRes = await recordLoginFailure(throttleStore, resolvedUid, Date.now(), lockOpts);
       if (failRes.locked) {
+        const blocked = formatBlockedAccountMessage("locked", { retryAfterSec: failRes.retryAfterSec });
         res.setHeader("Retry-After", String(failRes.retryAfterSec));
         sendJson(
           res,
           {
             success: false,
-            error: `Too many incorrect password attempts. Sign-in locked for ${Math.ceil(failRes.retryAfterSec / 60)} minutes. Reset your password or try again later.`,
+            error: blocked.message,
+            title: blocked.title,
             code: "ACCOUNT_LOCKED",
             retryAfter: failRes.retryAfterSec,
           },
@@ -1340,15 +1469,21 @@ export async function handleAuthMobilePasswordLogin(
 
     // 5. Enforce account status after password succeeds
     if (effectiveStatus === "deleted") {
-      sendJson(res, { success: false, error: GENERIC_AUTH_FAILURE_MSG }, 401);
+      const blocked = formatBlockedAccountMessage("deleted");
+      sendJson(res, { success: false, error: blocked.message, title: blocked.title, code: "ACCOUNT_DELETED" }, 403);
       return;
     }
     if (effectiveStatus === "banned" || userData?.banned === true) {
+      const blocked = formatBlockedAccountMessage("banned", {
+        decisionId: userData?.decisionId || null,
+        appealReference: userData?.appealReference || null,
+      });
       sendJson(
         res,
         {
           success: false,
-          error: userData?.banReason || userData?.moderationReason || "Your account has been permanently banned. Please contact support.",
+          error: blocked.message,
+          title: blocked.title,
           code: "ACCOUNT_BANNED",
           reason: userData?.banReason || userData?.moderationReason || "Policy violation",
           decisionId: userData?.decisionId || null,
@@ -1359,14 +1494,22 @@ export async function handleAuthMobilePasswordLogin(
       return;
     }
     if (effectiveStatus === "suspended" || userData?.suspended === true || authRecord?.disabled === true) {
+      const reason = userData?.suspensionReason || userData?.moderationReason || "Temporary moderation hold";
+      const blocked = formatBlockedAccountMessage("suspended", {
+        suspendedUntil: userData?.suspendedUntil || null,
+        suspensionDuration: userData?.suspensionDuration || null,
+        reason,
+      });
       sendJson(
         res,
         {
           success: false,
-          error: userData?.suspensionReason || userData?.moderationReason || "Your account is temporarily suspended.",
+          error: blocked.message,
+          title: blocked.title,
           code: "ACCOUNT_SUSPENDED",
-          reason: userData?.suspensionReason || userData?.moderationReason || "Temporary moderation hold",
+          reason,
           suspendedUntil: userData?.suspendedUntil || null,
+          suspensionDuration: userData?.suspensionDuration || null,
         },
         403
       );
@@ -1423,7 +1566,13 @@ export async function handleAuthMobilePasswordLogin(
       }
     }
 
-    await clearLoginLockout(throttleStore, resolvedUid);
+    await clearLoginLockout(throttleStore, resolvedUid, lockOpts);
+
+    let resolvedUsername = typeof userData?.username === "string" ? userData.username.trim().toLowerCase() : "";
+    if (!resolvedUsername && userData) {
+      const ensured = await ensureUserUsername(createNodeUsernameStore(app), resolvedUid, userData).catch(() => null);
+      if (ensured?.username) resolvedUsername = ensured.username;
+    }
 
     const customToken = await adminAuth.createCustomToken(resolvedUid, {
       accountUid: userData?.accountUid || resolvedUid,
@@ -1435,6 +1584,7 @@ export async function handleAuthMobilePasswordLogin(
       customToken,
       uid: resolvedUid,
       accountUid: userData?.accountUid || resolvedUid,
+      username: resolvedUsername || undefined,
     });
   } catch (err: any) {
     const msg = String(err?.message ?? "");
@@ -1609,6 +1759,9 @@ export async function handleAuthDeleteAccount(
       }
     }
 
+    if (typeof userData?.username === "string" && userData.username.trim()) {
+      batch.delete(firestore.collection("usernameRegistry").doc(userData.username.trim().toLowerCase()));
+    }
     batch.delete(firestore.collection("pendingRegistrations").doc(uid));
     batch.delete(firestore.collection("authThrottle").doc(`lock_${uid}`));
     batch.delete(firestore.collection("users").doc(uid));
@@ -1623,6 +1776,7 @@ export async function handleAuthDeleteAccount(
     });
 
     await batch.commit();
+    await clearLoginLockout(createNodeThrottleStore(firestore), uid).catch(() => {});
 
     const selfAvatar =
       (typeof userData?.avatarPublicId === "string" && userData.avatarPublicId) ||
@@ -1654,6 +1808,7 @@ export async function handleAuthDeleteAccount(
         user: {
           fullName: userData?.displayName || "Former Member",
           accountUid,
+          username: userData?.username || "",
           email,
           phone,
           createdAt: userData?.createdAt,
@@ -1783,7 +1938,9 @@ export async function handleProfileSyncPhoneRequest(
     }
 
     if (!isWebmaster) {
-      const mchgRate = await checkAndConsumeHourlyRate(createNodeThrottleStore(firestore), "mchg", uid);
+      const mchgRate = await checkAndConsumeHourlyRate(createNodeThrottleStore(firestore), "mchg", uid, {
+        cooldownMs: RESEND_COOLDOWN_MS,
+      });
       if (!mchgRate.allowed) {
         res.setHeader("Retry-After", String(mchgRate.remainingSec));
         sendJson(
@@ -1886,6 +2043,7 @@ export async function handleProfileSyncPhoneRequest(
         user: {
           fullName: userData.displayName || "LinkCloud Member",
           accountUid: userData.accountUid || uid,
+          username: userData.username || "",
           email: targetEmail,
           phone: norm.canonical,
           createdAt: userData.createdAt,
@@ -1895,7 +2053,7 @@ export async function handleProfileSyncPhoneRequest(
           oldMobile: prevNorm?.canonical || prevPhone || "",
         },
         appUrl: origin,
-        idempotencyKey: `mobile:${uid}:${norm.canonical}:${Math.floor(Date.now() / 60000)}`,
+        idempotencyKey: `mobile:${uid}:${norm.canonical}:${Math.floor(Date.now() / MS_PER_MINUTE)}`,
       }).catch(() => {});
 
       await firestore.collection("notifications").add({
@@ -1946,10 +2104,23 @@ export async function handleAuthRecoverUsername(
   }
 
   const body = await parseBody(req);
-  const rawEmail = typeof body.email === "string" ? body.email : typeof body.gmail === "string" ? body.gmail : "";
-  const gmailCheck = validateStrictGmail(rawEmail);
-  if (!gmailCheck.valid) {
-    sendJson(res, { error: gmailCheck.error || "Please enter a valid @gmail.com address." }, 400, req);
+  const rawInput =
+    typeof body.identifier === "string" && body.identifier.trim()
+      ? body.identifier.trim()
+      : typeof body.email === "string" && body.email.trim()
+      ? body.email.trim()
+      : typeof body.gmail === "string" && body.gmail.trim()
+      ? body.gmail.trim()
+      : typeof body.phone === "string" && body.phone.trim()
+      ? body.phone.trim()
+      : "";
+
+  const isEmailAttempt = rawInput.includes("@");
+  const gmailCheck = isEmailAttempt ? validateStrictGmail(rawInput) : null;
+  const phoneNorm = !isEmailAttempt ? normalizeIndianMobileNumber(rawInput) : null;
+
+  if ((isEmailAttempt && !gmailCheck?.valid) || (!isEmailAttempt && !phoneNorm?.valid)) {
+    sendJson(res, { error: "Please enter a valid @gmail.com address or 10-digit +91 mobile number." }, 400, req);
     return;
   }
 
@@ -1959,12 +2130,17 @@ export async function handleAuthRecoverUsername(
     return;
   }
 
+  const clientIp =
+    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+    req.socket?.remoteAddress ||
+    "local";
+  const identifierKey = gmailCheck?.valid ? gmailCheck.canonicalKey : phoneNorm!.canonical;
   const firestore = getFirestore(app);
   const throttleStore = createNodeThrottleStore(firestore);
   const mailStore = createNodeMailStore(firestore);
 
   try {
-    const rate = await checkAndConsumeHourlyRate(throttleStore, "fu", gmailCheck.canonicalKey, {
+    const rate = await checkAndConsumeDualHourlyRate(throttleStore, "fu", identifierKey, clientIp, {
       cooldownMs: RESEND_COOLDOWN_MS,
     });
     if (!rate.allowed) {
@@ -1974,6 +2150,7 @@ export async function handleAuthRecoverUsername(
         {
           error: rate.error || `Please wait ${rate.remainingSec} seconds before requesting again.`,
           retryAfter: rate.remainingSec,
+          reason: rate.reason,
         },
         429,
         req
@@ -1982,60 +2159,100 @@ export async function handleAuthRecoverUsername(
     }
 
     let resolvedUid = "";
-    const exactSnap = await firestore.collection("emailIndex").doc(gmailCheck.cleanEmail).get();
-    if (exactSnap.exists && exactSnap.data()?.uid && exactSnap.data()?.status !== "deleted") {
-      resolvedUid = String(exactSnap.data()!.uid).trim();
-    }
-    if (!resolvedUid && gmailCheck.canonicalKey !== gmailCheck.cleanEmail) {
-      const canonSnap = await firestore.collection("emailIndex").doc(gmailCheck.canonicalKey).get();
-      if (canonSnap.exists && canonSnap.data()?.uid && canonSnap.data()?.status !== "deleted") {
-        resolvedUid = String(canonSnap.data()!.uid).trim();
+    let userData: Record<string, any> | null = null;
+    if (gmailCheck?.valid) {
+      const exactSnap = await firestore.collection("emailIndex").doc(gmailCheck.cleanEmail).get();
+      if (exactSnap.exists && exactSnap.data()?.uid && exactSnap.data()?.status !== "deleted") {
+        resolvedUid = String(exactSnap.data()!.uid).trim();
       }
-    }
-    if (!resolvedUid) {
-      const usersSnap = await firestore.collection("users").where("email", "==", gmailCheck.cleanEmail).limit(3).get();
-      const active = usersSnap.docs.find((d) => d.data()?.status !== "deleted");
-      if (active) resolvedUid = String(active.data()?.uid || active.id).trim();
+      if (!resolvedUid && gmailCheck.canonicalKey !== gmailCheck.cleanEmail) {
+        const canonSnap = await firestore.collection("emailIndex").doc(gmailCheck.canonicalKey).get();
+        if (canonSnap.exists && canonSnap.data()?.uid && canonSnap.data()?.status !== "deleted") {
+          resolvedUid = String(canonSnap.data()!.uid).trim();
+        }
+      }
+      if (!resolvedUid) {
+        const usersSnap = await firestore.collection("users").where("email", "==", gmailCheck.cleanEmail).limit(3).get();
+        const active = usersSnap.docs.find((d) => d.data()?.status !== "deleted");
+        if (active) {
+          resolvedUid = String(active.data()?.uid || active.id).trim();
+          userData = active.data() || null;
+        }
+      }
+    } else if (phoneNorm?.valid) {
+      for (const variation of phoneNorm.variations) {
+        const snap = await firestore.collection("mobileIndex").doc(variation).get();
+        if (snap.exists && snap.data()?.uid && snap.data()?.status !== "deleted") {
+          resolvedUid = String(snap.data()!.uid).trim();
+          break;
+        }
+      }
+      if (!resolvedUid) {
+        const usersSnap = await firestore.collection("users").where("phone", "in", phoneNorm.variations).limit(3).get();
+        const active = usersSnap.docs.find((d) => d.data()?.status !== "deleted");
+        if (active) {
+          resolvedUid = String(active.data()?.uid || active.id).trim();
+          userData = active.data() || null;
+        }
+      }
     }
 
     if (resolvedUid) {
-      const userSnap = await firestore.collection("users").doc(resolvedUid).get();
-      const userData = userSnap.exists ? userSnap.data() || {} : null;
-      const status = String(userData?.status || "active").toLowerCase();
-      if (userData && status !== "deleted" && status !== "banned") {
+      if (!userData) {
+        const userSnap = await firestore.collection("users").doc(resolvedUid).get();
+        userData = userSnap.exists ? userSnap.data() || {} : null;
+      }
+      const status = String(userData?.status || "").toLowerCase();
+      const isEligible = Boolean(
+        userData &&
+          status === "active" &&
+          userData.emailVerified === true &&
+          userData.suspended !== true &&
+          userData.banned !== true
+      );
+      if (isEligible && userData) {
+        let resolvedUsername = typeof userData.username === "string" ? userData.username.trim().toLowerCase() : "";
+        if (!resolvedUsername) {
+          const ensured = await ensureUserUsername(createNodeUsernameStore(app), resolvedUid, userData).catch(() => null);
+          if (ensured?.username) resolvedUsername = ensured.username;
+        }
         const accountUid = String(userData.accountUid || userData.uid || resolvedUid).trim();
-        const targetEmail = String(userData.email || gmailCheck.cleanEmail).trim().toLowerCase();
-        const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
-        const minuteBucket = Math.floor(Date.now() / RESEND_COOLDOWN_MS);
+        const targetEmail = String(userData.email || gmailCheck?.cleanEmail || "").trim().toLowerCase();
+        if (targetEmail && targetEmail.includes("@")) {
+          const origin = process.env.APP_URL || process.env.VITE_APP_URL || DEFAULT_APP_URL;
+          const minuteBucket = Math.floor(Date.now() / RESEND_COOLDOWN_MS);
+          await dispatchManagedTemplateEmail({
+            store: mailStore,
+            env: process.env as any,
+            key: "username",
+            event: "username_recovery",
+            to: targetEmail,
+            uid: resolvedUid,
+            actorUid: "system",
+            userData,
+            user: {
+              fullName: userData.displayName || "LinkCloud Member",
+              accountUid,
+              username: resolvedUsername,
+              email: targetEmail,
+              phone: userData.phone || "",
+              createdAt: userData.createdAt,
+            },
+            extra: { maskMobile: true },
+            appUrl: origin,
+            idempotencyKey: `fu:${canonicalGmailKey(targetEmail)}:${minuteBucket}`,
+          }).catch(() => {});
 
-        await dispatchManagedTemplateEmail({
-          store: mailStore,
-          env: process.env as any,
-          key: "username",
-          event: "username_recovery",
-          to: targetEmail,
-          uid: resolvedUid,
-          actorUid: "system",
-          user: {
-            fullName: userData.displayName || "LinkCloud Member",
-            accountUid,
-            email: targetEmail,
-            phone: userData.phone || "",
-            createdAt: userData.createdAt,
-          },
-          appUrl: origin,
-          idempotencyKey: `fu:${canonicalGmailKey(targetEmail)}:${minuteBucket}`,
-        }).catch(() => {});
-
-        const nowIso = new Date().toISOString();
-        await firestore.collection("audit_logs").add({
-          action: "USERNAME_RECOVERY_SENT",
-          targetUid: resolvedUid,
-          actorUid: "system",
-          details: { emailMasked: maskEmailAddress(targetEmail) },
-          createdAt: nowIso,
-          timestamp: nowIso,
-        }).catch(() => {});
+          const nowIso = new Date().toISOString();
+          await firestore.collection("audit_logs").add({
+            action: "USERNAME_RECOVERY_SENT",
+            targetUid: resolvedUid,
+            actorUid: "system",
+            details: { emailMasked: maskEmailAddress(targetEmail), via: gmailCheck?.valid ? "email" : "mobile" },
+            createdAt: nowIso,
+            timestamp: nowIso,
+          }).catch(() => {});
+        }
       }
     }
 
@@ -2044,7 +2261,7 @@ export async function handleAuthRecoverUsername(
       {
         success: true,
         nextAllowedAt: rate.nextAllowedAt || Date.now() + RESEND_COOLDOWN_MS,
-        message: "If a registered LinkCloud account matches this Gmail address, your User ID has been emailed.",
+        message: "If a verified, active LinkCloud account matches those details, your sign-in details have been emailed.",
       },
       200,
       req
@@ -2076,10 +2293,14 @@ export async function handleAuthSecurityEvent(
 
   const body = await parseBody(req);
   const action = String(body.action || "").trim();
-  const origin = process.env.APP_URL || process.env.VITE_APP_URL || "http://localhost:3000";
+  const origin = process.env.APP_URL || process.env.VITE_APP_URL || DEFAULT_APP_URL;
   const firestore = getFirestore(app);
   const throttleStore = createNodeThrottleStore(firestore);
   const mailStore = createNodeMailStore(firestore);
+  const clientIp =
+    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+    req.socket?.remoteAddress ||
+    "local";
 
   if (action === "reset_rate_check") {
     const rawEmail = typeof body.email === "string" ? body.email : "";
@@ -2089,7 +2310,7 @@ export async function handleAuthSecurityEvent(
       return;
     }
 
-    const rate = await checkAndConsumeHourlyRate(throttleStore, "rst", gmailCheck.canonicalKey, {
+    const rate = await checkAndConsumeDualHourlyRate(throttleStore, "rst", gmailCheck.canonicalKey, clientIp, {
       cooldownMs: RESEND_COOLDOWN_MS,
     });
     if (!rate.allowed) {
@@ -2106,15 +2327,7 @@ export async function handleAuthSecurityEvent(
       return;
     }
 
-    sendJson(
-      res,
-      {
-        success: true,
-        nextAllowedAt: rate.nextAllowedAt || Date.now() + RESEND_COOLDOWN_MS,
-      },
-      200,
-      req
-    );
+    sendJson(res, { success: true, nextAllowedAt: rate.nextAllowedAt || Date.now() + RESEND_COOLDOWN_MS }, 200, req);
     return;
   }
 
@@ -2142,6 +2355,84 @@ export async function handleAuthSecurityEvent(
     const userData = userSnap.exists ? userSnap.data() || {} : null;
     const targetEmail = String(userData?.email || decoded.email || "").trim().toLowerCase();
 
+    if (action === "verify_rate_check") {
+      const rate = await checkAndConsumeDualHourlyRate(throttleStore, "vrf", uid, clientIp, {
+        cooldownMs: RESEND_COOLDOWN_MS,
+      });
+      if (!rate.allowed) {
+        res.setHeader("Retry-After", String(rate.remainingSec));
+        sendJson(
+          res,
+          {
+            error: rate.error || `Please wait ${rate.remainingSec} seconds before requesting another verification link.`,
+            retryAfter: rate.remainingSec,
+            reason: rate.reason,
+          },
+          429,
+          req
+        );
+        return;
+      }
+      sendJson(res, { success: true, nextAllowedAt: rate.nextAllowedAt || Date.now() + RESEND_COOLDOWN_MS }, 200, req);
+      return;
+    }
+
+    if (action === "check_suspension") {
+      const curStatus = String(userData?.status || "active").toLowerCase();
+      if (curStatus === "suspended" && userData?.suspendedUntil) {
+        const expMs = Date.parse(String(userData.suspendedUntil));
+        if (Number.isFinite(expMs) && expMs <= Date.now()) {
+          await adminAuth.updateUser(uid, { disabled: false }).catch(() => {});
+          await firestore.collection("users").doc(uid).set(
+            {
+              status: "active",
+              active: true,
+              suspended: false,
+              banned: false,
+              moderationReason: null,
+              suspensionReason: null,
+              violatedPolicy: null,
+              suspensionDuration: null,
+              suspendedUntil: null,
+              activatedAt: nowIso,
+              activatedBy: "system_expiry",
+              updatedAt: nowIso,
+            },
+            { merge: true }
+          ).catch(() => {});
+          await clearLoginLockout(throttleStore, uid);
+          const autoDecisionId = `AUTO-${userData.decisionId || uid} (automatic review at the end of the suspension period)`;
+          if (targetEmail && targetEmail.includes("@")) {
+            await dispatchManagedTemplateEmail({
+              store: mailStore,
+              env: process.env as any,
+              key: "react",
+              event: "reactivation",
+              to: targetEmail,
+              uid,
+              actorUid: "system_expiry",
+              userData,
+              user: {
+                fullName: userData?.displayName || "LinkCloud Member",
+                accountUid: userData?.accountUid || uid,
+                username: userData?.username || "",
+                email: targetEmail,
+                phone: userData?.phone || "",
+                createdAt: userData?.createdAt,
+              },
+              extra: { decisionId: autoDecisionId },
+              appUrl: origin,
+              idempotencyKey: `react:${uid}:${Math.floor(Date.now() / MS_PER_MINUTE)}`,
+            }).catch(() => {});
+          }
+          sendJson(res, { success: true, reactivated: true, status: "active" }, 200, req);
+          return;
+        }
+      }
+      sendJson(res, { success: true, reactivated: false, status: curStatus }, 200, req);
+      return;
+    }
+
     if (action === "registration_verified") {
       let emailVerified = decoded.email_verified === true || userData?.emailVerified === true;
       if (!emailVerified) {
@@ -2167,6 +2458,12 @@ export async function handleAuthSecurityEvent(
       );
       await firestore.collection("pendingRegistrations").doc(uid).delete().catch(() => {});
 
+      let resolvedUsername = typeof userData?.username === "string" ? userData.username.trim().toLowerCase() : "";
+      if (!resolvedUsername && userData) {
+        const ensured = await ensureUserUsername(createNodeUsernameStore(app), uid, userData).catch(() => null);
+        if (ensured?.username) resolvedUsername = ensured.username;
+      }
+
       let mailResult: any = null;
       if (targetEmail) {
         mailResult = await dispatchManagedTemplateEmail({
@@ -2182,6 +2479,7 @@ export async function handleAuthSecurityEvent(
           user: {
             fullName: userData?.displayName || "LinkCloud Member",
             accountUid: userData?.accountUid || uid,
+            username: resolvedUsername,
             email: targetEmail,
             phone: userData?.phone || "",
             createdAt: userData?.createdAt,
@@ -2191,21 +2489,15 @@ export async function handleAuthSecurityEvent(
         }).catch(() => null);
       }
 
-      sendJson(
-        res,
-        {
-          success: true,
-          verified: true,
-          welcomeEmailSent: Boolean(mailResult?.sent),
-        },
-        200,
-        req
-      );
+      sendJson(res, { success: true, verified: true, welcomeEmailSent: Boolean(mailResult?.sent) }, 200, req);
       return;
     }
 
     if (action === "password_updated" || action === "password_reset_completed") {
       await clearLoginLockout(throttleStore, uid);
+      const deviceName = typeof body.deviceName === "string" ? body.deviceName.trim().slice(0, 80) : "";
+      const browserName = typeof body.browserName === "string" ? body.browserName.trim().slice(0, 80) : "";
+      const userAgent = String(req.headers["user-agent"] || "");
 
       let mailResult: any = null;
       if (targetEmail) {
@@ -2225,12 +2517,18 @@ export async function handleAuthSecurityEvent(
           user: {
             fullName: userData?.displayName || "LinkCloud Member",
             accountUid: userData?.accountUid || uid,
+            username: userData?.username || "",
             email: targetEmail,
             phone: userData?.phone || "",
             createdAt: userData?.createdAt,
           },
+          extra: {
+            deviceName: deviceName || undefined,
+            browserName: browserName || undefined,
+            userAgent: userAgent || undefined,
+          },
           appUrl: origin,
-          idempotencyKey: `${action}:${uid}:${Math.floor(Date.now() / 60000)}`,
+          idempotencyKey: `${action}:${uid}:${Math.floor(Date.now() / MS_PER_MINUTE)}`,
         }).catch(() => null);
       }
 
@@ -2255,16 +2553,7 @@ export async function handleAuthSecurityEvent(
         timestamp: nowIso,
       }).catch(() => {});
 
-      sendJson(
-        res,
-        {
-          success: true,
-          lockoutCleared: true,
-          emailSent: Boolean(mailResult?.sent),
-        },
-        200,
-        req
-      );
+      sendJson(res, { success: true, lockoutCleared: true, emailSent: Boolean(mailResult?.sent) }, 200, req);
       return;
     }
 
@@ -2272,6 +2561,410 @@ export async function handleAuthSecurityEvent(
   } catch (err: any) {
     console.error("[Auth API] Security event error:", err?.code || err?.name || "unexpected");
     sendJson(res, { error: "Failed to process security event." }, 500, req);
+  }
+}
+
+export async function handleAuthEnsureUsername(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authHeader = String(req.headers.authorization || "");
+  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!idToken || idToken.split(".").length !== 3) {
+    sendJson(res, { error: "Authentication required." }, 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Service unavailable." }, 503, req);
+    return;
+  }
+  try {
+    const decoded = await getAuth(app).verifyIdToken(idToken);
+    const result = await ensureUserUsername(createNodeUsernameStore(app), decoded.uid);
+    if (!result) {
+      sendJson(res, { error: "User profile not found." }, 404, req);
+      return;
+    }
+    sendJson(res, { success: true, username: result.username, created: result.created }, 200, req);
+  } catch (err: any) {
+    const code = String(err?.code ?? "");
+    if (code.startsWith("auth/")) {
+      sendJson(res, { error: "Invalid or expired session token." }, 401, req);
+      return;
+    }
+    sendJson(res, { error: "Unable to assign username right now." }, 500, req);
+  }
+}
+
+export async function handleAuthRequestPasswordReset(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const body = await parseBody(req);
+  const rawIdentifier =
+    typeof body.identifier === "string" ? body.identifier : typeof body.email === "string" ? body.email : "";
+  const detected = detectLoginIdentifier(rawIdentifier);
+  if (detected.kind === "invalid") {
+    sendJson(res, { error: detected.error || "Enter a valid username, Gmail address, or +91 mobile number." }, 400, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  const webApiKey = resolveFirebaseWebApiKey();
+  if (!app || !webApiKey) {
+    sendJson(res, { error: "Password reset service is temporarily unavailable." }, 503, req);
+    return;
+  }
+  const clientIp =
+    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+    req.socket?.remoteAddress ||
+    "local";
+  const identifierKey =
+    detected.kind === "email" ? detected.canonicalEmail || detected.normalized : detected.normalized.toLowerCase();
+  const firestore = getFirestore(app);
+  const throttleStore = createNodeThrottleStore(firestore);
+
+  try {
+    const rate = await checkAndConsumeDualHourlyRate(throttleStore, "rst", identifierKey, clientIp, {
+      cooldownMs: RESEND_COOLDOWN_MS,
+    });
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.remainingSec));
+      sendJson(
+        res,
+        {
+          error: rate.error || `Please wait ${rate.remainingSec} seconds before requesting another reset link.`,
+          retryAfter: rate.remainingSec,
+          reason: rate.reason,
+        },
+        429,
+        req
+      );
+      return;
+    }
+
+    let resolvedUid = "";
+    let userData: Record<string, any> | null = null;
+    if (detected.kind === "email") {
+      const exact = await firestore.collection("emailIndex").doc(detected.normalized).get();
+      if (exact.exists && exact.data()?.uid && exact.data()?.status !== "deleted") {
+        resolvedUid = String(exact.data()!.uid).trim();
+      }
+      if (!resolvedUid && detected.canonicalEmail && detected.canonicalEmail !== detected.normalized) {
+        const canon = await firestore.collection("emailIndex").doc(detected.canonicalEmail).get();
+        if (canon.exists && canon.data()?.uid && canon.data()?.status !== "deleted") {
+          resolvedUid = String(canon.data()!.uid).trim();
+        }
+      }
+      if (!resolvedUid) {
+        const snap = await firestore.collection("users").where("email", "==", detected.normalized).limit(3).get();
+        const active = snap.docs.find((d) => d.data()?.status !== "deleted");
+        if (active) {
+          resolvedUid = String(active.data()?.uid || active.id).trim();
+          userData = active.data() || null;
+        }
+      }
+    } else if (detected.kind === "mobile" && detected.mobileVariations) {
+      for (const v of detected.mobileVariations) {
+        const snap = await firestore.collection("mobileIndex").doc(v).get();
+        if (snap.exists && snap.data()?.uid && snap.data()?.status !== "deleted") {
+          resolvedUid = String(snap.data()!.uid).trim();
+          break;
+        }
+      }
+      if (!resolvedUid) {
+        const snap = await firestore.collection("users").where("phone", "in", detected.mobileVariations).limit(3).get();
+        const active = snap.docs.find((d) => d.data()?.status !== "deleted");
+        if (active) {
+          resolvedUid = String(active.data()?.uid || active.id).trim();
+          userData = active.data() || null;
+        }
+      }
+    } else if (detected.kind === "username") {
+      const lower = detected.normalized.toLowerCase();
+      const uReg = await firestore.collection("usernameRegistry").doc(lower).get();
+      if (uReg.exists && uReg.data()?.status === "active" && uReg.data()?.uid) {
+        resolvedUid = String(uReg.data()!.uid).trim();
+      }
+      if (!resolvedUid) {
+        const snap = await firestore.collection("users").where("username", "==", lower).limit(3).get();
+        const active = snap.docs.find((d) => d.data()?.status !== "deleted");
+        if (active) {
+          resolvedUid = String(active.data()?.uid || active.id).trim();
+          userData = active.data() || null;
+        }
+      }
+      if (!resolvedUid) {
+        for (const c of Array.from(new Set([detected.normalized, lower, detected.normalized.toUpperCase()]))) {
+          const aReg = await firestore.collection("accountUidRegistry").doc(c).get();
+          if (aReg.exists && aReg.data()?.status !== "deleted") {
+            resolvedUid = String(aReg.data()?.firebaseUid || aReg.data()?.uid || c).trim();
+            break;
+          }
+        }
+      }
+    }
+
+    if (resolvedUid) {
+      if (!userData) {
+        const snap = await firestore.collection("users").doc(resolvedUid).get();
+        userData = snap.exists ? snap.data() || {} : null;
+      }
+      const status = String(userData?.status || "active").toLowerCase();
+      if (userData && status !== "deleted" && status !== "banned" && userData.banned !== true) {
+        let targetEmail = typeof userData.email === "string" ? userData.email.trim().toLowerCase() : "";
+        if (!targetEmail) {
+          const rec = await getAuth(app).getUser(resolvedUid).catch(() => null);
+          if (rec?.email) targetEmail = rec.email.trim().toLowerCase();
+        }
+        if (targetEmail && targetEmail.includes("@")) {
+          const baseOrigin = (process.env.APP_URL || process.env.VITE_APP_URL || DEFAULT_APP_URL).replace(/\/+$/, "");
+          await fetch(
+            `https://identitytoolkit.googleapis.com/v1/accounts:sendOobCode?key=${encodeURIComponent(webApiKey)}`,
+            {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                requestType: "PASSWORD_RESET",
+                email: targetEmail,
+                continueUrl: `${baseOrigin}/acctmgmt?mode=resetPassword`,
+                canHandleCodeInApp: false,
+              }),
+            }
+          ).catch(() => {});
+        }
+      }
+    }
+
+    sendJson(
+      res,
+      {
+        success: true,
+        nextAllowedAt: rate.nextAllowedAt || Date.now() + RESEND_COOLDOWN_MS,
+        message: "If an active LinkCloud account matches those details, a password reset email has been sent.",
+      },
+      200,
+      req
+    );
+  } catch (err: any) {
+    console.error("[Auth API] request-password-reset error:", err?.code || err?.name || "unexpected");
+    sendJson(res, { error: "Unable to process password reset request right now." }, 500, req);
+  }
+}
+
+export async function handleAuthPasswordResetConfirmed(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const body = await parseBody(req);
+  const rawEmail = typeof body.email === "string" ? body.email.trim().toLowerCase() : "";
+  if (!rawEmail || !rawEmail.includes("@")) {
+    sendJson(res, { error: "A valid email address is required." }, 400, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { success: true }, 200, req);
+    return;
+  }
+  const gmailCheck = validateStrictGmail(rawEmail);
+  const identifierKey = gmailCheck.valid ? gmailCheck.canonicalKey : canonicalGmailKey(rawEmail) || rawEmail;
+  const clientIp =
+    (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() ||
+    req.socket?.remoteAddress ||
+    "local";
+  const firestore = getFirestore(app);
+  const throttleStore = createNodeThrottleStore(firestore);
+
+  try {
+    const rate = await checkAndConsumeDualHourlyRate(throttleStore, "rstc", identifierKey, clientIp, {
+      maxPerHour: 10,
+      ipMaxPerHour: 15,
+    });
+    if (!rate.allowed) {
+      res.setHeader("Retry-After", String(rate.remainingSec));
+      sendJson(res, { error: "Too many requests. Please try again later.", retryAfter: rate.remainingSec }, 429, req);
+      return;
+    }
+
+    const adminAuth = getAuth(app);
+    const authUser = await adminAuth.getUserByEmail(rawEmail).catch(() => null);
+    if (!authUser?.uid) {
+      sendJson(res, { success: true }, 200, req);
+      return;
+    }
+    const uid = authUser.uid;
+    const rawUpdated = (authUser as any).metadata?.lastRefreshTime || (authUser as any).tokensValidAfterTime;
+    const passwordUpdatedAtMs = Number((authUser as any).passwordUpdatedAt || (rawUpdated ? Date.parse(rawUpdated) : 0));
+    const nowMs = Date.now();
+    if (
+      !Number.isFinite(passwordUpdatedAtMs) ||
+      passwordUpdatedAtMs <= 0 ||
+      nowMs - passwordUpdatedAtMs > PASSWORD_RESET_RECENT_WINDOW_MS ||
+      passwordUpdatedAtMs > nowMs + CLOCK_SKEW_TOLERANCE_MS
+    ) {
+      sendJson(res, { success: true }, 200, req);
+      return;
+    }
+
+    await adminAuth.revokeRefreshTokens(uid).catch(() => {});
+    await clearLoginLockout(throttleStore, uid);
+
+    const userSnap = await firestore.collection("users").doc(uid).get().catch(() => null);
+    const userData = userSnap?.exists ? userSnap.data() || {} : null;
+    const targetEmail = String(userData?.email || authUser.email || rawEmail).trim().toLowerCase();
+    const origin = (process.env.APP_URL || process.env.VITE_APP_URL || DEFAULT_APP_URL).replace(/\/+$/, "");
+    const nowIso = new Date(nowMs).toISOString();
+    const deviceName = typeof body.deviceName === "string" ? body.deviceName.slice(0, 80) : undefined;
+    const browserName = typeof body.browserName === "string" ? body.browserName.slice(0, 80) : undefined;
+
+    if (targetEmail && targetEmail.includes("@")) {
+      await dispatchManagedTemplateEmail({
+        store: createNodeMailStore(firestore),
+        env: process.env as any,
+        key: "reset",
+        event: "password_reset_notice",
+        to: targetEmail,
+        uid,
+        actorUid: uid,
+        actorEmail: targetEmail,
+        userData,
+        user: {
+          fullName: userData?.displayName || authUser.displayName || "LinkCloud Member",
+          accountUid: userData?.accountUid || uid,
+          username: userData?.username || "",
+          email: targetEmail,
+          phone: userData?.phone || "",
+          createdAt: userData?.createdAt,
+        },
+        extra: { deviceName, browserName, userAgent: String(req.headers["user-agent"] || "") || undefined },
+        appUrl: origin,
+        idempotencyKey: `reset:${uid}:${Math.floor(passwordUpdatedAtMs / MS_PER_SECOND)}`,
+      }).catch(() => {});
+    }
+
+    await firestore.collection("audit_logs").add({
+      action: "PASSWORD_RESET_COMPLETED",
+      targetUid: uid,
+      actorUid: uid,
+      details: { emailMasked: maskEmailAddress(targetEmail), tokensRevoked: true },
+      createdAt: nowIso,
+      timestamp: nowIso,
+    }).catch(() => {});
+
+    await firestore.collection("auth_event_logs").doc(`evt_rst_${uid}_${passwordUpdatedAtMs}`).set(
+      {
+        event: "PASSWORD_RESET_COMPLETED",
+        uid,
+        method: "password_reset",
+        outcome: "success",
+        deviceName,
+        browserName,
+        createdAt: nowIso,
+        timestamp: nowIso,
+      },
+      { merge: true }
+    ).catch(() => {});
+
+    sendJson(res, { success: true }, 200, req);
+  } catch (err: any) {
+    console.error("[Auth API] password-reset-confirmed error:", err?.code || err?.name || "unexpected");
+    sendJson(res, { success: true }, 200, req);
+  }
+}
+
+export async function handleAuthActivity(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req, "GET, OPTIONS");
+    return;
+  }
+  if (req.method !== "GET") {
+    sendJson(res, { error: "Method not allowed. Use GET." }, 405, req, "GET, OPTIONS");
+    return;
+  }
+  const authHeader = String(req.headers.authorization || "");
+  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!idToken || idToken.split(".").length !== 3) {
+    sendJson(res, { error: "Authentication required." }, 401, req, "GET, OPTIONS");
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Activity service unavailable." }, 503, req, "GET, OPTIONS");
+    return;
+  }
+  let decoded: { uid: string };
+  try {
+    decoded = await getAuth(app).verifyIdToken(idToken);
+  } catch {
+    sendJson(res, { error: "Invalid or expired authentication token." }, 401, req, "GET, OPTIONS");
+    return;
+  }
+  try {
+    const snap = await getFirestore(app)
+      .collection("auth_event_logs")
+      .where("uid", "==", decoded.uid)
+      .limit(100)
+      .get();
+    const toMs = (v: any) => {
+      if (!v) return 0;
+      if (typeof v?.toMillis === "function") return v.toMillis();
+      if (typeof v === "number") return v;
+      if (typeof v === "string") {
+        const p = Date.parse(v);
+        return Number.isFinite(p) ? p : 0;
+      }
+      return 0;
+    };
+    const items = snap.docs
+      .map((d) => {
+        const r = d.data() || {};
+        const tsMs = toMs(r.timestamp) || toMs(r.timestampIso) || toMs(r.createdAt);
+        return {
+          id: d.id,
+          event: String(r.event || "ACCOUNT_ACTIVITY"),
+          method: typeof r.method === "string" ? r.method : "",
+          outcome: typeof r.outcome === "string" ? r.outcome : "success",
+          deviceName: typeof r.deviceName === "string" ? r.deviceName : "",
+          browserName: typeof r.browserName === "string" ? r.browserName : "",
+          userAgent: typeof r.userAgent === "string" ? r.userAgent.slice(0, 120) : "",
+          timestamp: tsMs > 0 ? new Date(tsMs).toISOString() : "",
+          tsMs,
+        };
+      })
+      .sort((a, b) => b.tsMs - a.tsMs)
+      .slice(0, 50)
+      .map(({ tsMs: _t, ...rest }) => rest);
+    sendJson(res, { success: true, items }, 200, req, "GET, OPTIONS");
+  } catch {
+    sendJson(res, { error: "Unable to load account activity right now." }, 500, req, "GET, OPTIONS");
   }
 }
 

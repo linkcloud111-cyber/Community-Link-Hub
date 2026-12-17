@@ -139,9 +139,14 @@ export interface Group {
 }
 
 export interface RestrictedAccountInfo {
-  status: "suspended" | "banned" | "deleted";
+  status: "suspended" | "banned" | "deleted" | "locked";
+  title?: string;
   reason: string;
   suspendedUntil?: string | number | null;
+  suspensionDuration?: string | null;
+  decisionId?: string | null;
+  appealReference?: string | null;
+  retryAfterSec?: number | null;
 }
 
 export interface UserProfile {
@@ -149,12 +154,14 @@ export interface UserProfile {
   id?: string;
   firestoreDocumentId?: string;
   accountUid?: string;
+  username?: string;
 
   // Basic Information
   displayName: string;
   email: string;
   phone: string;
   dob?: string;
+  gender?: string;
   photoURL: string;
   avatarPublicId?: string;
 
@@ -179,6 +186,8 @@ export interface UserProfile {
   moderationReason?: string | null;
   suspensionReason?: string | null;
   banReason?: string | null;
+  violatedPolicy?: string | null;
+  suspensionDuration?: string | null;
   suspendedUntil?: Timestamp | string | number | null;
   decisionId?: string | null;
   appealReference?: string | null;
@@ -216,6 +225,7 @@ export interface UserProfile {
   deletionReason?: string;
   deletionRejectedAt?: Timestamp;
   deletionRejectionReason?: string;
+  deletionRejectionNextSteps?: string | null;
   deletionCooldownUntil?: Timestamp;
 
   // Dates
@@ -308,6 +318,7 @@ export interface DeletionRequest {
   reviewedBy?: string;
   reviewedByEmail?: string;
   rejectionReason?: string;
+  nextSteps?: string | null;
   cooldownUntil?: Timestamp;
   completedAt?: Timestamp;
   updatedAt?: Timestamp;
@@ -609,6 +620,8 @@ export interface AuditLog {
 
 export type MailLogStatus =
   | "queued"
+  | "processing"
+  | "retry"
   | "accepted"
   | "delivered"
   | "bounced"
@@ -616,6 +629,7 @@ export type MailLogStatus =
   | "failed"
   | "skipped"
   | "skipped_quota"
+  | "disabled"
   | "sent";
 
 export interface MailLog {
@@ -858,7 +872,9 @@ export interface EmailChangeRequest {
   userId: string;
   oldEmail: string;
   newEmail: string;
-  status: "pending" | "verified" | "completed" | "expired" | "cancelled" | "superseded";
+  status: "pending" | "processing" | "verified" | "completed" | "failed" | "expired" | "cancelled" | "superseded";
+  processingStartedAt?: number;
+  error?: string;
   createdAt: number;
   expiresAt: number;
   version: number;

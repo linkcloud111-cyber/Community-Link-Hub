@@ -36,6 +36,12 @@ export interface AdminReadinessReport {
   cron: {
     cronSecretConfigured: boolean;
   };
+  sms: {
+    provider: "firebase_phone_auth";
+    freeTierDailyLimit: number;
+    requiresBlazeForHigherVolume: boolean;
+    notice: string;
+  };
 }
 
 const FREE_MAIL_DOMAINS = new Set([
@@ -146,6 +152,12 @@ export function evaluateServerReadiness(env: Record<string, any> | undefined | n
     },
     cron: {
       cronSecretConfigured,
+    },
+    sms: {
+      provider: "firebase_phone_auth",
+      freeTierDailyLimit: 10,
+      requiresBlazeForHigherVolume: true,
+      notice: "Firebase Phone Auth allows up to 10 free SMS verifications per day on the Spark plan. Higher SMS volume requires the Blaze pay-as-you-go plan.",
     },
   };
 }

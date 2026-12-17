@@ -2548,82 +2548,97 @@ export default function AdminSettings() {
                             </div>
 
                             {readiness ? (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
-                                {[
-                                  {
-                                    label: "Turnstile CAPTCHA",
-                                    ok: readiness.turnstile.ready,
-                                    detail: readiness.turnstile.ready
-                                      ? "Site Key & Secret Key configured"
-                                      : `Missing: ${!readiness.turnstile.siteKeyConfigured ? "Site Key" : ""}${
-                                          !readiness.turnstile.siteKeyConfigured && !readiness.turnstile.secretKeyConfigured ? " & " : ""
-                                        }${!readiness.turnstile.secretKeyConfigured ? "Secret Key" : ""}`,
-                                  },
-                                  {
-                                    label: "Firebase Service Account",
-                                    ok: readiness.auth.serviceAccountConfigured,
-                                    detail: readiness.auth.serviceAccountConfigured
-                                      ? "Service account JSON valid"
-                                      : "FIREBASE_SERVICE_ACCOUNT_KEY missing",
-                                  },
-                                  {
-                                    label: "Email (Resend / Mailjet)",
-                                    ok: readiness.email.resendReady || readiness.email.mailjetReady,
-                                    detail: [
-                                      readiness.email.resendReady ? "Resend configured" : "Resend unset",
-                                      readiness.email.mailjetReady ? "Mailjet configured" : "Mailjet unset",
-                                    ].join(" · "),
-                                  },
-                                  {
-                                    label: "Sender Domain Health",
-                                    ok:
-                                      !readiness.email.resendFromIsFreeMail &&
-                                      !readiness.email.resendFromIsSandbox &&
-                                      !readiness.email.mailjetFromIsFreeMail &&
-                                      (readiness.email.resendFromConfigured || readiness.email.mailjetFromConfigured),
-                                    detail:
-                                      readiness.email.resendFromIsSandbox
-                                        ? "Resend sandbox sender (resend.dev) limits external recipients"
-                                        : readiness.email.resendFromIsFreeMail || readiness.email.mailjetFromIsFreeMail
-                                        ? "Free-mail sender domain harms deliverability"
-                                        : readiness.email.resendFromConfigured || readiness.email.mailjetFromConfigured
-                                        ? "Custom verified sender domain"
-                                        : "No custom FROM email set",
-                                  },
-                                  {
-                                    label: "Cloudinary Signing",
-                                    ok: readiness.cloudinary.signingReady,
-                                    detail: readiness.cloudinary.signingReady
-                                      ? "Cloud Name + API Key + Secret configured"
-                                      : "Signed upload credentials incomplete",
-                                  },
-                                  {
-                                    label: "Scheduled Cleanup Cron",
-                                    ok: readiness.cron.cronSecretConfigured,
-                                    detail: readiness.cron.cronSecretConfigured
-                                      ? "CRON_SECRET configured"
-                                      : "CRON_SECRET missing",
-                                  },
-                                ].map((item) => (
-                                  <div
-                                    key={item.label}
-                                    className={`rounded-xl border p-3 flex items-start gap-2.5 ${
-                                      item.ok
-                                        ? "border-emerald-500/25 bg-emerald-500/5"
-                                        : "border-amber-500/30 bg-amber-500/5"
-                                    }`}
-                                  >
-                                    {item.ok ? (
-                                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
-                                    ) : (
-                                      <XCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                                    )}
+                              <div className="space-y-3">
+                                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5 text-xs">
+                                  {[
+                                    {
+                                      label: "Turnstile CAPTCHA",
+                                      ok: readiness.turnstile.ready,
+                                      detail: readiness.turnstile.ready
+                                        ? "Site Key & Secret Key configured"
+                                        : `Missing: ${!readiness.turnstile.siteKeyConfigured ? "Site Key" : ""}${
+                                            !readiness.turnstile.siteKeyConfigured && !readiness.turnstile.secretKeyConfigured ? " & " : ""
+                                          }${!readiness.turnstile.secretKeyConfigured ? "Secret Key" : ""}`,
+                                    },
+                                    {
+                                      label: "Firebase Service Account",
+                                      ok: readiness.auth.serviceAccountConfigured,
+                                      detail: readiness.auth.serviceAccountConfigured
+                                        ? "Service account JSON valid"
+                                        : "FIREBASE_SERVICE_ACCOUNT_KEY missing",
+                                    },
+                                    {
+                                      label: "Email (Resend / Mailjet)",
+                                      ok: readiness.email.resendReady || readiness.email.mailjetReady,
+                                      detail: [
+                                        readiness.email.resendReady ? "Resend configured" : "Resend unset",
+                                        readiness.email.mailjetReady ? "Mailjet configured" : "Mailjet unset",
+                                      ].join(" · "),
+                                    },
+                                    {
+                                      label: "Sender Domain Health",
+                                      ok:
+                                        !readiness.email.resendFromIsFreeMail &&
+                                        !readiness.email.resendFromIsSandbox &&
+                                        !readiness.email.mailjetFromIsFreeMail &&
+                                        (readiness.email.resendFromConfigured || readiness.email.mailjetFromConfigured),
+                                      detail:
+                                        readiness.email.resendFromIsSandbox
+                                          ? "Resend sandbox sender (resend.dev) limits external recipients"
+                                          : readiness.email.resendFromIsFreeMail || readiness.email.mailjetFromIsFreeMail
+                                          ? "Free-mail sender domain harms deliverability"
+                                          : readiness.email.resendFromConfigured || readiness.email.mailjetFromConfigured
+                                          ? "Custom verified sender domain"
+                                          : "No custom FROM email set",
+                                    },
+                                    {
+                                      label: "Cloudinary Signing",
+                                      ok: readiness.cloudinary.signingReady,
+                                      detail: readiness.cloudinary.signingReady
+                                        ? "Cloud Name + API Key + Secret configured"
+                                        : "Signed upload credentials incomplete",
+                                    },
+                                    {
+                                      label: "Scheduled Cleanup Cron",
+                                      ok: readiness.cron.cronSecretConfigured,
+                                      detail: readiness.cron.cronSecretConfigured
+                                        ? "CRON_SECRET configured"
+                                        : "CRON_SECRET missing",
+                                    },
+                                  ].map((item) => (
+                                    <div
+                                      key={item.label}
+                                      className={`rounded-xl border p-3 flex items-start gap-2.5 ${
+                                        item.ok
+                                          ? "border-emerald-500/25 bg-emerald-500/5"
+                                          : "border-amber-500/30 bg-amber-500/5"
+                                      }`}
+                                    >
+                                      {item.ok ? (
+                                        <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                      ) : (
+                                        <XCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                                      )}
+                                      <div className="min-w-0">
+                                        <p className="font-semibold text-foreground">{item.label}</p>
+                                        <p className="text-muted-foreground leading-relaxed mt-0.5">{item.detail}</p>
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                                {readiness.sms?.notice && (
+                                  <div className="rounded-xl border border-blue-500/25 bg-blue-500/5 p-3 flex items-start gap-2.5 text-xs">
+                                    <Smartphone className="w-4 h-4 text-blue-600 dark:text-blue-400 shrink-0 mt-0.5" />
                                     <div className="min-w-0">
-                                      <p className="font-semibold text-foreground">{item.label}</p>
-                                      <p className="text-muted-foreground leading-relaxed mt-0.5">{item.detail}</p>
+                                      <p className="font-semibold text-foreground">
+                                        SMS OTP Quota &amp; Billing (Firebase Phone Auth)
+                                      </p>
+                                      <p className="text-muted-foreground leading-relaxed mt-0.5">
+                                        {readiness.sms.notice}
+                                      </p>
                                     </div>
                                   </div>
-                                ))}
+                                )}
                               </div>
                             ) : (
                               <p className="text-xs text-muted-foreground">

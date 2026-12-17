@@ -1,7 +1,11 @@
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../../email-change/_common";
 import { requireWebmasterAuth } from "../_admin-common";
 import { createCfMailStore } from "../../_mail-store";
-import { processEmailRetryQueue, retrySingleMailLog } from "../../../../src/lib/mail-core";
+import {
+  constantTimeEqualStrings,
+  processEmailRetryQueue,
+  retrySingleMailLog,
+} from "../../../../src/lib/mail-core";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -26,11 +30,15 @@ export async function onRequestPost(context: {
 
   let authorizedByCron = false;
   if (cronSecretHeader) {
-    if (!envCronSecret || cronSecretHeader !== envCronSecret) {
+    if (!envCronSecret || !constantTimeEqualStrings(cronSecretHeader, envCronSecret)) {
       return errorResponse("Unauthorized: Invalid Cron secret.", 401, undefined, {}, request, env);
     }
     authorizedByCron = true;
-  } else if (envCronSecret && authHeader === `Bearer ${envCronSecret}`) {
+  } else if (
+    envCronSecret &&
+    authHeader.startsWith("Bearer ") &&
+    constantTimeEqualStrings(authHeader.slice("Bearer ".length).trim(), envCronSecret)
+  ) {
     authorizedByCron = true;
   }
 

@@ -4,6 +4,7 @@ import {
   adminCreateCustomToken,
   verifyFirebaseIdToken,
 } from "../email-change/_firebase-admin";
+import { formatBlockedAccountMessage } from "../../../src/lib/auth-policy";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { firestoreGetDoc } from "../email-change/_firestore";
 
@@ -74,10 +75,31 @@ export async function onRequestPost(context: {
         userDoc?.suspended === true ||
         userDoc?.banned === true
       ) {
+        const isDeleted = status === "deleted";
+        const isBanned = status === "banned" || userDoc?.banned === true;
+        const kind = isDeleted ? "deleted" : isBanned ? "banned" : "suspended";
+        const reason = isBanned
+          ? userDoc?.banReason || userDoc?.moderationReason || "Policy violation"
+          : userDoc?.suspensionReason || userDoc?.moderationReason || "Temporary moderation hold";
+        const blocked = formatBlockedAccountMessage(kind, {
+          decisionId: userDoc?.decisionId || null,
+          appealReference: userDoc?.appealReference || null,
+          suspendedUntil: userDoc?.suspendedUntil || null,
+          suspensionDuration: userDoc?.suspensionDuration || null,
+          reason,
+        });
         return errorResponse(
-          "Your account has been suspended or disabled. Please contact support.",
+          blocked.message,
           403,
-          undefined,
+          {
+            code: isDeleted ? "ACCOUNT_DELETED" : isBanned ? "ACCOUNT_BANNED" : "ACCOUNT_SUSPENDED",
+            title: blocked.title,
+            reason: isDeleted ? undefined : reason,
+            suspendedUntil: isBanned || isDeleted ? null : userDoc?.suspendedUntil || null,
+            suspensionDuration: isBanned || isDeleted ? null : userDoc?.suspensionDuration || null,
+            decisionId: isBanned ? userDoc?.decisionId || null : null,
+            appealReference: isBanned ? userDoc?.appealReference || null : null,
+          },
           {},
           request,
           env

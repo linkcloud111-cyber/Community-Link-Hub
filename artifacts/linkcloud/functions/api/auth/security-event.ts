@@ -1,14 +1,17 @@
 import {
+  MS_PER_MINUTE,
   RESEND_COOLDOWN_MS,
   validateStrictGmail,
 } from "../../../src/lib/auth-policy";
 import {
-  checkAndConsumeHourlyRate,
+  checkAndConsumeDualHourlyRate,
   clearLoginLockout,
 } from "../../../src/lib/auth-throttle";
 import { maskEmailAddress } from "../../../src/lib/email-templates";
 import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
+import { ensureUserUsername } from "../../../src/server/username-core";
 import { createCfMailStore } from "../_mail-store";
+import { createCfUsernameStore } from "../_username-store";
 import { corsPreflightResponse, errorResponse, jsonResponse, type Env } from "../email-change/_common";
 import {
   getGoogleAccessToken,
@@ -45,7 +48,12 @@ export async function onRequestPost(context: {
   const origin = env.APP_URL || env.VITE_APP_URL || new URL(request.url).origin;
   const store = createCfMailStore(env);
 
-  // 1. Unauthenticated reset rate check + optional reset request email dispatch (5/hr)
+  const clientIp =
+    request.headers.get("cf-connecting-ip") ||
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    "edge-unknown";
+
+  // 1. Unauthenticated reset rate check (5/hr + 60s cooldown per identifier & per IP)
   if (action === "reset_rate_check") {
     const rawEmail = typeof body.email === "string" ? body.email : "";
     const gmailCheck = validateStrictGmail(rawEmail);
@@ -53,7 +61,7 @@ export async function onRequestPost(context: {
       return errorResponse(gmailCheck.error || "Please enter a valid @gmail.com address.", 400, undefined, {}, request, env);
     }
 
-    const rate = await checkAndConsumeHourlyRate(store, "rst", gmailCheck.canonicalKey, {
+    const rate = await checkAndConsumeDualHourlyRate(store, "rst", gmailCheck.canonicalKey, clientIp, {
       cooldownMs: RESEND_COOLDOWN_MS,
     });
     if (!rate.allowed) {
@@ -112,6 +120,99 @@ export async function onRequestPost(context: {
     const userDoc = await firestoreGetDoc(`users/${encodedUid}`, env).catch(() => null);
     const targetEmail = String(userDoc?.email || decoded.email || "").trim().toLowerCase();
 
+    if (action === "verify_rate_check") {
+      const rate = await checkAndConsumeDualHourlyRate(store, "vrf", uid, clientIp, {
+        cooldownMs: RESEND_COOLDOWN_MS,
+      });
+      if (!rate.allowed) {
+        return errorResponse(
+          rate.error || `Please wait ${rate.remainingSec} seconds before requesting another verification link.`,
+          429,
+          { retryAfter: rate.remainingSec, reason: rate.reason },
+          { "Retry-After": String(rate.remainingSec) },
+          request,
+          env
+        );
+      }
+      return jsonResponse(
+        {
+          success: true,
+          nextAllowedAt: rate.nextAllowedAt || Date.now() + RESEND_COOLDOWN_MS,
+        },
+        200,
+        {},
+        request,
+        env
+      );
+    }
+
+    if (action === "check_suspension") {
+      const curStatus = String(userDoc?.status || "active").toLowerCase();
+      if (curStatus === "suspended" && userDoc?.suspendedUntil) {
+        const expMs = Date.parse(String(userDoc.suspendedUntil));
+        if (Number.isFinite(expMs) && expMs <= Date.now()) {
+          const sa = getServiceAccount(env);
+          if (sa) {
+            const accessToken = await getGoogleAccessToken(sa);
+            await fetch("https://identitytoolkit.googleapis.com/v1/accounts:update", {
+              method: "POST",
+              headers: {
+                Authorization: `Bearer ${accessToken}`,
+                "Content-Type": "application/json",
+              },
+              body: JSON.stringify({ localId: uid, disableUser: false }),
+            }).catch(() => {});
+          }
+          await firestoreSetDoc(
+            `users/${encodedUid}`,
+            {
+              status: "active",
+              active: true,
+              suspended: false,
+              banned: false,
+              moderationReason: null,
+              suspensionReason: null,
+              violatedPolicy: null,
+              suspensionDuration: null,
+              suspendedUntil: null,
+              activatedAt: nowIso,
+              activatedBy: "system_expiry",
+              updatedAt: nowIso,
+            },
+            env,
+            true
+          ).catch(() => {});
+          await clearLoginLockout(store, uid);
+          const autoDecisionId = `AUTO-${userDoc.decisionId || uid} (automatic review at the end of the suspension period)`;
+          if (targetEmail && targetEmail.includes("@")) {
+            await dispatchManagedTemplateEmail({
+              store,
+              env,
+              key: "react",
+              event: "reactivation",
+              to: targetEmail,
+              uid,
+              actorUid: "system_expiry",
+              userData: userDoc,
+              user: {
+                fullName: userDoc?.displayName || "LinkCloud Member",
+                accountUid: userDoc?.accountUid || uid,
+                username: userDoc?.username || "",
+                email: targetEmail,
+                phone: userDoc?.phone || "",
+                createdAt: userDoc?.createdAt,
+              },
+              extra: { decisionId: autoDecisionId },
+              appUrl: origin,
+              idempotencyKey: `react:${uid}:${Math.floor(Date.now() / MS_PER_MINUTE)}`,
+            }).catch(() => {});
+          }
+          return jsonResponse({ success: true, reactivated: true, status: "active" }, 200, {}, request, env);
+        }
+      }
+      return jsonResponse({ success: true, reactivated: false, status: curStatus }, 200, {}, request, env);
+    }
+
     if (action === "registration_verified") {
       let emailVerified = decoded.emailVerified === true || userDoc?.emailVerified === true;
       if (!emailVerified) {
@@ -151,6 +252,12 @@ export async function onRequestPost(context: {
       );
       await firestoreDeleteDoc(`pendingRegistrations/${encodedUid}`, env).catch(() => {});
 
+      let resolvedUsername = typeof userDoc?.username === "string" ? userDoc.username.trim().toLowerCase() : "";
+      if (!resolvedUsername && userDoc) {
+        const ensured = await ensureUserUsername(createCfUsernameStore(env), uid, userDoc).catch(() => null);
+        if (ensured?.username) resolvedUsername = ensured.username;
+      }
+
       let mailResult: any = null;
       if (targetEmail) {
         mailResult = await dispatchManagedTemplateEmail({
@@ -166,6 +273,7 @@ export async function onRequestPost(context: {
           user: {
             fullName: userDoc?.displayName || "LinkCloud Member",
             accountUid: userDoc?.accountUid || uid,
+            username: resolvedUsername,
             email: targetEmail,
             phone: userDoc?.phone || "",
             createdAt: userDoc?.createdAt,
@@ -191,6 +299,10 @@ export async function onRequestPost(context: {
     if (action === "password_updated" || action === "password_reset_completed") {
       await clearLoginLockout(store, uid);
 
+      const deviceName = typeof body.deviceName === "string" ? body.deviceName.trim().slice(0, 80) : "";
+      const browserName = typeof body.browserName === "string" ? body.browserName.trim().slice(0, 80) : "";
+      const userAgent = request.headers.get("user-agent") || "";
+
       let mailResult: any = null;
       if (targetEmail) {
         mailResult = await dispatchManagedTemplateEmail({
@@ -209,12 +321,18 @@ export async function onRequestPost(context: {
           user: {
             fullName: userDoc?.displayName || "LinkCloud Member",
             accountUid: userDoc?.accountUid || uid,
+            username: userDoc?.username || "",
             email: targetEmail,
             phone: userDoc?.phone || "",
             createdAt: userDoc?.createdAt,
           },
+          extra: {
+            deviceName: deviceName || undefined,
+            browserName: browserName || undefined,
+            userAgent: userAgent || undefined,
+          },
           appUrl: origin,
-          idempotencyKey: `${action}:${uid}:${Math.floor(Date.now() / 60000)}`,
+          idempotencyKey: `${action}:${uid}:${Math.floor(Date.now() / MS_PER_MINUTE)}`,
         }).catch(() => null);
       }
 
