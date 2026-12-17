@@ -1,3 +1,5 @@
+import { DEFAULT_HERO_BADGE, DEFAULT_HERO_HEADLINE } from "./format";
+import { DEFAULT_THEME_POLICY, normalizeThemePolicy } from "./theme-policy";
 import type {
   EmailProviderMode,
   EmailQuotaSettings,
@@ -39,14 +41,14 @@ export const DEFAULT_FILTER_SETTINGS: FilterSettings = {
 export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   // Website Identity & Branding
   siteName: "LinkCloud",
-  siteTagline: "India's Community Link Directory",
+  siteTagline: DEFAULT_HERO_BADGE,
   siteDescription:
     "Discover, join, and share verified WhatsApp, Telegram, Discord, Signal, Facebook, Instagram, YouTube, X, LinkedIn, and Reddit communities across India.",
   headerTitle: "",
   logoUrl: "",
   faviconUrl: "",
   primaryColor: "#3b82f6",
-  heroTitle: "Discover & Join India's Best Communities",
+  heroTitle: DEFAULT_HERO_HEADLINE,
   heroSubtitle:
     "Verified group links across {states} states & UTs, {categories} categories and {platforms} platforms.",
   searchPlaceholder:
@@ -56,7 +58,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   footerDescription:
     "Discover and join India's best online communities across WhatsApp, Telegram, Discord, and more.",
   copyrightText: "© 2026 LinkCloud. Built for Indian Communities.",
-  websiteTheme: "dark",
+  themePolicy: { ...DEFAULT_THEME_POLICY },
   maintenanceMode: false,
   maintenanceMessage:
     "LinkCloud is currently undergoing scheduled system upgrades and database optimization. We will be back online shortly!",
@@ -191,6 +193,8 @@ const RETIRED_SETTINGS_KEYS = [
   "homepageBanner",
   "footerLogo",
   "theme",
+  "websiteTheme",
+  "themeLocked",
   "contactEmail",
   "allowPublicSubmissions",
   "groupSubmissionEnabled",
@@ -273,8 +277,7 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
     (typeof input.favicon === "string" && input.favicon.trim()) ||
     "";
 
-  const normalizedTheme =
-    input.websiteTheme || input.theme || DEFAULT_SITE_SETTINGS.websiteTheme;
+  const normalizedThemePolicy = normalizeThemePolicy(input);
 
   const rawCloudName =
     (typeof input.cloudinarySettings?.cloudName === "string" && input.cloudinarySettings.cloudName.trim()) ||
@@ -398,7 +401,7 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
         : DEFAULT_SITE_SETTINGS.primaryColor,
     logoUrl: normalizedLogo,
     faviconUrl: normalizedFavicon,
-    websiteTheme: normalizedTheme,
+    themePolicy: normalizedThemePolicy,
     allowIndexing: input.allowIndexing !== false,
     submissionMode,
     submissionsClosedMessage: cleanText(input.submissionsClosedMessage),
@@ -489,7 +492,16 @@ export function computeMissingSettingsDefaults(
   for (const [key, defaultValue] of Object.entries(DEFAULT_SITE_SETTINGS)) {
     if (source[key] === undefined) {
       missingKeys.push(key);
-      patch[key] = defaultValue;
+      if (
+        key === "themePolicy" &&
+        (source.websiteTheme !== undefined ||
+          source.theme !== undefined ||
+          source.themeLocked !== undefined)
+      ) {
+        patch[key] = normalizeThemePolicy(source);
+      } else {
+        patch[key] = defaultValue;
+      }
     } else if (
       key === "filterSettings" &&
       source.filterSettings &&

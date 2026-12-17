@@ -185,7 +185,7 @@
         "logoUrl": { "type": "string" },
         "faviconUrl": { "type": "string" },
         "primaryColor": { "type": "string" },
-        "websiteTheme": { "type": "string", "enum": ["light", "dark", "system"] },
+        "themePolicy": { "type": "object", "properties": { "mode": { "type": "string", "enum": ["system", "light", "dark"] }, "locked": { "type": "boolean" } }, "required": ["mode", "locked"] },
         "maintenanceMode": { "type": "boolean" },
         "maintenanceMessage": { "type": "string" },
         "allowPublicSubmissions": { "type": "boolean" },

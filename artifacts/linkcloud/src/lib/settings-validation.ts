@@ -3,6 +3,8 @@
  * Used identically by Browser UI, Node/Vite Admin API, and Cloudflare Pages Functions.
  */
 
+import { isValidThemeMode, normalizeThemePolicy } from "./theme-policy";
+
 export const FORBIDDEN_SETTINGS_KEYS = [
   "role",
   "roles",
@@ -552,11 +554,38 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
     sanitized.emailQuotaSettings = cleanEq;
   }
 
-  // Migrate legacy theme -> websiteTheme
-  if (typeof sanitized.theme === "string" && typeof sanitized.websiteTheme !== "string") {
-    sanitized.websiteTheme = sanitized.theme;
+  // Canonicalize theme policy -> themePolicy only ({ mode: "system" | "light" | "dark", locked: boolean })
+  if (sanitized.themePolicy !== undefined) {
+    if (
+      !sanitized.themePolicy ||
+      typeof sanitized.themePolicy !== "object" ||
+      Array.isArray(sanitized.themePolicy)
+    ) {
+      return { valid: false, error: "Invalid themePolicy payload." };
+    }
+    const tp = sanitized.themePolicy as Record<string, unknown>;
+    const normalizedMode = typeof tp.mode === "string" ? tp.mode.trim().toLowerCase() : "";
+    if (!isValidThemeMode(normalizedMode) || (tp.locked !== undefined && typeof tp.locked !== "boolean")) {
+      return {
+        valid: false,
+        error: "Theme policy mode must be 'system', 'light', or 'dark' and locked must be a boolean.",
+      };
+    }
+    sanitized.themePolicy = { mode: normalizedMode, locked: Boolean(tp.locked) };
+  } else if (
+    sanitized.websiteTheme !== undefined ||
+    sanitized.theme !== undefined ||
+    sanitized.themeLocked !== undefined
+  ) {
+    sanitized.themePolicy = normalizeThemePolicy({
+      websiteTheme: sanitized.websiteTheme,
+      theme: sanitized.theme,
+      themeLocked: sanitized.themeLocked,
+    });
   }
   delete sanitized.theme;
+  delete sanitized.websiteTheme;
+  delete sanitized.themeLocked;
 
   // Canonicalize submission mode -> submissionMode only ("closed" | "signin" | "public")
   if (sanitized.submissionMode !== undefined) {

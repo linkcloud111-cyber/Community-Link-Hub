@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useMemo } from "react";
+import React, { createContext, useContext, useEffect, useState, useMemo, useRef } from "react";
 import { doc, onSnapshot } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { getSiteSettings } from "@/lib/firestore";
@@ -8,16 +8,38 @@ import {
   normalizeSiteSettings,
   resolveSubmissionMode,
 } from "@/lib/default-site-settings";
+import { readPublicBootstrapSnapshot } from "@/lib/public-bootstrap";
+import {
+  DEFAULT_THEME_POLICY,
+  SITE_SETTINGS_CACHE_KEY,
+  THEME_POLICY_STORAGE_KEY,
+  USER_THEME_STORAGE_KEY,
+  applyRootTheme,
+  normalizeThemePolicy,
+  readCachedThemePolicy,
+  readUserThemePreference,
+  resolveEffectiveTheme,
+  writeCachedThemePolicy,
+  writeUserThemePreference,
+  type ResolvedTheme,
+  type ThemePolicy,
+} from "@/lib/theme-policy";
 import type { SiteSettings, SubmissionMode } from "@/lib/types";
+
+export type SettingsSource = "edge" | "live" | "cache" | "default";
 
 interface SiteSettingsContextType {
   settings: SiteSettings;
   loading: boolean;
+  settingsReady: boolean;
+  settingsSource: SettingsSource;
   error: string | null;
-  effectiveTheme: "dark" | "light";
+  themePolicy: ThemePolicy;
+  effectiveTheme: ResolvedTheme;
   isThemeLockedByAdmin: boolean;
-  userThemePreference: "light" | "dark" | null;
-  setUserThemePreference: (theme: "light" | "dark" | null) => void;
+  isThemePolicyConfirmed: boolean;
+  userThemePreference: ResolvedTheme | null;
+  setUserThemePreference: (theme: ResolvedTheme | null) => void;
   toggleUserTheme: () => void;
   refreshSettings: () => Promise<void>;
 }
@@ -69,58 +91,107 @@ function upsertFaviconLink(href: string) {
     link.setAttribute("rel", "icon");
     document.head.appendChild(link);
   }
-  link.setAttribute("href", href.trim());
+  const cleanHref = href.trim();
+  if (link.getAttribute("href") !== cleanHref) {
+    link.setAttribute("href", cleanHref);
+  }
 }
 
-const USER_THEME_STORAGE_KEY = "lc_user_theme_preference";
-
-function readUserThemePreference(): "light" | "dark" | null {
+function readCachedSettingsObject(): Partial<SiteSettings> | null {
   if (typeof window === "undefined") return null;
   try {
-    const val = window.localStorage.getItem(USER_THEME_STORAGE_KEY);
-    return val === "light" || val === "dark" ? val : null;
+    const cached = window.localStorage.getItem(SITE_SETTINGS_CACHE_KEY);
+    if (!cached) return null;
+    const parsed = JSON.parse(cached);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : null;
   } catch {
     return null;
+  }
+}
+
+function persistSettingsSilently(full: SiteSettings): void {
+  if (typeof window === "undefined") return;
+  writeCachedThemePolicy(full.themePolicy);
+  try {
+    window.localStorage.setItem(SITE_SETTINGS_CACHE_KEY, JSON.stringify(full));
+  } catch {
+    // Ignore storage quota / privacy mode errors
   }
 }
 
 const SiteSettingsContext = createContext<SiteSettingsContextType>({
   settings: DEFAULT_SITE_SETTINGS,
   loading: true,
+  settingsReady: false,
+  settingsSource: "default",
   error: null,
-  effectiveTheme: "dark",
-  isThemeLockedByAdmin: true,
+  themePolicy: DEFAULT_THEME_POLICY,
+  effectiveTheme: "light",
+  isThemeLockedByAdmin: false,
+  isThemePolicyConfirmed: false,
   userThemePreference: null,
   setUserThemePreference: () => {},
   toggleUserTheme: () => {},
   refreshSettings: async () => {},
 });
 
+function resolveInitialSettingsState(): {
+  settings: SiteSettings;
+  source: SettingsSource;
+  hasEdgeSettings: boolean;
+} {
+  const bootstrap = readPublicBootstrapSnapshot();
+  const cachedSettings = readCachedSettingsObject();
+
+  if (bootstrap?.hasSettings && bootstrap.settings) {
+    const merged = normalizeSiteSettings({
+      ...(cachedSettings || {}),
+      ...bootstrap.settings,
+      themePolicy: bootstrap.themePolicy,
+    });
+    return { settings: merged, source: "edge", hasEdgeSettings: true };
+  }
+
+  const cachedPolicy = readCachedThemePolicy();
+  if (cachedSettings) {
+    const merged = normalizeSiteSettings({
+      ...cachedSettings,
+      ...(cachedPolicy ? { themePolicy: cachedPolicy } : {}),
+    });
+    return { settings: merged, source: "cache", hasEdgeSettings: false };
+  }
+
+  if (cachedPolicy) {
+    const merged = normalizeSiteSettings({
+      ...DEFAULT_SITE_SETTINGS,
+      themePolicy: cachedPolicy,
+    });
+    return { settings: merged, source: "default", hasEdgeSettings: false };
+  }
+
+  return { settings: DEFAULT_SITE_SETTINGS, source: "default", hasEdgeSettings: false };
+}
+
 export function SiteSettingsProvider({ children }: { children: React.ReactNode }) {
-  const [settings, setSettings] = useState<SiteSettings>(() => {
-    if (typeof window !== "undefined") {
-      try {
-        const cached = window.localStorage.getItem("lc_cached_site_settings");
-        if (cached) {
-          const parsed = JSON.parse(cached);
-          return normalizeSiteSettings(parsed);
-        }
-      } catch {
-        // Ignore storage read errors
-      }
-    }
-    return DEFAULT_SITE_SETTINGS;
-  });
-  const [loading, setLoading] = useState(true);
+  const initialRef = useRef<ReturnType<typeof resolveInitialSettingsState> | null>(null);
+  if (!initialRef.current) {
+    initialRef.current = resolveInitialSettingsState();
+  }
+
+  const [settings, setSettings] = useState<SiteSettings>(() => initialRef.current!.settings);
+  const [settingsSource, setSettingsSource] = useState<SettingsSource>(() => initialRef.current!.source);
+  const [loading, setLoading] = useState<boolean>(() => initialRef.current!.source === "default");
   const [error, setError] = useState<string | null>(null);
-  const [userThemePreference, setUserThemePreferenceState] = useState<"light" | "dark" | null>(() =>
+  const liveFirestoreReceivedRef = useRef(false);
+
+  const [userThemePreference, setUserThemePreferenceState] = useState<ResolvedTheme | null>(() =>
     readUserThemePreference()
   );
   const [systemPrefersDark, setSystemPrefersDark] = useState<boolean>(() => {
     if (typeof window !== "undefined" && window.matchMedia) {
       return window.matchMedia("(prefers-color-scheme: dark)").matches;
     }
-    return true;
+    return false;
   });
 
   // Listen to OS/Browser color-scheme changes in real time
@@ -131,20 +202,29 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
     const handler = (e: MediaQueryListEvent) => {
       setSystemPrefersDark(e.matches);
     };
-    mql.addEventListener("change", handler);
-    return () => mql.removeEventListener("change", handler);
+    if (typeof mql.addEventListener === "function") {
+      mql.addEventListener("change", handler);
+      return () => mql.removeEventListener("change", handler);
+    }
+    mql.addListener(handler);
+    return () => mql.removeListener(handler);
+  }, []);
+
+  // Silently persist edge-injected policy & settings into local cache (never toast on load)
+  useEffect(() => {
+    if (initialRef.current?.hasEdgeSettings) {
+      persistSettingsSilently(initialRef.current.settings);
+    }
   }, []);
 
   const refreshSettings = async () => {
     try {
       const fresh = await getSiteSettings(true);
+      liveFirestoreReceivedRef.current = true;
       setSettings(fresh);
+      setSettingsSource("live");
       setError(null);
-      if (typeof window !== "undefined") {
-        try {
-          window.localStorage.setItem("lc_cached_site_settings", JSON.stringify(fresh));
-        } catch {}
-      }
+      persistSettingsSilently(fresh);
     } catch (err: any) {
       const msg = err?.message || "Failed to load site settings.";
       console.warn("[SiteSettings] Failed to refresh settings:", err);
@@ -154,46 +234,97 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
     }
   };
 
-  // Real-time Firestore listener on `settings/site` + cross-tab storage sync
+  // Fast public HTTP read (when edge bootstrap was absent) + real-time Firestore listener + cross-tab sync
   useEffect(() => {
     let unsub: (() => void) | null = null;
+    let active = true;
+    const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+
+    if (!initialRef.current?.hasEdgeSettings && typeof fetch === "function") {
+      fetch("/api/public/site-settings", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        ...(controller ? { signal: controller.signal } : {}),
+      })
+        .then(async (res) => {
+          if (!active || liveFirestoreReceivedRef.current) return;
+          const ct = (res.headers.get("content-type") || "").toLowerCase();
+          if (!res.ok || !ct.includes("application/json")) {
+            setLoading(false);
+            return;
+          }
+          const data = await res.json();
+          if (!active || liveFirestoreReceivedRef.current) return;
+          if (data && data.hasSettings && data.settings && typeof data.settings === "object") {
+            const incomingPolicy = normalizeThemePolicy(data.themePolicy ?? data.settings);
+            setSettings((prev) => {
+              const cached = readCachedSettingsObject();
+              const merged = normalizeSiteSettings({
+                ...(cached || prev),
+                ...data.settings,
+                themePolicy: incomingPolicy,
+              });
+              persistSettingsSilently(merged);
+              return merged;
+            });
+            setSettingsSource("live");
+            setError(null);
+          } else if (data && data.success === true && data.hasSettings === false) {
+            writeCachedThemePolicy(DEFAULT_THEME_POLICY);
+          }
+          setLoading(false);
+        })
+        .catch(() => {
+          if (!active || liveFirestoreReceivedRef.current) return;
+          // Failure never forces dark mode and never emits a toast on load
+          setLoading(false);
+        });
+    }
 
     if (db && typeof db === "object" && "app" in db) {
       unsub = onSnapshot(
         doc(db, "settings", "site"),
         (snap) => {
+          if (!active) return;
           if (!snap.exists() && snap.metadata?.fromCache) {
-            setLoading(false);
             return;
           }
+          liveFirestoreReceivedRef.current = true;
           const full = snap.exists()
             ? normalizeSiteSettings(snap.data() as Partial<SiteSettings>)
             : DEFAULT_SITE_SETTINGS;
           setSettings(full);
+          setSettingsSource("live");
           setError(null);
-          if (typeof window !== "undefined") {
-            try {
-              window.localStorage.setItem("lc_cached_site_settings", JSON.stringify(full));
-            } catch {}
-          }
+          persistSettingsSilently(full);
           setLoading(false);
         },
         async (err) => {
+          if (!active) return;
           console.warn("[SiteSettings] Snapshot listener fallback:", err);
           setError(err?.message || "Real-time settings listener interrupted.");
           await refreshSettings();
         }
       );
-    } else {
-      refreshSettings();
+    } else if (initialRef.current?.hasEdgeSettings) {
+      setLoading(false);
     }
 
     const handleStorage = (e: StorageEvent) => {
-      if (e.key === "lc_cached_site_settings" && e.newValue) {
+      if (e.key === SITE_SETTINGS_CACHE_KEY && e.newValue) {
         try {
           const parsed = JSON.parse(e.newValue);
           setSettings((prev) => normalizeSiteSettings({ ...prev, ...parsed }));
-        } catch {}
+        } catch {
+          // Ignore malformed storage entry
+        }
+      } else if (e.key === THEME_POLICY_STORAGE_KEY && e.newValue) {
+        try {
+          const nextPolicy = normalizeThemePolicy(JSON.parse(e.newValue));
+          setSettings((prev) => ({ ...prev, themePolicy: nextPolicy }));
+        } catch {
+          // Ignore malformed policy entry
+        }
       } else if (e.key === USER_THEME_STORAGE_KEY) {
         setUserThemePreferenceState(
           e.newValue === "light" || e.newValue === "dark" ? e.newValue : null
@@ -206,11 +337,10 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
       if (customEvent.detail) {
         setSettings((prev) => {
           const merged = normalizeSiteSettings({ ...prev, ...customEvent.detail });
-          try {
-            window.localStorage.setItem("lc_cached_site_settings", JSON.stringify(merged));
-          } catch {}
+          persistSettingsSilently(merged);
           return merged;
         });
+        setSettingsSource("live");
       } else {
         refreshSettings();
       }
@@ -222,6 +352,8 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
     }
 
     return () => {
+      active = false;
+      if (controller) controller.abort();
       if (unsub) unsub();
       if (typeof window !== "undefined") {
         window.removeEventListener("storage", handleStorage);
@@ -230,56 +362,36 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
     };
   }, []);
 
-  const setUserThemePreference = (theme: "light" | "dark" | null) => {
+  const setUserThemePreference = (theme: ResolvedTheme | null) => {
     setUserThemePreferenceState(theme);
-    if (typeof window !== "undefined") {
-      try {
-        if (theme) {
-          window.localStorage.setItem(USER_THEME_STORAGE_KEY, theme);
-        } else {
-          window.localStorage.removeItem(USER_THEME_STORAGE_KEY);
-        }
-      } catch {}
-    }
+    writeUserThemePreference(theme);
   };
 
-  // Compute effective theme ('dark' | 'light')
-  const rawWebsiteTheme = (settings.websiteTheme || "dark").toLowerCase();
-  const isThemeLockedByAdmin = rawWebsiteTheme !== "system";
+  const themePolicy: ThemePolicy = useMemo(
+    () => normalizeThemePolicy(settings.themePolicy),
+    [settings.themePolicy]
+  );
+  const isThemeLockedByAdmin = themePolicy.locked;
+  const isThemePolicyConfirmed = settingsSource === "edge" || settingsSource === "live";
+  const settingsReady = settingsSource !== "default";
 
-  const effectiveTheme: "dark" | "light" = useMemo(() => {
-    if (rawWebsiteTheme === "light") return "light";
-    if (rawWebsiteTheme === "system") {
-      if (userThemePreference === "light" || userThemePreference === "dark") {
-        return userThemePreference;
-      }
-      return systemPrefersDark ? "dark" : "light";
-    }
-    return "dark";
-  }, [rawWebsiteTheme, userThemePreference, systemPrefersDark]);
+  const effectiveTheme: ResolvedTheme = useMemo(
+    () => resolveEffectiveTheme(themePolicy, userThemePreference, systemPrefersDark),
+    [themePolicy, userThemePreference, systemPrefersDark]
+  );
 
   const toggleUserTheme = () => {
     if (isThemeLockedByAdmin) return;
-    const next = effectiveTheme === "dark" ? "light" : "dark";
+    const next: ResolvedTheme = effectiveTheme === "dark" ? "light" : "dark";
     setUserThemePreference(next);
   };
 
-  // Synchronize Theme, Primary Color, Favicon, and SEO Metadata to DOM in real time
+  // Synchronize Theme, Primary Color, and Favicon to DOM silently (at most 1 class mutation)
   useEffect(() => {
     if (typeof document === "undefined") return;
+    applyRootTheme(effectiveTheme, document);
+
     const root = document.documentElement;
-
-    if (effectiveTheme === "dark") {
-      root.classList.add("dark");
-      root.classList.remove("light");
-      root.style.colorScheme = "dark";
-    } else {
-      root.classList.remove("dark");
-      root.classList.add("light");
-      root.style.colorScheme = "light";
-    }
-
-    // Apply Webmaster Primary Brand Color to CSS variables
     if (settings.primaryColor) {
       const hslVars = hexToHslCssVars(settings.primaryColor);
       if (hslVars) {
@@ -290,20 +402,23 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
       }
     }
 
-    // Apply Favicon
     if (settings.faviconUrl) {
       upsertFaviconLink(settings.faviconUrl);
     }
-  }, [effectiveTheme, settings]);
+  }, [effectiveTheme, settings.primaryColor, settings.faviconUrl]);
 
   return (
     <SiteSettingsContext.Provider
       value={{
         settings,
         loading,
+        settingsReady,
+        settingsSource,
         error,
+        themePolicy,
         effectiveTheme,
         isThemeLockedByAdmin,
+        isThemePolicyConfirmed,
         userThemePreference,
         setUserThemePreference,
         toggleUserTheme,

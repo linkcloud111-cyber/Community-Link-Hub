@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { Link, useLocation } from "wouter";
 import {
   getApprovedGroups,
@@ -16,10 +16,18 @@ import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useSiteStats } from "@/hooks/useSiteStats";
 import {
   formatCountLabel,
-  formatHeroSubtitleText,
   formatIndianNumber,
+  hasHeroSubtitlePlaceholders,
+  isLegacyHardcodedSubtitle,
+  resolveHeroCopy,
 } from "@/lib/format";
-import { DEFAULT_SITE_SETTINGS } from "@/lib/default-site-settings";
+import {
+  HOME_FEED_CACHE_STORAGE_KEY,
+  HOME_FEED_CACHE_TTL_MS,
+  hydrateBootstrapGroup,
+  readPublicBootstrapSnapshot,
+  type BootstrapGroup,
+} from "@/lib/public-bootstrap";
 import GroupCard from "@/components/group-card";
 import SkeletonCard from "@/components/skeleton-card";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -45,23 +53,159 @@ import { buildHomePageJsonLd, usePageSEO } from "@/lib/page-meta";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { slugifySeoSegment } from "@/lib/seo-builder";
 
+
+interface StoredHomeFeed {
+  featured: BootstrapGroup[];
+  popular: BootstrapGroup[];
+  latest: BootstrapGroup[];
+  faqs: FAQItem[];
+  savedAt: number;
+}
+
+function readCachedHomeFeed(): StoredHomeFeed | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(HOME_FEED_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (
+      parsed &&
+      typeof parsed === "object" &&
+      typeof parsed.savedAt === "number" &&
+      Date.now() - parsed.savedAt < HOME_FEED_CACHE_TTL_MS &&
+      Array.isArray(parsed.latest)
+    ) {
+      return parsed as StoredHomeFeed;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function serializeGroupForCache(g: Group): BootstrapGroup {
+  const created = g.createdAt as any;
+  const createdAtMs =
+    typeof created?.toMillis === "function"
+      ? created.toMillis()
+      : typeof created?.seconds === "number"
+      ? created.seconds * 1000
+      : 0;
+  return {
+    id: g.id,
+    name: g.name,
+    ...(g.tagline ? { tagline: g.tagline } : {}),
+    description: g.description || "",
+    platform: g.platform || "",
+    categoryId: g.categoryId || "",
+    categoryName: g.categoryName || "",
+    ...(g.contentType ? { contentType: g.contentType } : {}),
+    language: g.language || "",
+    state: g.state || "",
+    district: g.district || "",
+    city: g.city || "",
+    logoUrl: g.logoUrl || "",
+    joinUrl: g.joinUrl || "",
+    rules: "",
+    status: "approved",
+    hidden: false,
+    linkStatus: g.linkStatus === "inactive" ? "inactive" : "active",
+    featured: g.featured === true,
+    trending: g.trending === true,
+    pinned: g.pinned === true,
+    memberCount: Number(g.memberCount ?? 0) || 0,
+    joinCount: Number(g.joinCount ?? 0) || 0,
+    viewsCount: Number(g.viewsCount ?? 0) || 0,
+    reportCount: Number(g.reportCount ?? 0) || 0,
+    tags: Array.isArray(g.tags) ? g.tags : [],
+    ...(typeof g.minimumAge === "number" ? { minimumAge: g.minimumAge } : {}),
+    createdAtMs,
+  };
+}
+
+function writeCachedHomeFeed(payload: {
+  featured: Group[];
+  popular: Group[];
+  latest: Group[];
+  faqs: FAQItem[];
+}): void {
+  if (typeof window === "undefined") return;
+  try {
+    const record: StoredHomeFeed = {
+      featured: payload.featured.slice(0, 8).map(serializeGroupForCache),
+      popular: payload.popular.slice(0, 8).map(serializeGroupForCache),
+      latest: payload.latest.slice(0, 12).map(serializeGroupForCache),
+      faqs: payload.faqs.slice(0, 30),
+      savedAt: Date.now(),
+    };
+    window.localStorage.setItem(HOME_FEED_CACHE_STORAGE_KEY, JSON.stringify(record));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function resolveInitialHomeFeed() {
+  const bootstrap = readPublicBootstrapSnapshot();
+  const cached = readCachedHomeFeed();
+  const hasEdgeGroups = Boolean(bootstrap?.hasGroups);
+  const hasEdgeFaqs = Boolean(bootstrap?.hasFaqs);
+
+  const featured: Group[] = hasEdgeGroups
+    ? (bootstrap?.featured || []).map((g) => hydrateBootstrapGroup<Group>(g))
+    : cached
+    ? (cached.featured || []).map((g) => hydrateBootstrapGroup<Group>(g))
+    : [];
+  const popular: Group[] = hasEdgeGroups
+    ? (bootstrap?.popular || []).map((g) => hydrateBootstrapGroup<Group>(g))
+    : cached
+    ? (cached.popular || []).map((g) => hydrateBootstrapGroup<Group>(g))
+    : [];
+  const latest: Group[] = hasEdgeGroups
+    ? (bootstrap?.latest || []).map((g) => hydrateBootstrapGroup<Group>(g))
+    : cached
+    ? (cached.latest || []).map((g) => hydrateBootstrapGroup<Group>(g))
+    : [];
+  const faqs: FAQItem[] = hasEdgeFaqs
+    ? ((bootstrap?.faqs || []) as unknown as FAQItem[])
+    : cached && Array.isArray(cached.faqs)
+    ? cached.faqs
+    : [];
+
+  return {
+    featured,
+    popular,
+    latest,
+    faqs,
+    hasEdgeGroups,
+    hasEdgeFaqs,
+    hasInitialGroups: hasEdgeGroups || Boolean(cached),
+  };
+}
+
 export default function Home() {
   const { isWebmaster } = useAuth();
   const [, setLocation] = useLocation();
-  const { activeCategories: categories } = useTaxonomy();
+  const { activeCategories: categories, categoriesReady, platformsReady } = useTaxonomy();
   const siteStats = useSiteStats();
 
+  const initialFeedRef = useRef<ReturnType<typeof resolveInitialHomeFeed> | null>(null);
+  if (!initialFeedRef.current) {
+    initialFeedRef.current = resolveInitialHomeFeed();
+  }
+
   const [search, setSearch] = useState("");
-  const [featured, setFeatured] = useState<Group[]>([]);
-  const [popular, setPopular] = useState<Group[]>([]);
-  const [latest, setLatest] = useState<Group[]>([]);
-  const [loadingInitial, setLoadingInitial] = useState(true);
+  const [featured, setFeatured] = useState<Group[]>(() => initialFeedRef.current!.featured);
+  const [popular, setPopular] = useState<Group[]>(() => initialFeedRef.current!.popular);
+  const [latest, setLatest] = useState<Group[]>(() => initialFeedRef.current!.latest);
+  const [loadingInitial, setLoadingInitial] = useState<boolean>(
+    () => !initialFeedRef.current!.hasInitialGroups
+  );
   const [faqOpen, setFaqOpen] = useState<number | null>(0);
 
-  // Settings from live context & FAQs from Firestore
-  const { settings } = useSiteSettings();
+  // Settings from live context & FAQs from edge bootstrap / Firestore
+  const { settings, settingsReady } = useSiteSettings();
   const { mode: submissionMode } = useSubmissionMode();
-  const [faqs, setFaqs] = useState<FAQItem[]>([]);
+  const [faqs, setFaqs] = useState<FAQItem[]>(() => initialFeedRef.current!.faqs);
 
   const canonicalBase = resolveActiveCanonicalOrigin({
     configuredCanonicalUrl: settings?.canonicalUrl,
@@ -92,25 +236,56 @@ export default function Home() {
   useEffect(() => {
     logVisitorHit();
 
+    const init = initialFeedRef.current!;
+    if (init.hasEdgeGroups && init.hasEdgeFaqs) {
+      writeCachedHomeFeed({
+        featured: init.featured,
+        popular: init.popular,
+        latest: init.latest,
+        faqs: init.faqs,
+      });
+      return;
+    }
+
+    let cancelled = false;
     async function loadInitial() {
       try {
         const [feat, trend, late, faqData] = await Promise.all([
-          getFeaturedGroups(),
-          getTrendingGroups(),
-          getLatestGroups(),
-          fetchPublicFaqs().catch((): FAQItem[] => []),
+          init.hasEdgeGroups ? Promise.resolve(init.featured) : getFeaturedGroups(),
+          init.hasEdgeGroups ? Promise.resolve(init.popular) : getTrendingGroups(),
+          init.hasEdgeGroups ? Promise.resolve(init.latest) : getLatestGroups(),
+          init.hasEdgeFaqs
+            ? Promise.resolve(init.faqs)
+            : fetchPublicFaqs().catch((): FAQItem[] => init.faqs),
         ]);
-        setFeatured(feat);
-        setPopular(trend);
-        setLatest(late);
-        setFaqs(faqData.filter((f) => f.enabled !== false && f.status !== "draft"));
+        if (cancelled) return;
+        const publishedFaqs = faqData.filter((f) => f.enabled !== false && f.status !== "draft");
+        if (!init.hasEdgeGroups) {
+          setFeatured(feat);
+          setPopular(trend);
+          setLatest(late);
+        }
+        if (!init.hasEdgeFaqs) {
+          setFaqs(publishedFaqs);
+        }
+        writeCachedHomeFeed({
+          featured: feat,
+          popular: trend,
+          latest: late,
+          faqs: publishedFaqs,
+        });
       } catch (err) {
         console.error(err);
       } finally {
-        setLoadingInitial(false);
+        if (!cancelled) {
+          setLoadingInitial(false);
+        }
       }
     }
     loadInitial();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   const isSearchEnabled = settings?.searchEnabled !== false;
@@ -209,12 +384,36 @@ export default function Home() {
       ? "grid-cols-1 sm:grid-cols-3"
       : "grid-cols-2 sm:grid-cols-4";
 
-  const heroSubtitleReady = siteStats.states > 0 || !siteStats.loading;
-  const heroSubtitleText = formatHeroSubtitleText(settings?.heroSubtitle, {
-    states: siteStats.states,
-    categories: siteStats.categories,
-    platforms: siteStats.platforms,
-  });
+  const trimmedHeroSubtitle = (settings?.heroSubtitle || "").trim();
+  const subtitleNeedsCounts =
+    !trimmedHeroSubtitle ||
+    isLegacyHardcodedSubtitle(trimmedHeroSubtitle) ||
+    hasHeroSubtitlePlaceholders(trimmedHeroSubtitle);
+  const heroSubtitleReady = settingsReady && (!subtitleNeedsCounts || siteStats.countsReady);
+  const heroCopy = useMemo(
+    () =>
+      resolveHeroCopy({
+        heroTitle: settings?.heroTitle,
+        heroSubtitle: settings?.heroSubtitle,
+        siteTagline: settings?.siteTagline,
+        stats: siteStats.countsReady
+          ? {
+              states: siteStats.states,
+              categories: siteStats.categories,
+              platforms: siteStats.platforms,
+            }
+          : null,
+      }),
+    [
+      settings?.heroTitle,
+      settings?.heroSubtitle,
+      settings?.siteTagline,
+      siteStats.countsReady,
+      siteStats.states,
+      siteStats.categories,
+      siteStats.platforms,
+    ]
+  );
 
   // Maintenance Screen Bypass for Webmaster
   if (settings?.maintenanceMode && !isWebmaster) {
@@ -243,23 +442,44 @@ export default function Home() {
       {settings?.heroSectionEnabled !== false && (
         <section className="relative pt-10 sm:pt-12 pb-4 flex flex-col items-center text-center">
           <motion.div
-            initial={{ opacity: 0, y: 16 }}
+            initial={settingsReady ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.35 }}
+            transition={{ duration: 0.25 }}
             className="w-full max-w-3xl space-y-5 z-10 px-1 sm:px-4"
           >
-            <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-primary/10 text-primary text-xs sm:text-sm font-semibold tracking-wide border border-primary/20">
-              <span aria-hidden="true">🇮🇳</span>
-              <span>{settings?.siteTagline || "India's Public Community Directory"}</span>
-            </span>
+            {settingsReady ? (
+              <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-primary/10 text-primary text-xs sm:text-sm font-semibold tracking-wide border border-primary/20">
+                <span aria-hidden="true">🇮🇳</span>
+                <span>{heroCopy.badge}</span>
+              </span>
+            ) : (
+              <span
+                className="inline-block h-7 w-56 max-w-full rounded-lg skeleton-shimmer"
+                aria-label="Loading tagline"
+              />
+            )}
 
             <h1 className="text-3xl sm:text-5xl font-bold tracking-tight leading-[1.15] text-foreground [text-wrap:balance]">
-              {settings?.heroTitle || "Discover & Join Verified Communities"}
+              {settingsReady ? (
+                heroCopy.headline
+              ) : (
+                <>
+                  <span className="sr-only">{settings?.siteName || "LinkCloud"}</span>
+                  <span
+                    aria-hidden="true"
+                    className="block h-10 sm:h-14 w-4/5 mx-auto rounded-xl skeleton-shimmer"
+                  />
+                  <span
+                    aria-hidden="true"
+                    className="block h-10 sm:h-14 w-3/5 mx-auto mt-2 rounded-xl skeleton-shimmer"
+                  />
+                </>
+              )}
             </h1>
 
             {heroSubtitleReady ? (
               <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto leading-relaxed">
-                {heroSubtitleText}
+                {heroCopy.subtitle}
               </p>
             ) : (
               <div
@@ -428,7 +648,9 @@ export default function Home() {
       )}
 
       {/* Supported Platforms Grid */}
-      {isPublicDirectoryVisible && settings?.popularPlatformsEnabled !== false && siteStats.enabledPlatforms.length > 0 && (
+      {isPublicDirectoryVisible &&
+        settings?.popularPlatformsEnabled !== false &&
+        (!platformsReady || siteStats.enabledPlatforms.length > 0) && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
             <div className="min-w-0">
@@ -447,6 +669,16 @@ export default function Home() {
             </Link>
           </div>
 
+          {!platformsReady && siteStats.enabledPlatforms.length === 0 ? (
+            <div
+              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-3"
+              aria-label="Loading supported platforms"
+            >
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={`plat-skel-${i}`} className="min-h-[96px] rounded-xl skeleton-shimmer" />
+              ))}
+            </div>
+          ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 xl:grid-cols-9 gap-3">
             {siteStats.enabledPlatforms.map((p) => {
               const pVisual = getPlatformVisual(p.name, p.themeColor, p.icon);
@@ -474,11 +706,14 @@ export default function Home() {
               );
             })}
           </div>
+          )}
         </section>
       )}
 
       {/* Popular Categories Grid */}
-      {isPublicDirectoryVisible && settings?.popularCategoriesEnabled !== false && sortedCategories.length > 0 && (
+      {isPublicDirectoryVisible &&
+        settings?.popularCategoriesEnabled !== false &&
+        (!categoriesReady || sortedCategories.length > 0) && (
         <section className="space-y-4">
           <div className="flex items-center justify-between gap-3 border-b border-border pb-3">
             <div className="min-w-0">
@@ -497,6 +732,16 @@ export default function Home() {
             </Link>
           </div>
 
+          {!categoriesReady && sortedCategories.length === 0 ? (
+            <div
+              className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3"
+              aria-label="Loading categories"
+            >
+              {Array.from({ length: 6 }).map((_, i) => (
+                <div key={`cat-skel-${i}`} className="h-[62px] rounded-xl skeleton-shimmer" />
+              ))}
+            </div>
+          ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-6 gap-3">
             {sortedCategories.slice(0, 12).map((c) => {
               const cVisual = getCategoryVisual(c.name, c.themeColor, c.icon);
@@ -531,6 +776,7 @@ export default function Home() {
               );
             })}
           </div>
+          )}
         </section>
       )}
 
@@ -651,7 +897,9 @@ export default function Home() {
             <h2 className="text-2xl font-bold tracking-tight flex items-center justify-center gap-2 text-foreground">
               <HelpCircle className="w-6 h-6 text-primary" /> Frequently Asked Questions
             </h2>
-            <p className="text-xs text-muted-foreground">Everything you need to know about LinkCloud India</p>
+            <p className="text-xs text-muted-foreground">
+              Everything you need to know about {settings?.siteName || "LinkCloud"}
+            </p>
           </div>
 
           <div className="space-y-3">

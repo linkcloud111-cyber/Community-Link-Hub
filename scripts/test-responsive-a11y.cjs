@@ -160,7 +160,7 @@ async function run() {
                 contactFormEnabled: true,
                 publicDirectoryEnabled: true,
                 searchEnabled: true,
-                websiteTheme: targetTheme,
+                themePolicy: { mode: targetTheme, locked: false },
               })
             );
           } catch {}

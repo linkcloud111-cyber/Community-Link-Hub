@@ -85,7 +85,7 @@ async function runTests() {
     await storage.setDoc("settings/site", {
       siteName: "LinkCloud",
       maintenanceMode: false,
-      websiteTheme: "dark",
+      themePolicy: { mode: "dark", locked: false },
       userRegistrationEnabled: true,
       submissionMode: "signin",
       filterSettings: { categoryFilterEnabled: true, platformFilterEnabled: true },
@@ -671,7 +671,7 @@ async function runTests() {
       const siteSettingsAfter = storage.docs.get("settings/site");
       check(
         siteSettingsAfter.maintenanceMode === false &&
-          siteSettingsAfter.websiteTheme === "dark" &&
+          siteSettingsAfter.themePolicy?.mode === "dark" &&
           siteSettingsAfter.userRegistrationEnabled === true &&
           siteSettingsAfter.filterSettings?.categoryFilterEnabled === true,
         "Settings Isolation: CMS operations preserve all unrelated site settings cleanly"

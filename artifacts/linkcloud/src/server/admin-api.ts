@@ -33,6 +33,8 @@ import { createNodeMailStore } from "./mail-store-node";
 import { constantTimeEqualStrings, processEmailRetryQueue } from "../lib/mail-core";
 import { backfillUsernames, reissueUsername } from "./username-core";
 import { createNodeUsernameStore } from "./username-store-node";
+import { pickPublicSiteSettings } from "../lib/public-bootstrap";
+import { DEFAULT_THEME_POLICY, normalizeThemePolicy } from "../lib/theme-policy";
 
 let adminApp: App | null = null;
 
@@ -2523,6 +2525,74 @@ function validateAnnouncementPayload(body: any): { valid: boolean; error?: strin
       endAt: endAt || null,
     },
   };
+}
+
+/**
+ * GET /api/public/site-settings
+ * Public read-only endpoint returning only allowlisted non-secret `settings/site` fields
+ * and canonical `themePolicy`.
+ */
+export async function handlePublicSiteSettingsGetRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204);
+    return;
+  }
+  if (req.method !== "GET") {
+    sendJson(res, { error: "Method not allowed. Use GET." }, 405);
+    return;
+  }
+
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(
+      res,
+      {
+        success: false,
+        hasSettings: false,
+        settings: null,
+        themePolicy: { ...DEFAULT_THEME_POLICY },
+        error: "Firestore unavailable.",
+      },
+      503
+    );
+    return;
+  }
+
+  try {
+    const firestore = getFirestore(app);
+    const snap = await firestore.doc("settings/site").get();
+    const raw = snap.exists ? (snap.data() as Record<string, any>) : null;
+    const hasSettings = Boolean(raw && typeof raw === "object");
+    const settings = hasSettings ? pickPublicSiteSettings(raw) : null;
+    const themePolicy = hasSettings
+      ? normalizeThemePolicy(raw)
+      : { ...DEFAULT_THEME_POLICY };
+    res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+    sendJson(res, {
+      success: true,
+      hasSettings,
+      settings,
+      themePolicy,
+      timestamp: new Date().toISOString(),
+    });
+  } catch {
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(
+      res,
+      {
+        success: false,
+        hasSettings: false,
+        settings: null,
+        themePolicy: { ...DEFAULT_THEME_POLICY },
+        error: "Unable to load public site settings.",
+      },
+      500
+    );
+  }
 }
 
 /**

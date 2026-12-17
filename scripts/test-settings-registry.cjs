@@ -152,6 +152,8 @@ async function main() {
     "enableGroupDirectory",
     "enableContactPage",
     "enableComplaintPage",
+    "websiteTheme",
+    "themeLocked",
   ];
 
   const legacyInput = {
@@ -179,7 +181,8 @@ async function main() {
     leakedNormalized.length === 0 &&
       normalized.logoUrl === "https://cdn.example.com/logo.png" &&
       normalized.faviconUrl === "/favicon-custom.ico" &&
-      normalized.websiteTheme === "light" &&
+      normalized.themePolicy?.mode === "light" &&
+      normalized.themePolicy?.locked === true &&
       normalized.supportEmail === "help@example.com" &&
       normalized.submissionMode === "closed" &&
       normalizedTrue.submissionMode === "signin" &&
@@ -204,7 +207,8 @@ async function main() {
       leakedValidated.length === 0 &&
       validated.sanitized.logoUrl === "https://cdn.example.com/logo.png" &&
       validated.sanitized.faviconUrl === "/favicon-custom.ico" &&
-      validated.sanitized.websiteTheme === "light" &&
+      validated.sanitized.themePolicy?.mode === "light" &&
+      validated.sanitized.themePolicy?.locked === true &&
       validated.sanitized.supportEmail === "help@example.com" &&
       validated.sanitized.submissionMode === "closed" &&
       validatedTrue.sanitized?.submissionMode === "signin" &&

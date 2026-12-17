@@ -42,7 +42,7 @@ Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
 | Main | `activity` | Activity | Always shown (`auth_event_logs` for `uid`) |
 | Account | `profile` | Profile | Always shown (edit form gated by `profileEditingEnabled`) |
 | Account | `security` | Security | Always shown (password, email change, mobile OTP, delete account) |
-| Account | `settings` | Settings | Always shown (theme preference `lc_user_theme_preference`) |
+| Account | `settings` | Settings | Always shown (notification & privacy preferences; theme toggle lives in header via `ThemeToggleButton` / `lc_user_theme_preference`) |
 | Account | `connected-accounts` | Connected Accounts | Always shown (Google link status) |
 | Support | `help` | Help & Guides | Always shown |
 | Support | `messages` | Contact Webmaster | Hidden when `contactFormEnabled === false` (wired in G1) |
@@ -111,7 +111,7 @@ Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
 | `heroButtonLink` | `homepage` | `"/groups"` | Tier 2 | Primary hero CTA target path | `G1` |
 | `footerDescription` | `general` | *(footer summary)* | Tier 2 | Footer brand blurb | `G1` |
 | `copyrightText` | `general` | `"© 2026 LinkCloud. Built for Indian Communities."` | Tier 2 | Footer legal line | `G1` |
-| `websiteTheme` | `general` | `"dark"` | Tier 2 | Site default theme (`light` / `dark`) when user has no preference | `G5`, `test-responsive-a11y` |
+| `themePolicy` | `general` | `{ mode: "system", locked: false }` | Tier 2 | Canonical site theme policy (`system` / `light` / `dark` + `locked` flag); migrated from legacy `websiteTheme`/`theme`/`themeLocked` | `H1`, `test-settings-registry`, `G5`, `test-responsive-a11y` |
 | `maintenanceMode` | `system` | `false` | Tier 3 (Protected) | Client pauses non-webmaster routes; Edge SEO returns HTTP `503` + `Retry-After: 3600` + `no-store` (404 for unknown); blocks `groups/submit`, `contacts/submit`, `complaints/submit`, `reports/submit`, `profile/sync-phone`, `profile/sync-display-name`, `locations-core` `submitCityRequest` with `503` for non-webmasters; suppresses sitemap. **Must be `false` at launch.** | `G1`, `G2`, `G3` |
 | `maintenanceMessage` | `system` | *(scheduled upgrades copy)* | Tier 3 (Protected) | Displayed on maintenance screen & `503` API/Edge responses | `G1`, `G2` |
 

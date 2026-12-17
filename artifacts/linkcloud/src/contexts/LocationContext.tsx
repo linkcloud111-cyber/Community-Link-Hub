@@ -1,11 +1,20 @@
-import React, { createContext, useContext, useEffect, useState, useCallback } from "react";
+import React, {
+  createContext,
+  useContext,
+  useEffect,
+  useState,
+  useCallback,
+  useMemo,
+  useRef,
+} from "react";
 import { collection, doc, getDocs, limit, onSnapshot, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { LocationState, LocationDistrict, LocationCity } from "@/lib/types";
 import {
-  DEFAULT_LOCATION_STATES,
-  DEFAULT_LOCATION_DISTRICTS,
-} from "@/lib/default-taxonomies";
+  STATES_CACHE_STORAGE_KEY,
+  readPublicBootstrapSnapshot,
+  type BootstrapState,
+} from "@/lib/public-bootstrap";
 
 interface LocationSearchResult {
   type: "state" | "district" | "city";
@@ -23,7 +32,10 @@ interface LocationContextType {
   activeDistricts: LocationDistrict[];
   cities: LocationCity[];
   activeCities: LocationCity[];
+  statesReady: boolean;
+  districtsLoaded: boolean;
   loading: boolean;
+  ensureDistrictsAndCitiesLoaded: () => Promise<void>;
   getDistrictsForState: (stateName: string, includeDisabled?: boolean) => LocationDistrict[];
   getCitiesForDistrict: (stateName: string, districtName?: string, includeDisabled?: boolean) => LocationCity[];
   isStateEnabled: (stateName: string) => boolean;
@@ -44,6 +56,48 @@ let sessionDistrictsCache: { items: LocationDistrict[]; fetchedAt: number } | nu
 let sessionCitiesCache: { items: LocationCity[]; fetchedAt: number } | null = null;
 let inFlightDistricts: Promise<LocationDistrict[]> | null = null;
 let inFlightCities: Promise<LocationCity[]> | null = null;
+
+function hydrateBootstrapState(raw: BootstrapState): LocationState {
+  const isEnabled = raw.enabled !== false && raw.status !== "disabled";
+  return {
+    id: raw.id,
+    name: raw.name,
+    slug: raw.slug || raw.id,
+    country: raw.country || "India",
+    enabled: isEnabled,
+    status: isEnabled ? "active" : "disabled",
+    displayOrder: raw.displayOrder ?? 0,
+  };
+}
+
+function readCachedStates(): LocationState[] | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.localStorage.getItem(STATES_CACHE_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed) && parsed.length > 0) return parsed as LocationState[];
+    if (parsed && Array.isArray(parsed.items) && parsed.items.length > 0) {
+      return parsed.items as LocationState[];
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedStates(items: LocationState[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    const compact = items.map(({ createdAt: _c, updatedAt: _u, ...rest }) => rest);
+    window.localStorage.setItem(
+      STATES_CACHE_STORAGE_KEY,
+      JSON.stringify({ items: compact, updatedAt: Date.now() })
+    );
+  } catch {
+    // Ignore storage quota / privacy mode errors
+  }
+}
 
 function readSessionTimedArray<T>(key: string, maxAgeMs: number): T[] | null {
   if (typeof window === "undefined" || !window.sessionStorage) return null;
@@ -84,11 +138,15 @@ export function invalidateLocationSessionCache(dispatchSyncEvent = true): void {
     try {
       window.sessionStorage?.removeItem(DISTRICTS_CACHE_KEY);
       window.sessionStorage?.removeItem(CITIES_CACHE_KEY);
-    } catch {}
+    } catch {
+      // Ignore storage errors
+    }
     if (dispatchSyncEvent) {
       try {
         window.dispatchEvent(new Event(LOCATIONS_SYNC_EVENT));
-      } catch {}
+      } catch {
+        // Ignore dispatch errors
+      }
     }
   }
 }
@@ -114,8 +172,9 @@ async function loadDistricts(forceRefresh = false): Promise<LocationDistrict[]> 
   if (!forceRefresh && inFlightDistricts) return inFlightDistricts;
 
   inFlightDistricts = getDocs(query(collection(db, "districts"), limit(1500)))
-    .then((snap) => {
+    .then(async (snap) => {
       if (snap.empty) {
+        const { DEFAULT_LOCATION_DISTRICTS } = await import("@/lib/default-taxonomies");
         sessionDistrictsCache = {
           items: DEFAULT_LOCATION_DISTRICTS,
           fetchedAt: Date.now(),
@@ -140,6 +199,7 @@ async function loadDistricts(forceRefresh = false): Promise<LocationDistrict[]> 
 
       let list = firestoreDistricts;
       if (firestoreDistricts.length < 50) {
+        const { DEFAULT_LOCATION_DISTRICTS } = await import("@/lib/default-taxonomies");
         const existingKeys = new Set(
           firestoreDistricts.map(
             (d) => `${d.stateName.trim().toLowerCase()}::${d.name.trim().toLowerCase()}`
@@ -168,7 +228,7 @@ async function loadDistricts(forceRefresh = false): Promise<LocationDistrict[]> 
     })
     .catch((err) => {
       console.warn("Firestore districts fetch error:", err);
-      return sessionDistrictsCache?.items || DEFAULT_LOCATION_DISTRICTS;
+      return sessionDistrictsCache?.items || [];
     })
     .finally(() => {
       inFlightDistricts = null;
@@ -239,42 +299,88 @@ async function loadCities(forceRefresh = false): Promise<LocationCity[]> {
   return inFlightCities;
 }
 
+function resolveInitialStates() {
+  const bootstrap = readPublicBootstrapSnapshot();
+  if (bootstrap?.hasStates && Array.isArray(bootstrap.states)) {
+    return {
+      states: bootstrap.states.map(hydrateBootstrapState),
+      ready: true,
+      fromEdge: true,
+    };
+  }
+  const cached = readCachedStates();
+  if (cached && cached.length > 0) {
+    return { states: cached, ready: true, fromEdge: false };
+  }
+  return { states: [] as LocationState[], ready: false, fromEdge: false };
+}
+
 export function LocationProvider({ children }: { children: React.ReactNode }) {
-  const [states, setStates] = useState<LocationState[]>(DEFAULT_LOCATION_STATES);
+  const initialRef = useRef<ReturnType<typeof resolveInitialStates> | null>(null);
+  if (!initialRef.current) {
+    initialRef.current = resolveInitialStates();
+  }
+
+  const [states, setStates] = useState<LocationState[]>(() => initialRef.current!.states);
+  const [statesReady, setStatesReady] = useState<boolean>(() => initialRef.current!.ready);
   const [districts, setDistricts] = useState<LocationDistrict[]>(
-    sessionDistrictsCache?.items || DEFAULT_LOCATION_DISTRICTS
+    () => sessionDistrictsCache?.items || []
   );
-  const [cities, setCities] = useState<LocationCity[]>(sessionCitiesCache?.items || []);
-  const [loading, setLoading] = useState(false);
+  const [cities, setCities] = useState<LocationCity[]>(() => sessionCitiesCache?.items || []);
+  const [districtsLoaded, setDistrictsLoaded] = useState<boolean>(() =>
+    Boolean(sessionDistrictsCache?.items?.length)
+  );
+  const districtsRequestedRef = useRef<boolean>(false);
+  const mountedRef = useRef<boolean>(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (initialRef.current?.fromEdge && initialRef.current.states.length > 0) {
+      writeCachedStates(initialRef.current.states);
+    }
+  }, []);
 
   const reloadDistrictsAndCities = useCallback(async (force = false) => {
+    if (!db || typeof db !== "object" || !("app" in db)) return;
+    districtsRequestedRef.current = true;
     try {
-      const [dList, cList] = await Promise.all([
-        loadDistricts(force),
-        loadCities(force),
-      ]);
+      const [dList, cList] = await Promise.all([loadDistricts(force), loadCities(force)]);
+      if (!mountedRef.current) return;
       setDistricts(dList);
       setCities(cList);
+      setDistrictsLoaded(true);
     } catch {
       // swallow fallback error
     }
   }, []);
 
+  const ensureDistrictsAndCitiesLoaded = useCallback(async () => {
+    if (districtsRequestedRef.current && sessionDistrictsCache) {
+      return;
+    }
+    await reloadDistrictsAndCities(false);
+  }, [reloadDistrictsAndCities]);
+
   useEffect(() => {
     if (!db || typeof db !== "object" || !("app" in db)) {
-      setLoading(false);
       return;
     }
 
     let cancelled = false;
     let firstMetaSnapshot = true;
 
-    // 1. Live States listener (28 States + 8 UTs; strictly bounded with limit(100))
+    // 1. Live States listener (bounded with limit(100)); no static 36-state default flash
     const unsubStates = onSnapshot(
       query(collection(db, "states"), limit(100)),
       (snap) => {
-        if (snap.empty) {
-          setStates(DEFAULT_LOCATION_STATES);
+        if (cancelled) return;
+        if (snap.empty && snap.metadata?.fromCache) {
           return;
         }
         const firestoreStates: LocationState[] = snap.docs.map((d) => {
@@ -295,28 +401,18 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           } as LocationState;
         });
 
-        let list = firestoreStates;
-        if (firestoreStates.length < 10) {
-          const existingKeys = new Set(
-            firestoreStates.map((s) => s.name.trim().toLowerCase())
-          );
-          const merged = [...firestoreStates];
-          for (const def of DEFAULT_LOCATION_STATES) {
-            if (!existingKeys.has(def.name.trim().toLowerCase())) {
-              merged.push(def);
-            }
-          }
-          list = merged;
-        }
-
-        list.sort((a, b) => {
+        firestoreStates.sort((a, b) => {
           if ((a.displayOrder ?? 0) !== (b.displayOrder ?? 0)) {
             return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
           }
           return a.name.localeCompare(b.name);
         });
 
-        setStates(list);
+        setStates(firestoreStates);
+        setStatesReady(true);
+        if (firestoreStates.length > 0) {
+          writeCachedStates(firestoreStates);
+        }
       },
       (err) => console.warn("Firestore states snapshot error:", err)
     );
@@ -331,31 +427,34 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         if (cancelled) return;
-        // Clear cache without dispatching duplicate sync event before reloading once
         invalidateLocationSessionCache(false);
-        void reloadDistrictsAndCities(true);
+        if (districtsRequestedRef.current) {
+          void reloadDistrictsAndCities(true);
+        }
       },
       () => {}
     );
 
     const handleSyncEvent = () => {
       if (!cancelled) {
-        void reloadDistrictsAndCities(true);
+        if (districtsRequestedRef.current) {
+          void reloadDistrictsAndCities(true);
+        } else {
+          sessionDistrictsCache = null;
+          sessionCitiesCache = null;
+        }
       }
     };
     if (typeof window !== "undefined") {
       window.addEventListener(LOCATIONS_SYNC_EVENT, handleSyncEvent);
     }
 
-    Promise.all([loadDistricts(false), loadCities(false)])
-      .then(([dList, cList]) => {
-        if (cancelled) return;
-        setDistricts(dList);
-        if (cList.length > 0) setCities(cList);
-      })
-      .finally(() => {
-        if (!cancelled) setLoading(false);
-      });
+    // 3. Defer heavy districts & cities reads on `/` until a directory/form/admin route or consumer requests them.
+    const pathname =
+      typeof window !== "undefined" ? (window.location.pathname || "/").replace(/\/+$/, "") || "/" : "/";
+    if (pathname !== "/") {
+      void ensureDistrictsAndCitiesLoaded();
+    }
 
     return () => {
       cancelled = true;
@@ -365,108 +464,147 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         window.removeEventListener(LOCATIONS_SYNC_EVENT, handleSyncEvent);
       }
     };
+  }, [reloadDistrictsAndCities, ensureDistrictsAndCitiesLoaded]);
+
+  const activeStates = useMemo(
+    () => states.filter((s) => s.enabled !== false && s.status !== "disabled"),
+    [states]
+  );
+  const activeDistricts = useMemo(
+    () => districts.filter((d) => d.enabled !== false && d.status !== "disabled"),
+    [districts]
+  );
+  const activeCities = useMemo(
+    () => cities.filter((c) => c.enabled !== false && c.status !== "disabled"),
+    [cities]
+  );
+
+  const scheduleDistrictsLoadIfNeeded = useCallback(() => {
+    if (!districtsRequestedRef.current && typeof queueMicrotask === "function") {
+      districtsRequestedRef.current = true;
+      queueMicrotask(() => {
+        void reloadDistrictsAndCities(false);
+      });
+    }
   }, [reloadDistrictsAndCities]);
 
-  const activeStates = states.filter((s) => s.enabled !== false && s.status !== "disabled");
-  const activeDistricts = districts.filter((d) => d.enabled !== false && d.status !== "disabled");
-  const activeCities = cities.filter((c) => c.enabled !== false && c.status !== "disabled");
+  const getDistrictsForState = useCallback(
+    (stateName: string, includeDisabled = false) => {
+      if (!stateName) return [];
+      scheduleDistrictsLoadIfNeeded();
+      const source = includeDisabled ? districts : activeDistricts;
+      return source.filter((d) => d.stateName.toLowerCase().trim() === stateName.toLowerCase().trim());
+    },
+    [districts, activeDistricts, scheduleDistrictsLoadIfNeeded]
+  );
 
-  const getDistrictsForState = (stateName: string, includeDisabled = false) => {
-    if (!stateName) return [];
-    const source = includeDisabled ? districts : activeDistricts;
-    return source.filter((d) => d.stateName.toLowerCase().trim() === stateName.toLowerCase().trim());
-  };
+  const getCitiesForDistrict = useCallback(
+    (stateName: string, districtName?: string, includeDisabled = false) => {
+      if (!stateName) return [];
+      scheduleDistrictsLoadIfNeeded();
+      const source = includeDisabled ? cities : activeCities;
+      const normalizedState = stateName.toLowerCase().trim();
+      const normalizedDistrict = (districtName || "").toLowerCase().trim();
+      return source.filter((c) => {
+        const stateMatch = c.stateName.toLowerCase().trim() === normalizedState;
+        if (!stateMatch) return false;
+        if (!normalizedDistrict) return true;
+        const cityDistrict = (c.districtName || "").toLowerCase().trim();
+        return cityDistrict === normalizedDistrict || cityDistrict === "";
+      });
+    },
+    [cities, activeCities, scheduleDistrictsLoadIfNeeded]
+  );
 
-  const getCitiesForDistrict = (stateName: string, districtName?: string, includeDisabled = false) => {
-    if (!stateName) return [];
-    const source = includeDisabled ? cities : activeCities;
-    const normalizedState = stateName.toLowerCase().trim();
-    const normalizedDistrict = (districtName || "").toLowerCase().trim();
-    return source.filter((c) => {
-      const stateMatch = c.stateName.toLowerCase().trim() === normalizedState;
-      if (!stateMatch) return false;
-      if (!normalizedDistrict) return true;
-      const cityDistrict = (c.districtName || "").toLowerCase().trim();
-      return cityDistrict === normalizedDistrict || cityDistrict === "";
-    });
-  };
+  const isStateEnabled = useCallback(
+    (stateName: string) => {
+      if (!stateName) return true;
+      const st = states.find((s) => s.name.toLowerCase().trim() === stateName.toLowerCase().trim());
+      return st ? st.enabled !== false && st.status !== "disabled" : true;
+    },
+    [states]
+  );
 
-  const isStateEnabled = (stateName: string) => {
-    if (!stateName) return true;
-    const st = states.find((s) => s.name.toLowerCase().trim() === stateName.toLowerCase().trim());
-    return st ? st.enabled !== false && st.status !== "disabled" : true;
-  };
+  const isDistrictEnabled = useCallback(
+    (stateName: string, districtName: string) => {
+      if (!stateName || !districtName) return true;
+      const dist = districts.find(
+        (d) =>
+          d.stateName.toLowerCase().trim() === stateName.toLowerCase().trim() &&
+          d.name.toLowerCase().trim() === districtName.toLowerCase().trim()
+      );
+      return dist ? dist.enabled !== false && dist.status !== "disabled" : true;
+    },
+    [districts]
+  );
 
-  const isDistrictEnabled = (stateName: string, districtName: string) => {
-    if (!stateName || !districtName) return true;
-    const dist = districts.find(
-      (d) =>
-        d.stateName.toLowerCase().trim() === stateName.toLowerCase().trim() &&
-        d.name.toLowerCase().trim() === districtName.toLowerCase().trim()
-    );
-    return dist ? dist.enabled !== false && dist.status !== "disabled" : true;
-  };
+  const isCityEnabled = useCallback(
+    (stateName: string, districtName: string | undefined, cityName: string) => {
+      if (!cityName) return true;
+      const normState = (stateName || "").toLowerCase().trim();
+      const normDist = (districtName || "").toLowerCase().trim();
+      const normCity = cityName.toLowerCase().trim();
+      const matched = cities.find((c) => {
+        if (c.name.toLowerCase().trim() !== normCity) return false;
+        if (normState && c.stateName.toLowerCase().trim() !== normState) return false;
+        if (normDist && c.districtName && c.districtName.toLowerCase().trim() !== normDist) {
+          return false;
+        }
+        return true;
+      });
+      return matched ? matched.enabled !== false && matched.status !== "disabled" : true;
+    },
+    [cities]
+  );
 
-  const isCityEnabled = (stateName: string, districtName: string | undefined, cityName: string) => {
-    if (!cityName) return true;
-    const normState = (stateName || "").toLowerCase().trim();
-    const normDist = (districtName || "").toLowerCase().trim();
-    const normCity = cityName.toLowerCase().trim();
-    const matched = cities.find((c) => {
-      if (c.name.toLowerCase().trim() !== normCity) return false;
-      if (normState && c.stateName.toLowerCase().trim() !== normState) return false;
-      if (normDist && c.districtName && c.districtName.toLowerCase().trim() !== normDist) {
-        return false;
+  const searchLocations = useCallback(
+    (qRaw: string): LocationSearchResult[] => {
+      const q = qRaw.trim().toLowerCase();
+      if (!q) return [];
+      scheduleDistrictsLoadIfNeeded();
+
+      const results: LocationSearchResult[] = [];
+
+      for (const st of activeStates) {
+        if (st.name.toLowerCase().includes(q)) {
+          results.push({
+            type: "state",
+            stateName: st.name,
+            displayName: st.name,
+            matchText: `${st.name} (State)`,
+          });
+        }
       }
-      return true;
-    });
-    return matched ? matched.enabled !== false && matched.status !== "disabled" : true;
-  };
 
-  const searchLocations = (query: string): LocationSearchResult[] => {
-    const q = query.trim().toLowerCase();
-    if (!q) return [];
-
-    const results: LocationSearchResult[] = [];
-
-    for (const st of activeStates) {
-      if (st.name.toLowerCase().includes(q)) {
-        results.push({
-          type: "state",
-          stateName: st.name,
-          displayName: st.name,
-          matchText: `${st.name} (State)`,
-        });
+      for (const dist of activeDistricts) {
+        if (isStateEnabled(dist.stateName) && dist.name.toLowerCase().includes(q)) {
+          results.push({
+            type: "district",
+            stateName: dist.stateName,
+            districtName: dist.name,
+            displayName: `${dist.name}, ${dist.stateName}`,
+            matchText: `${dist.name} (District, ${dist.stateName})`,
+          });
+        }
       }
-    }
 
-    for (const dist of activeDistricts) {
-      if (isStateEnabled(dist.stateName) && dist.name.toLowerCase().includes(q)) {
-        results.push({
-          type: "district",
-          stateName: dist.stateName,
-          districtName: dist.name,
-          displayName: `${dist.name}, ${dist.stateName}`,
-          matchText: `${dist.name} (District, ${dist.stateName})`,
-        });
+      for (const c of activeCities) {
+        if (isStateEnabled(c.stateName) && c.name.toLowerCase().includes(q)) {
+          results.push({
+            type: "city",
+            stateName: c.stateName,
+            districtName: c.districtName,
+            cityName: c.name,
+            displayName: `${c.name}, ${c.districtName ? c.districtName + ", " : ""}${c.stateName}`,
+            matchText: `${c.name} (City)`,
+          });
+        }
       }
-    }
 
-    for (const c of activeCities) {
-      if (isStateEnabled(c.stateName) && c.name.toLowerCase().includes(q)) {
-        results.push({
-          type: "city",
-          stateName: c.stateName,
-          districtName: c.districtName,
-          cityName: c.name,
-          displayName: `${c.name}, ${c.districtName ? c.districtName + ", " : ""}${c.stateName}`,
-          matchText: `${c.name} (City)`,
-        });
-      }
-    }
-
-    return results.slice(0, 30);
-  };
+      return results.slice(0, 30);
+    },
+    [activeStates, activeDistricts, activeCities, isStateEnabled, scheduleDistrictsLoadIfNeeded]
+  );
 
   return (
     <LocationContext.Provider
@@ -477,7 +615,10 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
         activeDistricts,
         cities,
         activeCities,
-        loading,
+        statesReady,
+        districtsLoaded,
+        loading: !statesReady,
+        ensureDistrictsAndCitiesLoaded,
         getDistrictsForState,
         getCitiesForDistrict,
         isStateEnabled,

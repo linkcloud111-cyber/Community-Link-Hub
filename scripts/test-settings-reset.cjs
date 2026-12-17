@@ -115,7 +115,7 @@ function makeProtectedFixtures() {
       logoUrl: "https://cdn.example.com/custom-logo.png",
       faviconUrl: "https://cdn.example.com/custom-fav.ico",
       primaryColor: "#ff0055",
-      websiteTheme: "light",
+      themePolicy: { mode: "light", locked: true },
       heroTitle: "Custom Hero Title",
       heroSubtitle: "Custom Hero Subtitle",
       searchPlaceholder: "Custom search...",
@@ -693,7 +693,7 @@ async function run() {
       bodyDefaultReset.restoredKeys.length === 30 &&
       afterSite2.siteName === DEFAULT_SITE_SETTINGS.siteName &&
       afterSite2.primaryColor === DEFAULT_SITE_SETTINGS.primaryColor &&
-      afterSite2.websiteTheme === DEFAULT_SITE_SETTINGS.websiteTheme &&
+      JSON.stringify(afterSite2.themePolicy) === JSON.stringify(DEFAULT_SITE_SETTINGS.themePolicy) &&
       afterSite2.heroSectionEnabled === true &&
       afterSite2.groupNameMaxLength === DEFAULT_SITE_SETTINGS.groupNameMaxLength &&
       afterSite2.maxTagsPerGroup === DEFAULT_SITE_SETTINGS.maxTagsPerGroup &&

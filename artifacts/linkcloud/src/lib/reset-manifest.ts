@@ -14,6 +14,7 @@ import {
   DEFAULT_FILTER_SETTINGS,
   DEFAULT_SITE_SETTINGS,
 } from "./default-site-settings";
+import { isValidThemePolicy } from "./theme-policy";
 import type { SiteSettings } from "./types";
 
 export const RESET_CONFIRMATION_PHRASE = "RESTORE DEFAULT SETTINGS" as const;
@@ -63,9 +64,6 @@ const isBoolean = (v: unknown) => typeof v === "boolean";
 const isHexColor = (v: unknown) =>
   typeof v === "string" && /^#[0-9a-fA-F]{6}$/.test(v);
 
-const isWebsiteTheme = (v: unknown) =>
-  v === "dark" || v === "light" || v === "system";
-
 const isSubmissionMode = (v: unknown) =>
   v === "closed" || v === "signin" || v === "public";
 
@@ -85,7 +83,7 @@ export const RESET_GROUP_DEFINITIONS: readonly ResetGroupDefinition[] = [
     id: "identity_branding",
     label: "Website Identity, Theme & Brand Color",
     description:
-      "Site Name, Tagline, Description, Header title, Logo URL, Favicon URL, Primary Color (#3b82f6), and Website Theme (Dark).",
+      "Site Name, Tagline, Description, Header title, Logo URL, Favicon URL, Primary Color (#3b82f6), and Theme Policy (System, Unlocked).",
     warning: "Your uploaded logo or favicon will be replaced by the default",
     adminTabs: ["Settings & SEO -> Branding & Info"],
     defaultSelected: true,
@@ -243,14 +241,14 @@ export const SETTINGS_RESET_MANIFEST: readonly ResetManifestEntry[] = [
     validator: isHexColor,
   },
   {
-    key: "websiteTheme",
-    label: "Website Theme Mode",
+    key: "themePolicy",
+    label: "Theme Policy",
     adminTab: "Settings & SEO -> Branding & Info",
     tier: "tier2_public_config",
     group: "identity_branding",
     storagePath: "settings/site",
-    defaultValue: DEFAULT_SITE_SETTINGS.websiteTheme,
-    validator: isWebsiteTheme,
+    defaultValue: DEFAULT_SITE_SETTINGS.themePolicy,
+    validator: isValidThemePolicy,
   },
 
   // ─── Tier 2 Group 2: Hero & Footer Copy ───────────────────────────────────

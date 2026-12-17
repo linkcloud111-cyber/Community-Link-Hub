@@ -82,6 +82,7 @@ function adminApiPlugin(): Plugin {
             handleAdminSettingsUpdateRequest: adminMod.handleAdminSettingsUpdateRequest,
             handleAdminSettingsResetRequest: adminMod.handleAdminSettingsResetRequest,
             handleAnnouncementsGetRequest: adminMod.handleAnnouncementsGetRequest,
+            handlePublicSiteSettingsGetRequest: adminMod.handlePublicSiteSettingsGetRequest,
             handleAdminAnnouncementsListRequest: adminMod.handleAdminAnnouncementsListRequest,
             handleAdminAnnouncementCreateRequest: adminMod.handleAdminAnnouncementCreateRequest,
             handleAdminAnnouncementUpdateRequest: adminMod.handleAdminAnnouncementUpdateRequest,
@@ -160,6 +161,9 @@ function adminApiPlugin(): Plugin {
             }
             if (url === '/api/announcements') {
               return h.handleAnnouncementsGetRequest(req, res);
+            }
+            if (url === '/api/public/site-settings') {
+              return h.handlePublicSiteSettingsGetRequest(req, res);
             }
             if (url === '/api/cms/pages') {
               return h.handlePublicCmsPagesGetRequest(req, res);

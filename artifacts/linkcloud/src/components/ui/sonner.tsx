@@ -1,16 +1,16 @@
 import React from 'react';
-import { useTheme } from 'next-themes';
 import { Toaster as Sonner } from 'sonner';
 import { CheckCircle2, AlertCircle, AlertTriangle, Info, Loader2 } from 'lucide-react';
+import { useSiteSettings } from '@/contexts/SiteSettingsContext';
 
 type ToasterProps = React.ComponentProps<typeof Sonner>;
 
 const Toaster = ({ ...props }: ToasterProps) => {
-  const { theme = 'system' } = useTheme();
+  const { effectiveTheme } = useSiteSettings();
 
   return (
     <Sonner
-      theme={theme as ToasterProps['theme']}
+      theme={(props.theme ?? effectiveTheme) as ToasterProps['theme']}
       className="toaster group"
       position="top-right"
       richColors

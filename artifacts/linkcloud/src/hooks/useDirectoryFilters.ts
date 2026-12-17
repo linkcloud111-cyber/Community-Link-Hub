@@ -85,11 +85,16 @@ export function useDirectoryFilters(searchString: string) {
     activeStates,
     activeDistricts,
     activeCities,
+    ensureDistrictsAndCitiesLoaded,
     getDistrictsForState,
     getCitiesForDistrict,
     isStateEnabled: isLocationStateEnabled,
     isDistrictEnabled: isLocationDistrictEnabled,
   } = useLocation();
+
+  useEffect(() => {
+    void ensureDistrictsAndCitiesLoaded();
+  }, [ensureDistrictsAndCitiesLoaded]);
 
   const { settings } = useSiteSettings();
 

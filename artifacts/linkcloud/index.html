@@ -3,6 +3,7 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#f8fafc" />
     <title>LinkCloud - India's Public Community &amp; Group Directory</title>
     <meta name="description" content="Discover moderated WhatsApp, Telegram, Discord, and regional communities across India by topic and location on LinkCloud." />
     <meta name="robots" content="index, follow" />
@@ -20,6 +21,74 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <style id="lc-critical-theme">html,body{background-color:#f8fafc;color:#0f172a;margin:0}html.dark,html.dark body{background-color:#0a111e;color:#f1f5f9}@media (prefers-color-scheme:dark){html:not(.light),html:not(.light) body{background-color:#0a111e;color:#f1f5f9}}</style>
+    <!--LC_BOOTSTRAP_SLOT-->
+    <script id="lc-theme-init">
+      (function() {
+        try {
+          function norm(raw) {
+            if (!raw) return { mode: 'system', locked: false };
+            if (typeof raw === 'string') {
+              var s = raw.trim().toLowerCase();
+              return (s === 'light' || s === 'dark') ? { mode: s, locked: true } : { mode: 'system', locked: false };
+            }
+            if (typeof raw !== 'object') return { mode: 'system', locked: false };
+            var n = (raw.themePolicy && typeof raw.themePolicy === 'object') ? raw.themePolicy : raw;
+            if (typeof n.mode === 'string') {
+              var m = n.mode.trim().toLowerCase();
+              if (m === 'system' || m === 'light' || m === 'dark') return { mode: m, locked: Boolean(n.locked) };
+            }
+            var leg = typeof raw.websiteTheme === 'string' ? raw.websiteTheme.trim().toLowerCase()
+              : (typeof raw.theme === 'string' ? raw.theme.trim().toLowerCase() : '');
+            if (leg === 'system') return { mode: 'system', locked: false };
+            if (leg === 'light' || leg === 'dark') return { mode: leg, locked: typeof raw.themeLocked === 'boolean' ? raw.themeLocked : true };
+            return { mode: 'system', locked: false };
+          }
+          var pol = null;
+          var el = document.getElementById('lc-initial-state');
+          if (el && el.textContent) {
+            try {
+              var boot = JSON.parse(el.textContent);
+              if (boot && boot.hasSettings) pol = norm(boot.themePolicy || boot.settings);
+            } catch (e1) {}
+          }
+          if (!pol) {
+            try {
+              var cp = localStorage.getItem('lc_theme_policy_v1');
+              if (cp) pol = norm(JSON.parse(cp));
+            } catch (e2) {}
+          }
+          if (!pol) {
+            try {
+              var cs = localStorage.getItem('lc_cached_site_settings');
+              if (cs) {
+                var parsed = JSON.parse(cs);
+                if (parsed && typeof parsed === 'object' && ('themePolicy' in parsed || 'websiteTheme' in parsed || 'theme' in parsed)) {
+                  pol = norm(parsed);
+                }
+              }
+            } catch (e3) {}
+          }
+          if (!pol) pol = { mode: 'system', locked: false };
+          var user = null;
+          try {
+            var u = localStorage.getItem('lc_user_theme_preference');
+            if (u === 'light' || u === 'dark') user = u;
+          } catch (e4) {}
+          var osDark = Boolean(window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
+          var polTheme = pol.mode === 'system' ? (osDark ? 'dark' : 'light') : pol.mode;
+          var eff = pol.locked ? polTheme : (user || polTheme);
+          var opp = eff === 'dark' ? 'light' : 'dark';
+          var r = document.documentElement;
+          if (!r.classList.contains(eff) && r.classList.contains(opp)) r.classList.replace(opp, eff);
+          else if (!r.classList.contains(eff)) r.classList.add(eff);
+          else if (r.classList.contains(opp)) r.classList.remove(opp);
+          r.style.colorScheme = eff;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', eff === 'dark' ? '#0a111e' : '#f8fafc');
+        } catch (e) {}
+      })();
+    </script>
     <script>
       (function() {
         function isDatabaseClosingError(e) {

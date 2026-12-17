@@ -1,12 +1,17 @@
 import { CMS_PAGE_LABELS, CMS_PAGE_SLUGS } from "./cms-schema";
 import { normalizeSiteSettings, DEFAULT_FILTER_SETTINGS } from "./default-site-settings";
+import { resolveHeroCopy } from "./format";
+import {
+  PUBLIC_BOOTSTRAP_ELEMENT_ID,
+  PUBLIC_BOOTSTRAP_SLOT_MARKER,
+  type PublicBootstrapSnapshot,
+} from "./public-bootstrap";
 import {
   DEFAULT_PLATFORMS,
   DEFAULT_LOCATION_STATES,
   DEFAULT_LOCATION_DISTRICTS,
 } from "./default-taxonomies";
 import {
-  MIN_INDEXABLE_GROUPS,
   buildLocationDisabledSets,
   groupMatchesCategory,
   groupMatchesDistrict,
@@ -277,9 +282,10 @@ export function injectEdgeSeoIntoHtml(
     head: ResolvedDocumentHead;
     fallbackHtml?: string;
     referrerPolicy?: string;
+    bootstrap?: PublicBootstrapSnapshot | null;
   }
 ): string {
-  const { head, fallbackHtml = "", referrerPolicy } = options;
+  const { head, fallbackHtml = "", referrerPolicy, bootstrap } = options;
 
   // Strip existing managed tags so we emit one clean canonical set
   let out = baseHtml;
@@ -321,7 +327,12 @@ export function injectEdgeSeoIntoHtml(
 
   out = stripMatchingTag(
     out,
-    /<script\b[^>]*\bid=["'](?:linkcloud-global-jsonld|lc-webmaster-jsonld|page-jsonld)["'][^>]*>[\s\S]*?<\/script>\s*/gi
+    new RegExp(
+      `<script\\b[^>]*\\bid=["'](?:linkcloud-global-jsonld|lc-webmaster-jsonld|page-jsonld|${escapeRegExp(
+        PUBLIC_BOOTSTRAP_ELEMENT_ID
+      )})["'][^>]*>[\\s\\S]*?<\\/script>\\s*`,
+      "gi"
+    )
   );
 
   const headTags: string[] = [
@@ -376,15 +387,31 @@ export function injectEdgeSeoIntoHtml(
   const headBlock = `    ${headTags.join("\n    ")}\n  `;
   const viewportRe = /(<meta\b[^>]*name=["']viewport["'][^>]*\/?>)/i;
   if (viewportRe.test(out)) {
-    out = out.replace(viewportRe, `$1\n${headBlock.trimEnd()}`);
+    out = out.replace(viewportRe, (match) => `${match}\n${headBlock.trimEnd()}`);
   } else {
-    out = out.replace(/<\/head>/i, `${headBlock}</head>`);
+    out = out.replace(/<\/head>/i, () => `${headBlock}</head>`);
+  }
+
+  const bootstrapTag = bootstrap
+    ? `<script id="${PUBLIC_BOOTSTRAP_ELEMENT_ID}" type="application/json">${safeJsonLdStringify(
+        bootstrap
+      )}</script>`
+    : "";
+  if (out.includes(PUBLIC_BOOTSTRAP_SLOT_MARKER)) {
+    out = out.replace(PUBLIC_BOOTSTRAP_SLOT_MARKER, () => bootstrapTag);
+  } else if (bootstrapTag) {
+    const themeInitRe = /(<script\b[^>]*\bid=["']lc-theme-init["'][^>]*>)/i;
+    if (themeInitRe.test(out)) {
+      out = out.replace(themeInitRe, (match) => `${bootstrapTag}\n    ${match}`);
+    } else {
+      out = out.replace(/<\/head>/i, () => `    ${bootstrapTag}\n  </head>`);
+    }
   }
 
   if (fallbackHtml) {
     out = out.replace(
       /<div\b([^>]*\bid=["']root["'][^>]*)>[\s\S]*?<\/div>/i,
-      `<div$1>${fallbackHtml}</div>`
+      (_match, attrs) => `<div${attrs}>${fallbackHtml}</div>`
     );
   }
 
@@ -436,8 +463,11 @@ function renderNavFooterLinks(siteName: string): string {
   ].join("");
 }
 
+const SR_ONLY_FALLBACK_STYLE =
+  "position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);clip-path:inset(50%);white-space:nowrap;border:0;";
+
 function renderFallbackShell(innerHtml: string): string {
-  return `<main data-lc-ssr-fallback="1" class="max-w-5xl mx-auto px-4 py-8 text-slate-900">${innerHtml}</main>`;
+  return `<main data-lc-ssr-fallback="1" style="${SR_ONLY_FALLBACK_STYLE}">${innerHtml}</main>`;
 }
 
 export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuildResult {
@@ -517,12 +547,40 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
       )}</p>`
     );
   } else if (route.kind === "home") {
-    const heroHeadline =
-      settings.heroTitle?.trim() || `Discover Moderated Communities on ${siteName}`;
-    const heroSub =
-      settings.heroSubtitle?.trim() ||
-      settings.siteDescription?.trim() ||
-      `Explore active WhatsApp, Telegram, Discord, and regional communities across India organized by topic and location.`;
+    const rawActiveCategories = (input.categories || []).filter(
+      (c) => c && c.enabled !== false && c.status !== "disabled" && (c.name || c.slug || c.id)
+    );
+    const rawActivePlatforms = (input.platforms || []).filter(
+      (p) => p && p.enabled !== false && p.status !== "disabled" && (p.name || p.slug || p.id)
+    );
+    const rawActiveStates = (input.states || []).filter(
+      (s) =>
+        s &&
+        s.enabled !== false &&
+        s.status !== "disabled" &&
+        (s.name || s.slug || s.id) &&
+        !disabledStateSet.has(String(s.name || "").trim().toLowerCase())
+    );
+    const hasCompleteLiveCounts = Boolean(
+      Array.isArray(input.categories) &&
+        input.categories.length > 0 &&
+        Array.isArray(input.platforms) &&
+        input.platforms.length > 0 &&
+        Array.isArray(input.states) &&
+        input.states.length > 0
+    );
+    const heroCopy = resolveHeroCopy({
+      heroTitle: settings.heroTitle,
+      heroSubtitle: settings.heroSubtitle,
+      siteTagline: settings.siteTagline,
+      stats: hasCompleteLiveCounts
+        ? {
+            states: rawActiveStates.length,
+            categories: rawActiveCategories.length,
+            platforms: rawActivePlatforms.length,
+          }
+        : null,
+    });
     const publishedHomeFaqs =
       settings.faqSectionEnabled === false
         ? []
@@ -532,13 +590,13 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
       jsonLd: buildHomePageJsonLd(canonicalBase, publishedHomeFaqs),
     };
 
-    const catLinks = activeCategories.slice(0, 12).map((cat) => {
+    const catLinks = rawActiveCategories.slice(0, 12).map((cat) => {
       const catSlug = slugifySeoSegment(cat.slug || cat.name || cat.id || "");
       const label = String(cat.name || catSlug);
       return `<li><a href="/category/${encodeURIComponent(catSlug)}">${escapeHtmlText(label)}</a></li>`;
     });
 
-    const platformLinks = activePlatforms.slice(0, 10).map((plat) => {
+    const platformLinks = rawActivePlatforms.slice(0, 10).map((plat) => {
       const platSlug = slugifySeoSegment(plat.slug || plat.name || plat.id || "");
       const label = String(plat.name || platSlug);
       return `<li><a href="/platform/${encodeURIComponent(platSlug)}">${escapeHtmlText(label)}</a></li>`;
@@ -553,8 +611,8 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
 
     fallbackHtml = renderFallbackShell(
       [
-        `<h1>${escapeHtmlText(heroHeadline)}</h1>`,
-        `<p>${escapeHtmlText(heroSub)}</p>`,
+        `<h1>${escapeHtmlText(heroCopy.headline)}</h1>`,
+        `<p>${escapeHtmlText(heroCopy.subtitle)}</p>`,
         `<p><a href="/groups">Explore All Communities</a></p>`,
         platformLinks.length > 0
           ? `<section><h2>Supported Platforms</h2><ul>${platformLinks.join("")}</ul></section>`
@@ -868,7 +926,7 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
           `<p>${escapeHtmlText(description)}</p>`,
           groupLinks.length > 0
             ? `<ul>${groupLinks.join("")}</ul>`
-            : `<p>Fewer than ${MIN_INDEXABLE_GROUPS} active communities are currently listed in this collection.</p>`,
+            : `<p>Not enough active communities are currently listed in this collection.</p>`,
           relatedCatLinks.length > 0
             ? `<section><h2>Explore Active Categories</h2><ul>${relatedCatLinks.join("")}</ul></section>`
             : "",

@@ -2,10 +2,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import { Toaster } from '@/components/ui/sonner';
 import { toast } from 'sonner';
-import { ThemeProvider } from 'next-themes';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { TaxonomyProvider } from '@/contexts/TaxonomyContext';
-import { LocationProvider } from '@/contexts/LocationContext';
+import { LocationProvider, useLocation as useAppLocation } from '@/contexts/LocationContext';
 import { SiteSettingsProvider, useSiteSettings } from '@/contexts/SiteSettingsContext';
 import { logout } from '@/lib/auth';
 import {
@@ -389,8 +388,15 @@ function Router() {
   const [location] = useLocation();
   const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
+  const { ensureDistrictsAndCitiesLoaded } = useAppLocation();
 
   const normalizedLocation = location.length > 1 ? location.replace(/\/+$/, '') : location;
+
+  React.useEffect(() => {
+    if (normalizedLocation !== '/') {
+      void ensureDistrictsAndCitiesLoaded();
+    }
+  }, [normalizedLocation, ensureDistrictsAndCitiesLoaded]);
   const isAdminShellRoute = ADMIN_SHELL_PATHS.has(normalizedLocation);
 
   const isMaintenanceBypassRoute =
@@ -550,18 +556,16 @@ function Router() {
 function ThemedApp() {
   const { effectiveTheme } = useSiteSettings();
   return (
-    <ThemeProvider attribute="class" forcedTheme={effectiveTheme} enableSystem={false}>
-      <AuthProvider>
-        <TaxonomyProvider>
-          <LocationProvider>
-            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-              <Router />
-            </WouterRouter>
-            <Toaster theme={effectiveTheme} />
-          </LocationProvider>
-        </TaxonomyProvider>
-      </AuthProvider>
-    </ThemeProvider>
+    <AuthProvider>
+      <TaxonomyProvider>
+        <LocationProvider>
+          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+            <Router />
+          </WouterRouter>
+          <Toaster theme={effectiveTheme} />
+        </LocationProvider>
+      </TaxonomyProvider>
+    </AuthProvider>
   );
 }
 

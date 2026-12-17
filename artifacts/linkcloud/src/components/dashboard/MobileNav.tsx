@@ -7,12 +7,9 @@ import {
   Heart,
   User,
   Layers,
-  Sun,
-  Moon,
 } from "lucide-react";
-import { useState, useEffect } from "react";
-import { toast } from "sonner";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { ThemeToggleButton } from "@/components/ThemeToggleButton";
 import type { DashboardTab } from "@/hooks/useDashboardTabs";
 import type { UserProfile } from "@/lib/types";
 
@@ -31,9 +28,7 @@ export function MobileTopNav({
   onNavigateNotifications,
   onNavigateProfile,
 }: MobileTopNavProps) {
-  const { settings, effectiveTheme, isThemeLockedByAdmin, toggleUserTheme } = useSiteSettings();
-  const [mounted, setMounted] = useState(false);
-  useEffect(() => setMounted(true), []);
+  const { settings } = useSiteSettings();
 
   const brandTitle = settings?.headerTitle?.trim() || settings?.siteName?.trim() || "LinkCloud";
 
@@ -74,40 +69,10 @@ export function MobileTopNav({
 
       {/* Right: Theme Indicator, Notifications, Avatar */}
       <div className="flex items-center gap-1.5 flex-shrink-0">
-        <button
-          type="button"
-          onClick={() => {
-            if (!isThemeLockedByAdmin) {
-              toggleUserTheme();
-            } else {
-              toast.info(`Theme is locked to ${effectiveTheme.toUpperCase()} mode by the Webmaster.`);
-            }
-          }}
-          aria-pressed={!isThemeLockedByAdmin ? effectiveTheme === "dark" : undefined}
-          className={`min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition ${
-            isThemeLockedByAdmin ? "opacity-75 cursor-not-allowed" : "cursor-pointer"
-          }`}
-          aria-label={
-            !isThemeLockedByAdmin
-              ? effectiveTheme === "dark"
-                ? "Switch to light mode"
-                : "Switch to dark mode"
-              : `Theme: ${effectiveTheme} (Locked by Webmaster)`
-          }
-          title={
-            !isThemeLockedByAdmin
-              ? effectiveTheme === "dark"
-                ? "Switch to Light Mode"
-                : "Switch to Dark Mode"
-              : `Theme locked to ${effectiveTheme.toUpperCase()} by Webmaster`
-          }
-        >
-          {mounted && effectiveTheme === "dark" ? (
-            <Moon className="w-4 h-4 text-purple-400" />
-          ) : (
-            <Sun className="w-4 h-4 text-amber-500" />
-          )}
-        </button>
+        <ThemeToggleButton
+          className="min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 transition"
+          moonClassName="w-4 h-4 text-purple-400"
+        />
 
         <button
           type="button"

@@ -3,8 +3,6 @@ import { useAuth } from "@/contexts/AuthContext";
 import { signOut } from "@/lib/auth";
 import { toast } from "sonner";
 import {
-  Moon,
-  Sun,
   Menu,
   User,
   LogOut,
@@ -30,19 +28,17 @@ import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsConte
 import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
 import { formatIndianMobileDisplay } from "@/lib/utils";
+import { ThemeToggleButton } from "@/components/ThemeToggleButton";
 
 export default function Navbar() {
-  const { settings, effectiveTheme, isThemeLockedByAdmin, toggleUserTheme } = useSiteSettings();
+  const { settings } = useSiteSettings();
   const { mode: submissionMode } = useSubmissionMode();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
   const { user, isWebmaster, profile } = useAuth();
   const [location, setLocation] = useLocation();
-  const [mounted, setMounted] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
-
-  useEffect(() => setMounted(true), []);
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -172,40 +168,7 @@ export default function Navbar() {
 
           {/* Right side */}
           <div className="hidden md:flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => {
-                if (!isThemeLockedByAdmin) {
-                  toggleUserTheme();
-                } else {
-                  toast.info(`Theme is locked to ${effectiveTheme.toUpperCase()} mode by the Webmaster.`);
-                }
-              }}
-              aria-pressed={!isThemeLockedByAdmin ? effectiveTheme === "dark" : undefined}
-              className={`min-h-10 min-w-10 flex items-center justify-center rounded-full hover:bg-muted/50 text-muted-foreground hover:text-foreground transition-colors ${
-                isThemeLockedByAdmin ? "opacity-75 cursor-not-allowed" : "cursor-pointer"
-              }`}
-              aria-label={
-                !isThemeLockedByAdmin
-                  ? effectiveTheme === "dark"
-                    ? "Switch to light mode"
-                    : "Switch to dark mode"
-                  : `Theme: ${effectiveTheme} (Locked by Webmaster)`
-              }
-              title={
-                !isThemeLockedByAdmin
-                  ? effectiveTheme === "dark"
-                    ? "Switch to Light Mode"
-                    : "Switch to Dark Mode"
-                  : `Theme locked to ${effectiveTheme.toUpperCase()} by Webmaster`
-              }
-            >
-              {mounted && effectiveTheme === "dark" ? (
-                <Moon className="w-4 h-4 text-primary" />
-              ) : (
-                <Sun className="w-4 h-4 text-amber-500" />
-              )}
-            </button>
+            <ThemeToggleButton />
 
             {user ? (
               <>
@@ -499,40 +462,7 @@ export default function Navbar() {
 
           {/* Mobile buttons */}
           <div className="md:hidden flex items-center gap-1">
-            <button
-              type="button"
-              onClick={() => {
-                if (!isThemeLockedByAdmin) {
-                  toggleUserTheme();
-                } else {
-                  toast.info(`Theme is locked to ${effectiveTheme.toUpperCase()} mode by the Webmaster.`);
-                }
-              }}
-              aria-pressed={!isThemeLockedByAdmin ? effectiveTheme === "dark" : undefined}
-              className={`min-h-10 min-w-10 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors ${
-                isThemeLockedByAdmin ? "opacity-75 cursor-not-allowed" : "cursor-pointer"
-              }`}
-              aria-label={
-                !isThemeLockedByAdmin
-                  ? effectiveTheme === "dark"
-                    ? "Switch to light mode"
-                    : "Switch to dark mode"
-                  : `Theme: ${effectiveTheme} (Locked by Webmaster)`
-              }
-              title={
-                !isThemeLockedByAdmin
-                  ? effectiveTheme === "dark"
-                    ? "Switch to Light Mode"
-                    : "Switch to Dark Mode"
-                  : `Theme locked to ${effectiveTheme.toUpperCase()} by Webmaster`
-              }
-            >
-              {mounted && effectiveTheme === "dark" ? (
-                <Moon className="w-4 h-4 text-primary" />
-              ) : (
-                <Sun className="w-4 h-4 text-amber-500" />
-              )}
-            </button>
+            <ThemeToggleButton className="min-h-10 min-w-10 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors" />
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}

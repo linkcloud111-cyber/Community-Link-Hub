@@ -38,6 +38,21 @@ function makeMockStorage(overrides = {}) {
     { id: "cat_dis", slug: "hidden-cat", name: "Disabled Category", enabled: false },
   ];
 
+  const platforms = [
+    { id: "plat_tg", slug: "telegram", name: "Telegram", enabled: true, displayOrder: 1 },
+    { id: "plat_wa", slug: "whatsapp", name: "WhatsApp", enabled: true, displayOrder: 2 },
+    { id: "plat_dc", slug: "discord", name: "Discord", enabled: false, displayOrder: 3 },
+  ];
+
+  const states = [
+    { id: "st_ka", slug: "karnataka", name: "Karnataka", enabled: true, displayOrder: 1 },
+    { id: "st_mh", slug: "maharashtra", name: "Maharashtra", enabled: true, displayOrder: 2 },
+  ];
+
+  const districts = [
+    { id: "dist_blr", slug: "bengaluru-urban", name: "Bengaluru Urban", stateId: "st_ka", stateName: "Karnataka", enabled: true },
+  ];
+
   const groups = [
     {
       id: "grp_approved_1",
@@ -174,6 +189,9 @@ function makeMockStorage(overrides = {}) {
     async listCollection(col) {
       if (overrides.listCollection) return overrides.listCollection(col);
       if (col === "categories") return categories;
+      if (col === "platforms") return platforms;
+      if (col === "states") return states;
+      if (col === "districts") return districts;
       if (col === "faqs") return faqs;
       if (col === "groups") return groups.filter((g) => g.status === "approved");
       return [];
@@ -245,6 +263,9 @@ async function run() {
         mockStorage
       );
       const html = await res.text();
+      const bootMatch = html.match(/<script[^>]*id="lc-initial-state"[^>]*>([\s\S]*?)<\/script>/i);
+      const bootJson = bootMatch ? JSON.parse(bootMatch[1]) : null;
+      const fallbackTag = html.match(/<[^>]*data-lc-ssr-fallback="1"[^>]*>/i)?.[0] || "";
       check(
         res.status === 200 &&
           html.includes("<title>") &&
@@ -261,8 +282,13 @@ async function run() {
           !html.includes("grp_hidden_1") &&
           !html.includes("grp_pending_1") &&
           !html.includes("grp_inactive_1") &&
-          !html.includes("linkcloud.in"),
-        "2. GET / returns HTTP 200 with canonical, GSC meta, JSON-LD, H1, clean /category & /platform links, and zero pending/hidden/linkcloud.in"
+          !html.includes("linkcloud.in") &&
+          !html.includes("28 states") &&
+          fallbackTag.includes("clip:rect(0,0,0,0)") &&
+          !fallbackTag.includes("display:none") &&
+          Boolean(bootJson && bootJson.hasSettings === true && bootJson.themePolicy?.mode === "system" && bootJson.themePolicy?.locked === false),
+        "2. GET / returns HTTP 200 with canonical, GSC meta, JSON-LD, sr-only H1 fallback, #lc-initial-state bootstrap (system unlocked), clean links, and zero pending/hidden/linkcloud.in/28 states",
+        `boot=${Boolean(bootJson)} hasSettings=${bootJson?.hasSettings} policy=${JSON.stringify(bootJson?.themePolicy)} fallback=${fallbackTag.slice(0, 140)}`
       );
     }
 
@@ -489,9 +515,16 @@ async function run() {
         failingStorage
       );
 
+      const failHtml = await homeFailOpen.text();
+      const failBootMatch = failHtml.match(/<script[^>]*id="lc-initial-state"[^>]*>([\s\S]*?)<\/script>/i);
+      const failBoot = failBootMatch ? JSON.parse(failBootMatch[1]) : null;
       check(
-        homeFailOpen.status === 200 && groupFailOpen.status === 200,
-        "8. Middleware fails open with HTTP 200 SPA shell when Firestore throws 429/504 (never returns 500 or false 404)"
+        homeFailOpen.status === 200 &&
+          groupFailOpen.status === 200 &&
+          homeFailOpen.headers.get("Cache-Control") === "no-store" &&
+          Boolean(failBoot && failBoot.hasSettings === false && failBoot.themePolicy?.mode === "system" && failBoot.themePolicy?.locked === false),
+        "8. Middleware fails open with HTTP 200 SPA shell, no-store, and system/unlocked themePolicy when Firestore throws 429/504 (never returns 500 or false 404 or dark)",
+        `status=${homeFailOpen.status}/${groupFailOpen.status} cc=${homeFailOpen.headers.get("Cache-Control")} boot=${JSON.stringify(failBoot?.themePolicy)} hasSettings=${failBoot?.hasSettings}`
       );
     }
 

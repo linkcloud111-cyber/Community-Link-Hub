@@ -185,7 +185,7 @@ async function run() {
             "lc_cached_site_settings",
             JSON.stringify({
               siteName: "LinkCloud",
-              websiteTheme: t,
+              themePolicy: { mode: t, locked: false },
               submissionMode: "public",
               userRegistrationEnabled: true,
               contactFormEnabled: true,

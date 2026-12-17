@@ -1,0 +1,113 @@
+# LinkCloud Function-by-Function Wiring Audit (H5)
+
+**Scope:** Every route in `artifacts/linkcloud/src/App.tsx`, interactive UI surface across `83` page/component files (`340` buttons, `39` forms, `122` `<Link>` elements, `74` `<select>` controls, `283` inputs/switches/checkboxes, `537` `onClick` handlers, `39` `onSubmit` handlers), and public/admin API endpoints (`65` Cloudflare Pages Functions under `functions/api/`).
+
+**Verification Method:** Automated static AST/tag scan, mocked Cloudflare Function execution (`scripts/test-wiring-crawler.cjs`), and headless Chromium crawler (`1280x800` desktop + `390x844` mobile) against `artifacts/linkcloud/dist` with mocked local network responses. **Zero live Firebase, Firestore, Auth, Cloudinary, Mailjet, Resend, SMS, or Cloudflare calls were made.**
+
+> **Honesty Rule:** Every `PASS` maps to an executed automated check (`H5-*`, `H1-*`, `G1–G6`, `L1–L9`, or existing suite). Any interactive flow requiring a live Firebase Auth session, Firestore security rules emulator, Turnstile widget challenge, SMS delivery, or email delivery is explicitly marked **`NOT TESTED`** with its written reason.
+
+---
+
+## 1. Singleton & Static Wiring Invariants
+
+| Check | Requirement | Result | Evidence |
+| :--- | :--- | :--- | :--- |
+| Single `AuthProvider` | Only `src/contexts/AuthContext.tsx` defines `AuthProvider` | **PASS** | `H5-S1` |
+| Single `SiteSettingsProvider` | Only `src/contexts/SiteSettingsContext.tsx` defines `SiteSettingsProvider` | **PASS** | `H5-S1` |
+| Single `ThemeToggleButton` | Only `src/components/ThemeToggleButton.tsx` renders `[data-theme-toggle]` (reused in `navbar.tsx` desktop/mobile and `MobileNav.tsx`) | **PASS** | `H5-S1` |
+| Zero duplicate theme provider | `next-themes` `ThemeProvider` and `useTheme` removed from `App.tsx` and `sonner.tsx` | **PASS** | `H5-S1` |
+| Zero legacy lock toast | `"Theme is locked to DARK mode by the Webmaster"` removed everywhere | **PASS** | `H5-S1` |
+| Zero dead buttons | Every `<button>`/`<Button>` across `src/pages` & `src/components` has `onClick`/`onPointerDown`/`onMouseDown`, `type="submit"/"reset"`, `asChild`, prop spread, or `Trigger asChild` / `<Link>` / `<a>` wrapper (`0` unwired found) | **PASS** | `H5-S2` |
+| Zero empty / toast-only / `#` / `alert` handlers | `0` `onClick={() => {}}`, `0` inline toast-only handlers, `0` `href="#"`, `0` `window.alert`/`confirm`/`prompt` | **PASS** | `H5-S2` |
+| Webmaster settings draft protection *(bug fixed in H5)* | `admin-settings.tsx` previously updated `settings` via `setSettings(...)` without setting `hasUnsavedDraft(true)` on ~82 inputs/switches, risking silent overwrite if `liveSettings` `onSnapshot` fired mid-edit. Fixed by wrapping `setSettingsRaw` in `setSettings` (`useCallback`) so every user edit marks `hasUnsavedDraft(true)`, while background syncs (lines 312 & 378) call `setSettingsRaw`. | **PASS** | `H5-S3` |
+
+---
+
+## 2. Route Inventory (`artifacts/linkcloud/src/App.tsx`)
+
+| Area | Route(s) | Guard / Permission | Status | Test ID / Notes |
+| :--- | :--- | :--- | :--- | :--- |
+| Home | `/` | Public (`maintenanceMode` pauses non-webmasters) | **PASS** | `H5-B1`, `H1`, `H2/H3`, `H4` |
+| Directory | `/groups` | Public (`publicDirectoryEnabled`) | **PASS** | `H5-B1`, `H4-4`, `test-location-and-filters` |
+| Taxonomy & Geo Hubs | `/category/:slug`, `/platform/:slug`, `/state/:slug`, `/district/:slug` | Public (`filterSettings.*`) | **PASS** | `H5-B1`, `test-edge-middleware` |
+| Group Detail | `/groups/:id` | Public (approved, non-hidden, active only; edge 404 otherwise) | **PASS** | `H5-B1`, `test-edge-middleware` |
+| Auth & Action Handler | `/login`, `/register`, `/verify-email`, `/acctmgmt`, `/email-action`, `/verify-handler` | Public / Member | **PASS** | `H5-B1`, `test-acctmgmt-auth-handler`, `test-auth-responsive-a11y-l9` |
+| CMS & Legal | `/about`, `/faq`, `/help`, `/privacy`, `/terms`, `/dmca`, `/disclaimer` | Public (published only) | **PASS** | `H5-B1`, `H5-B4`, `test-gate1-cms` |
+| Contact & Grievance | `/contact`, `/complaint` | Public (`contactFormEnabled` / `complaintSystemEnabled`) | **PASS** | `H5-B1`, `H5-B5`, `H5-B6`, `G1` |
+| Public Submission | `/submit` | Public / Sign-in / Closed (`submissionMode`) | **PASS** | `H5-B1`, `H5-B6`, `G2`, `test-submission-modes` |
+| Member Dashboard | `/dashboard`, `/dashboard/{groups,saved,profile,settings,security,notifications,messages,activity,help,complaint}` + legacy aliases | `ProtectedRoute` (`allowBoth`, verified email) | **PASS** (redirect) / **NOT TESTED** (live mount) | `H5-B8` verifies unauthenticated redirect to `/login`; authenticated UI mutations require live Firebase Auth + Firestore |
+| Member Group Forms | `/dashboard/submit`, `/dashboard/edit/:id` | `ProtectedRoute` (`allowBoth`, verified email) | **NOT TESTED** | Requires authenticated Firebase Auth session; backend validation & form markup covered by `G2`, `test-location-and-filters`, `test-all-panels-integration` |
+| Webmaster Login | `/webmaster/login` | Public (bypasses `maintenanceMode`) | **PASS** | `H5-B1`, `H5-B8` |
+| Webmaster Console | `/webmaster`, `/webmaster/*` + `/admin/*` aliases | `ProtectedRoute` (`webmasterOnly`) | **PASS** (redirect) / **NOT TESTED** (live mount) | `H5-B8` verifies unauthenticated redirect to `/webmaster/login`; authenticated console actions require live Webmaster Auth token (`test-webmaster-panel-behavior.cjs` blocked offline) |
+| Fallback | `*` (`NotFound`) | Public (edge HTTP `404`) | **PASS** | `H5-B1`, `test-edge-middleware` |
+
+---
+
+## 3. Public Site Interactive Controls
+
+| Surface | Control / Element | Handler / API / Storage Path | Permission | States Verified (Load / Success / Validation / Empty / Error) | Status | Test ID |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Global Header (`navbar.tsx`) | Desktop & mobile `ThemeToggleButton` | `toggleUserTheme()` -> `lc_user_theme_preference` / `applyRootTheme()` | Public (disabled w/ `aria-disabled="true"` when confirmed locked) | Unlocked flip, confirmed-locked toast `"Theme is fixed by the site admin"`, 0 toasts on load | **PASS** | `H1` (49/49), `H5-B2`, `H5-B9` |
+| Global Header (`navbar.tsx`) | Mobile menu hamburger, drawer links, `Escape` close | Local open state + `<Link>` navigation | Public | Open, close via `Escape`, focusable controls | **PASS** | `H5-B9`, `G5` |
+| Global Header (`navbar.tsx`) | Announcement banner (`announcement-banner.tsx`) dismiss / CTA | `GET /api/announcements`, `localStorage` dismiss key, `<Link>` | Public (`announcementsEnabled`) | Disabled returns empty `200`, dismiss hides banner | **PASS** | `G1`, `H5-B1` |
+| Global Footer (`footer.tsx`) | 18 navigation/legal links + dynamic enabled platform links | `useTaxonomy()` + `<Link>` (no `groups` query) | Public (`footerEnabled`) | Neutral skeleton while `!settingsReady`; custom copy on hydrate | **PASS** | `H3-2`, `H3-3`, `H5-B1` |
+| Home (`home.tsx`) | Hero search `<form>` (`input` + Enter/Submit) | `setLocation('/groups?q=...')` | Public (`searchEnabled`) | Empty stays/navigates cleanly; non-empty navigates to `/groups` | **PASS** | `H5-B3` |
+| Home (`home.tsx`) | Explore Groups CTA, platform cards, category cards, group cards | `<Link>` + `bootstrap` -> cache -> Firestore | Public | Cold neutral skeletons; edge hydrate renders 10 enabled platforms & 4 cards (`0` skeletons) | **PASS** | `H3-2`, `H3-3`, `H4-3`, `H4-4` |
+| Directory (`groups.tsx`) | Search, Category, Platform, State, District, City, Language, Sort, Reset, mobile Filter drawer | `useDirectoryFilters` + `LocationContext.ensureDistrictsAndCitiesLoaded()` | Public (`filterSettings.*`) | Cascading filters, disabled-location masking, empty state, orphan param stripping | **PASS** | `test-location-and-filters`, `H5-B1` |
+| Group Detail (`group-detail.tsx`) | Join link, Share/Copy, Favorite toggle, Report modal (`report-modal.tsx`) | External `joinUrl`, `favorites/*`, `POST /api/reports/submit` | Public / Member (favorite) | Report `503` maintenance / `403` disabled; live Join/Favorite write requires live Auth/Firestore | **PASS** (API) / **NOT TESTED** (live Firestore write) | `G1`, `H5-B1`; live favorite/report write needs live Firebase |
+| FAQ (`faq.tsx`) | Accordion buttons + search filter | `GET /api/faqs` + local expanded ID state | Public | Expand/collapse verified | **PASS** | `H5-B4` |
+| Contact (`contact.tsx`) | Contact `<form>` (Name, Email, Subject, Message, Submit) | `POST /api/contacts/submit` | Public (`contactFormEnabled`) | Empty validation (`0` POSTs); `503` maintenance / `403` disabled | **PASS** | `H5-B5`, `G1` |
+| Complaint (`complaint.tsx`) | Grievance `<form>` (Submit) | `POST /api/complaints/submit` | Public (`complaintSystemEnabled`) | Empty validation (`0` POSTs); `503` maintenance / `403` disabled | **PASS** | `H5-B6`, `G1` |
+| Public Submit (`submit.tsx`) | Group submission `<form>`, `CityRequestInline`, logo upload | `GET/POST /api/groups/submit`, `POST /api/media/upload` | `submissionMode` (`closed`/`signin`/`public`) | Empty validation (`0` POSTs); closed/signin/public, Turnstile fail-closed, blocked emails, rate limits | **PASS** (mocked) / **NOT TESTED** (live Cloudinary/Turnstile) | `H5-B6`, `G2`, `test-submission-modes`; real Turnstile & Cloudinary upload need live keys |
+| Login (`login.tsx`) | Password login, Mobile OTP login, Forgot Password switch, Forgot Username switch, Google sign-in | Firebase Auth, `POST /api/auth/mobile-password-login`, `POST /api/auth/request-password-reset`, `POST /api/auth/recover-username` | Public | Forgot Password view switch verified; throttle/lockout/anti-enum logic tested in mocked unit suites; real Google popup & SMS OTP require live Firebase Auth | **PASS** (view/API logic) / **NOT TESTED** (live Auth/SMS) | `H5-B7`, `test-auth-flows-l3-l6`, `test-auth-responsive-a11y-l9` |
+| Register (`register.tsx`) | Registration `<form>`, `PasswordStrengthMeter`, CMS legal modals | Firebase Auth + `POST /api/auth/provision-user` | Public (`userRegistrationEnabled`) | Validation, strength rules, DOB check, CMS legal modal tested | **PASS** (mocked) / **NOT TESTED** (live Auth signup) | `H5-B1`, `test-registration-security`, `test-auth-responsive-a11y-l9` |
+| Action Handler (`acctmgmt.tsx`) & `verify-email.tsx` | Verify email, reset password, expired/invalid `"Send a new link"` form | Firebase Auth `applyActionCode`/`confirmPasswordReset`, `POST /api/auth/password-reset-confirmed` | Public (with `oobCode`) | `Referrer-Policy: no-referrer`, expired/invalid handling, 60s cooldown + hourly cap, `OVR-01/02/03` wording | **PASS** (mocked) / **NOT TESTED** (live `oobCode`) | `test-acctmgmt-auth-handler`, `test-auth-flows-l3-l6`, `test-policy-l1` |
+
+---
+
+## 4. Member Dashboard Interactive Controls (`dashboard.tsx` & `components/dashboard/`)
+
+All member dashboard components were statically audited (`0` dead buttons, `0` empty handlers, `0` toast-only handlers, `H5-S2`) and their gating & backend endpoints are covered by mocked suites. Full live click-through inside an authenticated session is **`NOT TESTED`** offline because it requires a live Firebase Auth token and Firestore instance.
+
+| Tab / Component | Primary Controls | API / Firestore Path | Permission | Status | Evidence / Reason |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `DashboardSidebar` / `MobileNav` | 12 tab buttons, `ThemeToggleButton`, Sign Out | Local tab state + `useLocation` + `logout()` | Authenticated member (`favoritesEnabled`, `contactFormEnabled`, `complaintSystemEnabled` gated) | **PASS** (static/gating) / **NOT TESTED** (live session) | `G1`, `H5-S2`, `test-all-panels-integration` |
+| `MyGroupsTab` / `RecentGroups` | Search, status filter, Edit link, Delete, Submit link | `groups` (owner), `POST /api/groups/*` | Owner | **NOT TESTED** (live browser) | Static `H5-S2` clean; live Firestore mutations require authenticated session |
+| `FavoritesTab` | View/Remove saved group | `favorites/*` | Owner (`favoritesEnabled`) | **NOT TESTED** (live browser) | Static `H5-S2` clean; requires live Auth/Firestore |
+| `ProfileTab` / `EditProfileModal` | Edit display name/bio/location, Save | `users/{uid}`, `POST /api/profile/sync-display-name` | Owner (`profileEditingEnabled`) | **PASS** (API) / **NOT TESTED** (live browser) | `G3` verifies 401/400/403/503/200 on `sync-display-name`; live UI needs Auth |
+| `SecurityTab` / `AccountSecuritySection` | Change password, `ChangeEmailModal`, `VerifyPhoneModal`, Delete account request | Firebase Auth + `POST /api/email-change/{request,resend,verify,cancel,session-refresh}`, `POST /api/profile/sync-phone`, `POST /api/account/delete` | Owner (re-authenticated) | **PASS** (API logic) / **NOT TESTED** (live Auth/SMS/email) | `test-email-change-regression`, `test-account-flows-f4`, `test-account-webmaster-l7-l8`, `G1` |
+| `SettingsTab` | Notification & privacy preference toggles (3 toggles) | `users/{uid}` preferences | Owner | **NOT TESTED** (live browser) | Static `H5-S2` clean; requires live Auth/Firestore |
+| `NotificationsTab` / `ActivityTab` | Mark read / Refresh auth activity log | `notifications/*`, `GET /api/auth/activity` | Owner | **PASS** (API) / **NOT TESTED** (live browser) | `test-account-webmaster-l7-l8` verifies self-only `/api/auth/activity` |
+| `MessagesTab` / `ComplaintTab` / `HelpTab` | Contact/complaint submit forms, help links | `POST /api/contacts/submit`, `POST /api/complaints/submit` | Owner | **PASS** (API) / **NOT TESTED** (live browser) | `G1` verifies server gates; live browser needs Auth |
+
+---
+
+## 5. Webmaster Console Interactive Controls (`pages/admin-*.tsx` & `components/admin/`)
+
+All 9 Webmaster console pages and 15 `admin-settings.tsx` sub-tabs were statically audited (`0` dead buttons, `0` empty handlers, `0` toast-only handlers, `H5-S2`), and server endpoints were tested via mocked handlers. Full authenticated browser click-through is **`NOT TESTED`** offline because it requires a live Webmaster Firebase Auth token (`test-webmaster-panel-behavior.cjs` and `test-3-identity-authorization.cjs` are blocked offline).
+
+| Page / Component | Primary Controls | API / Firestore Path | Permission | Status | Evidence / Reason |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `AdminConsoleUI` | 9 primary sidebar tabs, mobile drawer, Sign Out | `<Link>` + `logout()` | `webmasterOnly` | **PASS** (redirect/static) / **NOT TESTED** (live UI) | `H5-B8`, `H5-S2` |
+| `admin-overview.tsx` | Queue links, platform chart | `groups`, `users`, `reports`, `contacts` | `webmasterOnly` | **NOT TESTED** (live UI) | Static `H5-S2` clean; requires live Webmaster Auth |
+| `admin-groups.tsx` | Approve, Reject, Hide, Feature, Delete, Link check, Filters | `POST /api/admin/groups/*` | `webmasterOnly` | **NOT TESTED** (live UI) | Static `H5-S2` clean; requires live Webmaster Auth |
+| `admin-users.tsx` | Suspend (24h/7d/30d/90d), Ban, Reactivate, Delete, Reject deletion, Unlock throttle, Backfill/Reissue username | `POST /api/admin/users/*` | `webmasterOnly` | **PASS** (API logic) / **NOT TESTED** (live UI) | `test-account-webmaster-l7-l8`, `test-identity-l2` |
+| `admin-categories.tsx` | CRUD Categories, Platforms, Content Types, Languages | `POST /api/admin/taxonomy/*` / Firestore | `webmasterOnly` | **NOT TESTED** (live UI) | Static `H5-S2` clean; requires live Webmaster Auth |
+| `admin-locations.tsx` | Toggle States/Districts/Cities, approve/reject `cityRequests` | `POST /api/admin/locations/*` / Firestore | `webmasterOnly` | **PASS** (masking logic) / **NOT TESTED** (live UI) | `test-location-and-filters`, `G1` |
+| `admin-reports.tsx` / `admin-contacts.tsx` | Resolve/Dismiss reports, reply/close contacts & complaints | `POST /api/admin/{reports,contacts,complaints}/*` | `webmasterOnly` | **NOT TESTED** (live UI) | Static `H5-S2` clean; requires live Webmaster Auth |
+| `admin-notifications.tsx` / `EmailTemplatesStudio.tsx` | Broadcasts, 11 transactional email templates editor, own-email test send, queue retry | `POST /api/admin/email-templates`, `POST /api/admin/mail/{status,test,retry}` | `webmasterOnly` | **PASS** (API/template logic) / **NOT TESTED** (live email/UI) | `test-email-design-f3`, `test-mail-core-f2`, `test-account-webmaster-l7-l8` |
+| `admin-settings.tsx` | 15 sub-tabs (incl. `themePolicy.mode` `<select>` + lock checkbox, `Email & Quotas`, CMS pages via `CmsPageEditorModal`, FAQ/Help CRUD, `RestoreDefaultSettingsDialog`, Global Save) | `GET/POST /api/admin/settings`, `POST /api/admin/settings/reset`, `POST /api/admin/cms/*`, `GET /api/admin/readiness`, `GET /api/media/usage` | `webmasterOnly` | **PASS** (API/validation/draft guard) / **NOT TESTED** (live UI) | `H5-S3` (draft wrapper bug fixed), `H5-A3..A5`, `test-settings-registry`, `test-settings-reset`, `test-gate1-cms`, `test-readiness-and-submission-f1` |
+
+---
+
+## 6. API Endpoints & Security Rules Verification
+
+| Endpoint / Artifact | Check | Status | Test ID |
+| :--- | :--- | :--- | :--- |
+| `GET /api/public/site-settings` | `200` strict allowlist (`themePolicy` + public display fields), zero PII/secrets | **PASS** | `H5-A1` |
+| `GET /api/public/site-settings` | `500` + `Cache-Control: no-store` + `themePolicy: { mode: "system", locked: false }` on failure | **PASS** | `H5-A2` |
+| `GET/POST /api/admin/settings` | `401` unauthenticated, `403` non-webmaster, `0` writes | **PASS** | `H5-A3` |
+| `POST /api/admin/settings` | `400` on invalid `themePolicy.mode`, `0` writes | **PASS** | `H5-A4` |
+| `POST /api/admin/settings` | `200` migrates legacy `websiteTheme: "dark"` -> `{ mode: "dark", locked: true }`, strips retired key, writes `audit_logs` | **PASS** | `H5-A5` |
+| `POST /api/admin/settings/reset` | Auth, confirmation phrase, 30-key restore, Tier-3 preservation, `themePolicy` reset | **PASS** | `test-settings-reset` |
+| `firestore.rules` (root & `artifacts/linkcloud/`) | Byte-identical (`30,903` B, untouched in H0–H6), isolation rules | **PASS** (static) / **NOT TESTED** (live emulator) | `sync-rules.cjs --check`, `test-rules-isolation-f8`; live emulator test `test-firestore-security-behavior.cjs` blocked offline |

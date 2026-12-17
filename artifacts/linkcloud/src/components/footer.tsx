@@ -13,7 +13,7 @@ import {
 } from "react-icons/si";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { useSiteStats } from "@/hooks/useSiteStats";
+import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { PlatformIcon } from "@/components/platform-icon";
 import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
@@ -28,10 +28,10 @@ import { slugifySeoSegment } from "@/lib/seo-builder";
 
 export default function Footer() {
   const [location] = useLocation();
-  const { settings } = useSiteSettings();
+  const { settings, settingsReady } = useSiteSettings();
   const { mode: submissionMode } = useSubmissionMode();
   const { user, isWebmaster } = useAuth();
-  const { enabledPlatforms } = useSiteStats();
+  const { activePlatforms: enabledPlatforms } = useTaxonomy();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
   const year = new Date().getFullYear();
@@ -113,9 +113,16 @@ export default function Footer() {
               </div>
               <span className="font-bold text-lg tracking-tight text-foreground">{siteName}</span>
             </Link>
-            <p className="text-sm text-muted-foreground leading-relaxed max-w-xs">
-              {footerDesc}
-            </p>
+            {settingsReady ? (
+              <p className="text-sm text-muted-foreground leading-relaxed max-w-xs">
+                {footerDesc}
+              </p>
+            ) : (
+              <div className="space-y-2 max-w-xs" aria-label="Loading site description">
+                <div className="h-3.5 w-full rounded skeleton-shimmer" />
+                <div className="h-3.5 w-4/5 rounded skeleton-shimmer" />
+              </div>
+            )}
 
             {(canShowContactEmail || canShowSupportEmail || canShowPhone || canShowWhatsApp || canShowAddress || canShowHours || canShowWebsite) && (
               <div className="space-y-1.5 text-sm">
@@ -395,7 +402,11 @@ export default function Footer() {
 
         {/* Bottom bar */}
         <div className="border-t border-border mt-12 pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
-          <p className="text-center sm:text-left break-words min-w-0">{copyright}</p>
+          {settingsReady ? (
+            <p className="text-center sm:text-left break-words min-w-0">{copyright}</p>
+          ) : (
+            <div className="h-3.5 w-52 rounded skeleton-shimmer" aria-label="Loading copyright" />
+          )}
           <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-sans">
             {!isWebmaster && (
               <>

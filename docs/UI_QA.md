@@ -31,7 +31,7 @@ Verified by `scripts/test-ui-ux-g5.cjs` (all passing):
 
 ### Coverage
 - **8 Viewports:** `360x800`, `390x844`, `412x915`, `768x1024`, `1024x768`, `1280x800`, `1440x900`, `1920x1080`
-- **2 Themes:** `light`, `dark` (seeded via `lc_cached_site_settings.websiteTheme`, `lc_user_theme_preference`, and Playwright `colorScheme`)
+- **2 Themes:** `light`, `dark` (seeded via `lc_cached_site_settings.themePolicy`, `lc_user_theme_preference`, and Playwright `colorScheme`)
 - **8 Routes:** `/`, `/groups`, `/login`, `/register`, `/submit`, `/about`, `/faq`, `/contact`
 - **Total Combinations Checked:** `8 × 2 × 8 = 128`
 
@@ -82,3 +82,17 @@ Because automated DOM/CSS checks cannot substitute for human inspection, the own
 - Verify `Plus Jakarta Sans` and `JetBrains Mono` load cleanly in both light and dark modes.
 - Visually inspect charts, modals, toast notifications, and the `/submit` form on one real phone (including notch/safe-area spacing) and one desktop monitor.
 - Confirm dynamic user-uploaded images (group logos, avatars) load from Cloudinary without broken thumbnails.
+
+---
+
+## 7. H1–H5 Theme, Pre-Hydration, Load-Speed & Wiring Addendum
+
+All checks below ran in headless Chromium against `artifacts/linkcloud/dist` using **mocked local network responses only** (`0` live Firebase/Cloudflare/external calls). **No real production network speed was measured, no manual visual review was performed, and no claims are made about live behavior, email delivery, or Google indexing.**
+
+| Suite | Scope | Result |
+| :--- | :--- | :--- |
+| `scripts/test-theme-policy-h1.cjs` | `{system, light, dark unlocked, dark locked} × {OS light, OS dark} × {no cache, stale locked dark, delayed 8s, request fails}` (`32` combos), `8` early-frame checks, `4` unit checks, `5` special checks (frame-0 edge override of stale cache w/ `<=1` class mutation, live OS `prefers-color-scheme` switch, unlocked toggle persistence, fail-open to OS light, confirmed-locked toggle toast `"Theme is fixed by the site admin"` + `aria-disabled="true"`). `0` toasts on load across all 32 combos. | **49 passed, 0 failed** |
+| `scripts/test-prehydration-and-hero-h2-h3.cjs` | `javaScriptEnabled: false` sr-only fallback (`<=1×1` px, not `display:none`, crawlable `<h1>`/`<p>`/`/groups`), legacy `28 states, 50+` rewriting, count omission when empty, `#lc-initial-state` zero PII/secret leakage, cold-load neutral skeletons (`h1Count=1`), hydrated H1/subtitle byte-for-byte parity with SSR & `10` enabled platforms of `12` (`0` skeletons, `4` cards). | **6 passed, 0 failed** |
+| `scripts/test-load-speed-h4.cjs` | Identical mocked latencies (`getDoc` `100ms`, `listCollection` `120ms`, `queryApprovedGroups` `150ms`, `queryDisabledLocations` `80ms`): Edge `/` `269ms -> 168ms`, `8 -> 7` calls, sequential waterfall `true -> false`, `fetchedDistricts` `true -> false`; Browser `/` `dark -> light`, `groupCardCount` `0 -> 4`, redundant `/api/faqs` fetch `true -> false`, `/ -> /groups` navigation OK. | **4 passed, 0 failed** |
+| `scripts/test-wiring-crawler.cjs` | `21` routes without ErrorBoundary, desktop & mobile theme toggle, home search navigation, `/faq` accordion toggle, empty-form validation on `/contact`/`/complaint`/`/submit`, `/login` Forgot Password view switch, `/dashboard` & `/webmaster` unauthenticated redirects, mobile drawer open/Escape close, static singleton & zero-dead-button sweep (`83` files), mocked CF API auth/permission/schema tests. `0` `pageerror`, `0` `unhandledrejection`, `0` leaks. | **18 passed, 0 failed** |
+

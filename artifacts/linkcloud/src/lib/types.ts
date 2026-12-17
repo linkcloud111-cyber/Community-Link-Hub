@@ -1,4 +1,5 @@
 import { Timestamp } from "firebase/firestore";
+import type { ThemePolicy } from "./theme-policy";
 
 export type Platform = string;
 
@@ -406,7 +407,7 @@ export interface SiteSettings {
   heroButtonLink: string;
   footerDescription: string;
   copyrightText: string;
-  websiteTheme: "light" | "dark" | "system";
+  themePolicy: ThemePolicy;
   maintenanceMode: boolean;
   maintenanceMessage?: string;
 

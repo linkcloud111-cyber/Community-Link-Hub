@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useCallback, type SetStateAction } from "react";
 import { useLocation } from "wouter";
 import {
   getAuditLogs,
@@ -290,8 +290,12 @@ export default function AdminSettings() {
   }, []);
 
   // Site Settings Draft State synced from authoritative SiteSettingsContext
-  const [settings, setSettings] = useState<SiteSettings>(() => liveSettings);
+  const [settings, setSettingsRaw] = useState<SiteSettings>(() => liveSettings);
   const [hasUnsavedDraft, setHasUnsavedDraft] = useState(false);
+  const setSettings = useCallback((updater: SetStateAction<SiteSettings>) => {
+    setHasUnsavedDraft(true);
+    setSettingsRaw(updater);
+  }, []);
   const [restoreDialogOpen, setRestoreDialogOpen] = useState(false);
   const [lastResetSummary, setLastResetSummary] =
     useState<SettingsResetApiResponse | null>(null);
@@ -309,7 +313,7 @@ export default function AdminSettings() {
 
   useEffect(() => {
     if (!hasUnsavedDraft) {
-      setSettings(normalizeSiteSettings(liveSettings));
+      setSettingsRaw(normalizeSiteSettings(liveSettings));
     }
   }, [liveSettings, hasUnsavedDraft]);
 
@@ -375,7 +379,7 @@ export default function AdminSettings() {
         toast.warning(
           "Cloudinary usage crossed the auto-pause threshold. New uploads have been paused automatically."
         );
-        setSettings((s) => ({
+        setSettingsRaw((s) => ({
           ...s,
           cloudinarySettings: {
             ...(s.cloudinarySettings || {}),
@@ -1315,20 +1319,46 @@ export default function AdminSettings() {
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       <AdminField label="Website Theme">
-                        <select
-                          value={settings.websiteTheme}
-                          onChange={(e) =>
-                            setSettings((s) => ({
-                              ...s,
-                              websiteTheme: e.target.value as any,
-                            }))
-                          }
-                          className={ADMIN_SELECT_CLASS}
-                        >
-                          <option value="dark">Dark Theme</option>
-                          <option value="light">Light Theme</option>
-                          <option value="system">System Preference</option>
-                        </select>
+                        <div className="space-y-2">
+                          <select
+                            value={settings.themePolicy?.mode ?? "system"}
+                            onChange={(e) => {
+                              const nextMode = e.target.value as "system" | "light" | "dark";
+                              setHasUnsavedDraft(true);
+                              setSettings((s) => ({
+                                ...s,
+                                themePolicy: {
+                                  mode: nextMode,
+                                  locked: Boolean(s.themePolicy?.locked),
+                                },
+                              }));
+                            }}
+                            className={ADMIN_SELECT_CLASS}
+                          >
+                            <option value="system">System Preference</option>
+                            <option value="light">Light Theme</option>
+                            <option value="dark">Dark Theme</option>
+                          </select>
+                          <label className="flex items-center gap-2 text-xs text-muted-foreground cursor-pointer select-none min-h-9">
+                            <input
+                              type="checkbox"
+                              checked={Boolean(settings.themePolicy?.locked)}
+                              onChange={(e) => {
+                                const nextLocked = e.target.checked;
+                                setHasUnsavedDraft(true);
+                                setSettings((s) => ({
+                                  ...s,
+                                  themePolicy: {
+                                    mode: s.themePolicy?.mode ?? "system",
+                                    locked: nextLocked,
+                                  },
+                                }));
+                              }}
+                              className="h-4 w-4 rounded border-border accent-primary"
+                            />
+                            <span>Lock theme (prevent visitors from toggling)</span>
+                          </label>
+                        </div>
                       </AdminField>
 
                       <AdminField label="Primary Brand Color">
@@ -1337,22 +1367,24 @@ export default function AdminSettings() {
                             type="color"
                             aria-label="Primary Brand Color Picker"
                             value={/^#[0-9a-fA-F]{6}$/.test(settings.primaryColor || "") ? settings.primaryColor : DEFAULT_SITE_SETTINGS.primaryColor}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              setHasUnsavedDraft(true);
                               setSettings((s) => ({
                                 ...s,
                                 primaryColor: e.target.value,
-                              }))
-                            }
+                              }));
+                            }}
                             className="h-10 w-12 rounded-lg border border-border bg-background p-1 cursor-pointer shrink-0"
                           />
                           <input
                             value={settings.primaryColor || DEFAULT_SITE_SETTINGS.primaryColor}
-                            onChange={(e) =>
+                            onChange={(e) => {
+                              setHasUnsavedDraft(true);
                               setSettings((s) => ({
                                 ...s,
                                 primaryColor: e.target.value,
-                              }))
-                            }
+                              }));
+                            }}
                             maxLength={7}
                             placeholder={DEFAULT_SITE_SETTINGS.primaryColor}
                             className={ADMIN_INPUT_MONO_CLASS}
@@ -1360,12 +1392,13 @@ export default function AdminSettings() {
                           <AdminActionButton
                             variant="subtle"
                             size="sm"
-                            onClick={() =>
+                            onClick={() => {
+                              setHasUnsavedDraft(true);
                               setSettings((s) => ({
                                 ...s,
                                 primaryColor: DEFAULT_SITE_SETTINGS.primaryColor,
-                              }))
-                            }
+                              }));
+                            }}
                             title={`Reset to default ${DEFAULT_SITE_SETTINGS.primaryColor}`}
                           >
                             Reset
@@ -1384,12 +1417,13 @@ export default function AdminSettings() {
                     <AdminField label="Homepage Hero Title">
                       <input
                         value={settings.heroTitle}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setHasUnsavedDraft(true);
                           setSettings((s) => ({
                             ...s,
                             heroTitle: e.target.value,
-                          }))
-                        }
+                          }));
+                        }}
                         className={ADMIN_INPUT_CLASS}
                       />
                     </AdminField>
@@ -1397,12 +1431,13 @@ export default function AdminSettings() {
                     <AdminField label="Homepage Hero Subtitle">
                       <textarea
                         value={settings.heroSubtitle}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          setHasUnsavedDraft(true);
                           setSettings((s) => ({
                             ...s,
                             heroSubtitle: e.target.value,
-                          }))
-                        }
+                          }));
+                        }}
                         rows={3}
                         className={ADMIN_TEXTAREA_CLASS}
                       />
