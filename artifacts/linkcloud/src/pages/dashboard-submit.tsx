@@ -671,8 +671,9 @@ export default function DashboardSubmit() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
               {/* FIELD 3: Category * */}
               <div>
-                <label className={labelClass}>3. Category *</label>
+                <label htmlFor="dash-submit-category" className={labelClass}>3. Category *</label>
                 <select
+                  id="dash-submit-category"
                   required
                   value={categoryId}
                   onChange={(e) => setCategoryId(e.target.value)}
@@ -689,8 +690,9 @@ export default function DashboardSubmit() {
 
               {/* FIELD 4: Content Type * */}
               <div>
-                <label className={labelClass}>4. Content Type *</label>
+                <label htmlFor="dash-submit-content-type" className={labelClass}>4. Content Type *</label>
                 <select
+                  id="dash-submit-content-type"
                   required
                   value={contentType}
                   onChange={(e) => setContentType(e.target.value)}
@@ -706,8 +708,9 @@ export default function DashboardSubmit() {
 
               {/* FIELD 5: Language * */}
               <div>
-                <label className={labelClass}>5. Language *</label>
+                <label htmlFor="dash-submit-language" className={labelClass}>5. Language *</label>
                 <select
+                  id="dash-submit-language"
                   required
                   value={language}
                   onChange={(e) => setLanguage(e.target.value)}
@@ -885,8 +888,9 @@ export default function DashboardSubmit() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
             {/* FIELD 9: State * */}
             <div>
-              <label className={labelClass}>9. State *</label>
+              <label htmlFor="dash-submit-state" className={labelClass}>9. State *</label>
               <select
+                id="dash-submit-state"
                 required
                 value={state}
                 onChange={(e) => {
@@ -907,8 +911,9 @@ export default function DashboardSubmit() {
 
             {/* FIELD 10: District * */}
             <div>
-              <label className={labelClass}>10. District *</label>
+              <label htmlFor="dash-submit-district" className={labelClass}>10. District *</label>
               <select
+                id="dash-submit-district"
                 required
                 disabled={!state}
                 value={district}
@@ -929,9 +934,10 @@ export default function DashboardSubmit() {
 
             {/* FIELD 11: City * */}
             <div>
-              <label className={labelClass}>11. City *</label>
+              <label htmlFor="dash-submit-city" className={labelClass}>11. City *</label>
               {cities.length > 0 ? (
                 <select
+                  id="dash-submit-city"
                   required
                   disabled={!state || !district}
                   value={city}
@@ -950,6 +956,7 @@ export default function DashboardSubmit() {
                 </select>
               ) : (
                 <input
+                  id="dash-submit-city"
                   required
                   disabled={!state || !district}
                   value={city}
@@ -1005,8 +1012,9 @@ export default function DashboardSubmit() {
 
             {/* FIELD 13: Minimum Age (Optional) */}
             <div>
-              <label className={labelClass}>13. Minimum Age (Optional)</label>
+              <label htmlFor="dash-submit-minimum-age" className={labelClass}>13. Minimum Age (Optional)</label>
               <select
+                id="dash-submit-minimum-age"
                 value={minimumAge}
                 onChange={(e) => setMinimumAge(e.target.value)}
                 className={`${inputClass} cursor-pointer`}

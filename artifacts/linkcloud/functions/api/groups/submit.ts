@@ -279,6 +279,14 @@ export async function onRequestPost(context: {
 
     const mode = resolveSubmissionMode(siteSettings);
     if (!isWebmaster) {
+      if (siteSettings?.maintenanceMode === true) {
+        const maintMsg =
+          typeof siteSettings?.maintenanceMessage === "string" &&
+          siteSettings.maintenanceMessage.trim()
+            ? siteSettings.maintenanceMessage.trim()
+            : "LinkCloud is currently under maintenance. Please try again shortly.";
+        return fail(maintMsg, 503, { code: "MAINTENANCE_MODE" });
+      }
       if (mode === "closed") {
         const pausedMsg =
           typeof siteSettings?.submissionsClosedMessage === "string" &&

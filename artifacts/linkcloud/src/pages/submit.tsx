@@ -899,13 +899,14 @@ export default function Submit() {
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
               {/* FIELD 3: Category * */}
               <div>
-                <label className={labelClass}>3. Category *</label>
+                <label htmlFor="submit-category" className={labelClass}>3. Category *</label>
                 {loadingCats ? (
                   <div className={`${inputClass} flex items-center gap-2 text-muted-foreground`}>
                     <Loader2 className="w-4 h-4 animate-spin" /> Loading...
                   </div>
                 ) : (
                   <select
+                    id="submit-category"
                     required
                     value={form.categoryId}
                     onChange={(e) => update("categoryId", e.target.value)}
@@ -923,8 +924,9 @@ export default function Submit() {
 
               {/* FIELD 4: Content Type * */}
               <div>
-                <label className={labelClass}>4. Content Type *</label>
+                <label htmlFor="submit-content-type" className={labelClass}>4. Content Type *</label>
                 <select
+                  id="submit-content-type"
                   required
                   value={form.contentType}
                   onChange={(e) => update("contentType", e.target.value)}
@@ -940,8 +942,9 @@ export default function Submit() {
 
               {/* FIELD 5: Language * */}
               <div>
-                <label className={labelClass}>5. Language *</label>
+                <label htmlFor="submit-language" className={labelClass}>5. Language *</label>
                 <select
+                  id="submit-language"
                   required
                   value={form.language}
                   onChange={(e) => update("language", e.target.value)}
@@ -1126,8 +1129,9 @@ export default function Submit() {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-5">
             {/* FIELD 9: State * */}
             <div>
-              <label className={labelClass}>9. State *</label>
+              <label htmlFor="submit-state" className={labelClass}>9. State *</label>
               <select
+                id="submit-state"
                 required
                 value={form.state}
                 onChange={(e) => {
@@ -1146,8 +1150,9 @@ export default function Submit() {
 
             {/* FIELD 10: District * */}
             <div>
-              <label className={labelClass}>10. District *</label>
+              <label htmlFor="submit-district" className={labelClass}>10. District *</label>
               <select
+                id="submit-district"
                 required
                 value={form.district}
                 onChange={(e) => setForm((f) => ({ ...f, district: e.target.value, city: "" }))}
@@ -1165,9 +1170,10 @@ export default function Submit() {
 
             {/* FIELD 11: City * */}
             <div>
-              <label className={labelClass}>11. City *</label>
+              <label htmlFor="submit-city" className={labelClass}>11. City *</label>
               {cities.length > 0 ? (
                 <select
+                  id="submit-city"
                   required
                   value={form.city}
                   disabled={!form.state || !form.district}
@@ -1186,6 +1192,7 @@ export default function Submit() {
                 </select>
               ) : (
                 <input
+                  id="submit-city"
                   required
                   disabled={!form.state || !form.district}
                   value={form.city}
@@ -1241,8 +1248,9 @@ export default function Submit() {
 
             {/* FIELD 13: Minimum Age (Optional) */}
             <div>
-              <label className={labelClass}>13. Minimum Age (Optional)</label>
+              <label htmlFor="submit-minimum-age" className={labelClass}>13. Minimum Age (Optional)</label>
               <select
+                id="submit-minimum-age"
                 value={form.minimumAge}
                 onChange={(e) => update("minimumAge", e.target.value)}
                 className={`${inputClass} cursor-pointer`}

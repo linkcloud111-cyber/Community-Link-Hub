@@ -523,7 +523,7 @@ export async function buildDynamicSitemapResult(
     const indexableGroups = rawGroups.filter((group) =>
       isApprovedPublicActiveGroup(group, disabledStateSet, disabledDistrictSet, disabledCitySet)
     );
-    const fs = settings.filterSettings || {};
+    const fs: Record<string, any> = settings.filterSettings || {};
 
     // Optional stage: clean /category/:slug URLs (requires >= MIN_INDEXABLE_GROUPS approved active groups)
     if (fs.categoryFilterEnabled !== false) {

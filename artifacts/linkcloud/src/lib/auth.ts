@@ -27,7 +27,7 @@ import {
   type ConfirmationResult,
   type ActionCodeSettings,
 } from "firebase/auth";
-import { auth, db, setupRecaptcha } from "./firebase";
+import { auth, db, getConfiguredFirebaseAuthDomain, setupRecaptcha } from "./firebase";
 import { toast } from "sonner";
 import {
   collection,
@@ -101,7 +101,7 @@ export async function safeSendEmailVerification(
   continuePath: string
 ): Promise<void> {
   const origin = getAppBaseUrl();
-  const authDomain = auth.config?.authDomain || "linkcloud-5bb2f.firebaseapp.com";
+  const authDomain = auth.config?.authDomain || getConfiguredFirebaseAuthDomain();
   const targetUser = auth.currentUser || user;
 
   try {
@@ -147,18 +147,20 @@ export async function safeSendEmailVerification(
     }
   }
 
-  try {
-    const settings: ActionCodeSettings = {
-      url: `https://${authDomain}${continuePath}`,
-      handleCodeInApp: true,
-    };
-    await execSend(settings);
-    return;
-  } catch (err: any) {
-    const code = err?.code || "";
-    const msg = String(err?.message || "");
-    if (code !== "auth/unauthorized-continue-uri" && !msg.includes("unauthorized-continue-uri")) {
-      throw err;
+  if (authDomain) {
+    try {
+      const settings: ActionCodeSettings = {
+        url: `https://${authDomain}${continuePath}`,
+        handleCodeInApp: true,
+      };
+      await execSend(settings);
+      return;
+    } catch (err: any) {
+      const code = err?.code || "";
+      const msg = String(err?.message || "");
+      if (code !== "auth/unauthorized-continue-uri" && !msg.includes("unauthorized-continue-uri")) {
+        throw err;
+      }
     }
   }
 
@@ -171,7 +173,7 @@ export async function safeSendPasswordResetEmail(
   continuePath: string
 ): Promise<void> {
   const origin = getAppBaseUrl();
-  const authDomain = authInstance.config?.authDomain || "linkcloud-5bb2f.firebaseapp.com";
+  const authDomain = authInstance.config?.authDomain || getConfiguredFirebaseAuthDomain();
 
   try {
     const settings: ActionCodeSettings = {
@@ -188,18 +190,20 @@ export async function safeSendPasswordResetEmail(
     }
   }
 
-  try {
-    const settings: ActionCodeSettings = {
-      url: `https://${authDomain}${continuePath}`,
-      handleCodeInApp: true,
-    };
-    await sendPasswordResetEmail(authInstance, email, settings);
-    return;
-  } catch (err: any) {
-    const code = err?.code || "";
-    const msg = String(err?.message || "");
-    if (code !== "auth/unauthorized-continue-uri" && !msg.includes("unauthorized-continue-uri")) {
-      throw err;
+  if (authDomain) {
+    try {
+      const settings: ActionCodeSettings = {
+        url: `https://${authDomain}${continuePath}`,
+        handleCodeInApp: true,
+      };
+      await sendPasswordResetEmail(authInstance, email, settings);
+      return;
+    } catch (err: any) {
+      const code = err?.code || "";
+      const msg = String(err?.message || "");
+      if (code !== "auth/unauthorized-continue-uri" && !msg.includes("unauthorized-continue-uri")) {
+        throw err;
+      }
     }
   }
 

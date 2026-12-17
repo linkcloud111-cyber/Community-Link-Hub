@@ -8,7 +8,12 @@ import { TaxonomyProvider } from '@/contexts/TaxonomyContext';
 import { LocationProvider } from '@/contexts/LocationContext';
 import { SiteSettingsProvider, useSiteSettings } from '@/contexts/SiteSettingsContext';
 import { logout } from '@/lib/auth';
-import { auth } from '@/lib/firebase';
+import {
+  auth,
+  firebaseConfigError,
+  isFirebaseConfigured,
+  missingFirebaseEnvKeys,
+} from '@/lib/firebase';
 import { Loader2, AlertTriangle, RefreshCw, Wrench, ShieldAlert } from 'lucide-react';
 import React, { lazy, Suspense, Component, type ReactNode } from 'react';
 
@@ -137,7 +142,7 @@ class RouteErrorBoundary extends Component<
               this.setState({ hasError: false, error: null });
               window.location.reload();
             }}
-            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-purple-600 text-white font-semibold hover:bg-purple-700 transition shadow-sm"
+            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90 transition shadow-sm"
           >
             <RefreshCw className="w-4 h-4" />
             Reload Page
@@ -177,7 +182,7 @@ function BlockedAccountScreen({
   restriction,
   onLogout,
 }: {
-  restriction: { status: "suspended" | "banned" | "deleted"; reason: string; suspendedUntil?: string | number | null };
+  restriction: { status: "suspended" | "banned" | "deleted" | "locked"; reason: string; suspendedUntil?: string | number | null };
   onLogout: () => void;
 }) {
   const { settings } = useSiteSettings();
@@ -191,6 +196,8 @@ function BlockedAccountScreen({
       ? "Permanently Banned"
       : restriction.status === "suspended"
       ? "Account Suspended"
+      : restriction.status === "locked"
+      ? "Account Temporarily Locked"
       : "Account Deleted";
 
   const untilLabel = restriction.suspendedUntil
@@ -401,7 +408,7 @@ function Router() {
   const routeContent = showGlobalMaintenance ? (
     <div className="min-h-[70vh] flex flex-col items-center justify-center text-center p-6 space-y-6">
       <div className="w-20 h-20 rounded-full bg-amber-500/10 text-amber-500 flex items-center justify-center border border-amber-500/20 shadow-xl">
-        <Wrench className="w-10 h-10 animate-bounce" />
+        <Wrench className="w-10 h-10 animate-bounce motion-reduce:animate-none" />
       </div>
       <div className="max-w-md space-y-2">
         <h1 className="text-3xl font-extrabold text-foreground">Under Maintenance</h1>
@@ -519,7 +526,7 @@ function Router() {
     <div className="flex flex-col min-h-screen bg-background relative overflow-x-clip text-foreground">
       {/* Abstract Background Elements */}
       <div className="fixed inset-0 z-[-1] pointer-events-none">
-        <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-primary/20 rounded-full blur-[120px] mix-blend-screen opacity-50 dark:opacity-20 animate-pulse duration-[10s]" />
+        <div className="absolute top-0 left-1/4 w-[500px] h-[500px] bg-primary/20 rounded-full blur-[120px] mix-blend-screen opacity-50 dark:opacity-20 animate-pulse motion-reduce:animate-none duration-[10s]" />
         <div className="absolute bottom-0 right-1/4 w-[600px] h-[600px] bg-blue-500/20 rounded-full blur-[150px] mix-blend-screen opacity-50 dark:opacity-20" />
       </div>
 
@@ -558,7 +565,52 @@ function ThemedApp() {
   );
 }
 
+function MissingFirebaseConfigScreen() {
+  return (
+    <div
+      role="alert"
+      className="min-h-screen flex flex-col items-center justify-center bg-background text-foreground p-6 text-center"
+    >
+      <div className="max-w-lg w-full rounded-2xl border border-border bg-card p-8 shadow-lg space-y-5">
+        <div className="mx-auto w-14 h-14 rounded-2xl bg-destructive/10 text-destructive flex items-center justify-center">
+          <AlertTriangle className="w-7 h-7" />
+        </div>
+        <div className="space-y-2">
+          <h1 className="text-2xl font-bold tracking-tight">Configuration Required</h1>
+          <p className="text-sm text-muted-foreground leading-relaxed">
+            {firebaseConfigError ||
+              'Firebase client configuration is missing. Configure the required environment variables and rebuild before serving this site.'}
+          </p>
+        </div>
+        {missingFirebaseEnvKeys.length > 0 && (
+          <div className="rounded-xl border border-border bg-muted/40 p-4 text-left space-y-1.5">
+            <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+              Missing variable names
+            </p>
+            <ul className="font-mono text-xs text-foreground space-y-1">
+              {missingFirebaseEnvKeys.map((key) => (
+                <li key={key}>{key}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90 transition"
+        >
+          <RefreshCw className="w-4 h-4" />
+          Reload Page
+        </button>
+      </div>
+    </div>
+  );
+}
+
 function App() {
+  if (!isFirebaseConfigured) {
+    return <MissingFirebaseConfigScreen />;
+  }
   return (
     <QueryClientProvider client={queryClient}>
       <SiteSettingsProvider>

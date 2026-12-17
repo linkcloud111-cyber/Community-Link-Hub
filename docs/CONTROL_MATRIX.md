@@ -1,0 +1,224 @@
+# LinkCloud Control Matrix (G1)
+
+Single-source-of-truth inventory of every route, navigation entry, member dashboard tab, Webmaster console tab, Settings & SEO sub-tab, and all **97** `DEFAULT_SITE_SETTINGS` keys + **11** `DEFAULT_FILTER_SETTINGS` keys (`settings/site`).
+
+**Canonical origin:** `https://community-link-hub.pages.dev`  
+**Single settings provider:** `SiteSettingsProvider` (`artifacts/linkcloud/src/contexts/SiteSettingsContext.tsx`)  
+**Settings persistence endpoint:** `POST /api/admin/settings` (writes `settings/site` + `audit_logs`)  
+**Settings restore endpoint:** `POST /api/admin/settings/reset` (manifest in `artifacts/linkcloud/src/lib/reset-manifest.ts`; requires exact confirmation phrase `RESET LINKCLOUD SETTINGS` + `operationId`)
+
+---
+
+## 1. Application Routes (`artifacts/linkcloud/src/App.tsx`)
+
+| Area | Route(s) | Role | Edge SEO / Crawling | Verification |
+| :--- | :--- | :--- | :--- | :--- |
+| Home | `/` | Public | `index, follow` (`503` in `maintenanceMode`) | `test-edge-middleware`, `test-browser-seo`, `G5` |
+| Directory | `/groups` | Public (gated by `publicDirectoryEnabled`) | `index, follow` | `test-edge-middleware`, `G5` |
+| Taxonomy & Geo Hubs | `/category/:slug`, `/platform/:slug`, `/state/:slug`, `/district/:slug` | Public (gated by `filterSettings.*`) | `index, follow` if `>= MIN_INDEXABLE_GROUPS` (3); else `noindex` | `test-seo-keyword-drafts`, `test-edge-middleware` |
+| Group Detail | `/groups/:id` | Public (approved & non-hidden only) | `index, follow` for approved active; `404` if missing | `test-edge-middleware`, `test-structured-data` |
+| Auth & Action Handler | `/login`, `/register`, `/verify-email`, `/acctmgmt`, `/email-action`, `/verify-handler` | Public / Member | `noindex, nofollow`, `Referrer-Policy: no-referrer` on action routes | `test-acctmgmt-auth-handler`, `test-auth-responsive-a11y-l9` |
+| Editorial & Legal CMS | `/about`, `/faq`, `/help`, `/privacy`, `/terms`, `/dmca`, `/disclaimer` | Public | `index, follow` when published / static | `test-gap-closure-sitemap-cms`, `test-browser-seo` |
+| Contact & Grievance | `/contact`, `/complaint` | Public (gated by `contactFormEnabled` / `complaintSystemEnabled`) | `index, follow` | `test-control-matrix-g1`, `G5` |
+| Public Submission | `/submit` | Public / Member (by `submissionMode`) | `noindex, nofollow` (also disallowed in `robots.txt`) | `test-submission-modes`, `G2` |
+| Member Dashboard | `/dashboard` and `/dashboard/{groups,saved,profile,settings,security,notifications,messages,activity,help,complaint}` plus legacy aliases (`/my-groups`, `/profile`, `/settings`, `/submitted-groups`, `/my-submitted-groups`, `/my-profile`, `/profile-settings`, `/change-password`, `/account-security`, `/favorites`, `/notifications`) | Authenticated verified member (or Webmaster) | `noindex, nofollow` | `test-account-flows-f4`, `test-all-panels-integration` |
+| Member Group Forms | `/dashboard/submit`, `/dashboard/edit/:id` | Authenticated verified member | `noindex, nofollow` | `G2`, `test-all-panels-integration` |
+| Webmaster Console | `/webmaster/login`, `/webmaster` (and `/webmaster/{dashboard,groups,submissions,users,categories,taxonomy,locations,reports,links,contacts,complaints,grievances,notifications,settings,announcements,security,change-password,my-groups}` plus `/admin/*` aliases) | Webmaster only (`webmasterOnly`) | `noindex, nofollow`; bypasses `maintenanceMode` UI | `test-account-webmaster-l7-l8`, `test-3-identity-authorization` (live) |
+| Fallback | `*` (`NotFound`) | Public | HTTP `404`, `noindex, nofollow` | `test-edge-middleware`, `G1` |
+
+---
+
+## 2. Member Dashboard Navigation (`DashboardSidebar` — 12 Entries)
+
+Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
+
+| Group | Tab Key | Label | Gate / Visibility |
+| :--- | :--- | :--- | :--- |
+| Main | `overview` | Overview | Always shown |
+| Main | `my-groups` | My Groups | Always shown |
+| Main | `favorites` | Saved Groups | Hidden when `favoritesEnabled === false` |
+| Main | `notifications` | Notifications | Always shown |
+| Main | `messages` | Messages | Always shown (read existing replies even if form disabled) |
+| Main | `activity` | Activity | Always shown (`auth_event_logs` for `uid`) |
+| Account | `profile` | Profile | Always shown (edit form gated by `profileEditingEnabled`) |
+| Account | `security` | Security | Always shown (password, email change, mobile OTP, delete account) |
+| Account | `settings` | Settings | Always shown (theme preference `lc_user_theme_preference`) |
+| Account | `connected-accounts` | Connected Accounts | Always shown (Google link status) |
+| Support | `help` | Help & Guides | Always shown |
+| Support | `messages` | Contact Webmaster | Hidden when `contactFormEnabled === false` (wired in G1) |
+| Support | `complaint` | Report a Problem | Hidden when `complaintSystemEnabled === false` (wired in G1) |
+
+---
+
+## 3. Webmaster Console Tabs (`AdminConsoleUI.tsx` — 9 Primary Tabs)
+
+1. `overview` — Overview (`/webmaster`, stats, platform chart, recent queues)
+2. `groups` — Groups (`/webmaster/groups`, moderation queue, approve/reject/hide/delete, link checks)
+3. `users` — Users (`/webmaster/users`, list, suspend/ban/reactivate/delete, reject deletion, throttle unlock, username backfill dry-run/apply)
+4. `categories` — Taxonomy (`/webmaster/categories`, categories, platforms, content types, languages, icon/color tokens)
+5. `locations` — Locations (`/webmaster/locations`, states, districts, cities, pending `cityRequests` queue)
+6. `reports` — Reports (`/webmaster/reports`, broken link & abuse reports)
+7. `contacts` — Contacts & Complaints (`/webmaster/contacts`, contact messages & grievance inbox)
+8. `notifications` — Broadcasts (`/webmaster/notifications`, broadcast notifications & `EmailTemplatesStudio` for managed transactional emails, queue & retry)
+9. `settings` — Settings & SEO (`/webmaster/settings`, 15 sub-tabs below)
+
+---
+
+## 4. Settings & SEO Sub-Tabs (`admin-settings.tsx` — 15 Sub-Tabs)
+
+| # | Sub-Tab Key | Label | Storage / API | Saves via Global Save? |
+| :- | :--- | :--- | :--- | :--- |
+| 1 | `general` | General & Branding | `settings/site` (`POST /api/admin/settings`) | Yes |
+| 2 | `homepage` | Homepage | `settings/site` | Yes |
+| 3 | `announcements` | Announcements | `announcements/*` (`POST /api/admin/announcements`) | Separate CRUD |
+| 4 | `security` | Security | Auth/account security controls | Separate |
+| 5 | `aboutHelp` | About & Help | `settings/cms_*` & `help_articles/*` | Separate CRUD |
+| 6 | `faq` | FAQ | `faqs/*` | Separate CRUD |
+| 7 | `contactSocial` | Contact & Social | `settings/site` | Yes |
+| 8 | `legal` | Legal Pages | `settings/cms_*` (Privacy, Terms, DMCA, Disclaimer) | Separate CRUD |
+| 9 | `seo` | SEO & Meta | `settings/site` | Yes |
+| 10 | `system` | System & Features | `settings/site` | Yes |
+| 11 | `filters` | Directory Filters | `settings/site` (`filterSettings`) | Yes |
+| 12 | `analytics` | Analytics | `visitor_stats/*`, `search_logs/*` (read-only) | Read-only |
+| 13 | `auditLog` | Audit Log | `audit_logs/*` (read-only) | Read-only |
+| 14 | `cloudinary` | Cloudinary Media | `settings/site` (`cloudinarySettings`) + `/api/media/usage` + `/api/admin/readiness` | Yes |
+| 15 | `email` | Email & Quotas *(added in G1)* | `settings/site` (`emailProvider`, `emailQuotaSettings`) + `/api/admin/readiness` | Yes |
+
+---
+
+## 5. All 97 `DEFAULT_SITE_SETTINGS` Keys (`settings/site`)
+
+**Restore-default tier legend** (from `src/lib/reset-manifest.ts`):
+- `Tier 2` — Resettable via `POST /api/admin/settings/reset` when its group is checked.
+- `Opt-in` — Resettable only when `includeSubmissionMode: true`.
+- `Tier 3 (Protected)` — Never overwritten by settings reset (must be edited explicitly).
+
+### 5.1 General & Branding (17 keys)
+
+| Key | Sub-Tab | Default | Reset Tier | Client / Server Effect | Test |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `siteName` | `general` | `"LinkCloud"` | Tier 2 | Navbar, footer, emails, SEO titles, JSON-LD | `test-settings-registry`, `G1` |
+| `siteTagline` | `general` | `"India's Community Link Directory"` | Tier 2 | Brand subtitle & metadata fallback | `test-settings-registry`, `G1` |
+| `siteDescription` | `general` | *(directory description)* | Tier 2 | Meta description & footer fallback | `test-settings-registry`, `G1` |
+| `headerTitle` | `general` | `""` | Tier 2 | Optional navbar display override for `siteName` | `G1` |
+| `logoUrl` | `general` | `""` | Tier 2 | Header/footer/email brand mark URL | `G1` |
+| `faviconUrl` | `general` | `""` | Tier 2 | Dynamic `<link rel="icon">` override | `G1` |
+| `primaryColor` | `general` | `"#3b82f6"` | Tier 2 | CSS `--primary` accent injection | `test-settings-behavior`, `G1` |
+| `heroTitle` | `homepage` | `"Discover & Join India's Best Communities"` | Tier 2 | Home H1 headline | `G1` |
+| `heroSubtitle` | `homepage` | *(dynamic `{states}/{categories}/{platforms}`)* | Tier 2 | Home hero lead copy | `G1` |
+| `searchPlaceholder` | `homepage` | `"Search communities by keyword..."` | Tier 2 | Home/directory search input placeholder | `G1` |
+| `heroButtonText` | `homepage` | `"Explore Groups"` | Tier 2 | Primary hero CTA text | `G1` |
+| `heroButtonLink` | `homepage` | `"/groups"` | Tier 2 | Primary hero CTA target path | `G1` |
+| `footerDescription` | `general` | *(footer summary)* | Tier 2 | Footer brand blurb | `G1` |
+| `copyrightText` | `general` | `"© 2026 LinkCloud. Built for Indian Communities."` | Tier 2 | Footer legal line | `G1` |
+| `websiteTheme` | `general` | `"dark"` | Tier 2 | Site default theme (`light` / `dark`) when user has no preference | `G5`, `test-responsive-a11y` |
+| `maintenanceMode` | `system` | `false` | Tier 3 (Protected) | Client pauses non-webmaster routes; Edge SEO returns HTTP `503` + `Retry-After: 3600` + `no-store` (404 for unknown); blocks `groups/submit`, `contacts/submit`, `complaints/submit`, `reports/submit`, `profile/sync-phone`, `profile/sync-display-name`, `locations-core` `submitCityRequest` with `503` for non-webmasters; suppresses sitemap. **Must be `false` at launch.** | `G1`, `G2`, `G3` |
+| `maintenanceMessage` | `system` | *(scheduled upgrades copy)* | Tier 3 (Protected) | Displayed on maintenance screen & `503` API/Edge responses | `G1`, `G2` |
+
+### 5.2 Contact Info & Visibility (22 keys — all Tier 3 Protected)
+
+| Key | Sub-Tab | Default | Effect |
+| :--- | :--- | :--- | :--- |
+| `officialContactEmail` | `contactSocial` | `""` | Primary public contact address (hidden when blank) |
+| `supportEmail` | `contactSocial` | `""` | Support/appeal email shown on blocked-account, email footer & contact pages |
+| `supportMobile` | `contactSocial` | `""` | Optional phone number (hidden when blank) |
+| `whatsappContactNumber` | `contactSocial` | `""` | Optional WhatsApp support number |
+| `businessAddress` | `contactSocial` | `""` | Optional street address |
+| `city` | `contactSocial` | `""` | Optional office city |
+| `district` | `contactSocial` | `""` | Optional office district |
+| `state` | `contactSocial` | `""` | Optional office state |
+| `pinCode` | `contactSocial` | `""` | Optional PIN code |
+| `country` | `contactSocial` | `"India"` | Default country label |
+| `officialWebsiteUrl` | `contactSocial` | `""` | Optional official site URL displayed in contact card |
+| `officeHours` | `contactSocial` | `""` | Optional support hours |
+| `showContactEmail` | `contactSocial` | `true` | Toggles `officialContactEmail` visibility |
+| `showSupportEmail` | `contactSocial` | `true` | Toggles `supportEmail` visibility |
+| `showPhoneNumber` | `contactSocial` | `true` | Toggles `supportMobile` visibility |
+| `showWhatsAppContact` | `contactSocial` | `true` | Toggles `whatsappContactNumber` visibility |
+| `showAddress` | `contactSocial` | `true` | Toggles address block visibility |
+| `showOfficialWebsite` | `contactSocial` | `true` | Toggles `officialWebsiteUrl` visibility |
+| `showOfficeHours` | `contactSocial` | `true` | Toggles `officeHours` visibility |
+| `showCompleteContactSection` | `contactSocial` | `true` | Master toggle for contact details card |
+| `showContactInFooter` | `contactSocial` | `true` | Toggles contact info in global footer |
+| `showContactOnContactPage` | `contactSocial` | `true` | Toggles contact details block on `/contact` |
+
+### 5.3 Official Social Links (9 keys — all Tier 3 Protected, default `""`)
+
+`whatsappUrl`, `telegramUrl`, `youtubeUrl`, `instagramUrl`, `facebookUrl`, `linkedinUrl`, `twitterUrl`, `redditUrl`, `githubUrl` — blank by default (hidden until owner enters verified URLs); edited in `contactSocial`; rendered in footer/contact and JSON-LD `sameAs` when populated.
+
+### 5.4 Homepage Section Toggles (9 keys — all Tier 2, default `true`)
+
+`heroSectionEnabled`, `featuredGroupsEnabled`, `latestGroupsEnabled`, `popularGroupsEnabled`, `popularCategoriesEnabled`, `popularPlatformsEnabled`, `statisticsSectionEnabled`, `faqSectionEnabled`, `footerEnabled` — edited in `homepage`; toggle the corresponding section on `/` (and `Footer` globally for `footerEnabled`).
+
+### 5.5 Global SEO & Open Graph (13 keys)
+
+| Key | Sub-Tab | Default | Reset Tier | Effect |
+| :--- | :--- | :--- | :--- | :--- |
+| `metaTitle` | `seo` | `"LinkCloud — India's Verified Community Link Directory"` | Tier 2 | Default `<title>` (client + Edge SSR) |
+| `metaDescription` | `seo` | *(directory summary)* | Tier 2 | Default `<meta name="description">` |
+| `metaKeywords` | `seo` | *(comma-separated keywords)* | Tier 2 | Default `<meta name="keywords">` |
+| `canonicalUrl` | `seo` | `""` | Tier 3 (Protected) | Optional verified canonical origin (legacy `linkcloud.in` rejected unless actively hosted there) |
+| `ogTitle` | `seo` | `"LinkCloud — Join India's Verified Communities"` | Tier 2 | Default `og:title` |
+| `ogDescription` | `seo` | *(summary)* | Tier 2 | Default `og:description` |
+| `ogImage` | `seo` | `""` | Tier 2 | Default `og:image` (falls back to `/og-default.png`) |
+| `twitterCardTitle` | `seo` | `"LinkCloud — India's Community Directory"` | Tier 2 | Default `twitter:title` |
+| `twitterCardDescription` | `seo` | *(summary)* | Tier 2 | Default `twitter:description` |
+| `twitterCardImage` | `seo` | `""` | Tier 2 | Default `twitter:image` |
+| `structuredDataJson` | `seo` | `WebSite` JSON-LD | Tier 3 (Protected) | Optional validated JSON-LD payload |
+| `allowIndexing` | `seo` | `true` | Tier 3 (Protected) | When `false`, pages emit `noindex` and `/sitemap.xml` returns `404` |
+| `googleSiteVerification` | `seo` | `""` | Tier 3 (Protected) | Emits `<meta name="google-site-verification">` when set |
+
+### 5.6 System Master Toggles & Limits (23 keys)
+
+| Key | Sub-Tab | Default | Reset Tier | Enforcement (Client + Server) | Test |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `submissionMode` | `system` | `"signin"` | Opt-in | `"closed"` (403), `"signin"` (401 anon), `"public"` (Turnstile + rate limits) in `groups/submit.ts`, `groups-reports-api.ts`, `/submit` | `G2`, `test-submission-modes` |
+| `submissionsClosedMessage` | `system` | `""` | Tier 3 (Protected) | Returned by `/api/groups/submit` (403) & displayed on `/submit` when `closed` | `G2` |
+| `blockedSubmissionEmails` | `system` | `[]` | Tier 3 (Protected) | Blocks exact emails & `@domain` entries with `403` in public submissions | `G2` |
+| `autoApproveGroups` | `system` | `false` | Tier 3 (Protected) | Auto-approves authenticated member submissions only; anonymous visitors ALWAYS stay `pending` | `G2` |
+| `requireGroupLogo` | `system` | `false` | Tier 3 (Protected) | Requires non-empty `logoUrl` on submit (400 if missing) | `G2` |
+| `groupNameMaxLength` | `system` | `100` | Tier 2 | Client + server `validateServerGroupSubmissionPayload` cap | `test-group-validation-security` |
+| `groupTaglineMaxLength` | `system` | `120` | Tier 2 | Client + server cap | `test-group-validation-security` |
+| `groupDescriptionMaxLength` | `system` | `500` | Tier 2 | Client + server cap | `test-group-validation-security` |
+| `groupRulesMaxLength` | `system` | `1000` | Tier 2 | Client + server cap | `test-group-validation-security` |
+| `maxTagsPerGroup` | `system` | `10` | Tier 2 | Client + server cap | `test-group-validation-security` |
+| `userRegistrationEnabled` | `system` | `true` | Tier 3 (Protected) | Blocks `/register` & `provision-user` / `provision-phone-user` for new sign-ups (existing login still allowed) | `test-registration-security` |
+| `googleLoginEnabled` | `system` | `true` | Tier 3 (Protected) | Shows/hides Google sign-in button & enforces on server | `test-auth-flows-l3-l6` |
+| `emailLoginEnabled` | `system` | `true` | Tier 3 (Protected) | Shows/hides email/username password sign-in | `test-auth-flows-l3-l6` |
+| `mobileOtpLoginEnabled` | `system` | `true` | Tier 3 (Protected) | Shows/hides `+91` Firebase Phone Auth OTP sign-in (10 SMS/day Spark quota) | `test-auth-flows-l3-l6` |
+| `favoritesEnabled` | `system` | `true` | Tier 2 | Hides save buttons & `DashboardSidebar` Saved Groups | `G1` |
+| `reportSystemEnabled` | `system` | `true` | Tier 2 | Hides report trigger; `POST /api/reports/submit` returns `403` when `false` | `G1` |
+| `complaintSystemEnabled` | `system` | `true` | Tier 2 | Hides `/complaint` CTA & `DashboardSidebar` link; `POST /api/complaints/submit` returns `403` | `G1` |
+| `contactFormEnabled` | `system` | `true` | Tier 2 | Hides `/contact` form & `DashboardSidebar` link; `POST /api/contacts/submit` returns `403` | `G1` |
+| `announcementsEnabled` | `system` | `true` | Tier 2 | Hides `AnnouncementBanner`; `GET /api/announcements` returns `{ announcements: [], disabled: true }` | `G1` |
+| `searchEnabled` | `system` | `true` | Tier 2 | Hides search UI; `POST /api/telemetry/search-query` skips `search_logs` write | `G1` |
+| `publicDirectoryEnabled` | `system` | `true` | Tier 2 | Hides public directory listing | `G1` |
+| `profileEditingEnabled` | `system` | `true` | Tier 2 | Disables member profile editing; `profile/sync-phone` & `profile/sync-display-name` return `403` | `G1`, `G3` |
+| `showGroupLocation` | `system` | `true` | Tier 2 | Toggles location badges on group cards & detail pages | `G1` |
+
+### 5.7 Composite & Integration Objects (4 keys)
+
+| Key | Sub-Tab | Default | Reset Tier | Effect | Test |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `filterSettings` | `filters` | 11 booleans (all `true`, see §6) | Tier 2 | Controls directory filter controls & `/category`/`/platform`/`/state`/`/district` sitemap emission | `test-location-and-filters`, `G1` |
+| `cloudinarySettings` | `cloudinary` | `{ enabled: false, maxFileSizeMb: 2, allowedFormats: ["jpg","jpeg","png","webp"], uploadsPaused: false, warningThresholdPct: 70, criticalThresholdPct: 85, autoPauseThresholdPct: 90, ... }` | Tier 3 (Protected) | Non-secret Cloudinary config & quota kill-switch thresholds (`CLOUDINARY_API_SECRET` stays server-only) | `test-media-f5` |
+| `emailProvider` | `email` | `"resend"` | Tier 3 (Protected) | Single active transactional relay (`"resend"` \| `"mailjet"` \| `"off"`); zero silent fallback | `test-mail-core-f2`, `G1` |
+| `emailQuotaSettings` | `email` | `{ resendDailyCap: 100, resendMonthlyCap: 3000, mailjetDailyCap: 200, mailjetMonthlyCap: 6000, safetyReservePercent: 90 }` | Tier 3 (Protected) | Free-tier safety caps enforced before relay sends; nested defaults backfilled by `computeMissingSettingsDefaults` | `test-mail-core-f2`, `G1` |
+
+---
+
+## 6. All 11 `DEFAULT_FILTER_SETTINGS` Keys (`settings/site.filterSettings`)
+
+All default to `true`, edited in `Settings & SEO -> Directory Filters` (`filters`), and included in `Tier 2` reset via `filterSettings`:
+
+`categoryFilterEnabled`, `platformFilterEnabled`, `contentTypeFilterEnabled`, `languageFilterEnabled`, `stateFilterEnabled`, `districtFilterEnabled`, `cityFilterEnabled`, `linkStatusFilterEnabled`, `featuredFilterEnabled`, `popularFilterEnabled`, `newestFilterEnabled`.
+
+---
+
+## 7. Gaps Closed in G1
+
+1. Wired `emailProvider` and `emailQuotaSettings` into a new **Email & Quotas** (`email`) 15th sub-tab of `admin-settings.tsx` with readiness badges (no secret values exposed) and nested backfill in `computeMissingSettingsDefaults`.
+2. Gated `Contact Webmaster` (`contactFormEnabled`) and `Report a Problem` (`complaintSystemEnabled`) in `DashboardSidebar.tsx` (while keeping `Messages` visible so members can read existing replies).
+3. Enforced `maintenanceMode === true` (`503`) on the server across `groups/submit`, `contacts/submit`, `complaints/submit`, `reports/submit`, `profile/sync-phone`, `profile/sync-display-name`, and `locations-core` `submitCityRequest` (both CF Functions and Node dev handlers), plus HTTP `503` + `Retry-After: 3600` in Edge SEO middleware.
+4. Enforced `announcementsEnabled === false` in `GET /api/announcements` (with `Cache-Control: public, max-age=60` when enabled) and `searchEnabled === false` in `POST /api/telemetry/search-query`.
+5. Confirmed `RETIRED_SETTINGS_KEYS` exist only in `default-site-settings.ts` (stripped on read/save) and zero dead switches remain.

@@ -351,6 +351,15 @@ export const DEFAULT_LANGUAGE_ICON = "Languages";
 export const DEFAULT_FALLBACK_COLOR = "#64748B";
 export const DEFAULT_FALLBACK_ICON = Folder;
 
+export const DEFAULT_TAXONOMY_COLORS = {
+  category: "#3b82f6",
+  platform: "#22c55e",
+  contentType: "#8b5cf6",
+  language: "#f97316",
+} as const;
+
+export const MONOCHROME_BLACK_HEX = "#000000";
+
 // ─── 7. HELPER UTILITIES ─────────────────────────────────────────────────────
 
 /**

@@ -145,6 +145,11 @@ async function run() {
         });
 
         await page.addInitScript((targetTheme) => {
+          window.__LINKCLOUD_TEST_FIREBASE_CONFIG__ = {
+            apiKey: "mock-local-test-api-key-only-00000",
+            authDomain: "linkcloud-test-mock.firebaseapp.com",
+            projectId: "linkcloud-test-mock",
+          };
           try {
             localStorage.setItem("lc_user_theme_preference", targetTheme);
             localStorage.setItem(

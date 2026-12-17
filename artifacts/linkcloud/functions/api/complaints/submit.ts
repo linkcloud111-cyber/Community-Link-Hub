@@ -122,6 +122,18 @@ export async function onRequestPost(context: {
           (webmasterDoc && webmasterDoc.active !== false))
     );
 
+    if (!isWebmaster && siteSettings?.maintenanceMode === true) {
+      return errorResponse(
+        (typeof siteSettings?.maintenanceMessage === "string" && siteSettings.maintenanceMessage.trim()) ||
+          "LinkCloud is currently under maintenance. Please try again shortly.",
+        503,
+        { code: "MAINTENANCE_MODE" },
+        {},
+        request,
+        env
+      );
+    }
+
     if (!isWebmaster && siteSettings && siteSettings.complaintSystemEnabled === false) {
       return errorResponse(
         "Grievance and complaint submissions are temporarily disabled by Webmaster.",

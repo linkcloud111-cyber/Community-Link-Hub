@@ -1,5 +1,5 @@
 import { corsPreflightResponse, jsonResponse, errorResponse, getServiceAccount, type Env } from "../email-change/_common";
-import { firestoreUpsertWithIncrement } from "../email-change/_firestore";
+import { firestoreGetDoc, firestoreUpsertWithIncrement } from "../email-change/_firestore";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -67,6 +67,11 @@ export async function onRequestPost(context: {
     const serviceAccount = getServiceAccount(env);
     if (!serviceAccount) {
       return jsonResponse({ success: true, mode: "unconfigured" }, 200, {}, request, env);
+    }
+
+    const siteSettings = await firestoreGetDoc("settings/site", env).catch(() => null);
+    if (siteSettings && siteSettings.searchEnabled === false) {
+      return jsonResponse({ success: true, skipped: true, reason: "search_disabled" }, 200, {}, request, env);
     }
 
     const encodedKeywordId = encodeURIComponent(cleanKeyword);

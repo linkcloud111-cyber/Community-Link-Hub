@@ -1,9 +1,50 @@
 import path from 'path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
-import { defineConfig, type Plugin } from 'vite';
+import { defineConfig, loadEnv, type Plugin } from 'vite';
 
 import runtimeErrorOverlay from '@replit/vite-plugin-runtime-error-modal';
+
+const REQUIRED_BUILD_FIREBASE_ENV = [
+  'VITE_FIREBASE_API_KEY',
+  'VITE_FIREBASE_AUTH_DOMAIN',
+  'VITE_FIREBASE_PROJECT_ID',
+] as const;
+
+function firebaseEnvGuardPlugin(): Plugin {
+  return {
+    name: 'firebase-env-guard',
+    apply: 'build',
+    configResolved(config) {
+      const loaded = loadEnv(config.mode, config.root, 'VITE_');
+      const isValid = (key: string) => {
+        const raw = String(process.env[key] ?? loaded[key] ?? '').trim();
+        return (
+          raw.length > 0 &&
+          raw !== 'undefined' &&
+          !raw.includes('YOUR_') &&
+          !raw.includes('REPLACE_ME') &&
+          !raw.includes('Dummy') &&
+          (key !== 'VITE_FIREBASE_API_KEY' || raw.length >= 10)
+        );
+      };
+      const missing = REQUIRED_BUILD_FIREBASE_ENV.filter((k) => !isValid(k));
+      if (missing.length === 0) return;
+      const msg =
+        `[Firebase] Missing required build environment variables: ${missing.join(', ')}. ` +
+        `Hardcoded Firebase fallbacks have been removed; set VITE_FIREBASE_* in Cloudflare Pages before deploying.`;
+      const strictEnv =
+        (process.env.CF_PAGES === '1' ||
+          process.env.CI === 'true' ||
+          process.env.REQUIRE_FIREBASE_ENV === '1') &&
+        process.env.ALLOW_MISSING_FIREBASE_ENV !== '1';
+      if (strictEnv) {
+        throw new Error(msg);
+      }
+      console.warn(msg + ' (Proceeding in local sandbox mode; app renders configuration screen unless a localhost test config is injected.)');
+    },
+  };
+}
 
 function adminApiPlugin(): Plugin {
   return {
@@ -63,6 +104,7 @@ function adminApiPlugin(): Plugin {
             handleAuthSecurityEvent: authMod.handleAuthSecurityEvent,
             handleAuthDeleteAccount: authMod.handleAuthDeleteAccount,
             handleProfileSyncPhoneRequest: authMod.handleProfileSyncPhoneRequest,
+            handleProfileSyncDisplayNameRequest: authMod.handleProfileSyncDisplayNameRequest,
             handleGroupSubmitRequest: groupsMod.handleGroupSubmitRequest,
             handleReportSubmitRequest: groupsMod.handleReportSubmitRequest,
             handleContactSubmitRequest: groupsMod.handleContactSubmitRequest,
@@ -238,6 +280,9 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/profile/sync-phone') {
               return h.handleProfileSyncPhoneRequest(req, res);
             }
+            if (url === '/api/profile/sync-display-name') {
+              return h.handleProfileSyncDisplayNameRequest(req, res);
+            }
             if (url === '/api/admin/stats') {
               return h.handleAdminStatsRequest(req, res);
             }
@@ -335,7 +380,7 @@ export default defineConfig(async ({ command }) => ({
   plugins: [
     react(),
     tailwindcss(),
-    ...(command === 'build' ? [] : [adminApiPlugin()]),
+    ...(command === 'build' ? [firebaseEnvGuardPlugin()] : [adminApiPlugin()]),
     ...(process.env.NODE_ENV !== 'production'
       ? [runtimeErrorOverlay()]
       : []),

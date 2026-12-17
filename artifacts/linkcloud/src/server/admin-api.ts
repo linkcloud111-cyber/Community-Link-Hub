@@ -2550,9 +2550,15 @@ export async function handleAnnouncementsGetRequest(
 
   try {
     const firestore = getFirestore(app);
+    const siteSnap = await firestore.doc("settings/site").get().catch(() => null);
+    if (siteSnap?.exists && siteSnap.data()?.announcementsEnabled === false) {
+      sendJson(res, { success: true, announcements: [], disabled: true });
+      return;
+    }
     const snap = await firestore
       .collection("announcements")
       .where("enabled", "==", true)
+      .limit(100)
       .get();
 
     const now = Date.now();
@@ -2620,7 +2626,7 @@ export async function handleAdminAnnouncementsListRequest(
 
   try {
     const firestore = getFirestore(app);
-    const snap = await firestore.collection("announcements").get();
+    const snap = await firestore.collection("announcements").limit(200).get();
     const items: any[] = [];
     snap.forEach((doc) => {
       items.push({ id: doc.id, ...doc.data() });

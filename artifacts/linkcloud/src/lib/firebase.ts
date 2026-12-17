@@ -25,64 +25,157 @@ try {
   setFirestoreLogLevel("silent");
 } catch {}
 
-const rawApiKey = import.meta.env.VITE_FIREBASE_API_KEY;
-
-// Check if valid Firebase API Key is provided
-const isValidApiKey =
-  typeof rawApiKey === "string" &&
-  rawApiKey.trim().length > 10 &&
-  rawApiKey !== "undefined" &&
-  !rawApiKey.includes("YOUR_") &&
-  !rawApiKey.includes("Dummy");
-
-if (
-  import.meta.env.PROD &&
-  (!isValidApiKey || !import.meta.env.VITE_FIREBASE_PROJECT_ID)
-) {
-  console.error(
-    "[Firebase] Missing VITE_FIREBASE_API_KEY / VITE_FIREBASE_PROJECT_ID build environment variables; falling back to default project config."
-  );
+export interface ClientFirebaseConfig {
+  apiKey: string;
+  authDomain: string;
+  projectId: string;
+  messagingSenderId?: string;
+  appId?: string;
 }
 
-const firebaseConfig = {
-  apiKey: isValidApiKey ? rawApiKey : "AIzaSyDUsh9Q9XNmcRrrK1779uSnaMZ7Oi87qc0",
-  authDomain: import.meta.env.VITE_FIREBASE_AUTH_DOMAIN || "linkcloud-5bb2f.firebaseapp.com",
-  projectId: import.meta.env.VITE_FIREBASE_PROJECT_ID || "linkcloud-5bb2f",
-  storageBucket: import.meta.env.VITE_FIREBASE_STORAGE_BUCKET || "linkcloud-5bb2f.firebasestorage.app",
-  messagingSenderId: import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "193107942566",
-  appId: import.meta.env.VITE_FIREBASE_APP_ID || "1:193107942566:web:38b181294ea887b8406867",
-};
+declare global {
+  interface Window {
+    recaptchaVerifier?: RecaptchaVerifier;
+    /** Local-only test hook (strictly ignored outside localhost / 127.0.0.1). */
+    __LINKCLOUD_TEST_FIREBASE_CONFIG__?: Partial<ClientFirebaseConfig>;
+  }
+}
 
-let app: FirebaseApp;
-let auth: Auth;
-let db: Firestore;
+function isLocalLoopbackHost(): boolean {
+  if (typeof window === "undefined") return false;
+  const host = String(window.location?.hostname || "").toLowerCase();
+  return host === "localhost" || host === "127.0.0.1" || host === "[::1]";
+}
 
-const isNewApp = getApps().length === 0;
-try {
-  app = isNewApp ? initializeApp(firebaseConfig) : getApps()[0];
+function cleanEnvValue(value: unknown): string {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (
+    !trimmed ||
+    trimmed === "undefined" ||
+    trimmed === "null" ||
+    trimmed.includes("YOUR_") ||
+    trimmed.includes("REPLACE_ME") ||
+    trimmed.includes("Dummy")
+  ) {
+    return "";
+  }
+  return trimmed;
+}
 
-  // Initialize Auth using localStorage & inMemory persistence explicitly (avoiding IndexedDB closing/hidden in iframe)
-  if (isNewApp) {
-    try {
-      auth = initializeAuth(app, {
-        persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
-        popupRedirectResolver: browserPopupRedirectResolver,
-      });
-    } catch {
-      auth = getAuth(app);
-    }
-  } else {
-    try {
-      auth = getAuth(app);
-    } catch {
-      auth = initializeAuth(app, {
-        persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
-        popupRedirectResolver: browserPopupRedirectResolver,
-      });
+export const REQUIRED_FIREBASE_ENV_KEYS = [
+  "VITE_FIREBASE_API_KEY",
+  "VITE_FIREBASE_AUTH_DOMAIN",
+  "VITE_FIREBASE_PROJECT_ID",
+] as const;
+
+function resolveFirebaseConfig(): {
+  config: ClientFirebaseConfig | null;
+  missingKeys: string[];
+  source: "env" | "local-test" | "missing";
+} {
+  const testOverride =
+    isLocalLoopbackHost() &&
+    typeof window !== "undefined" &&
+    window.__LINKCLOUD_TEST_FIREBASE_CONFIG__ &&
+    typeof window.__LINKCLOUD_TEST_FIREBASE_CONFIG__ === "object"
+      ? window.__LINKCLOUD_TEST_FIREBASE_CONFIG__
+      : null;
+
+  if (testOverride) {
+    const apiKey = cleanEnvValue(testOverride.apiKey);
+    const authDomain = cleanEnvValue(testOverride.authDomain);
+    const projectId = cleanEnvValue(testOverride.projectId);
+    if (apiKey.length >= 10 && authDomain && projectId) {
+      return {
+        config: {
+          apiKey,
+          authDomain,
+          projectId,
+          messagingSenderId: cleanEnvValue(testOverride.messagingSenderId) || undefined,
+          appId: cleanEnvValue(testOverride.appId) || undefined,
+        },
+        missingKeys: [],
+        source: "local-test",
+      };
     }
   }
 
-  if (isNewApp) {
+  const env = (import.meta as any).env || {};
+  const apiKey = cleanEnvValue(env.VITE_FIREBASE_API_KEY);
+  const authDomain = cleanEnvValue(env.VITE_FIREBASE_AUTH_DOMAIN);
+  const projectId = cleanEnvValue(env.VITE_FIREBASE_PROJECT_ID);
+  const messagingSenderId = cleanEnvValue(env.VITE_FIREBASE_MESSAGING_SENDER_ID);
+  const appId = cleanEnvValue(env.VITE_FIREBASE_APP_ID);
+
+  const missingKeys: string[] = [];
+  if (apiKey.length < 10) missingKeys.push("VITE_FIREBASE_API_KEY");
+  if (!authDomain) missingKeys.push("VITE_FIREBASE_AUTH_DOMAIN");
+  if (!projectId) missingKeys.push("VITE_FIREBASE_PROJECT_ID");
+
+  if (missingKeys.length > 0) {
+    return { config: null, missingKeys, source: "missing" };
+  }
+
+  // Firebase Storage is intentionally omitted (LinkCloud uses Cloudinary exclusively on Spark Rs 0 plan).
+  return {
+    config: {
+      apiKey,
+      authDomain,
+      projectId,
+      ...(messagingSenderId ? { messagingSenderId } : {}),
+      ...(appId ? { appId } : {}),
+    },
+    missingKeys: [],
+    source: "env",
+  };
+}
+
+const resolved = resolveFirebaseConfig();
+
+export const missingFirebaseEnvKeys: readonly string[] = resolved.missingKeys;
+export const isFirebaseConfigured: boolean = resolved.config !== null;
+export const firebaseConfigSource: "env" | "local-test" | "missing" = resolved.source;
+export const firebaseConfigError: string | null = resolved.config
+  ? null
+  : `Missing required Firebase environment variables: ${resolved.missingKeys.join(", ")}. Set them in Cloudflare Pages environment settings and rebuild.`;
+
+export function getConfiguredFirebaseAuthDomain(): string {
+  return resolved.config?.authDomain || "";
+}
+
+let app: FirebaseApp = {} as FirebaseApp;
+let auth: Auth = {} as Auth;
+let db: Firestore = {} as Firestore;
+
+if (!resolved.config) {
+  console.error(`[Firebase] ${firebaseConfigError}`);
+} else {
+  const isNewApp = getApps().length === 0;
+  try {
+    app = isNewApp ? initializeApp(resolved.config) : getApps()[0];
+
+    // Initialize Auth using localStorage & inMemory persistence explicitly (avoiding IndexedDB closing/hidden in iframe)
+    if (isNewApp) {
+      try {
+        auth = initializeAuth(app, {
+          persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
+          popupRedirectResolver: browserPopupRedirectResolver,
+        });
+      } catch {
+        auth = getAuth(app);
+      }
+    } else {
+      try {
+        auth = getAuth(app);
+      } catch {
+        auth = initializeAuth(app, {
+          persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
+          popupRedirectResolver: browserPopupRedirectResolver,
+        });
+      }
+    }
+
     try {
       db = initializeFirestore(app, {
         localCache: memoryLocalCache({ garbageCollector: memoryLruGarbageCollector() }),
@@ -92,29 +185,19 @@ try {
     } catch {
       db = getFirestore(app);
     }
-  } else {
+  } catch (err) {
+    console.error("[Firebase] Initialization failed:", err);
+    app = (getApps()[0] || {}) as FirebaseApp;
     try {
-      db = initializeFirestore(app, {
-        localCache: memoryLocalCache({ garbageCollector: memoryLruGarbageCollector() }),
-        experimentalAutoDetectLongPolling: true,
-        ignoreUndefinedProperties: true,
-      });
+      auth = getAuth(app);
     } catch {
-      db = getFirestore(app);
+      auth = {} as Auth;
     }
-  }
-} catch (err) {
-  console.warn("[Firebase] Initialization issue, creating safe fallback instance:", err);
-  app = (getApps()[0] || {}) as FirebaseApp;
-  try {
-    auth = getAuth(app);
-  } catch {
-    auth = {} as Auth;
-  }
-  try {
-    db = getFirestore(app);
-  } catch {
-    db = {} as Firestore;
+    try {
+      db = getFirestore(app);
+    } catch {
+      db = {} as Firestore;
+    }
   }
 }
 
@@ -122,19 +205,12 @@ export { app, auth, db };
 
 // Google Authentication Provider
 export const googleProvider = new GoogleAuthProvider();
-
 googleProvider.setCustomParameters({
   prompt: "select_account",
 });
 
 // Invisible reCAPTCHA (Phone OTP)
-declare global {
-  interface Window {
-    recaptchaVerifier?: RecaptchaVerifier;
-  }
-}
-
-export const createRecaptcha = (containerId: string) => {
+export const setupRecaptcha = (containerId: string) => {
   if (window.recaptchaVerifier) {
     return window.recaptchaVerifier;
   }
@@ -152,7 +228,5 @@ export const createRecaptcha = (containerId: string) => {
 
   return window.recaptchaVerifier;
 };
-
-export const setupRecaptcha = createRecaptcha;
 
 export default app;

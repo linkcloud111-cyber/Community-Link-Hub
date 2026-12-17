@@ -33,6 +33,7 @@ const wmLoginSrc = fs.readFileSync(path.join(appRoot, 'src/pages/webmaster-login
 const bannerSrc = fs.readFileSync(path.join(appRoot, 'src/components/announcement-banner.tsx'), 'utf8');
 const adminSettingsSrc = fs.readFileSync(path.join(appRoot, 'src/pages/admin-settings.tsx'), 'utf8');
 const pageMetaSrc = fs.readFileSync(path.join(appRoot, 'src/lib/page-meta.ts'), 'utf8');
+const seoHeadCoreSrc = fs.readFileSync(path.join(appRoot, 'src/lib/seo-head-core.ts'), 'utf8');
 const settingsValidationSrc = fs.readFileSync(path.join(appRoot, 'src/lib/settings-validation.ts'), 'utf8');
 const seoBuilderSrc = fs.readFileSync(path.join(appRoot, 'src/lib/seo-builder.ts'), 'utf8');
 const seoEndpointsSrc = fs.readFileSync(path.join(appRoot, 'src/server/seo-endpoints.ts'), 'utf8');
@@ -339,16 +340,18 @@ check(47, 'Sitemap', sitemapValid ? 'PASS' : 'FAIL',
   'Dynamic sitemap.xml built via seo-builder.ts (both Node & Cloudflare) excluding private/empty/noindex routes; static sitemap removed');
 
 // 48. Canonical
-const canonicalValid = pageMetaSrc.includes('setOrCreateCanonical') &&
-  pageMetaSrc.includes('OFFICIAL_CANONICAL_ORIGIN') &&
+const canonicalValid = pageMetaSrc.includes('resolveDocumentHeadMetadata') &&
+  pageMetaSrc.includes('setOrCreateCanonical') &&
+  seoHeadCoreSrc.includes('OFFICIAL_CANONICAL_ORIGIN') &&
   settingsValidationSrc.includes('https://community-link-hub.pages.dev');
 check(48, 'Canonical', canonicalValid ? 'PASS' : 'FAIL',
-  'page-meta.ts manages dynamic canonical URLs aligned with verified production domain');
+  'page-meta.ts + seo-head-core.ts manage dynamic canonical URLs aligned with verified production domain');
 
 // 49. Private noindex
 const privateNoIndex = pageMetaSrc.includes('PRIVATE_ROUTE_PREFIXES') &&
-  pageMetaSrc.includes('/webmaster') &&
-  pageMetaSrc.includes('/dashboard');
+  seoHeadCoreSrc.includes('PRIVATE_ROUTE_PREFIXES') &&
+  seoHeadCoreSrc.includes('/webmaster') &&
+  seoHeadCoreSrc.includes('/dashboard');
 check(49, 'Private noindex', privateNoIndex ? 'PASS' : 'FAIL',
   'All private route prefixes automatically tagged with noindex, nofollow meta tags');
 

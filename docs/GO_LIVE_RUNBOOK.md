@@ -1,0 +1,138 @@
+# LinkCloud Go-Live Runbook (G8)
+
+Ordered, owner-executed cutover procedure with exact expected results and rollback/recovery steps.  
+**Canonical production origin:** `https://community-link-hub.pages.dev`  
+**Firebase Auth Action URL:** `https://community-link-hub.pages.dev/acctmgmt`  
+**Firebase project ID:** `linkcloud-5bb2f`
+
+> Never commit or paste secret values into git, Firestore, chat, or client `VITE_*` variables.
+
+---
+
+## Phase 1 — Pre-Flight & Rules Parity (Local Workstation)
+
+- [ ] **1.1 Verify `firestore.rules` parity:**
+  ```bash
+  node scripts/sync-rules.cjs --check
+  ```
+  - *Expected:* Exit code `0` confirming `/firestore.rules` and `/artifacts/linkcloud/firestore.rules` are byte-identical.
+  - *If it fails:* Run `node scripts/sync-rules.cjs`, inspect the diff, and confirm only intended additive changes exist.
+- [ ] **1.2 Confirm clean build & typecheck with real `VITE_FIREBASE_*` (CI/CF Pages enforces this automatically):**
+  ```bash
+  npm run typecheck
+  npm --workspace=@workspace/linkcloud run typecheck
+  ```
+  - *Expected:* Both exit `0` with zero errors.
+- [ ] **1.3 Record current production snapshot / rollback point:**
+  - Note the current active Cloudflare Pages Production deployment ID so you can click **Rollback to this deployment** if anything fails.
+  - Export or note current `settings/site` values in Firebase Console before applying changes.
+
+---
+
+## Phase 2 — Environment Variables & Secrets (Cloudflare Pages)
+
+Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settings -> Environment variables** and verify all required keys in **both Preview and Production**:
+
+- [ ] **2.1 Client Firebase keys (required at build time — builds fail if missing when `CF_PAGES=1`):**
+  `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, `VITE_FIREBASE_PROJECT_ID`, `VITE_FIREBASE_MESSAGING_SENDER_ID`, `VITE_FIREBASE_APP_ID`.
+- [ ] **2.2 Core & server Firebase keys:**
+  `FIREBASE_SERVICE_ACCOUNT_KEY` *(Secret)*, `FIREBASE_PROJECT_ID`, `FIREBASE_WEB_API_KEY`, `WEBMASTER_UID`, `BOOTSTRAP_ACCOUNT_UID`, `APP_URL=https://community-link-hub.pages.dev`, `SITE_URL=https://community-link-hub.pages.dev`, `VITE_APP_URL=https://community-link-hub.pages.dev`.
+- [ ] **2.3 Cron & dev-link guard:**
+  - `CRON_SECRET` *(Secret — reuse your existing 64-char secret shared with the Cleanup Scheduler Worker; no separate `CLEANUP_CRON_SECRET` is needed)*.
+  - `ALLOW_DEV_VERIFICATION_LINK=false` *(or omit completely)*.
+- [ ] **2.4 Cloudinary (server-only signing, ₹0 free tier):**
+  `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` *(Secret)*.
+- [ ] **2.5 Cloudflare Turnstile:**
+  `TURNSTILE_SITE_KEY`, `VITE_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` *(Secret)*.
+- [ ] **2.6 Transactional email (configure only the single provider you plan to activate — `resend` or `mailjet`):**
+  - Resend: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `RESEND_WEBHOOK_SECRET` *(all Secrets except `FROM`)*.
+  - Mailjet: `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME` *(optional)*, `MAILJET_WEBHOOK_SECRET`.
+  - Optional: `MAIL_FROM`.
+  - *If missing later:* `Settings & SEO -> Email & Quotas` displays `Env missing` badges; set `emailProvider` to `off` to pause sends cleanly without failing user actions.
+
+---
+
+## Phase 3 — Firebase Console & `firestore.rules` Deploy (Separate Step)
+
+- [ ] **3.1 Confirm Spark (₹0) plan:** Firebase Console -> Usage & billing -> confirm **Spark** plan with no unexpected paid services.
+- [ ] **3.2 Authorized domains:** **Authentication -> Settings -> Authorized domains** includes `community-link-hub.pages.dev` (plus your Preview subdomain if testing OAuth on Preview).
+- [ ] **3.3 Auth email templates (custom SMTP stays OFF):**
+  - Action URL: `https://community-link-hub.pages.dev/acctmgmt`.
+  - **Email address verification:** remove any fixed minute/hour lifetime for the link itself; state that the link is **`valid for a limited time and works once`**, and include **`Please verify within 4 hours. Unverified accounts are removed automatically after 4 hours.`**
+  - **Password reset:** state that the link is **`valid for a limited time and works once`**.
+- [ ] **3.4 Deploy `firestore.rules`:**
+  ```bash
+  firebase deploy --only firestore:rules --project linkcloud-5bb2f
+  ```
+  - *Expected:* `Deploy complete!` with zero errors.
+  - *If a client action returns unexpected `permission-denied`:* Inspect the exact collection in `firestore.rules` and temporarily revert to the prior rule revision in Firebase Console -> Firestore -> Rules -> Version history.
+
+---
+
+## Phase 4 — Deploy to Preview & Smoke-Test
+
+- [ ] **4.1 Trigger a Cloudflare Pages Preview deployment.**
+  - *Expected:* Build succeeds with no `[Firebase] Missing required build environment variables` error.
+  - *If build fails:* Confirm `VITE_FIREBASE_API_KEY`, `VITE_FIREBASE_AUTH_DOMAIN`, and `VITE_FIREBASE_PROJECT_ID` are set for the **Preview** environment and retry.
+- [ ] **4.2 Verify technical SEO & edge endpoints on Preview:**
+  - `GET /robots.txt` -> HTTP `200`, `text/plain`, lists `Sitemap: https://community-link-hub.pages.dev/sitemap.xml` and disallows `/submit`, `/dashboard`, `/webmaster`, `/acctmgmt`.
+  - `GET /sitemap.xml` -> HTTP `200`, `application/xml`, canonical URLs only (no `linkcloud.in`, no `?category=` query URLs).
+  - `GET /nonexistent-test-url-404` -> HTTP `404`.
+  - `GET /acctmgmt` -> response includes `Referrer-Policy: no-referrer` and `noindex`.
+  - `GET /submit`, `/dashboard/submit`, `/dashboard/edit/test` -> `noindex`.
+- [ ] **4.3 Verify readiness & Webmaster Console (signed in as Webmaster):**
+  - Open **Webmaster Console -> Settings & SEO -> Cloudinary** and **Email & Quotas** -> confirm readiness badges show `Ready` (no secrets rendered) and Cloudinary usage meter loads.
+  - Verify `GET /api/admin/readiness` returns expected `true` flags and notes Firebase Phone Auth SMS quota (**verify in the Firebase Console Usage tab**).
+- [ ] **4.4 Verify core user flows on Preview:**
+  - Sign in with `@username` (or legacy `accountUid`), Gmail, and `+91` mobile (watch the Spark 10 SMS/day quota).
+  - Test **Forgot Password**, **Forgot Username**, and expired `/acctmgmt` inline **"Send a new link"** form (60-second cooldown).
+  - Edit display name in **Dashboard -> Profile** -> confirm Firebase Auth `displayName` updates and `audit_logs` records `USER_DISPLAY_NAME_UPDATED`.
+  - Test `/submit` in `closed`, `signin`, and `public` (with live Turnstile) modes -> confirm visitor submissions stay `pending` in Webmaster queue.
+  - Test signed avatar upload -> replace -> delete; confirm Cloudinary dashboard reflects the asset.
+  - Send **1** Webmaster test email (limit `3/day`) -> confirm entry appears in `mail_logs` and webhook updates status after configuring §5.
+
+---
+
+## Phase 5 — Third-Party Console Finalization
+
+- [ ] **5.1 Cloudinary:** Confirm **Free** plan (25 monthly credits), thresholds at `70%` / `85%` / `90%` (`uploadsPaused`), and **disable/remove any legacy unsigned upload preset** once signed uploads pass in Preview.
+- [ ] **5.2 Email provider webhook:** Point your active provider to `https://community-link-hub.pages.dev/api/email/webhook`:
+  - **Resend:** subscribe to `email.delivered`, `email.bounced`, `email.complained`, `email.delivery_delayed` (secret -> `RESEND_WEBHOOK_SECRET`).
+  - **Mailjet:** subscribe to `sent`, `bounce`, `blocked`, `spam` (token -> `MAILJET_WEBHOOK_SECRET`).
+- [ ] **5.3 Cleanup Scheduler Worker (`*/15 * * * *`):**
+  Confirm `artifacts/linkcloud/workers/cleanup-scheduler/wrangler.toml` is deployed and invokes `/api/admin/cleanup-unverified` using your existing `CRON_SECRET`.
+
+---
+
+## Phase 6 — Launch-Critical Crawlability Check & Production Promotion
+
+- [ ] **6.1 Confirm BOTH maintenance switches are OFF before promoting:**
+  - **Settings & SEO -> System & Features -> Maintenance Mode:** `OFF` (`false`). *(When `ON`, public pages return HTTP `503` + `Retry-After: 3600` and `/sitemap.xml` is suppressed.)*
+  - **Broadcasts -> Announcements:** no active `"Website Under Maintenance"` banner (`SEO-06`).
+  - **Settings & SEO -> SEO & Meta -> Allow Search Indexing:** `ON` (`true`).
+  - **Settings & SEO -> Email & Quotas:** select active provider (`resend` / `mailjet`, or `off` if intentionally paused) and click **Save Global Settings**.
+  - **Settings & SEO -> System & Features -> Submission Mode:** set desired launch mode (`signin`, `public`, or `closed`).
+- [ ] **6.2 Promote Preview to Production** (or merge to production branch) and purge Cloudflare edge cache if needed.
+- [ ] **6.3 Backfill `@username` (if existing users lack one):**
+  Open **Webmaster Console -> Users -> Username Backfill** -> click **Dry Run** -> verify counts -> click **Apply**. *(Rollback instructions in `docs/DATA_CHANGES.md` §4.1.)*
+- [ ] **6.4 Re-verify live production URLs:** `/`, `/groups`, `/robots.txt`, `/sitemap.xml`, `/submit`, `/acctmgmt`, `/nonexistent-test-url-404`.
+- [ ] **6.5 Google Search Console:** Follow `docs/SEARCH_CONSOLE_CHECKLIST.md` to submit `https://community-link-hub.pages.dev/sitemap.xml` and inspect key URLs.
+- [ ] **6.6 Run live-boundary test suites from your workstation (against test credentials):**
+  ```bash
+  node scripts/test-3-identity-authorization.cjs
+  node scripts/test-firestore-security-behavior.cjs
+  node scripts/test-webmaster-panel-behavior.cjs
+  # Optional against local dev server on port 3000:
+  node scripts/test-phase1-remediation.cjs
+  node scripts/test-telemetry-behavior.cjs
+  ```
+- [ ] **6.7 Monitor Firebase Console Usage tab** for the first 48 hours to confirm daily reads/writes and Phone Auth SMS stay comfortably inside Spark allowances.
+
+---
+
+## Emergency Rollback
+
+1. **Application regression:** Cloudflare Pages -> `community-link-hub` -> Deployments -> select previous Production deployment -> **Rollback to this deployment**.
+2. **Rules regression:** Firebase Console -> Firestore -> Rules -> Version history -> restore previous release.
+3. **Email/upload incident:** Set `emailProvider` to `off` (in **Settings & SEO -> Email & Quotas**) and/or `uploadsPaused` to `ON` (in **Settings & SEO -> Cloudinary**) — no redeploy required.
+4. **Submission spam incident:** Switch `submissionMode` to `signin` or `closed` (in **Settings & SEO -> System & Features**) and/or add domains to `blockedSubmissionEmails`.

@@ -37,7 +37,8 @@ const LocationContext = createContext<LocationContextType | undefined>(undefined
 const DISTRICTS_CACHE_KEY = "lc_session_districts_v1";
 const CITIES_CACHE_KEY = "lc_session_cities_v1";
 const LOCATIONS_SYNC_EVENT = "lc_locations_updated";
-const DISTRICTS_CACHE_TTL_MS = 120_000;
+// 30-minute session cache; invalidated immediately whenever Webmaster updates `settings/locations_meta`.
+const DISTRICTS_CACHE_TTL_MS = 30 * 60 * 1000;
 
 let sessionDistrictsCache: { items: LocationDistrict[]; fetchedAt: number } | null = null;
 let sessionCitiesCache: { items: LocationCity[]; fetchedAt: number } | null = null;
@@ -76,7 +77,7 @@ function writeSessionTimedArray<T>(key: string, items: T[]): void {
   }
 }
 
-export function invalidateLocationSessionCache(): void {
+export function invalidateLocationSessionCache(dispatchSyncEvent = true): void {
   sessionDistrictsCache = null;
   sessionCitiesCache = null;
   if (typeof window !== "undefined") {
@@ -84,9 +85,11 @@ export function invalidateLocationSessionCache(): void {
       window.sessionStorage?.removeItem(DISTRICTS_CACHE_KEY);
       window.sessionStorage?.removeItem(CITIES_CACHE_KEY);
     } catch {}
-    try {
-      window.dispatchEvent(new Event(LOCATIONS_SYNC_EVENT));
-    } catch {}
+    if (dispatchSyncEvent) {
+      try {
+        window.dispatchEvent(new Event(LOCATIONS_SYNC_EVENT));
+      } catch {}
+    }
   }
 }
 
@@ -266,9 +269,9 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     let cancelled = false;
     let firstMetaSnapshot = true;
 
-    // 1. Live States listener (~36 docs)
+    // 1. Live States listener (28 States + 8 UTs; strictly bounded with limit(100))
     const unsubStates = onSnapshot(
-      collection(db, "states"),
+      query(collection(db, "states"), limit(100)),
       (snap) => {
         if (snap.empty) {
           setStates(DEFAULT_LOCATION_STATES);
@@ -318,43 +321,8 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
       (err) => console.warn("Firestore states snapshot error:", err)
     );
 
-    // 2. Live Cities listener (lightweight custom cities list)
-    const unsubCities = onSnapshot(
-      collection(db, "cities"),
-      (snap) => {
-        const list: LocationCity[] = snap.docs.map((d) => {
-          const data = d.data();
-          const isEnabled = data.enabled !== false && data.status !== "disabled";
-          return {
-            id: d.id,
-            stateId: data.stateId || "",
-            stateName: data.stateName || "",
-            districtId: data.districtId || "",
-            districtName: data.districtName || "",
-            name: data.name || "",
-            slug: data.slug || d.id,
-            country: data.country || "India",
-            enabled: isEnabled,
-            status: data.status || (isEnabled ? "active" : "disabled"),
-            displayOrder: data.displayOrder ?? 0,
-          } as LocationCity;
-        });
-        list.sort((a, b) => {
-          if ((a.displayOrder ?? 0) !== (b.displayOrder ?? 0)) {
-            return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
-          }
-          return a.name.localeCompare(b.name);
-        });
-        sessionCitiesCache = { items: list, fetchedAt: Date.now() };
-        writeSessionTimedArray(CITIES_CACHE_KEY, list);
-        if (!cancelled) setCities(list);
-      },
-      () => {
-        // fallback to timed getDocs if snapshot unavailable
-      }
-    );
-
-    // 3. Lightweight live invalidation marker listener for Districts across tabs/users
+    // 2. Lightweight 1-doc invalidation marker listener for Districts & Cities across tabs/users.
+    // Eliminates the redundant `cities` real-time listener and double-read on every page load.
     const unsubMeta = onSnapshot(
       doc(db, "settings", "locations_meta"),
       () => {
@@ -363,7 +331,8 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         if (cancelled) return;
-        invalidateLocationSessionCache();
+        // Clear cache without dispatching duplicate sync event before reloading once
+        invalidateLocationSessionCache(false);
         void reloadDistrictsAndCities(true);
       },
       () => {}
@@ -391,7 +360,6 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true;
       unsubStates();
-      unsubCities();
       unsubMeta();
       if (typeof window !== "undefined") {
         window.removeEventListener(LOCATIONS_SYNC_EVENT, handleSyncEvent);

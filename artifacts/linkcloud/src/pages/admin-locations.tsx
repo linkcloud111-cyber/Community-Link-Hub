@@ -489,7 +489,7 @@ export default function AdminLocations() {
           icon={Clock}
           label="Pending City Requests"
           value={pendingRequestsCount}
-          tone={pendingRequestsCount > 0 ? "warning" : "neutral"}
+          tone={pendingRequestsCount > 0 ? "warning" : "default"}
           loading={requestsLoading && cityRequests.length === 0}
         />
       </div>

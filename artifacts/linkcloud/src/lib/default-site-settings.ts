@@ -520,6 +520,21 @@ export function computeMissingSettingsDefaults(
       if (Object.keys(missingCloudPatch).length > 0) {
         patch.cloudinarySettings = { ...source.cloudinarySettings, ...missingCloudPatch };
       }
+    } else if (
+      key === "emailQuotaSettings" &&
+      source.emailQuotaSettings &&
+      typeof source.emailQuotaSettings === "object"
+    ) {
+      const missingQuotaPatch: Record<string, number> = {};
+      for (const [qKey, qVal] of Object.entries(DEFAULT_EMAIL_QUOTA_SETTINGS)) {
+        if (source.emailQuotaSettings[qKey] === undefined) {
+          missingQuotaPatch[qKey] = qVal;
+          missingKeys.push(`emailQuotaSettings.${qKey}`);
+        }
+      }
+      if (Object.keys(missingQuotaPatch).length > 0) {
+        patch.emailQuotaSettings = { ...source.emailQuotaSettings, ...missingQuotaPatch };
+      }
     }
   }
 

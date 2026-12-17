@@ -37,6 +37,7 @@ export async function submitCityRequest(opts: {
   email?: string | null;
   clientIp?: string;
   nowMs?: number;
+  isWebmaster?: boolean;
 }): Promise<
   | { ok: true; id: string; duplicate: boolean; message: string }
   | { ok: false; status: number; code: string; error: string; retryAfter?: number }
@@ -45,6 +46,18 @@ export async function submitCityRequest(opts: {
   const state = cleanLocationName(opts.state);
   const district = cleanLocationName(opts.district);
   const cityName = cleanLocationName(opts.cityName);
+
+  if (opts.isWebmaster !== true) {
+    const siteSettings = await opts.store.getDoc("settings/site").catch(() => null);
+    if (siteSettings && siteSettings.maintenanceMode === true) {
+      return {
+        ok: false,
+        status: 503,
+        code: "MAINTENANCE_MODE",
+        error: "LinkCloud is currently under maintenance. Please try again shortly.",
+      };
+    }
+  }
 
   if (!state || state.length < 2 || state.length > 80) {
     return { ok: false, status: 400, code: "INVALID_STATE", error: "Please select a valid State first." };

@@ -175,6 +175,18 @@ export async function onRequestPost(context: {
       firestoreGetDoc(`groups/${groupId}`, env),
     ]);
 
+    if (siteSettings && siteSettings.maintenanceMode === true) {
+      return errorResponse(
+        (typeof siteSettings.maintenanceMessage === "string" && siteSettings.maintenanceMessage.trim()) ||
+          "LinkCloud is currently under maintenance. Please try again shortly.",
+        503,
+        { code: "MAINTENANCE_MODE" },
+        {},
+        request,
+        env
+      );
+    }
+
     if (siteSettings && siteSettings.reportSystemEnabled === false) {
       return errorResponse(
         "Abuse reporting is currently disabled by the webmaster.",

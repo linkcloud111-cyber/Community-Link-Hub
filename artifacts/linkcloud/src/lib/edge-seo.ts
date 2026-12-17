@@ -500,9 +500,7 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
   const isMaintenanceBypass = isSensitiveReferrerPath(route.cleanPath) || route.cleanPath.startsWith("/webmaster") || route.cleanPath.startsWith("/admin");
 
   if (settings.maintenanceMode && !isMaintenanceBypass) {
-    if (route.kind === "not_found") {
-      status = 404;
-    }
+    status = route.kind === "not_found" ? 404 : 503;
     pageSeo = {
       title: "Under Maintenance",
       description:

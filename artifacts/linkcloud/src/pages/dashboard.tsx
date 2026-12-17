@@ -255,7 +255,25 @@ export default function Dashboard() {
     if (!canEditProfile) {
       throw new Error("Profile editing is currently paused by the webmaster.");
     }
-    const { phone: _ignoredPhone, ...restData } = data;
+    const { phone: _ignoredPhone, displayName, ...restData } = data;
+    const trimmedName = typeof displayName === "string" ? displayName.trim() : "";
+    const prevName = String(profile?.displayName || "").trim();
+    if (trimmedName && trimmedName !== prevName) {
+      const idToken = await user.getIdToken();
+      const res = await fetch("/api/profile/sync-display-name", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${idToken}`,
+        },
+        body: JSON.stringify({ displayName: trimmedName }),
+      });
+      const payload = await res.json().catch(() => null);
+      if (!res.ok) {
+        throw new Error(payload?.error || "Unable to update your display name right now.");
+      }
+      await user.reload().catch(() => {});
+    }
     if (Object.keys(restData).length > 0) {
       await updateUserProfile(user.uid, restData);
     }

@@ -943,6 +943,13 @@ async function runTests() {
       let exploreListMode = "all_published";
 
       const ctx = await browser.newContext();
+      await ctx.addInitScript(() => {
+        window.__LINKCLOUD_TEST_FIREBASE_CONFIG__ = {
+          apiKey: "mock-local-test-api-key-only-00000",
+          authDomain: "linkcloud-test-mock.firebaseapp.com",
+          projectId: "linkcloud-test-mock",
+        };
+      });
       await ctx.route(/googleapis\.com|firebaseio\.com|gstatic\.com\/firebase/i, async (route) => {
         const u = route.request().url();
         if (u.includes("firestore.googleapis.com")) {

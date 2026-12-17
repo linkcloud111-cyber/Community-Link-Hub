@@ -188,7 +188,7 @@ export function buildGroupDetailJsonLd(params: {
   const groupUrl = `${canonicalBase}/groups/${encodeURIComponent(group.id)}`;
   const cleanGroupName = cleanStructuredText(group.name || "Community Group", 120);
   const cleanDesc = cleanStructuredText(group.description, 300);
-  const safeLogoUrl = resolveSeoImageUrl(group.logoUrl, canonicalBase);
+  const safeLogoUrl = resolveSeoImageUrl(group.logoUrl ?? undefined, canonicalBase);
   const publishedIso = toSchemaIsoDate(group.createdAt);
   const modifiedIso = toSchemaIsoDate(group.updatedAt) || publishedIso;
 

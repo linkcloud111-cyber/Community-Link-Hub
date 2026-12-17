@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useEffect, useState } from "react";
-import { collection, onSnapshot } from "firebase/firestore";
+import { collection, limit, onSnapshot, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { Category, PlatformItem, ContentTypeItem, LanguageItem } from "@/lib/types";
 import { slugify } from "@/lib/firestore";
@@ -48,7 +48,7 @@ export function TaxonomyProvider({ children }: { children: React.ReactNode }) {
 
     // Real-time listener for Categories
     const unsubCats = onSnapshot(
-      collection(db, "categories"),
+      query(collection(db, "categories"), limit(500)),
       (snap) => {
         if (snap.empty) {
           setCategories((prev) => (prev.length > 0 ? prev : DEFAULT_CATEGORIES));
@@ -89,7 +89,7 @@ export function TaxonomyProvider({ children }: { children: React.ReactNode }) {
 
     // Real-time listener for Platforms
     const unsubPlats = onSnapshot(
-      collection(db, "platforms"),
+      query(collection(db, "platforms"), limit(500)),
       (snap) => {
         if (snap.empty) {
           setPlatforms((prev) => (prev.length > 0 ? prev : DEFAULT_PLATFORMS));
@@ -129,7 +129,7 @@ export function TaxonomyProvider({ children }: { children: React.ReactNode }) {
 
     // Real-time listener for Content Types
     const unsubCts = onSnapshot(
-      collection(db, "contentTypes"),
+      query(collection(db, "contentTypes"), limit(500)),
       (snap) => {
         if (snap.empty) {
           setContentTypes((prev) => (prev.length > 0 ? prev : DEFAULT_CONTENT_TYPES));
@@ -165,7 +165,7 @@ export function TaxonomyProvider({ children }: { children: React.ReactNode }) {
 
     // Real-time listener for Languages
     const unsubLangs = onSnapshot(
-      collection(db, "languages"),
+      query(collection(db, "languages"), limit(500)),
       (snap) => {
         if (snap.empty) {
           setLanguages((prev) => (prev.length > 0 ? prev : DEFAULT_LANGUAGES));

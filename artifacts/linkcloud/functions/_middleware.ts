@@ -361,6 +361,12 @@ export async function handleEdgeMiddlewareRequest(
     for (const [k, v] of Object.entries(built.headers)) {
       outHeaders.set(k, v);
     }
+    if (built.status === 503) {
+      if (!outHeaders.has("Retry-After")) {
+        outHeaders.set("Retry-After", "3600");
+      }
+      outHeaders.set("Cache-Control", "no-store");
+    }
 
     return new Response(method === "HEAD" ? null : renderedHtml, {
       status: built.status,

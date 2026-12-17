@@ -6,10 +6,12 @@ import {
   getAnnouncements,
 } from "@/lib/firestore";
 import {
+  DEFAULT_EMAIL_QUOTA_SETTINGS,
   DEFAULT_FILTER_SETTINGS,
   DEFAULT_SITE_SETTINGS,
   normalizeBlockedSubmissionEmails,
   normalizeSiteSettings,
+  resolveEmailProvider,
   resolveSubmissionMode,
 } from "@/lib/default-site-settings";
 import {
@@ -24,6 +26,7 @@ import {
   adminUpdateHelpArticle,
 } from "@/lib/cms-client";
 import type {
+  EmailProviderMode,
   SiteSettings,
   SubmissionMode,
   FAQItem,
@@ -145,7 +148,8 @@ type SettingsTab =
   | "filters"
   | "analytics"
   | "auditLog"
-  | "cloudinary";
+  | "cloudinary"
+  | "email";
 
 const VALID_SETTINGS_TABS: ReadonlySet<SettingsTab> = new Set([
   "general",
@@ -162,6 +166,7 @@ const VALID_SETTINGS_TABS: ReadonlySet<SettingsTab> = new Set([
   "analytics",
   "auditLog",
   "cloudinary",
+  "email",
 ]);
 
 interface MediaUsageSnapshot {
@@ -309,7 +314,7 @@ export default function AdminSettings() {
   }, [liveSettings, hasUnsavedDraft]);
 
   useEffect(() => {
-    if (tab !== "system" && tab !== "cloudinary") return;
+    if (tab !== "system" && tab !== "cloudinary" && tab !== "email") return;
     let cancelled = false;
 
     const loadReadiness = async () => {
@@ -678,6 +683,7 @@ export default function AdminSettings() {
     "system",
     "filters",
     "cloudinary",
+    "email",
   ].includes(tab);
 
   const handleSaveSettings = async (e?: React.FormEvent) => {
@@ -1147,6 +1153,7 @@ export default function AdminSettings() {
     { key: "analytics", label: "Search Terms", icon: BarChart2 },
     { key: "auditLog", label: "Audit Logs", icon: History },
     { key: "cloudinary", label: "Cloudinary Media", icon: UploadCloud },
+    { key: "email", label: "Email & Quotas", icon: Mail },
   ];
 
   return (
@@ -1329,7 +1336,7 @@ export default function AdminSettings() {
                           <input
                             type="color"
                             aria-label="Primary Brand Color Picker"
-                            value={/^#[0-9a-fA-F]{6}$/.test(settings.primaryColor || "") ? settings.primaryColor : "#3b82f6"}
+                            value={/^#[0-9a-fA-F]{6}$/.test(settings.primaryColor || "") ? settings.primaryColor : DEFAULT_SITE_SETTINGS.primaryColor}
                             onChange={(e) =>
                               setSettings((s) => ({
                                 ...s,
@@ -1339,7 +1346,7 @@ export default function AdminSettings() {
                             className="h-10 w-12 rounded-lg border border-border bg-background p-1 cursor-pointer shrink-0"
                           />
                           <input
-                            value={settings.primaryColor || "#3b82f6"}
+                            value={settings.primaryColor || DEFAULT_SITE_SETTINGS.primaryColor}
                             onChange={(e) =>
                               setSettings((s) => ({
                                 ...s,
@@ -1347,7 +1354,7 @@ export default function AdminSettings() {
                               }))
                             }
                             maxLength={7}
-                            placeholder="#3b82f6"
+                            placeholder={DEFAULT_SITE_SETTINGS.primaryColor}
                             className={ADMIN_INPUT_MONO_CLASS}
                           />
                           <AdminActionButton
@@ -1356,10 +1363,10 @@ export default function AdminSettings() {
                             onClick={() =>
                               setSettings((s) => ({
                                 ...s,
-                                primaryColor: "#3b82f6",
+                                primaryColor: DEFAULT_SITE_SETTINGS.primaryColor,
                               }))
                             }
-                            title="Reset to default #3b82f6"
+                            title={`Reset to default ${DEFAULT_SITE_SETTINGS.primaryColor}`}
                           >
                             Reset
                           </AdminActionButton>
@@ -3845,6 +3852,189 @@ export default function AdminSettings() {
                         </div>
                       </div>
                     ) : null}
+                  </AdminCard>
+                </div>
+              )}
+
+              {/* TAB: EMAIL PROVIDER & FREE-TIER QUOTAS */}
+              {tab === "email" && (
+                <div className="space-y-6">
+                  <AdminCard className="space-y-5">
+                    <AdminCardTitle
+                      icon={Mail}
+                      title="Transactional Email Provider"
+                      helper="Choose which free-tier email relay sends LinkCloud security, moderation, and acknowledgement emails. API keys live strictly in Cloudflare server environment variables."
+                      right={
+                        <AdminBadge
+                          variant={
+                            resolveEmailProvider(settings) === "off"
+                              ? "warning"
+                              : "primary"
+                          }
+                        >
+                          Active: {resolveEmailProvider(settings).toUpperCase()}
+                        </AdminBadge>
+                      }
+                    />
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                      {(
+                        [
+                          {
+                            value: "resend" as EmailProviderMode,
+                            label: "Resend",
+                            hint: "Uses RESEND_API_KEY & RESEND_FROM_EMAIL (verified domain recommended).",
+                            ready: Boolean(readiness?.email?.resendReady),
+                          },
+                          {
+                            value: "mailjet" as EmailProviderMode,
+                            label: "Mailjet v3.1",
+                            hint: "Uses MAILJET_API_KEY, MAILJET_API_SECRET & MAILJET_FROM_EMAIL.",
+                            ready: Boolean(readiness?.email?.mailjetReady),
+                          },
+                          {
+                            value: "off" as EmailProviderMode,
+                            label: "Off (Paused)",
+                            hint: "Suppresses all relay sends and logs them safely without failing user actions.",
+                            ready: true,
+                          },
+                        ] as const
+                      ).map((opt) => {
+                        const selected = resolveEmailProvider(settings) === opt.value;
+                        return (
+                          <button
+                            key={opt.value}
+                            type="button"
+                            onClick={() => {
+                              setHasUnsavedDraft(true);
+                              setSettings((s) => ({ ...s, emailProvider: opt.value }));
+                            }}
+                            className={`text-left rounded-xl border p-4 transition-colors space-y-2 ${
+                              selected
+                                ? "border-primary bg-primary/5 ring-1 ring-primary/30"
+                                : "border-border bg-card hover:bg-muted/40"
+                            }`}
+                          >
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="font-semibold text-sm text-foreground">
+                                {opt.label}
+                              </span>
+                              {opt.value !== "off" && readiness && (
+                                <AdminBadge variant={opt.ready ? "success" : "warning"}>
+                                  {opt.ready ? "Ready" : "Env missing"}
+                                </AdminBadge>
+                              )}
+                            </div>
+                            <p className="text-xs text-muted-foreground leading-relaxed">
+                              {opt.hint}
+                            </p>
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="rounded-xl border border-border bg-muted/30 p-3.5 text-xs text-muted-foreground flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <span>
+                        Firebase-native verification and password-reset emails remain managed by Firebase Auth. There is no automatic paid fallback when a daily or monthly free-tier cap is reached.
+                      </span>
+                      <a
+                        href="/webmaster/notifications"
+                        className="inline-flex items-center gap-1.5 font-semibold text-primary hover:underline shrink-0"
+                      >
+                        Open Email Monitor &amp; Templates
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    </div>
+                  </AdminCard>
+
+                  <AdminCard className="space-y-5">
+                    <AdminCardTitle
+                      icon={ShieldCheck}
+                      title="Free-Tier Quota Caps & Safety Reserve"
+                      helper="Configure conservative caps for atomic daily and monthly counters. Above the safety reserve percentage, optional emails are deferred while critical security notices remain protected."
+                      right={
+                        <AdminActionButton
+                          variant="subtle"
+                          size="sm"
+                          icon={RotateCcw}
+                          onClick={() => {
+                            setHasUnsavedDraft(true);
+                            setSettings((s) => ({
+                              ...s,
+                              emailQuotaSettings: { ...DEFAULT_EMAIL_QUOTA_SETTINGS },
+                            }));
+                          }}
+                        >
+                          Reset Quota Caps
+                        </AdminActionButton>
+                      }
+                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                      {(
+                        [
+                          {
+                            key: "resendDailyCap",
+                            label: "Resend Daily Cap",
+                            min: 1,
+                            max: 50000,
+                          },
+                          {
+                            key: "resendMonthlyCap",
+                            label: "Resend Monthly Cap",
+                            min: 1,
+                            max: 500000,
+                          },
+                          {
+                            key: "mailjetDailyCap",
+                            label: "Mailjet Daily Cap",
+                            min: 1,
+                            max: 50000,
+                          },
+                          {
+                            key: "mailjetMonthlyCap",
+                            label: "Mailjet Monthly Cap",
+                            min: 1,
+                            max: 500000,
+                          },
+                          {
+                            key: "safetyReservePercent",
+                            label: "Safety Reserve (%)",
+                            min: 50,
+                            max: 99,
+                          },
+                        ] as const
+                      ).map((field) => {
+                        const currentVal =
+                          settings.emailQuotaSettings?.[field.key] ??
+                          DEFAULT_EMAIL_QUOTA_SETTINGS[field.key];
+                        return (
+                          <AdminField key={field.key} label={field.label}>
+                            <input
+                              type="number"
+                              min={field.min}
+                              max={field.max}
+                              value={currentVal}
+                              onChange={(e) => {
+                                const parsed = Number(e.target.value);
+                                setHasUnsavedDraft(true);
+                                setSettings((s) => ({
+                                  ...s,
+                                  emailQuotaSettings: {
+                                    ...DEFAULT_EMAIL_QUOTA_SETTINGS,
+                                    ...(s.emailQuotaSettings || {}),
+                                    [field.key]: Number.isFinite(parsed)
+                                      ? parsed
+                                      : DEFAULT_EMAIL_QUOTA_SETTINGS[field.key],
+                                  },
+                                }));
+                              }}
+                              className={ADMIN_INPUT_MONO_CLASS}
+                            />
+                          </AdminField>
+                        );
+                      })}
+                    </div>
                   </AdminCard>
                 </div>
               )}

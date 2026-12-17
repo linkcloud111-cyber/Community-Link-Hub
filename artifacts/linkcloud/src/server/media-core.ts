@@ -142,7 +142,7 @@ function resolveThresholds(cs?: Record<string, any>) {
   const warningPct = clamp(cs?.warningThresholdPct, DEFAULT_MEDIA_THRESHOLDS.warningPct, 30, 95);
   const criticalPct = clamp(
     cs?.criticalThresholdPct,
-    DEFAULT_MEDIA_THRESHOLDS.criticalThresholdPct,
+    DEFAULT_MEDIA_THRESHOLDS.criticalPct,
     Math.min(warningPct + 1, 96),
     98
   );

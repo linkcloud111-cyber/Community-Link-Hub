@@ -324,6 +324,22 @@ async function processVerification({
       env
     ).catch(() => {});
 
+    await firestoreSetDoc(
+      `audit_logs/ec_verify_${effectiveUid}_${now}`,
+      {
+        action: "EMAIL_CHANGE_VERIFIED",
+        category: "account",
+        actorUid: effectiveUid,
+        actorEmail: maskEmailAddress(newEmail),
+        targetType: "user",
+        targetId: effectiveUid,
+        summary: `Verified email change from ${maskEmailAddress(oldEmail)} to ${maskEmailAddress(newEmail)}.`,
+        createdAt: new Date(now).toISOString(),
+        timestamp: new Date(now).toISOString(),
+      },
+      env
+    ).catch(() => {});
+
     // Dispatch "email" managed confirmation template to BOTH oldEmail and newEmail
     const store = createCfMailStore(env);
     const origin = env.APP_URL || env.VITE_APP_URL || (request ? new URL(request.url).origin : "");

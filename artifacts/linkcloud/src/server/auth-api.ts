@@ -1919,6 +1919,29 @@ export async function handleProfileSyncPhoneRequest(
         (wmSnap.exists && wmSnap.data()?.active !== false)
     );
 
+    if (!isWebmaster) {
+      const siteSnap = await firestore.doc("settings/site").get().catch(() => null);
+      const siteSettings = siteSnap?.exists ? siteSnap.data() : null;
+      if (siteSettings?.maintenanceMode === true) {
+        sendJson(
+          res,
+          { success: false, error: "LinkCloud is currently under maintenance. Please try again shortly.", code: "MAINTENANCE_MODE" },
+          503,
+          req
+        );
+        return;
+      }
+      if (siteSettings && siteSettings.profileEditingEnabled === false) {
+        sendJson(
+          res,
+          { success: false, error: "Profile editing is currently disabled by the webmaster.", code: "PROFILE_EDITING_DISABLED" },
+          403,
+          req
+        );
+        return;
+      }
+    }
+
     const tokenPhoneRaw = typeof decoded.phone_number === "string" ? decoded.phone_number.trim() : "";
     const tokenNorm = tokenPhoneRaw ? normalizeIndianMobileNumber(tokenPhoneRaw) : null;
     const tokenProvesPhone = Boolean(tokenNorm?.valid && tokenNorm.canonical === norm.canonical);
@@ -2967,5 +2990,140 @@ export async function handleAuthActivity(
     sendJson(res, { error: "Unable to load account activity right now." }, 500, req, "GET, OPTIONS");
   }
 }
+
+export async function handleProfileSyncDisplayNameRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { success: false, error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+
+  const authHeader = String(req.headers.authorization || "");
+  const idToken = authHeader.startsWith("Bearer ") ? authHeader.slice(7).trim() : "";
+  if (!idToken) {
+    sendJson(res, { success: false, error: "Authentication required." }, 401, req);
+    return;
+  }
+
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { success: false, error: "Profile sync service is temporarily unavailable." }, 503, req);
+    return;
+  }
+
+  const adminAuth = getAuth(app);
+  const firestore = getFirestore(app);
+
+  let decoded: { uid: string };
+  try {
+    decoded = (await adminAuth.verifyIdToken(idToken)) as any;
+  } catch {
+    sendJson(res, { success: false, error: "Invalid or expired session token." }, 401, req);
+    return;
+  }
+
+  const body = await parseBody(req);
+  const nameCheck = validateFullName(typeof body?.displayName === "string" ? body.displayName : "");
+  if (!nameCheck.valid) {
+    sendJson(res, { success: false, error: nameCheck.error || "Please enter a valid full name." }, 400, req);
+    return;
+  }
+
+  const uid = decoded.uid;
+  try {
+    const userRef = firestore.collection("users").doc(uid);
+    const [userSnap, wmSnap] = await Promise.all([
+      userRef.get(),
+      firestore.collection("webmaster").doc(uid).get().catch(() => null),
+    ]);
+    if (!userSnap.exists) {
+      sendJson(res, { success: false, error: "User profile was not found." }, 404, req);
+      return;
+    }
+
+    const userData = userSnap.data() || {};
+    const existingStatus = String(userData.status || "active").toLowerCase();
+    if (
+      existingStatus === "suspended" ||
+      existingStatus === "banned" ||
+      existingStatus === "deleted" ||
+      userData.suspended === true ||
+      userData.banned === true
+    ) {
+      sendJson(res, { success: false, error: "Restricted accounts cannot modify profile details." }, 403, req);
+      return;
+    }
+
+    const isWebmaster = Boolean(
+      isConfiguredServerWebmasterUid(uid, process.env) ||
+        userData.role === "webmaster" ||
+        (wmSnap?.exists && wmSnap.data()?.active !== false)
+    );
+
+    if (!isWebmaster) {
+      const siteSnap = await firestore.doc("settings/site").get().catch(() => null);
+      const siteSettings = siteSnap?.exists ? siteSnap.data() : null;
+      if (siteSettings?.maintenanceMode === true) {
+        sendJson(
+          res,
+          { success: false, error: "LinkCloud is currently under maintenance. Please try again shortly.", code: "MAINTENANCE_MODE" },
+          503,
+          req
+        );
+        return;
+      }
+      if (siteSettings && siteSettings.profileEditingEnabled === false) {
+        sendJson(
+          res,
+          { success: false, error: "Profile editing is currently disabled by the webmaster.", code: "PROFILE_EDITING_DISABLED" },
+          403,
+          req
+        );
+        return;
+      }
+    }
+
+    const previousDisplayName = typeof userData.displayName === "string" ? userData.displayName.trim() : "";
+    await adminAuth.updateUser(uid, { displayName: nameCheck.formatted });
+    const nowIso = new Date().toISOString();
+    await userRef.set({ displayName: nameCheck.formatted, updatedAt: nowIso }, { merge: true });
+
+    if (previousDisplayName !== nameCheck.formatted) {
+      const suffix = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      await Promise.all([
+        firestore.collection("audit_logs").doc(`audit_name_${suffix}`).set({
+          action: "USER_DISPLAY_NAME_UPDATED",
+          targetUid: uid,
+          actorUid: uid,
+          details: {
+            previousDisplayName,
+            nextDisplayName: nameCheck.formatted,
+            authSynced: true,
+          },
+          createdAt: nowIso,
+          timestamp: nowIso,
+        }).catch(() => {}),
+        firestore.collection("auth_event_logs").doc(`evt_name_${suffix}`).set({
+          uid,
+          event: "DISPLAY_NAME_UPDATED",
+          outcome: "success",
+          timestampIso: nowIso,
+          createdAt: nowIso,
+        }).catch(() => {}),
+      ]);
+    }
+
+    sendJson(res, { success: true, displayName: nameCheck.formatted, authSynced: true }, 200, req);
+  } catch {
+    sendJson(res, { success: false, error: "Failed to update display name." }, 500, req);
+  }
+}
+
 
 

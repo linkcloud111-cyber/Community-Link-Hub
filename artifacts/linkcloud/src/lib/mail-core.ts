@@ -1010,7 +1010,7 @@ export async function processEmailRetryQueue(
 }> {
   const siteSettings = await store.getDoc("settings/site").catch(() => null);
   const activeProvider = resolveEmailProvider(siteSettings);
-  const queueDocs = await store.listCollection("email_queue", 200).catch(() => []);
+  const queueDocs = await store.listCollection("email_queue", 200).catch((): any[] => []);
   const nowMs = Date.now();
 
   let evaluated = 0;
@@ -1341,7 +1341,7 @@ export async function getMailStatusSummary(
     store.getDoc(`emailQuota/mailjet_d_${dayKey}`).catch(() => null),
     store.getDoc(`emailQuota/mailjet_m_${monthKey}`).catch(() => null),
     actorUid ? store.getDoc(`emailQuota/wm_test_${actorUid}_${dayKey}`).catch(() => null) : Promise.resolve(null),
-    store.listCollection("email_queue", 100).catch(() => []),
+    store.listCollection("email_queue", 100).catch((): any[] => []),
     store.listCollection("mail_logs", 50).catch(() => []),
   ]);
 

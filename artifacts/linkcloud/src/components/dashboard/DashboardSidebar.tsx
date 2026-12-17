@@ -99,8 +99,12 @@ export function DashboardSidebar({
 
   const supportNavItems: { id: DashboardTab; label: string; icon: any }[] = [
     { id: "help", label: "Help Center", icon: HelpCircle },
-    { id: "messages", label: "Contact Webmaster", icon: Mail },
-    { id: "complaint", label: "Report a Problem", icon: AlertTriangle },
+    ...(settings?.contactFormEnabled !== false
+      ? [{ id: "messages" as DashboardTab, label: "Contact Webmaster", icon: Mail }]
+      : []),
+    ...(settings?.complaintSystemEnabled !== false
+      ? [{ id: "complaint" as DashboardTab, label: "Report a Problem", icon: AlertTriangle }]
+      : []),
   ];
 
   const isTabActive = (tabId: DashboardTab) => {

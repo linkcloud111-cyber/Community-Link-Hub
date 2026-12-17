@@ -361,6 +361,15 @@ export async function handleGroupSubmitRequest(
 
     const mode = resolveSubmissionMode(siteSettings);
     if (!isWebmaster) {
+      if (siteSettings?.maintenanceMode === true) {
+        const maintMsg =
+          typeof siteSettings?.maintenanceMessage === "string" &&
+          siteSettings.maintenanceMessage.trim()
+            ? siteSettings.maintenanceMessage.trim()
+            : "LinkCloud is currently under maintenance. Please try again shortly.";
+        sendJson(res, { success: false, error: maintMsg, code: "MAINTENANCE_MODE" }, 503, req);
+        return;
+      }
       if (mode === "closed") {
         const pausedMsg =
           typeof siteSettings?.submissionsClosedMessage === "string" &&
@@ -877,6 +886,21 @@ export async function handleReportSubmitRequest(
     ]);
 
     const siteSettings = siteSnap.exists ? siteSnap.data() : null;
+    if (siteSettings && siteSettings.maintenanceMode === true) {
+      sendJson(
+        res,
+        {
+          success: false,
+          error:
+            (typeof siteSettings.maintenanceMessage === "string" && siteSettings.maintenanceMessage.trim()) ||
+            "LinkCloud is currently under maintenance. Please try again shortly.",
+          code: "MAINTENANCE_MODE",
+        },
+        503,
+        req
+      );
+      return;
+    }
     if (siteSettings && siteSettings.reportSystemEnabled === false) {
       sendJson(res, { success: false, error: "Abuse reporting is currently disabled by the webmaster." }, 403, req);
       return;
@@ -1077,6 +1101,22 @@ export async function handleContactSubmitRequest(
           (webmasterSnap?.exists && webmasterSnap.data()?.active !== false))
     );
 
+    if (!isWebmaster && siteSettings?.maintenanceMode === true) {
+      sendJson(
+        res,
+        {
+          success: false,
+          error:
+            (typeof siteSettings?.maintenanceMessage === "string" && siteSettings.maintenanceMessage.trim()) ||
+            "LinkCloud is currently under maintenance. Please try again shortly.",
+          code: "MAINTENANCE_MODE",
+        },
+        503,
+        req
+      );
+      return;
+    }
+
     if (!isWebmaster && siteSettings && siteSettings.contactFormEnabled === false) {
       sendJson(res, { success: false, error: "Contact support form is temporarily disabled by Webmaster." }, 403, req);
       return;
@@ -1215,6 +1255,22 @@ export async function handleComplaintSubmitRequest(
           userSnap?.data()?.role === "webmaster" ||
           (webmasterSnap?.exists && webmasterSnap.data()?.active !== false))
     );
+
+    if (!isWebmaster && siteSettings?.maintenanceMode === true) {
+      sendJson(
+        res,
+        {
+          success: false,
+          error:
+            (typeof siteSettings?.maintenanceMessage === "string" && siteSettings.maintenanceMessage.trim()) ||
+            "LinkCloud is currently under maintenance. Please try again shortly.",
+          code: "MAINTENANCE_MODE",
+        },
+        503,
+        req
+      );
+      return;
+    }
 
     if (!isWebmaster && siteSettings && siteSettings.complaintSystemEnabled === false) {
       sendJson(

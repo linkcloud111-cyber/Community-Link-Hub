@@ -368,8 +368,7 @@ export function getGroupLimits(settings?: Record<string, any> | null): GroupSubm
     return Math.min(max, Math.max(min, Math.round(num)));
   };
 
-  const autoApproveGroups =
-    settings?.autoApproveGroups === true || settings?.requireApproval === false;
+  const autoApproveGroups = settings?.autoApproveGroups === true;
 
   return {
     nameMaxLength: clamp(settings?.groupNameMaxLength, DEFAULT_GROUP_NAME_MAX_LENGTH, 30, MAX_GROUP_NAME_UPPER),

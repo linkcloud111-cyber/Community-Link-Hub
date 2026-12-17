@@ -387,8 +387,9 @@ export default function DashboardEdit() {
 
             {/* Platform */}
             <div>
-              <label className={labelClass}>Platform *</label>
+              <label htmlFor="dash-edit-platform" className={labelClass}>Platform *</label>
               <select
+                id="dash-edit-platform"
                 value={platform}
                 onChange={(e) => setPlatform(e.target.value)}
                 className={`${inputClass} cursor-pointer`}
@@ -403,8 +404,9 @@ export default function DashboardEdit() {
 
             {/* Category */}
             <div>
-              <label className={labelClass}>Category *</label>
+              <label htmlFor="dash-edit-category" className={labelClass}>Category *</label>
               <select
+                id="dash-edit-category"
                 required
                 value={categoryId}
                 onChange={(e) => setCategoryId(e.target.value)}
@@ -421,8 +423,9 @@ export default function DashboardEdit() {
 
             {/* Content Type */}
             <div>
-              <label className={labelClass}>Content Type *</label>
+              <label htmlFor="dash-edit-content-type" className={labelClass}>Content Type *</label>
               <select
+                id="dash-edit-content-type"
                 required
                 value={contentType}
                 onChange={(e) => setContentType(e.target.value)}
@@ -482,8 +485,9 @@ export default function DashboardEdit() {
 
             {/* Language */}
             <div>
-              <label className={labelClass}>Language *</label>
+              <label htmlFor="dash-edit-language" className={labelClass}>Language *</label>
               <select
+                id="dash-edit-language"
                 required
                 value={language}
                 onChange={(e) => setLanguage(e.target.value)}
@@ -499,8 +503,9 @@ export default function DashboardEdit() {
 
             {/* State */}
             <div>
-              <label className={labelClass}>State *</label>
+              <label htmlFor="dash-edit-state" className={labelClass}>State *</label>
               <select
+                id="dash-edit-state"
                 required
                 value={state}
                 onChange={(e) => {
@@ -521,8 +526,9 @@ export default function DashboardEdit() {
 
             {/* District */}
             <div>
-              <label className={labelClass}>District *</label>
+              <label htmlFor="dash-edit-district" className={labelClass}>District *</label>
               <select
+                id="dash-edit-district"
                 required
                 disabled={!state}
                 value={district}
@@ -543,9 +549,10 @@ export default function DashboardEdit() {
 
             {/* City */}
             <div>
-              <label className={labelClass}>City *</label>
+              <label htmlFor="dash-edit-city" className={labelClass}>City *</label>
               {cities.length > 0 ? (
                 <select
+                  id="dash-edit-city"
                   required
                   disabled={!state || !district}
                   value={city}
@@ -564,6 +571,7 @@ export default function DashboardEdit() {
                 </select>
               ) : (
                 <input
+                  id="dash-edit-city"
                   required
                   disabled={!state || !district}
                   value={city}
@@ -595,8 +603,9 @@ export default function DashboardEdit() {
 
             {/* Minimum Age */}
             <div>
-              <label className={labelClass}>Minimum Age (Optional)</label>
+              <label htmlFor="dash-edit-minimum-age" className={labelClass}>Minimum Age (Optional)</label>
               <select
+                id="dash-edit-minimum-age"
                 value={minimumAge}
                 onChange={(e) => setMinimumAge(e.target.value)}
                 className={`${inputClass} cursor-pointer`}

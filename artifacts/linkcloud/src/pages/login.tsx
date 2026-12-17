@@ -200,7 +200,7 @@ export default function Login() {
     setAccountNotice({
       kind,
       title: restrictedAccount.title,
-      message: restrictedAccount.message || "Your account is currently restricted.",
+      message: restrictedAccount.reason || "Your account is currently restricted.",
       reason: restrictedAccount.reason ?? undefined,
       suspendedUntil:
         typeof restrictedAccount.suspendedUntil === "string"
@@ -209,7 +209,7 @@ export default function Login() {
       suspensionDuration: restrictedAccount.suspensionDuration ?? null,
       decisionId: restrictedAccount.decisionId ?? null,
       appealReference: restrictedAccount.appealReference ?? null,
-      retryAfter: restrictedAccount.retryAfterSec,
+      retryAfter: restrictedAccount.retryAfterSec ?? undefined,
     });
   }, [restrictedAccount]);
 

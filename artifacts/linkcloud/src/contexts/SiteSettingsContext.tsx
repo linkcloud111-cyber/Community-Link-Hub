@@ -162,6 +162,10 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
       unsub = onSnapshot(
         doc(db, "settings", "site"),
         (snap) => {
+          if (!snap.exists() && snap.metadata?.fromCache) {
+            setLoading(false);
+            return;
+          }
           const full = snap.exists()
             ? normalizeSiteSettings(snap.data() as Partial<SiteSettings>)
             : DEFAULT_SITE_SETTINGS;

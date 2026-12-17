@@ -90,6 +90,30 @@ export async function onRequestPost(context: {
         (wmDoc && wmDoc.active !== false)
     );
 
+    if (!isWebmaster) {
+      const siteSettings = await firestoreGetDoc("settings/site", env).catch(() => null);
+      if (siteSettings?.maintenanceMode === true) {
+        return errorResponse(
+          "LinkCloud is currently under maintenance. Please try again shortly.",
+          503,
+          { code: "MAINTENANCE_MODE" },
+          {},
+          request,
+          env
+        );
+      }
+      if (siteSettings && siteSettings.profileEditingEnabled === false) {
+        return errorResponse(
+          "Profile editing is currently disabled by the webmaster.",
+          403,
+          { code: "PROFILE_EDITING_DISABLED" },
+          {},
+          request,
+          env
+        );
+      }
+    }
+
     const tokenPhoneRaw = typeof decoded.phone_number === "string" ? decoded.phone_number.trim() : "";
     const tokenNorm = tokenPhoneRaw ? normalizeIndianMobileNumber(tokenPhoneRaw) : null;
     const tokenProvesPhone = Boolean(tokenNorm?.valid && tokenNorm.canonical === norm.canonical);

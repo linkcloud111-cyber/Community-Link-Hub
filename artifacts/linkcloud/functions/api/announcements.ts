@@ -1,5 +1,5 @@
 import { corsPreflightResponse, jsonResponse, type Env } from "./email-change/_common";
-import { firestoreListCollection } from "./email-change/_firestore";
+import { firestoreGetDoc, firestoreListCollection } from "./email-change/_firestore";
 import { handleAdminFirestoreError } from "./admin/_admin-common";
 
 export async function onRequestOptions(context?: {
@@ -16,6 +16,22 @@ export async function onRequestGet(context: {
   const { request, env } = context;
 
   try {
+    const siteSettings = await firestoreGetDoc("settings/site", env).catch(() => null);
+    if (siteSettings && siteSettings.announcementsEnabled === false) {
+      return jsonResponse(
+        {
+          success: true,
+          announcements: [],
+          disabled: true,
+          timestamp: new Date().toISOString(),
+        },
+        200,
+        { "Cache-Control": "public, max-age=30" },
+        request,
+        env
+      );
+    }
+
     const all = await firestoreListCollection("announcements", env, 100);
     const now = Date.now();
 
@@ -48,7 +64,7 @@ export async function onRequestGet(context: {
         timestamp: new Date().toISOString(),
       },
       200,
-      {},
+      { "Cache-Control": "public, max-age=60" },
       request,
       env
     );

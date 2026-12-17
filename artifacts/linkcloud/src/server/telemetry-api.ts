@@ -218,6 +218,10 @@ export async function handleTelemetrySearchQuery(
     }
 
     const firestore = getFirestore(adminApp);
+    const siteSnap = await firestore.doc("settings/site").get().catch(() => null);
+    if (siteSnap?.exists && siteSnap.data()?.searchEnabled === false) {
+      return sendJson(res, { success: true, skipped: true, reason: "search_disabled" });
+    }
     const docRef = firestore.collection("search_logs").doc(cleanKeyword);
 
     const payload: Record<string, any> = {

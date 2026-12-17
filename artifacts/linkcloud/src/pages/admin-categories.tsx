@@ -30,6 +30,7 @@ import type {
 import { TaxonomyBadge } from "@/components/taxonomy-badge";
 import {
   COMMON_ICON_OPTIONS,
+  DEFAULT_TAXONOMY_COLORS,
   getTaxonomyVisual,
 } from "@/lib/taxonomy-visuals";
 import { resolveTaxonomyInput } from "@/lib/taxonomy-resolver";
@@ -90,7 +91,7 @@ export default function AdminCategories() {
   const [catName, setCatName] = useState("");
   const [catSlug, setCatSlug] = useState("");
   const [catIcon, setCatIcon] = useState("");
-  const [catColor, setCatColor] = useState("#3b82f6");
+  const [catColor, setCatColor] = useState<string>(DEFAULT_TAXONOMY_COLORS.category);
   const [catOrder, setCatOrder] = useState<number>(1);
   const [catStatus, setCatStatus] = useState<"active" | "disabled">("active");
   const [editingCatId, setEditingCatId] = useState<string | null>(null);
@@ -99,7 +100,7 @@ export default function AdminCategories() {
   const [platName, setPlatName] = useState("");
   const [platSlug, setPlatSlug] = useState("");
   const [platIcon, setPlatIcon] = useState("");
-  const [platColor, setPlatColor] = useState("#22c55e");
+  const [platColor, setPlatColor] = useState<string>(DEFAULT_TAXONOMY_COLORS.platform);
   const [platInvitePattern, setPlatInvitePattern] = useState("");
   const [platHelpText, setPlatHelpText] = useState("");
   const [platOrder, setPlatOrder] = useState<number>(1);
@@ -110,7 +111,7 @@ export default function AdminCategories() {
   const [ctName, setCtName] = useState("");
   const [ctSlug, setCtSlug] = useState("");
   const [ctIcon, setCtIcon] = useState("");
-  const [ctColor, setCtColor] = useState("#8b5cf6");
+  const [ctColor, setCtColor] = useState<string>(DEFAULT_TAXONOMY_COLORS.contentType);
   const [ctCategory, setCtCategory] = useState("");
   const [ctOrder, setCtOrder] = useState<number>(1);
   const [ctStatus, setCtStatus] = useState<"active" | "disabled">("active");
@@ -121,7 +122,7 @@ export default function AdminCategories() {
   const [langSlug, setLangSlug] = useState("");
   const [langCode, setLangCode] = useState("");
   const [langIcon, setLangIcon] = useState("");
-  const [langColor, setLangColor] = useState("#f97316");
+  const [langColor, setLangColor] = useState<string>(DEFAULT_TAXONOMY_COLORS.language);
   const [langOrder, setLangOrder] = useState<number>(1);
   const [langStatus, setLangStatus] = useState<"active" | "disabled">("active");
   const [editingLangId, setEditingLangId] = useState<string | null>(null);
@@ -428,7 +429,7 @@ export default function AdminCategories() {
     setCatName("");
     setCatSlug("");
     setCatIcon("");
-    setCatColor("#3b82f6");
+    setCatColor(DEFAULT_TAXONOMY_COLORS.category);
     setCatOrder(categories.length + 1);
     setCatStatus("active");
     setEditingCatId(null);
@@ -440,7 +441,7 @@ export default function AdminCategories() {
     setCatName(c.name);
     setCatSlug(c.slug || slugify(c.name));
     setCatIcon(c.icon || "Folder");
-    setCatColor(c.color || c.themeColor || "#3b82f6");
+    setCatColor(c.color || c.themeColor || DEFAULT_TAXONOMY_COLORS.category);
     setCatOrder(c.displayOrder ?? (c as any).order ?? 1);
     setCatStatus(
       c.status === "disabled" || c.enabled === false ? "disabled" : "active"
@@ -512,7 +513,7 @@ export default function AdminCategories() {
     setPlatName("");
     setPlatSlug("");
     setPlatIcon("");
-    setPlatColor("#22c55e");
+    setPlatColor(DEFAULT_TAXONOMY_COLORS.platform);
     setPlatInvitePattern("");
     setPlatHelpText("");
     setPlatOrder(platforms.length + 1);
@@ -526,7 +527,7 @@ export default function AdminCategories() {
     setPlatName(p.name);
     setPlatSlug(p.slug || slugify(p.name));
     setPlatIcon(p.icon || "");
-    setPlatColor(p.color || p.themeColor || "#22c55e");
+    setPlatColor(p.color || p.themeColor || DEFAULT_TAXONOMY_COLORS.platform);
     setPlatInvitePattern(p.invitePattern || "");
     setPlatHelpText(p.helpText || "");
     setPlatOrder(p.displayOrder ?? p.order ?? 1);
@@ -600,7 +601,7 @@ export default function AdminCategories() {
     setCtName("");
     setCtSlug("");
     setCtIcon("");
-    setCtColor("#8b5cf6");
+    setCtColor(DEFAULT_TAXONOMY_COLORS.contentType);
     setCtCategory("");
     setCtOrder(contentTypes.length + 1);
     setCtStatus("active");
@@ -613,7 +614,7 @@ export default function AdminCategories() {
     setCtName(ct.name);
     setCtSlug(ct.slug || slugify(ct.name));
     setCtIcon(ct.icon || "");
-    setCtColor(ct.color || ct.themeColor || "#8b5cf6");
+    setCtColor(ct.color || ct.themeColor || DEFAULT_TAXONOMY_COLORS.contentType);
     setCtCategory(ct.categoryId || "");
     setCtOrder(ct.displayOrder ?? ct.order ?? 1);
     setCtStatus(
@@ -687,7 +688,7 @@ export default function AdminCategories() {
     setLangSlug("");
     setLangCode("");
     setLangIcon("");
-    setLangColor("#f97316");
+    setLangColor(DEFAULT_TAXONOMY_COLORS.language);
     setLangOrder(languages.length + 1);
     setLangStatus("active");
     setEditingLangId(null);
@@ -700,7 +701,7 @@ export default function AdminCategories() {
     setLangSlug(l.slug || slugify(l.name));
     setLangCode(l.code || "");
     setLangIcon(l.icon || "");
-    setLangColor(l.color || l.themeColor || "#f97316");
+    setLangColor(l.color || l.themeColor || DEFAULT_TAXONOMY_COLORS.language);
     setLangOrder(l.displayOrder ?? l.order ?? 1);
     setLangStatus(
       l.status === "disabled" || l.enabled === false ? "disabled" : "active"
@@ -1072,7 +1073,7 @@ export default function AdminCategories() {
                         <div className="flex items-center gap-2">
                           <input
                             type="color"
-                            value={catColor || "#3b82f6"}
+                            value={catColor || DEFAULT_TAXONOMY_COLORS.category}
                             onChange={(e) => setCatColor(e.target.value)}
                             className="h-11 w-11 rounded-lg border border-border cursor-pointer bg-background p-1 shrink-0"
                           />
@@ -1080,7 +1081,7 @@ export default function AdminCategories() {
                             type="text"
                             value={catColor}
                             onChange={(e) => setCatColor(e.target.value)}
-                            placeholder="#3B82F6"
+                            placeholder={DEFAULT_TAXONOMY_COLORS.category.toUpperCase()}
                             className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
                           />
                         </div>
@@ -1267,7 +1268,7 @@ export default function AdminCategories() {
                         <div className="flex items-center gap-2">
                           <input
                             type="color"
-                            value={platColor || "#22c55e"}
+                            value={platColor || DEFAULT_TAXONOMY_COLORS.platform}
                             onChange={(e) => setPlatColor(e.target.value)}
                             className="h-11 w-11 rounded-lg border border-border cursor-pointer bg-background p-1 shrink-0"
                           />
@@ -1275,7 +1276,7 @@ export default function AdminCategories() {
                             type="text"
                             value={platColor}
                             onChange={(e) => setPlatColor(e.target.value)}
-                            placeholder="#22C55E"
+                            placeholder={DEFAULT_TAXONOMY_COLORS.platform.toUpperCase()}
                             className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
                           />
                         </div>
@@ -1475,7 +1476,7 @@ export default function AdminCategories() {
                         <div className="flex items-center gap-2">
                           <input
                             type="color"
-                            value={ctColor || "#8b5cf6"}
+                            value={ctColor || DEFAULT_TAXONOMY_COLORS.contentType}
                             onChange={(e) => setCtColor(e.target.value)}
                             className="h-11 w-11 rounded-lg border border-border cursor-pointer bg-background p-1 shrink-0"
                           />
@@ -1483,7 +1484,7 @@ export default function AdminCategories() {
                             type="text"
                             value={ctColor}
                             onChange={(e) => setCtColor(e.target.value)}
-                            placeholder="#8B5CF6"
+                            placeholder={DEFAULT_TAXONOMY_COLORS.contentType.toUpperCase()}
                             className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
                           />
                         </div>
@@ -1694,7 +1695,7 @@ export default function AdminCategories() {
                         <div className="flex items-center gap-2">
                           <input
                             type="color"
-                            value={langColor || "#f97316"}
+                            value={langColor || DEFAULT_TAXONOMY_COLORS.language}
                             onChange={(e) => setLangColor(e.target.value)}
                             className="h-11 w-11 rounded-lg border border-border cursor-pointer bg-background p-1 shrink-0"
                           />
@@ -1702,7 +1703,7 @@ export default function AdminCategories() {
                             type="text"
                             value={langColor}
                             onChange={(e) => setLangColor(e.target.value)}
-                            placeholder="#F97316"
+                            placeholder={DEFAULT_TAXONOMY_COLORS.language.toUpperCase()}
                             className={`${ADMIN_INPUT_MONO_CLASS} uppercase`}
                           />
                         </div>

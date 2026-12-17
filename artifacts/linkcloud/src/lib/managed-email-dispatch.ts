@@ -43,6 +43,8 @@ export async function dispatchManagedTemplateEmail(
       sent: false,
       skipped: true,
       status: "skipped",
+      provider: "off",
+      mailLogId: "",
       reason: "no_recipient_email",
     };
   }
@@ -107,6 +109,8 @@ export async function dispatchManagedTemplateEmail(
       sent: false,
       skipped: true,
       status: "disabled" as any,
+      provider: "off",
+      mailLogId: "",
       reason: reasonText,
     };
   }

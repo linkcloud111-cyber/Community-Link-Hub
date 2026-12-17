@@ -470,7 +470,7 @@ export async function getUserGroups(uid: string): Promise<Group[]> {
     const map = new Map<string, Group>();
     
     // 1. Direct query by submittedBy
-    const q1 = query(collection(db, "groups"), where("submittedBy", "==", uid));
+    const q1 = query(collection(db, "groups"), where("submittedBy", "==", uid), limit(200));
     const snap1 = await getDocs(q1);
     snap1.docs.forEach((d) => {
       map.set(d.id, groupFromDoc(d));
@@ -478,7 +478,7 @@ export async function getUserGroups(uid: string): Promise<Group[]> {
 
     // 2. Query protected groupOwnership by submittedBy
     try {
-      const qOwn = query(collection(db, "groupOwnership"), where("submittedBy", "==", uid));
+      const qOwn = query(collection(db, "groupOwnership"), where("submittedBy", "==", uid), limit(200));
       const snapOwn = await getDocs(qOwn);
       for (const ownDoc of snapOwn.docs) {
         const gId = ownDoc.id;
@@ -492,7 +492,7 @@ export async function getUserGroups(uid: string): Promise<Group[]> {
     } catch {}
 
     try {
-      const q2 = query(collection(db, "groups"), where("userId", "==", uid));
+      const q2 = query(collection(db, "groups"), where("userId", "==", uid), limit(200));
       const snap2 = await getDocs(q2);
       snap2.docs.forEach((d) => {
         map.set(d.id, groupFromDoc(d));
@@ -523,7 +523,7 @@ export async function checkDuplicateGroup(
     const [{ raw: approvedGroups }, userSnap] = await Promise.all([
       fetchApprovedGroupsBundle(),
       auth?.currentUser?.uid
-        ? getDocs(query(collection(db, "groups"), where("submittedBy", "==", auth.currentUser.uid))).catch(() => null)
+        ? getDocs(query(collection(db, "groups"), where("submittedBy", "==", auth.currentUser.uid), limit(200))).catch(() => null)
         : Promise.resolve(null),
     ]);
 
@@ -1018,7 +1018,7 @@ export async function resolveUserDocRef(
 
     // 3. Try where("uid", "==", uid)
     try {
-      const q1 = query(collection(db, "users"), where("uid", "==", uid));
+      const q1 = query(collection(db, "users"), where("uid", "==", uid), limit(1));
       const snap1 = await getDocs(q1);
       if (!snap1.empty) {
         return snap1.docs[0].ref;
@@ -1027,7 +1027,7 @@ export async function resolveUserDocRef(
 
     // 4. Try where("userId", "==", uid)
     try {
-      const q2 = query(collection(db, "users"), where("userId", "==", uid));
+      const q2 = query(collection(db, "users"), where("userId", "==", uid), limit(1));
       const snap2 = await getDocs(q2);
       if (!snap2.empty) {
         return snap2.docs[0].ref;
@@ -1036,7 +1036,7 @@ export async function resolveUserDocRef(
 
     // 5. Try where("id", "==", uid)
     try {
-      const q3 = query(collection(db, "users"), where("id", "==", uid));
+      const q3 = query(collection(db, "users"), where("id", "==", uid), limit(1));
       const snap3 = await getDocs(q3);
       if (!snap3.empty) {
         return snap3.docs[0].ref;
@@ -1047,7 +1047,7 @@ export async function resolveUserDocRef(
   // 6. Try where("email", "==", email)
   if (email) {
     try {
-      const q4 = query(collection(db, "users"), where("email", "==", email));
+      const q4 = query(collection(db, "users"), where("email", "==", email), limit(1));
       const snap4 = await getDocs(q4);
       if (!snap4.empty) {
         return snap4.docs[0].ref;
@@ -1645,13 +1645,13 @@ export async function getUserProfileByEmail(email: string): Promise<UserProfile 
     if (!db || typeof db !== "object" || !("app" in db)) return null;
     const clean = email.trim().toLowerCase();
     const usersRef = collection(db, "users");
-    const q = query(usersRef, where("email", "==", clean));
+    const q = query(usersRef, where("email", "==", clean), limit(1));
     const snap = await getDocs(q);
     if (!snap.empty) {
       const docData = snap.docs[0];
       return { uid: docData.id, ...docData.data() } as UserProfile;
     }
-    const qPending = query(usersRef, where("pendingEmail", "==", clean));
+    const qPending = query(usersRef, where("pendingEmail", "==", clean), limit(1));
     const snapPending = await getDocs(qPending);
     if (!snapPending.empty) {
       const docData = snapPending.docs[0];
@@ -1675,7 +1675,7 @@ export async function getUserProfileByPhone(phone: string): Promise<UserProfile 
 
     if (phoneVariations.length > 0) {
       const usersRef = collection(db, "users");
-      const qPhone = query(usersRef, where("phone", "in", phoneVariations.slice(0, 10)));
+      const qPhone = query(usersRef, where("phone", "in", phoneVariations.slice(0, 10)), limit(1));
       const snapPhone = await getDocs(qPhone);
       if (!snapPhone.empty) {
         const docData = snapPhone.docs[0];
@@ -1712,7 +1712,7 @@ export async function checkDuplicateUser(
     let phoneExists = false;
 
     if (email) {
-      const qEmail = query(usersRef, where("email", "==", email.trim().toLowerCase()));
+      const qEmail = query(usersRef, where("email", "==", email.trim().toLowerCase()), limit(5));
       const snapEmail = await getDocs(qEmail);
       if (!snapEmail.empty) {
         const activeUsers = snapEmail.docs.filter((d) => d.data().status !== "deleted");
@@ -1731,7 +1731,7 @@ export async function checkDuplicateUser(
       );
 
       if (phoneVariations.length > 0) {
-        const qPhone = query(usersRef, where("phone", "in", phoneVariations.slice(0, 10)));
+        const qPhone = query(usersRef, where("phone", "in", phoneVariations.slice(0, 10)), limit(5));
         const snapPhone = await getDocs(qPhone);
         if (!snapPhone.empty) {
           const activeUsers = snapPhone.docs.filter((d) => d.data().status !== "deleted");
@@ -1783,7 +1783,7 @@ export async function requestAccountDeletion(
   }
 
   try {
-    const qActive = query(collection(db, "deletionRequests"), where("uid", "==", uid), where("status", "==", "pending"));
+    const qActive = query(collection(db, "deletionRequests"), where("uid", "==", uid), where("status", "==", "pending"), limit(5));
     const snapActive = await getDocs(qActive);
     if (!snapActive.empty) {
       throw new Error("You already have an active account deletion request. Please wait for Webmaster review.");
@@ -1843,7 +1843,7 @@ export async function requestAccountDeletion(
 
 export async function cancelDeletionRequest(uid: string): Promise<void> {
   try {
-    const qActive = query(collection(db, "deletionRequests"), where("uid", "==", uid), where("status", "==", "pending"));
+    const qActive = query(collection(db, "deletionRequests"), where("uid", "==", uid), where("status", "==", "pending"), limit(20));
     const snapActive = await getDocs(qActive);
     for (const d of snapActive.docs) {
       await updateDoc(d.ref, {
@@ -2224,14 +2224,14 @@ export async function getUserFavorites(userId: string): Promise<Favorite[]> {
     if (!db || typeof db !== "object" || !("app" in db) || !userId) return [];
     const map = new Map<string, Favorite>();
 
-    const q1 = query(collection(db, "favorites"), where("userId", "==", userId));
+    const q1 = query(collection(db, "favorites"), where("userId", "==", userId), limit(500));
     const snap1 = await getDocs(q1);
     snap1.docs.forEach((d) => {
       map.set(d.id, { id: d.id, ...d.data() } as Favorite);
     });
 
     try {
-      const q2 = query(collection(db, "favorites"), where("uid", "==", userId));
+      const q2 = query(collection(db, "favorites"), where("uid", "==", userId), limit(500));
       const snap2 = await getDocs(q2);
       snap2.docs.forEach((d) => {
         map.set(d.id, { id: d.id, ...d.data() } as Favorite);
@@ -2264,7 +2264,7 @@ export async function getFavoriteGroups(userId: string): Promise<Group[]> {
 export async function getUserContactMessages(email: string): Promise<ContactMessage[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db) || !email) return [];
-    const q = query(collection(db, "contacts"), where("email", "==", email.trim().toLowerCase()));
+    const q = query(collection(db, "contacts"), where("email", "==", email.trim().toLowerCase()), limit(100));
     const snap = await getDocs(q);
     const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as ContactMessage));
     return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
@@ -2277,7 +2277,7 @@ export async function getUserContactMessages(email: string): Promise<ContactMess
 export async function getUserComplaints(email: string): Promise<Complaint[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db) || !email) return [];
-    const q = query(collection(db, "complaints"), where("email", "==", email.trim().toLowerCase()));
+    const q = query(collection(db, "complaints"), where("email", "==", email.trim().toLowerCase()), limit(100));
     const snap = await getDocs(q);
     const docs = snap.docs.map((d) => ({ id: d.id, ...d.data() } as Complaint));
     return docs.sort((a, b) => (b.createdAt?.toMillis?.() ?? 0) - (a.createdAt?.toMillis?.() ?? 0));
@@ -2292,7 +2292,8 @@ export async function addFavorite(userId: string, groupId: string): Promise<void
   const q = query(
     collection(db, "favorites"),
     where("userId", "==", userId),
-    where("groupId", "==", groupId)
+    where("groupId", "==", groupId),
+    limit(1)
   );
   const snap = await getDocs(q);
   if (!snap.empty) return;
@@ -2307,7 +2308,8 @@ export async function removeFavorite(userId: string, groupId: string): Promise<v
   const q = query(
     collection(db, "favorites"),
     where("userId", "==", userId),
-    where("groupId", "==", groupId)
+    where("groupId", "==", groupId),
+    limit(20)
   );
   const snap = await getDocs(q);
   await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
@@ -2317,7 +2319,8 @@ export async function isFavorited(userId: string, groupId: string): Promise<bool
   const q = query(
     collection(db, "favorites"),
     where("userId", "==", userId),
-    where("groupId", "==", groupId)
+    where("groupId", "==", groupId),
+    limit(1)
   );
   const snap = await getDocs(q);
   return !snap.empty;
@@ -2330,14 +2333,14 @@ export async function getUserNotifications(userId: string): Promise<Notification
     if (!db || typeof db !== "object" || !("app" in db) || !userId) return [];
     const map = new Map<string, Notification>();
 
-    const q1 = query(collection(db, "notifications"), where("userId", "==", userId));
+    const q1 = query(collection(db, "notifications"), where("userId", "==", userId), limit(100));
     const snap1 = await getDocs(q1);
     snap1.docs.forEach((d) => {
       map.set(d.id, { id: d.id, ...d.data() } as Notification);
     });
 
     try {
-      const q2 = query(collection(db, "notifications"), where("uid", "==", userId));
+      const q2 = query(collection(db, "notifications"), where("uid", "==", userId), limit(100));
       const snap2 = await getDocs(q2);
       snap2.docs.forEach((d) => {
         map.set(d.id, { id: d.id, ...d.data() } as Notification);
@@ -2381,7 +2384,8 @@ export async function markAllNotificationsRead(userId: string): Promise<void> {
   const q = query(
     collection(db, "notifications"),
     where("userId", "==", userId),
-    where("read", "==", false)
+    where("read", "==", false),
+    limit(200)
   );
   const snap = await getDocs(q);
   await Promise.all(snap.docs.map((d) => updateDoc(d.ref, { read: true })));
@@ -3691,7 +3695,18 @@ export async function getSiteSettings(forceRefresh = false): Promise<SiteSetting
       return normalized;
     } catch (err) {
       console.warn("Error reading site settings from Firestore:", err);
-      return cachedSiteSettingsDoc?.data || DEFAULT_SITE_SETTINGS;
+      if (cachedSiteSettingsDoc?.data) {
+        return cachedSiteSettingsDoc.data;
+      }
+      if (typeof window !== "undefined") {
+        try {
+          const rawCached = window.localStorage.getItem("lc_cached_site_settings");
+          if (rawCached) {
+            return normalizeSiteSettings(JSON.parse(rawCached) as Partial<SiteSettings>);
+          }
+        } catch {}
+      }
+      return DEFAULT_SITE_SETTINGS;
     } finally {
       if (inFlightSiteSettingsDoc?.epoch === requestEpoch) {
         inFlightSiteSettingsDoc = null;
@@ -3804,7 +3819,7 @@ export function subscribeActiveAnnouncements(
 
   try {
     const coll = collection(db, "announcements");
-    const q = query(coll, where("enabled", "==", true));
+    const q = query(coll, where("enabled", "==", true), limit(50));
 
     const unsubscribe = onSnapshot(
       q,
@@ -3960,7 +3975,7 @@ export async function logEmailChangeHistory(record: Omit<import("./types").Email
 
 export async function getUserEmailHistory(uid: string): Promise<import("./types").EmailChangeRecord[]> {
   try {
-    const q = query(collection(db, `users/${uid}/email_history`), orderBy("changedOn", "desc"));
+    const q = query(collection(db, `users/${uid}/email_history`), orderBy("changedOn", "desc"), limit(50));
     const snap = await getDocs(q);
     return snap.docs.map((d) => ({ id: d.id, ...d.data() } as import("./types").EmailChangeRecord));
   } catch (err) {
@@ -3974,7 +3989,8 @@ export async function updateEmailHistoryStatus(uid: string, newEmail: string, st
     const q = query(
       collection(db, `users/${uid}/email_history`),
       where("newEmail", "==", newEmail.trim().toLowerCase()),
-      where("status", "==", "pending")
+      where("status", "==", "pending"),
+      limit(20)
     );
     const snap = await getDocs(q);
     for (const d of snap.docs) {
@@ -4353,7 +4369,7 @@ export async function getDistrictsForStateFirestore(
 ): Promise<LocationDistrict[]> {
   if (!stateName) return [];
   try {
-    const q = query(collection(db, "districts"), where("stateName", "==", stateName));
+    const q = query(collection(db, "districts"), where("stateName", "==", stateName), limit(500));
     const snap = await getDocs(q);
 
     if (snap.empty) {
@@ -4420,9 +4436,9 @@ export async function getCitiesForLocationFirestore(
 ): Promise<LocationCity[]> {
   if (!stateName) return [];
   try {
-    let q = query(collection(db, "cities"), where("stateName", "==", stateName));
+    let q = query(collection(db, "cities"), where("stateName", "==", stateName), limit(1000));
     if (districtName) {
-      q = query(collection(db, "cities"), where("stateName", "==", stateName), where("districtName", "==", districtName));
+      q = query(collection(db, "cities"), where("stateName", "==", stateName), where("districtName", "==", districtName), limit(500));
     }
     const snap = await getDocs(q);
     const items: LocationCity[] = [];
@@ -4461,8 +4477,8 @@ export async function getGroupsCountForLocation(
     if (constraints.length === 0) return 0;
 
     const q = query(collection(db, "groups"), ...constraints);
-    const snap = await getDocs(q);
-    return snap.size;
+    const countSnap = await getCountFromServer(q);
+    return countSnap.data().count;
   } catch (err) {
     console.warn("Error checking group count for location:", err);
     return 0;
@@ -4559,8 +4575,8 @@ export async function updateStateFirestore(
   // Cascade stateName update to child districts and cities when renamed
   if (oldName && oldName !== cleanName) {
     const [distSnap, citySnap] = await Promise.all([
-      getDocs(query(collection(db, "districts"), where("stateName", "==", oldName))),
-      getDocs(query(collection(db, "cities"), where("stateName", "==", oldName))),
+      getDocs(query(collection(db, "districts"), where("stateName", "==", oldName), limit(500))),
+      getDocs(query(collection(db, "cities"), where("stateName", "==", oldName), limit(1500))),
     ]);
     const refs = [...distSnap.docs.map((d) => d.ref), ...citySnap.docs.map((c) => c.ref)];
     for (let i = 0; i < refs.length; i += 400) {
@@ -4698,7 +4714,7 @@ export async function updateDistrictFirestore(
   // Cascade districtName update to child cities when renamed
   if (oldName && oldName !== cleanName && stateName) {
     const citySnap = await getDocs(
-      query(collection(db, "cities"), where("stateName", "==", stateName), where("districtName", "==", oldName))
+      query(collection(db, "cities"), where("stateName", "==", stateName), where("districtName", "==", oldName), limit(500))
     );
     for (let i = 0; i < citySnap.docs.length; i += 400) {
       const batch = writeBatch(db);
@@ -4986,7 +5002,7 @@ export async function syncUserPublicPhoneOnGroups(
 ): Promise<number> {
   if (!uid) return 0;
   const canonical = showPhonePublicly && verifiedPhone ? formatIndianMobileE164(verifiedPhone) || verifiedPhone.trim() : "";
-  const snap = await getDocs(query(collection(db, "groups"), where("submittedBy", "==", uid)));
+  const snap = await getDocs(query(collection(db, "groups"), where("submittedBy", "==", uid), limit(500)));
   if (snap.empty) return 0;
   let updated = 0;
   for (let i = 0; i < snap.docs.length; i += 400) {

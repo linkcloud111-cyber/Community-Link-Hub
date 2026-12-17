@@ -649,6 +649,13 @@ async function run() {
         });
         try {
           const context = await browser.newContext();
+          await context.addInitScript(() => {
+            window.__LINKCLOUD_TEST_FIREBASE_CONFIG__ = {
+              apiKey: "mock-local-test-api-key-only-00000",
+              authDomain: "linkcloud-test-mock.firebaseapp.com",
+              projectId: "linkcloud-test-mock",
+            };
+          });
           await context.route("**/*", (route) => {
             const u = route.request().url();
             if (u.startsWith(`http://127.0.0.1:${port}`)) {
