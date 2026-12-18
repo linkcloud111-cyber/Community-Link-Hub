@@ -11,6 +11,30 @@ export function createNodeMailStore(firestore: Firestore): MailStoreAdapter {
     setDoc: async (path: string, data: Record<string, any>, merge = true) => {
       await firestore.doc(path).set(data, { merge });
     },
+    createDocIfAbsent: async (
+      path: string,
+      data: Record<string, any>
+    ): Promise<"created" | "exists"> => {
+      try {
+        await firestore.doc(path).create(data);
+        return "created";
+      } catch (err: any) {
+        const code = err?.code;
+        const msg = String(err?.message || "");
+        if (
+          code === 6 ||
+          code === "already-exists" ||
+          code === 9 ||
+          code === "failed-precondition" ||
+          msg.includes("ALREADY_EXISTS") ||
+          msg.includes("FAILED_PRECONDITION") ||
+          msg.includes("already exists")
+        ) {
+          return "exists";
+        }
+        throw err;
+      }
+    },
     addDoc: async (collectionPath: string, data: Record<string, any>) => {
       const ref = await firestore.collection(collectionPath).add(data);
       return ref.id;

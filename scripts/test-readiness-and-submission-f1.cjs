@@ -68,9 +68,11 @@ const fullReport = evaluateServerReadiness({
   TURNSTILE_SECRET_KEY: `${SENTINEL}_ts`,
   RESEND_API_KEY: `re_${SENTINEL}`,
   RESEND_FROM_EMAIL: "LinkCloud <noreply@example.com>",
+  RESEND_WEBHOOK_SECRET: `whsec_${SENTINEL}_rwh`,
   MAILJET_API_KEY: `${SENTINEL}_mjk`,
   MAILJET_API_SECRET: `${SENTINEL}_mjs`,
   MAILJET_FROM_EMAIL: "noreply@example.com",
+  MAILJET_WEBHOOK_SECRET: `${SENTINEL}_mjwh`,
   CLOUDINARY_CLOUD_NAME: "demo-cloud",
   CLOUDINARY_API_KEY: "123456",
   CLOUDINARY_API_SECRET: `${SENTINEL}_cld`,
@@ -80,6 +82,13 @@ const fullReport = evaluateServerReadiness({
 const serialized = JSON.stringify(fullReport);
 check(!serialized.includes(SENTINEL), "evaluateServerReadiness never leaks raw secret values in output");
 check(serialized !== JSON.stringify(emptyReport), "evaluateServerReadiness reflects configured bindings");
+check(
+  emptyReport.email.resendWebhookSecretConfigured === false &&
+    emptyReport.email.mailjetWebhookSecretConfigured === false &&
+    fullReport.email.resendWebhookSecretConfigured === true &&
+    fullReport.email.mailjetWebhookSecretConfigured === true,
+  "evaluateServerReadiness reports boolean status for both Resend and Mailjet webhook secrets"
+);
 
 // 3. No single-arg jsonResponse/errorResponse calls without (request, env) in CF API handlers
 const fnFiles = walk(path.join(appRoot, "functions/api")).filter((f) => !path.basename(f).startsWith("_"));

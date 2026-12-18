@@ -44,9 +44,9 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
   `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY`, `CLOUDINARY_API_SECRET` *(Secret)*.
 - [ ] **2.5 Cloudflare Turnstile:**
   `TURNSTILE_SITE_KEY`, `VITE_TURNSTILE_SITE_KEY`, `TURNSTILE_SECRET_KEY` *(Secret)*.
-- [ ] **2.6 Transactional email (configure only the single provider you plan to activate — `resend` or `mailjet`):**
-  - Resend: `RESEND_API_KEY`, `RESEND_FROM_EMAIL`, `RESEND_WEBHOOK_SECRET` *(all Secrets except `FROM`)*.
-  - Mailjet: `MAILJET_API_KEY`, `MAILJET_API_SECRET`, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME` *(optional)*, `MAILJET_WEBHOOK_SECRET`.
+- [ ] **2.6 Transactional email (configure only the single provider you plan to activate — `resend` or `mailjet`; variable names only):**
+  - Resend: `RESEND_API_KEY` *(Secret)*, `RESEND_FROM_EMAIL`, `RESEND_WEBHOOK_SECRET` *(Secret — Svix Signing Secret starting with `whsec_`)*.
+  - Mailjet: `MAILJET_API_KEY` *(Secret)*, `MAILJET_API_SECRET` *(Secret)*, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME` *(optional)*, `MAILJET_WEBHOOK_SECRET` *(Secret — random high-entropy shared secret)*.
   - Optional: `MAIL_FROM`.
   - *If missing later:* `Settings & SEO -> Email & Quotas` displays `Env missing` badges; set `emailProvider` to `off` to pause sends cleanly without failing user actions.
 
@@ -60,7 +60,8 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
   - Action URL: `https://community-link-hub.pages.dev/acctmgmt`.
   - **Email address verification:** remove any fixed minute/hour lifetime for the link itself; state that the link is **`valid for a limited time and works once`**, and include **`Please verify within 4 hours. Unverified accounts are removed automatically after 4 hours.`**
   - **Password reset:** state that the link is **`valid for a limited time and works once`**.
-- [ ] **3.4 Deploy `firestore.rules`:**
+- [ ] **3.4 Deploy `firestore.rules` (separate owner step):**
+  - *Note (W0–W6):* `firestore.rules` was **not modified** during the webhook phase (`30,903` bytes unchanged). `mail_events` and `mail_suppressions` are already denied to all client SDKs by the default-deny `match /{document=**} { allow read, write: if false; }` rule. If this exact revision is already live, no re-deploy is required; otherwise run:
   ```bash
   firebase deploy --only firestore:rules --project linkcloud-5bb2f
   ```
@@ -81,8 +82,8 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
   - `GET /acctmgmt` -> response includes `Referrer-Policy: no-referrer` and `noindex`.
   - `GET /submit`, `/dashboard/submit`, `/dashboard/edit/test` -> `noindex`.
 - [ ] **4.3 Verify readiness & Webmaster Console (signed in as Webmaster):**
-  - Open **Webmaster Console -> Settings & SEO -> Cloudinary** and **Email & Quotas** -> confirm readiness badges show `Ready` (no secrets rendered) and Cloudinary usage meter loads.
-  - Verify `GET /api/admin/readiness` returns expected `true` flags and notes Firebase Phone Auth SMS quota (**verify in the Firebase Console Usage tab**).
+  - Open **Webmaster Console -> Settings & SEO -> Cloudinary** and **Email & Quotas** -> confirm readiness badges show `Ready` (no secrets rendered), **Delivery Webhooks** shows `Secret configured` for your active provider, and the Cloudinary usage meter loads.
+  - Verify `GET /api/admin/readiness` returns expected `true` flags (including `email.resendWebhookSecretConfigured` and `email.mailjetWebhookSecretConfigured`) and notes Firebase Phone Auth SMS quota (**verify in the Firebase Console Usage tab**).
 - [ ] **4.4 Verify core user flows on Preview:**
   - Sign in with `@username` (or legacy `accountUid`), Gmail, and `+91` mobile (watch the Spark 10 SMS/day quota).
   - Test **Forgot Password**, **Forgot Username**, and expired `/acctmgmt` inline **"Send a new link"** form (60-second cooldown).
@@ -96,9 +97,29 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
 ## Phase 5 — Third-Party Console Finalization
 
 - [ ] **5.1 Cloudinary:** Confirm **Free** plan (25 monthly credits), thresholds at `70%` / `85%` / `90%` (`uploadsPaused`), and **disable/remove any legacy unsigned upload preset** once signed uploads pass in Preview.
-- [ ] **5.2 Email provider webhook:** Point your active provider to `https://community-link-hub.pages.dev/api/email/webhook`:
-  - **Resend:** subscribe to `email.delivered`, `email.bounced`, `email.complained`, `email.delivery_delayed` (secret -> `RESEND_WEBHOOK_SECRET`).
-  - **Mailjet:** subscribe to `sent`, `bounce`, `blocked`, `spam` (token -> `MAILJET_WEBHOOK_SECRET`).
+- [ ] **5.2 Email provider webhooks (canonical URLs; `_routes.json` already routes `/*`):**
+  - *Do not change Firebase Authentication's native verification or password-reset delivery.*
+  - *Legacy alias:* `https://community-link-hub.pages.dev/api/email/webhook` stays active only for backward compatibility; always configure dashboards with the canonical URLs below.
+  - **Resend steps:**
+    1. Open **Resend Dashboard -> Webhooks -> Add endpoint**.
+    2. Set **Endpoint URL** to `https://community-link-hub.pages.dev/api/webhooks/resend`.
+    3. Subscribe to all 6 events: `email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed`.
+    4. Copy the generated **Signing Secret** (`whsec_...`) and save it as `RESEND_WEBHOOK_SECRET` *(Secret)* in Cloudflare Pages (Preview + Production), then redeploy so Functions pick up the new variable.
+  - **Mailjet steps:**
+    1. Generate a strong random secret and save it as `MAILJET_WEBHOOK_SECRET` *(Secret)* in Cloudflare Pages (Preview + Production), then redeploy.
+    2. Open **Mailjet Dashboard -> Account Settings -> Event notifications (webhooks)**.
+    3. Set the endpoint URL to `https://community-link-hub.pages.dev/api/webhooks/mailjet` using whichever auth option Mailjet's dashboard URL field supports *(cannot be verified offline)*:
+       - **Option A (`Authorization: Basic`):** `https://mailjet:<MAILJET_WEBHOOK_SECRET>@community-link-hub.pages.dev/api/webhooks/mailjet` (username must be `mailjet`, password = `MAILJET_WEBHOOK_SECRET`), **or**
+       - **Option B (query token):** `https://community-link-hub.pages.dev/api/webhooks/mailjet?token=<MAILJET_WEBHOOK_SECRET>`.
+       - *Security note:* Never paste, screenshot, or log the token or full URL containing the secret.
+    4. Subscribe to `sent`, `bounce`, `blocked`, `spam`, and `unsub`. *(Optional `open` and `click` events increment counters only; **keep open and click tracking OFF for security emails**.)* Note that Mailjet `sent` is displayed as `delivered` (`"accepted by recipient server"`).
+  - **Owner verification (in Webmaster Console — no CLI needed):**
+    1. Open **Settings & SEO -> System & Features -> System Readiness** and confirm **Webhook Secrets** shows the active provider secret is set.
+    2. Open **Settings & SEO -> Email & Quotas -> Delivery Webhooks** and confirm **Secret configured** is green for the active provider.
+    3. Send **1** Webmaster test email (limit `3/day`).
+    4. Return to **Delivery Webhooks**, click **Refresh**, and confirm **Last event** (timestamp + event type) and the **Last 24 Hours** counters increment.
+    5. Open **Notifications -> Transactional Mail Log**, locate the test email, and click **Timeline** to verify the chronological event list (and confirm the `"accepted by recipient server"` label if using Mailjet).
+    6. Trigger or inspect any suppressed address under **Settings & SEO -> Email & Quotas -> Email Suppression List**; removing an entry immediately re-enables sends and appends `MAIL_SUPPRESSION_REMOVED` to **Audit Logs**.
 - [ ] **5.3 Cleanup Scheduler Worker (`*/15 * * * *`):**
   Confirm `artifacts/linkcloud/workers/cleanup-scheduler/wrangler.toml` is deployed and invokes `/api/admin/cleanup-unverified` using your existing `CRON_SECRET`.
 

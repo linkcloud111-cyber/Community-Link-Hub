@@ -129,10 +129,14 @@ function adminApiPlugin(): Plugin {
             handleDynamicRobotsRequest: seoMod.handleDynamicRobotsRequest,
             handleDynamicSitemapRequest: seoMod.handleDynamicSitemapRequest,
             handleAdminNotifyUserRequest: notifyMod.handleAdminNotifyUserRequest,
+            handleResendWebhookRequest: mailMod.handleResendWebhookRequest,
+            handleMailjetWebhookRequest: mailMod.handleMailjetWebhookRequest,
             handleEmailWebhookRequest: mailMod.handleEmailWebhookRequest,
             handleAdminMailStatusRequest: mailMod.handleAdminMailStatusRequest,
             handleAdminMailTestRequest: mailMod.handleAdminMailTestRequest,
             handleAdminMailRetryRequest: mailMod.handleAdminMailRetryRequest,
+            handleAdminMailEventsRequest: mailMod.handleAdminMailEventsRequest,
+            handleAdminMailSuppressionsRequest: mailMod.handleAdminMailSuppressionsRequest,
             handleAdminEmailTemplatesRequest: mailMod.handleAdminEmailTemplatesRequest,
             handleMediaSignRequest: mediaMod.handleMediaSignRequest,
             handleMediaDeleteRequest: mediaMod.handleMediaDeleteRequest,
@@ -254,6 +258,12 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/notify-user') {
               return h.handleAdminNotifyUserRequest(req, res);
             }
+            if (url === '/api/webhooks/resend') {
+              return h.handleResendWebhookRequest(req, res);
+            }
+            if (url === '/api/webhooks/mailjet') {
+              return h.handleMailjetWebhookRequest(req, res);
+            }
             if (url === '/api/email/webhook') {
               return h.handleEmailWebhookRequest(req, res);
             }
@@ -265,6 +275,12 @@ function adminApiPlugin(): Plugin {
             }
             if (url === '/api/admin/mail/retry') {
               return h.handleAdminMailRetryRequest(req, res);
+            }
+            if (url === '/api/admin/mail/events') {
+              return h.handleAdminMailEventsRequest(req, res);
+            }
+            if (url === '/api/admin/mail/suppressions') {
+              return h.handleAdminMailSuppressionsRequest(req, res);
             }
             if (url === '/api/admin/email-templates') {
               return h.handleAdminEmailTemplatesRequest(req, res);

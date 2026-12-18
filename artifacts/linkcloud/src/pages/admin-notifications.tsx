@@ -7,9 +7,16 @@ import {
   getAllUsers,
   getMailLogsAdmin,
   sendAdminTransactionalEmail,
+  fetchAdminMailEvents,
 } from "@/lib/firestore";
 import { formatIndianMobileDisplay } from "@/lib/utils";
-import type { Notification, UserProfile, MailLog } from "@/lib/types";
+import type {
+  Notification,
+  UserProfile,
+  MailLog,
+  MailWebhookEventRecord,
+} from "@/lib/types";
+import { MAILJET_DELIVERED_LABEL } from "@/lib/mail-webhook-core";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { auth } from "@/lib/firebase";
 import { MAIL_MAX_ATTEMPTS } from "@/lib/auth-policy";
@@ -46,6 +53,9 @@ import {
   RotateCw,
   Loader2,
   Ban,
+  ChevronDown,
+  ChevronUp,
+  History,
 } from "lucide-react";
 
 type NotificationTab = "dispatch" | "mail_logs" | "templates";
@@ -64,7 +74,9 @@ function matchesMailFilter(status: string, filter: MailLogFilter): boolean {
   if (filter === "sent") return status === "sent" || status === "delivered" || status === "accepted";
   if (filter === "failed") return status === "failed" || status === "bounced" || status === "blocked";
   if (filter === "disabled") return status === "disabled";
-  if (filter === "skipped") return status === "skipped" || status === "skipped_quota";
+  if (filter === "skipped") {
+    return status === "skipped" || status === "skipped_quota" || status === "skipped_suppressed";
+  }
   return status === filter;
 }
 
@@ -101,6 +113,10 @@ export default function AdminNotifications() {
   const [loading, setLoading] = useState(true);
   const [retryingId, setRetryingId] = useState<string | null>(null);
   const [retryingQueue, setRetryingQueue] = useState(false);
+  const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
+  const [timelineByLogId, setTimelineByLogId] = useState<Record<string, MailWebhookEventRecord[]>>({});
+  const [timelineLoadingId, setTimelineLoadingId] = useState<string | null>(null);
+  const [timelineErrorByLogId, setTimelineErrorByLogId] = useState<Record<string, string>>({});
 
   // Broadcast Form
   const [broadcastTitle, setBroadcastTitle] = useState("");
@@ -240,6 +256,37 @@ export default function AdminNotifications() {
     } finally {
       setRetryingId(null);
       setRetryingQueue(false);
+    }
+  };
+
+  const loadMailTimeline = async (mailLogId: string) => {
+    setTimelineLoadingId(mailLogId);
+    setTimelineErrorByLogId((prev) => {
+      const next = { ...prev };
+      delete next[mailLogId];
+      return next;
+    });
+    try {
+      const events = await fetchAdminMailEvents(mailLogId);
+      setTimelineByLogId((prev) => ({ ...prev, [mailLogId]: events }));
+    } catch (err: any) {
+      setTimelineErrorByLogId((prev) => ({
+        ...prev,
+        [mailLogId]: err?.message || "Failed to load webhook event timeline.",
+      }));
+    } finally {
+      setTimelineLoadingId((prev) => (prev === mailLogId ? null : prev));
+    }
+  };
+
+  const handleToggleTimeline = (mailLogId: string) => {
+    if (expandedLogId === mailLogId) {
+      setExpandedLogId(null);
+      return;
+    }
+    setExpandedLogId(mailLogId);
+    if (!(mailLogId in timelineByLogId)) {
+      void loadMailTimeline(mailLogId);
     }
   };
 
@@ -533,59 +580,180 @@ export default function AdminNotifications() {
                   ? "primary"
                   : "neutral";
                 const maxAttempts = entry.maxAttempts || MAIL_MAX_ATTEMPTS;
+                const isExpanded = expandedLogId === entry.id;
+                const timelineEvents = timelineByLogId[entry.id] || [];
+                const timelineLoading = timelineLoadingId === entry.id;
+                const timelineError = timelineErrorByLogId[entry.id];
+                const deliveredNote =
+                  entry.statusLabel ||
+                  (entry.provider === "mailjet" && entry.status === "delivered"
+                    ? MAILJET_DELIVERED_LABEL
+                    : null);
+                const eventCountEntries = entry.eventCounts
+                  ? Object.entries(entry.eventCounts).filter(([, count]) => Number(count) > 0)
+                  : [];
 
                 return (
-                  <AdminRow key={entry.id}>
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <AdminBadge variant={badgeVariant}>{entry.status}</AdminBadge>
-                        <AdminBadge variant="neutral">{entry.event}</AdminBadge>
-                        {typeof entry.attempts === "number" && (
-                          <AdminBadge variant="neutral">
-                            {`Attempt ${entry.attempts}/${maxAttempts}`}
-                          </AdminBadge>
-                        )}
-                        {entry.isForced ? (
-                          <AdminBadge variant="primary">Forced Security</AdminBadge>
-                        ) : null}
-                        {entry.recipientMasked ? (
-                          <span className="text-xs font-mono text-foreground">
-                            {entry.recipientMasked}
-                          </span>
-                        ) : null}
+                  <AdminRow key={entry.id} highlighted={isExpanded} className="flex-col sm:flex-col items-stretch gap-3">
+                    <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <AdminBadge variant={badgeVariant}>{entry.status}</AdminBadge>
+                          {deliveredNote ? (
+                            <span className="text-xs text-muted-foreground">({deliveredNote})</span>
+                          ) : null}
+                          <AdminBadge variant="neutral">{entry.event}</AdminBadge>
+                          {typeof entry.attempts === "number" && (
+                            <AdminBadge variant="neutral">
+                              {`Attempt ${entry.attempts}/${maxAttempts}`}
+                            </AdminBadge>
+                          )}
+                          {entry.isForced ? (
+                            <AdminBadge variant="primary">Forced Security</AdminBadge>
+                          ) : null}
+                          {entry.delayed ? (
+                            <AdminBadge variant="warning">Delayed</AdminBadge>
+                          ) : null}
+                          {entry.hardBounce ? (
+                            <AdminBadge variant="danger">Hard Bounce</AdminBadge>
+                          ) : null}
+                          {entry.complained ? (
+                            <AdminBadge variant="danger">Complained</AdminBadge>
+                          ) : null}
+                          {entry.unsubscribed ? (
+                            <AdminBadge variant="warning">Unsubscribed</AdminBadge>
+                          ) : null}
+                          {entry.recipientMasked ? (
+                            <span className="text-xs font-mono text-foreground">
+                              {entry.recipientMasked}
+                            </span>
+                          ) : null}
+                        </div>
+                        <p className="text-xs text-muted-foreground break-words">
+                          {entry.errorSummary
+                            ? `Error: ${entry.errorSummary}`
+                            : entry.reason
+                            ? `Outcome: ${entry.reason}`
+                            : "Logged"}
+                          {entry.provider ? ` • Provider: ${entry.provider}` : ""}
+                          {entry.providerMessageId || entry.resendId
+                            ? ` • ID: ${entry.providerMessageId || entry.resendId}`
+                            : ""}
+                          {entry.nextRetryAt
+                            ? ` • Next retry: ${formatMailTimestamp(entry.nextRetryAt)}`
+                            : ""}
+                        </p>
                       </div>
-                      <p className="text-xs text-muted-foreground">
-                        {entry.errorSummary
-                          ? `Error: ${entry.errorSummary}`
-                          : entry.reason
-                          ? `Outcome: ${entry.reason}`
-                          : "Logged"}
-                        {entry.provider ? ` • Provider: ${entry.provider}` : ""}
-                        {entry.providerMessageId || entry.resendId
-                          ? ` • ID: ${entry.providerMessageId || entry.resendId}`
-                          : ""}
-                        {entry.nextRetryAt
-                          ? ` • Next retry: ${formatMailTimestamp(entry.nextRetryAt)}`
-                          : ""}
-                      </p>
-                    </div>
-                    <div className="flex items-center gap-2.5 shrink-0 ml-auto">
-                      {canRetry && (
+                      <div className="flex items-center gap-2 shrink-0 ml-auto">
+                        {canRetry && (
+                          <AdminActionButton
+                            variant="secondary"
+                            size="sm"
+                            icon={RotateCw}
+                            loading={retryingId === entry.id}
+                            disabled={retryingQueue || (retryingId !== null && retryingId !== entry.id)}
+                            onClick={() => void handleRetryMail(entry.id)}
+                          >
+                            Retry now
+                          </AdminActionButton>
+                        )}
                         <AdminActionButton
-                          variant="secondary"
+                          variant="subtle"
                           size="sm"
-                          icon={RotateCw}
-                          loading={retryingId === entry.id}
-                          disabled={retryingQueue || (retryingId !== null && retryingId !== entry.id)}
-                          onClick={() => void handleRetryMail(entry.id)}
+                          icon={isExpanded ? ChevronUp : ChevronDown}
+                          onClick={() => handleToggleTimeline(entry.id)}
+                          aria-expanded={isExpanded}
                         >
-                          Retry now
+                          Timeline
                         </AdminActionButton>
-                      )}
-                      <span className="text-xs text-muted-foreground font-mono">
-                        {formatMailTimestamp(entry.createdAt)}
-                      </span>
+                        <span className="text-xs text-muted-foreground font-mono">
+                          {formatMailTimestamp(entry.createdAt)}
+                        </span>
+                      </div>
                     </div>
+
+                    {isExpanded && (
+                      <div className="rounded-lg border border-border bg-muted/25 p-3 space-y-2.5 text-xs">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-1.5 font-semibold text-foreground">
+                            <History className="w-3.5 h-3.5 text-primary" />
+                            <span>Webhook Event Timeline</span>
+                          </div>
+                          <AdminActionButton
+                            variant="secondary"
+                            size="sm"
+                            icon={RefreshCw}
+                            loading={timelineLoading}
+                            onClick={() => void loadMailTimeline(entry.id)}
+                          >
+                            Refresh
+                          </AdminActionButton>
+                        </div>
+
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 text-muted-foreground">
+                          <span>Log ID: <code className="font-mono text-foreground">{entry.id}</code></span>
+                          {entry.deliveredAt ? (
+                            <span>Delivered: <span className="font-mono text-foreground">{formatMailTimestamp(entry.deliveredAt)}</span></span>
+                          ) : null}
+                          {entry.bouncedAt ? (
+                            <span>Bounced: <span className="font-mono text-foreground">{formatMailTimestamp(entry.bouncedAt)}</span></span>
+                          ) : null}
+                          {entry.lastEventAt ? (
+                            <span>Last event: <span className="font-mono text-foreground">{formatMailTimestamp(entry.lastEventAt)}</span></span>
+                          ) : null}
+                        </div>
+
+                        {eventCountEntries.length > 0 && (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {eventCountEntries.map(([kind, count]) => (
+                              <AdminBadge key={kind} variant="neutral">
+                                {`${kind}: ${count}`}
+                              </AdminBadge>
+                            ))}
+                          </div>
+                        )}
+
+                        {timelineLoading ? (
+                          <p className="text-muted-foreground py-2">Loading delivery events...</p>
+                        ) : timelineError ? (
+                          <p className="text-destructive py-1">{timelineError}</p>
+                        ) : timelineEvents.length === 0 ? (
+                          <p className="text-muted-foreground py-1">
+                            No webhook events recorded for this message yet.
+                          </p>
+                        ) : (
+                          <div className="space-y-2 border-l-2 border-border pl-3">
+                            {timelineEvents.map((evt) => (
+                              <div key={evt.eventKey} className="space-y-0.5">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <AdminBadge variant="primary">{evt.normalizedType}</AdminBadge>
+                                  <span className="font-mono text-foreground">{evt.rawType}</span>
+                                  {evt.statusLabel ? (
+                                    <span className="text-muted-foreground">({evt.statusLabel})</span>
+                                  ) : null}
+                                  {evt.hardBounce ? (
+                                    <AdminBadge variant="danger">Hard Bounce</AdminBadge>
+                                  ) : null}
+                                  {evt.statusApplied ? (
+                                    <span className="text-muted-foreground">
+                                      → <code className="font-mono text-foreground">{evt.statusApplied}</code>
+                                    </span>
+                                  ) : null}
+                                  <span className="text-muted-foreground font-mono ml-auto">
+                                    {formatMailTimestamp(evt.receivedAt || evt.providerTimestamp)}
+                                  </span>
+                                </div>
+                                {evt.sanitizedReason ? (
+                                  <p className="text-muted-foreground break-words">
+                                    {evt.sanitizedReason}
+                                  </p>
+                                ) : null}
+                              </div>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </AdminRow>
                 );
               })}

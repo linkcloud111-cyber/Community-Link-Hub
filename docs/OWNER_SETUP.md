@@ -29,7 +29,7 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
 - [ ] Set **Authentication -> Templates** action URL to `https://community-link-hub.pages.dev/acctmgmt` and keep **custom SMTP OFF**.
   - **Verify email:** say link is `valid for a limited time and works once` + `Please verify within 4 hours. Unverified accounts are removed automatically after 4 hours.` (no minute/hour link lifetime).
   - **Password reset:** say link is `valid for a limited time and works once` (no minute/hour link lifetime).
-- [ ] Verify and deploy rules:
+- [ ] Verify and deploy rules *(unchanged in W0–W6 at `30,903` bytes — `mail_events` and `mail_suppressions` are already blocked for all client SDKs by the default-deny catch-all rule; skip re-deploy only if this exact revision is already live)*:
   ```bash
   node scripts/sync-rules.cjs --check
   firebase deploy --only firestore:rules --project linkcloud-5bb2f
@@ -38,13 +38,14 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
 ## 3. Third-Party Consoles
 
 - [ ] **Cloudinary:** confirm Free plan (25 credits/mo), thresholds `70%` / `85%` / `90%`, and disable/remove any legacy unsigned upload preset after Preview upload verification.
-- [ ] **Email webhook:** point active provider to `https://community-link-hub.pages.dev/api/email/webhook` (Resend: delivered/bounced/complained/delivery_delayed; Mailjet: sent/bounce/blocked/spam).
+- [ ] **Resend webhook** *(if Resend is active)*: **Webhooks -> Add endpoint** -> `https://community-link-hub.pages.dev/api/webhooks/resend` -> select `email.sent`, `email.delivered`, `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed` -> paste the Signing Secret into `RESEND_WEBHOOK_SECRET`.
+- [ ] **Mailjet webhook** *(if Mailjet is active)*: **Account -> Event notifications** -> `https://community-link-hub.pages.dev/api/webhooks/mailjet` using either `Authorization: Basic` (username `mailjet`, password = `MAILJET_WEBHOOK_SECRET`) **or** `?token=<MAILJET_WEBHOOK_SECRET>` (use whichever format the Mailjet dashboard accepts; cannot be verified offline; never log the token or full URL) -> select `sent`, `bounce`, `blocked`, `spam`, `unsub` (keep `open` and `click` tracking **off** for security emails; `sent` displays as `"accepted by recipient server"`). *(Legacy `/api/email/webhook` remains an alias only.)*
 - [ ] **Cleanup Worker:** confirm `artifacts/linkcloud/workers/cleanup-scheduler/wrangler.toml` (`*/15 * * * *`) is deployed with the same `CRON_SECRET`.
 
 ## 4. Launch Checks & Cutover
 
 - [ ] Deploy to **Preview** first; verify `/robots.txt`, `/sitemap.xml`, `/acctmgmt` (`Referrer-Policy: no-referrer`), `/submit` (`noindex`), 404 status, `/api/admin/readiness`, auth flows, display-name edit, signed upload, and 1 test email (max `3/day`).
-- [ ] Confirm **Maintenance Mode** (`Settings & SEO -> System & Features`) is **OFF**, **no maintenance announcement** is active (`Broadcasts`), and **Allow Indexing** is **ON**.
-- [ ] Choose active provider in **Settings & SEO -> Email & Quotas** and desired **Submission Mode** (`signin` / `public` / `closed`).
+- [ ] Confirm **Maintenance Mode** (`Settings & SEO -> System & Features`) is **OFF**, **no maintenance announcement** is active (`Broadcasts`), **Allow Indexing** is **ON**, and desired **Submission Mode** (`signin` / `public` / `closed`).
+- [ ] Choose active provider in **Settings & SEO -> Email & Quotas**, confirm the active provider's **Secret configured** badge in **Delivery Webhooks**, and send 1 test email; verify the last event & 24h counts update and expand **Timeline** on **Notifications -> Transactional Mail Log** (check **Email Suppression List** to inspect/remove entries).
 - [ ] Promote to **Production**, run **Users -> Username Backfill** (**Dry Run** first, then **Apply**), and follow `docs/SEARCH_CONSOLE_CHECKLIST.md`.
 - [ ] Run the live-boundary suites from your workstation (`test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs`, plus optional `test-phase1-remediation.cjs` and `test-telemetry-behavior.cjs`).

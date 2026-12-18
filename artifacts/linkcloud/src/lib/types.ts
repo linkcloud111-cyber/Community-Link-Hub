@@ -630,8 +630,26 @@ export type MailLogStatus =
   | "failed"
   | "skipped"
   | "skipped_quota"
+  | "skipped_suppressed"
   | "disabled"
   | "sent";
+
+export type MailWebhookProvider = "resend" | "mailjet";
+
+export type MailWebhookEventKind =
+  | "accepted"
+  | "delivered"
+  | "delivery_delayed"
+  | "bounced"
+  | "blocked"
+  | "failed"
+  | "complained"
+  | "unsubscribed"
+  | "open"
+  | "click"
+  | "ignored";
+
+export type MailSuppressionReason = "hard_bounce" | "complaint" | "unsubscribe";
 
 export interface MailLog {
   id: string;
@@ -641,8 +659,9 @@ export interface MailLog {
   recipientMasked: string;
   provider?: EmailProviderMode;
   status: MailLogStatus;
+  statusLabel?: string | null;
   reason?: string;
-  errorSummary?: string;
+  errorSummary?: string | null;
   statusCode?: number;
   providerMessageId?: string | null;
   resendId?: string | null;
@@ -652,6 +671,19 @@ export interface MailLog {
   nextRetryAt?: string | null;
   critical?: boolean;
   idempotencyKey?: string;
+  deliveredAt?: string | null;
+  bouncedAt?: string | null;
+  hardBounce?: boolean;
+  delayed?: boolean;
+  lastDelayedAt?: string | null;
+  complained?: boolean;
+  complainedAt?: string | null;
+  unsubscribed?: boolean;
+  unsubscribedAt?: string | null;
+  lastEventAt?: string | null;
+  lastEventType?: string | null;
+  lastEventReason?: string | null;
+  eventCounts?: Record<string, number>;
   lastWebhookEventId?: string;
   webhookUpdatedAt?: string;
   isForced?: boolean;
@@ -659,6 +691,66 @@ export interface MailLog {
   actorEmail?: string;
   createdAt?: any;
   updatedAt?: any;
+}
+
+export interface MailWebhookEventRecord {
+  id: string;
+  eventKey: string;
+  provider: MailWebhookProvider;
+  rawType: string;
+  normalizedType: MailWebhookEventKind;
+  outcome: "processed" | "orphan" | "ignored";
+  orphan: boolean;
+  ignored: boolean;
+  mailLogId: string | null;
+  providerMessageId: string;
+  recipientHash: string;
+  recipientMasked: string;
+  providerTimestamp: string;
+  receivedAt: string;
+  statusApplied: MailLogStatus | null;
+  statusLabel: string | null;
+  hardBounce: boolean;
+  sanitizedReason: string;
+}
+
+export interface MailSuppressionRecord {
+  id: string;
+  emailHash: string;
+  emailMasked: string;
+  reason: MailSuppressionReason;
+  scope: "all" | "optional";
+  provider: MailWebhookProvider;
+  sourceEventType: string;
+  sanitizedDetail: string;
+  lastEventKey: string;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface ProviderWebhookCounts24h {
+  accepted: number;
+  delivered: number;
+  delayed: number;
+  bounced: number;
+  blocked: number;
+  failed: number;
+  complained: number;
+  unsubscribed: number;
+  open: number;
+  click: number;
+  ignored: number;
+  orphan: number;
+  total: number;
+}
+
+export interface ProviderWebhookStatus {
+  provider: MailWebhookProvider;
+  secretConfigured: boolean;
+  endpointPath: string;
+  lastEventAt: string | null;
+  lastEventType: string | null;
+  counts24h: ProviderWebhookCounts24h;
 }
 
 // ─── Production CMS Types (Gate 1) ────────────────────────────────────────────

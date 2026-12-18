@@ -47,6 +47,10 @@ import type {
   Platform,
   UserRole,
   MailLog,
+  MailWebhookProvider,
+  ProviderWebhookStatus,
+  MailWebhookEventRecord,
+  MailSuppressionRecord,
 } from "./types";
 import type { TransactionalEmailEvent } from "./email-templates";
 import { INDIA_STATES } from "./india-data";
@@ -5204,6 +5208,7 @@ export interface AdminMailStatusResponse {
   testEmailsDailyLimit: number;
   queueCount: number;
   recentLogs: MailLog[];
+  webhooks?: Record<MailWebhookProvider, ProviderWebhookStatus>;
   timestamp?: string;
 }
 
@@ -5223,6 +5228,67 @@ export async function fetchAdminMailStatus(): Promise<AdminMailStatusResponse> {
     throw new Error(data?.error || `Failed to load email status (${res.status}).`);
   }
   return data as AdminMailStatusResponse;
+}
+
+export async function fetchAdminMailEvents(mailLogId: string): Promise<MailWebhookEventRecord[]> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const cleanId = String(mailLogId || "").trim();
+  if (!cleanId) {
+    throw new Error("Valid mail log ID is required.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch(`/api/admin/mail/events?mailLogId=${encodeURIComponent(cleanId)}`, {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Failed to load mail event timeline (${res.status}).`);
+  }
+  return Array.isArray(data.events) ? (data.events as MailWebhookEventRecord[]) : [];
+}
+
+export async function fetchAdminMailSuppressions(): Promise<MailSuppressionRecord[]> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/mail/suppressions", {
+    method: "GET",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Failed to load email suppressions (${res.status}).`);
+  }
+  return Array.isArray(data.suppressions) ? (data.suppressions as MailSuppressionRecord[]) : [];
+}
+
+export async function deleteAdminMailSuppression(emailHash: string): Promise<void> {
+  if (!auth?.currentUser) {
+    throw new Error("Webmaster authentication session missing.");
+  }
+  const cleanHash = String(emailHash || "").trim().toLowerCase();
+  if (!cleanHash) {
+    throw new Error("Valid suppression hash is required.");
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch(`/api/admin/mail/suppressions?hash=${encodeURIComponent(cleanHash)}`, {
+    method: "DELETE",
+    headers: {
+      Authorization: `Bearer ${idToken}`,
+    },
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok || !data?.success) {
+    throw new Error(data?.error || `Failed to remove email suppression (${res.status}).`);
+  }
 }
 
 export async function sendAdminTestEmail(templateKey?: string): Promise<{

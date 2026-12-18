@@ -19,6 +19,7 @@ export interface AdminReadinessReport {
     resendFromConfigured: boolean;
     resendFromIsFreeMail: boolean;
     resendFromIsSandbox: boolean;
+    resendWebhookSecretConfigured: boolean;
     mailjetApiKeyConfigured: boolean;
     mailjetApiSecretConfigured: boolean;
     mailjetFromConfigured: boolean;
@@ -107,6 +108,7 @@ export function evaluateServerReadiness(env: Record<string, any> | undefined | n
   const resendDomain = extractEmailDomain(rawResendFrom);
   const resendFromIsFreeMail = Boolean(resendDomain && FREE_MAIL_DOMAINS.has(resendDomain));
   const resendFromIsSandbox = Boolean(resendDomain === "resend.dev" || resendDomain.endsWith(".resend.dev"));
+  const resendWebhookSecretConfigured = isNonEmpty(e.RESEND_WEBHOOK_SECRET);
 
   const mailjetApiKeyConfigured = isNonEmpty(e.MAILJET_API_KEY);
   const mailjetApiSecretConfigured = isNonEmpty(e.MAILJET_API_SECRET);
@@ -136,6 +138,7 @@ export function evaluateServerReadiness(env: Record<string, any> | undefined | n
       resendFromConfigured,
       resendFromIsFreeMail,
       resendFromIsSandbox,
+      resendWebhookSecretConfigured,
       mailjetApiKeyConfigured,
       mailjetApiSecretConfigured,
       mailjetFromConfigured,

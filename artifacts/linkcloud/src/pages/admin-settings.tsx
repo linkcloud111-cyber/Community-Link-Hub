@@ -133,6 +133,10 @@ import {
   AdminSubTabs,
 } from "@/components/admin/AdminConsoleUI";
 import { AdminShell } from "@/components/admin/AdminShell";
+import {
+  MailSuppressionsCard,
+  MailWebhooksStatusCard,
+} from "@/components/admin/MailWebhooksPanel";
 
 type SettingsTab =
   | "general"
@@ -2634,6 +2638,20 @@ export default function AdminSettings() {
                                           : "No custom FROM email set",
                                     },
                                     {
+                                      label: "Webhook Secrets",
+                                      ok:
+                                        readiness.email.resendWebhookSecretConfigured ||
+                                        readiness.email.mailjetWebhookSecretConfigured,
+                                      detail: [
+                                        readiness.email.resendWebhookSecretConfigured
+                                          ? "Resend secret set"
+                                          : "Resend secret unset",
+                                        readiness.email.mailjetWebhookSecretConfigured
+                                          ? "Mailjet secret set"
+                                          : "Mailjet secret unset",
+                                      ].join(" · "),
+                                    },
+                                    {
                                       label: "Cloudinary Signing",
                                       ok: readiness.cloudinary.signingReady,
                                       detail: readiness.cloudinary.signingReady
@@ -4093,6 +4111,13 @@ export default function AdminSettings() {
                 </AdminCard>
               )}
             </form>
+          )}
+
+          {isSiteSettingsTab && tab === "email" && (
+            <div className="space-y-6">
+              <MailWebhooksStatusCard readinessEmail={readiness?.email} />
+              <MailSuppressionsCard />
+            </div>
           )}
 
           {!isSiteSettingsTab && (

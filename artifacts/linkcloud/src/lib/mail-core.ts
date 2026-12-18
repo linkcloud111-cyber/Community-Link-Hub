@@ -27,16 +27,26 @@ import {
   MAIL_MAX_ATTEMPTS,
   MAIL_RETRY_MIN_DELAY_MS,
   WEBMASTER_TEST_EMAIL_DAILY_LIMIT,
-  TOKEN_TTL_MINUTES,
-  SECONDS_PER_MINUTE,
 } from "./auth-policy";
-import type { EmailProviderMode, EmailQuotaSettings, MailLogStatus } from "./types";
+import type {
+  EmailProviderMode,
+  EmailQuotaSettings,
+  MailLogStatus,
+  MailWebhookProvider,
+  ProviderWebhookStatus,
+} from "./types";
+import {
+  MAIL_WEBHOOK_TOLERANCE_SECONDS,
+  constantTimeEqualStrings,
+  getEmailSuppression,
+  getWebhookStatusSummary,
+} from "./mail-webhook-core";
 
 export const EMAIL_RETRY_MIN_DELAY_MS = MAIL_RETRY_MIN_DELAY_MS;
 export const EMAIL_MAX_ATTEMPTS = MAIL_MAX_ATTEMPTS;
-export { WEBMASTER_TEST_EMAIL_DAILY_LIMIT };
+export { WEBMASTER_TEST_EMAIL_DAILY_LIMIT, constantTimeEqualStrings };
 export const EMAIL_PROVIDER_TIMEOUT_MS = 10_000;
-export const RESEND_WEBHOOK_TOLERANCE_SECONDS = TOKEN_TTL_MINUTES * SECONDS_PER_MINUTE;
+export const RESEND_WEBHOOK_TOLERANCE_SECONDS = MAIL_WEBHOOK_TOLERANCE_SECONDS;
 
 export interface MailEnvBindings {
   RESEND_API_KEY?: string;
@@ -58,6 +68,7 @@ export interface MailEnvBindings {
 export interface MailStoreAdapter {
   getDoc: (path: string) => Promise<Record<string, any> | null>;
   setDoc: (path: string, data: Record<string, any>, merge?: boolean) => Promise<void>;
+  createDocIfAbsent?: (path: string, data: Record<string, any>) => Promise<"created" | "exists">;
   addDoc: (collectionPath: string, data: Record<string, any>) => Promise<string>;
   deleteDoc: (path: string) => Promise<void>;
   listCollection: (
@@ -532,6 +543,12 @@ async function dispatchResendSingle(opts: {
         headers: {
           "X-LinkCloud-Mail-Id": opts.mailLogId,
         },
+        tags: [
+          {
+            name: "log_id",
+            value: opts.mailLogId,
+          },
+        ],
       }),
       signal: controller.signal,
     });
@@ -787,6 +804,36 @@ export async function sendMail(
       provider,
       mailLogId,
     };
+  }
+
+  // 4b. Suppression gate (server-only mail_suppressions by hashed email)
+  // Hard bounces suppress ALL mail; complaints and unsubscribes suppress OPTIONAL templates only.
+  const suppression = await getEmailSuppression(store, recipient);
+  if (suppression) {
+    const shouldSuppress =
+      suppression.reason === "hard_bounce" ||
+      (!isForced && (suppression.reason === "complaint" || suppression.reason === "unsubscribe"));
+    if (shouldSuppress) {
+      const suppReason = `suppressed_${suppression.reason}`;
+      await writeMailLog({
+        status: "skipped_suppressed",
+        reason: suppReason,
+        retryable: false,
+        nextRetryAt: null,
+      });
+      if (input.existingMailLogId) {
+        await store.deleteDoc(`email_queue/${mailLogId}`).catch(() => {});
+      }
+      return {
+        success: true,
+        sent: false,
+        skipped: true,
+        status: "skipped_suppressed",
+        reason: suppReason,
+        provider,
+        mailLogId,
+      };
+    }
   }
 
   // 5. Idempotency check (for explicit caller keys)
@@ -1321,6 +1368,7 @@ export async function getMailStatusSummary(
   testEmailsDailyLimit: number;
   queueCount: number;
   recentLogs: any[];
+  webhooks: Record<MailWebhookProvider, ProviderWebhookStatus>;
 }> {
   const siteSettings = await store.getDoc("settings/site").catch(() => null);
   const provider = resolveEmailProvider(siteSettings);
@@ -1335,6 +1383,7 @@ export async function getMailStatusSummary(
     wmTestDoc,
     queueDocs,
     mailLogDocs,
+    webhooks,
   ] = await Promise.all([
     store.getDoc(`emailQuota/resend_d_${dayKey}`).catch(() => null),
     store.getDoc(`emailQuota/resend_m_${monthKey}`).catch(() => null),
@@ -1343,6 +1392,7 @@ export async function getMailStatusSummary(
     actorUid ? store.getDoc(`emailQuota/wm_test_${actorUid}_${dayKey}`).catch(() => null) : Promise.resolve(null),
     store.listCollection("email_queue", 100).catch((): any[] => []),
     store.listCollection("mail_logs", 50).catch(() => []),
+    getWebhookStatusSummary(store, env),
   ]);
 
   const sortedLogs = [...mailLogDocs].sort((a, b) => {
@@ -1373,327 +1423,11 @@ export async function getMailStatusSummary(
     testEmailsDailyLimit: WEBMASTER_TEST_EMAIL_DAILY_LIMIT,
     queueCount: queueDocs.filter((q) => q?.status === "queued").length,
     recentLogs: sortedLogs.slice(0, 25),
+    webhooks,
   };
 }
 
-export function constantTimeEqualStrings(a: string, b: string): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
-  }
-  return diff === 0;
-}
-
-function decodeBase64Bytes(b64: string): Uint8Array {
-  const bin = atob(b64);
-  const bytes = new Uint8Array(bin.length);
-  for (let i = 0; i < bin.length; i++) {
-    bytes[i] = bin.charCodeAt(i);
-  }
-  return bytes;
-}
-
-function encodeBase64Bytes(bytes: Uint8Array): string {
-  let str = "";
-  for (let i = 0; i < bytes.length; i++) {
-    str += String.fromCharCode(bytes[i]);
-  }
-  return btoa(str);
-}
-
-function bytesToHex(bytes: Uint8Array): string {
-  return Array.from(bytes)
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
-
-async function computeHmacSha256(keyBytes: Uint8Array, message: string): Promise<Uint8Array> {
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) {
-    throw new Error("WebCrypto SubtleCrypto is unavailable for webhook HMAC verification.");
-  }
-  const copy = new Uint8Array(keyBytes.length);
-  copy.set(keyBytes);
-  const key = await subtle.importKey(
-    "raw",
-    copy.buffer,
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const sigBuf = await subtle.sign("HMAC", key, new TextEncoder().encode(message));
-  return new Uint8Array(sigBuf);
-}
-
-function canTransitionStatus(current: string | undefined, next: MailLogStatus): boolean {
-  if (!current || current === "queued" || current === "accepted" || current === "sent") {
-    return true;
-  }
-  // Never downgrade delivered to accepted/queued
-  if (current === "delivered") {
-    return next === "bounced" || next === "blocked";
-  }
-  if (current === "bounced" || current === "blocked") {
-    return next === current;
-  }
-  return next === "delivered" || next === "bounced" || next === "blocked";
-}
-
-function mapResendEventToStatus(type: string): MailLogStatus | null {
-  const t = type.trim().toLowerCase();
-  if (t === "email.delivered") return "delivered";
-  if (t === "email.bounced") return "bounced";
-  if (t === "email.complained" || t === "email.failed" || t === "email.suppressed") {
-    return "blocked";
-  }
-  return null;
-}
-
-function mapMailjetEventToStatus(event: string): MailLogStatus | null {
-  const e = event.trim().toLowerCase();
-  if (e === "sent" || e === "delivered") return "delivered";
-  if (e === "bounce" || e === "bounced") return "bounced";
-  if (e === "blocked" || e === "spam") return "blocked";
-  return null;
-}
-
-export async function verifyAndProcessEmailWebhook(opts: {
-  store: MailStoreAdapter;
-  env: MailEnvBindings;
-  rawBody: string;
-  headers: Record<string, string | undefined>;
-  providerHint?: string | null;
-  queryToken?: string | null;
-}): Promise<{ ok: boolean; statusCode: number; error?: string; processed: number; duplicates: number }> {
-  const { store, env, rawBody, headers } = opts;
-  const h: Record<string, string> = {};
-  for (const [k, v] of Object.entries(headers || {})) {
-    if (typeof v === "string") h[k.toLowerCase()] = v;
-  }
-
-  const hint = (opts.providerHint || "").trim().toLowerCase();
-  const hasSvixHeaders = Boolean(h["svix-id"] && h["svix-timestamp"] && h["svix-signature"]);
-  const provider: "resend" | "mailjet" =
-    hint === "mailjet"
-      ? "mailjet"
-      : hint === "resend" || hasSvixHeaders
-      ? "resend"
-      : "mailjet";
-
-  if (provider === "resend") {
-    const secret = String(env.RESEND_WEBHOOK_SECRET || "").trim();
-    if (!secret) {
-      return { ok: false, statusCode: 503, error: "RESEND_WEBHOOK_SECRET is not configured.", processed: 0, duplicates: 0 };
-    }
-    const svixId = h["svix-id"] || "";
-    const svixTimestamp = h["svix-timestamp"] || "";
-    const svixSignature = h["svix-signature"] || "";
-    if (!svixId || !svixTimestamp || !svixSignature) {
-      return { ok: false, statusCode: 401, error: "Missing Svix webhook signature headers.", processed: 0, duplicates: 0 };
-    }
-
-    const tsSec = Number(svixTimestamp);
-    const nowSec = Math.floor(Date.now() / 1000);
-    if (!Number.isFinite(tsSec) || Math.abs(nowSec - tsSec) > RESEND_WEBHOOK_TOLERANCE_SECONDS) {
-      return { ok: false, statusCode: 401, error: "Webhook timestamp outside tolerance window.", processed: 0, duplicates: 0 };
-    }
-
-    const secretBody = secret.startsWith("whsec_") ? secret.slice(6) : secret;
-    let keyBytes: Uint8Array;
-    try {
-      keyBytes = decodeBase64Bytes(secretBody);
-    } catch {
-      keyBytes = new TextEncoder().encode(secretBody);
-    }
-
-    const signedContent = `${svixId}.${svixTimestamp}.${rawBody}`;
-    const expectedSigB64 = encodeBase64Bytes(await computeHmacSha256(keyBytes, signedContent));
-    const candidates = svixSignature
-      .split(" ")
-      .map((part) => part.trim())
-      .filter(Boolean);
-    const validSig = candidates.some((entry) => {
-      const [version, sig] = entry.split(",");
-      return version === "v1" && Boolean(sig) && constantTimeEqualStrings(sig, expectedSigB64);
-    });
-    if (!validSig) {
-      return { ok: false, statusCode: 401, error: "Invalid Resend webhook signature.", processed: 0, duplicates: 0 };
-    }
-
-    const dedupHash = await sha256HexSafe(`resend:${svixId}`);
-    const existingEvt = await store.getDoc(`emailWebhookEvents/${dedupHash}`).catch(() => null);
-    if (existingEvt) {
-      return { ok: true, statusCode: 200, processed: 0, duplicates: 1 };
-    }
-
-    let payload: any;
-    try {
-      payload = JSON.parse(rawBody || "{}");
-    } catch {
-      return { ok: false, statusCode: 400, error: "Invalid JSON payload.", processed: 0, duplicates: 0 };
-    }
-
-    const nextStatus = mapResendEventToStatus(String(payload?.type || ""));
-    const emailId = String(payload?.data?.email_id || payload?.data?.id || "").trim();
-    const headerMailId = String(
-      payload?.data?.headers?.["X-LinkCloud-Mail-Id"] ||
-        payload?.data?.headers?.["x-linkcloud-mail-id"] ||
-        ""
-    ).trim();
-
-    let updated = 0;
-    if (nextStatus && (emailId || headerMailId)) {
-      let targetLog: Record<string, any> | null = null;
-      if (headerMailId) {
-        targetLog = await store.getDoc(`mail_logs/${headerMailId}`).catch(() => null);
-      }
-      if (!targetLog && emailId) {
-        const matches = await store
-          .runQueryField("mail_logs", "providerMessageId", "EQUAL", emailId, 1)
-          .catch(() => []);
-        if (matches.length > 0) targetLog = matches[0];
-      }
-      if (!targetLog && emailId) {
-        const legacyMatches = await store
-          .runQueryField("mail_logs", "resendId", "EQUAL", emailId, 1)
-          .catch(() => []);
-        if (legacyMatches.length > 0) targetLog = legacyMatches[0];
-      }
-
-      if (targetLog && targetLog.id && canTransitionStatus(targetLog.status, nextStatus)) {
-        const nowIso = new Date().toISOString();
-        await store
-          .setDoc(
-            `mail_logs/${targetLog.id}`,
-            {
-              status: nextStatus,
-              reason: `webhook:${String(payload?.type || nextStatus)}`,
-              lastWebhookEventId: svixId,
-              webhookUpdatedAt: nowIso,
-              updatedAt: nowIso,
-            },
-            true
-          )
-          .catch(() => {});
-        updated++;
-      }
-    }
-
-    await store
-      .setDoc(
-        `emailWebhookEvents/${dedupHash}`,
-        {
-          provider: "resend",
-          eventId: svixId,
-          type: String(payload?.type || ""),
-          processedAt: new Date().toISOString(),
-        },
-        false
-      )
-      .catch(() => {});
-
-    return { ok: true, statusCode: 200, processed: updated, duplicates: 0 };
-  }
-
-  // Mailjet webhook verification: supports X-Mailjet-Signature (HMAC-SHA256 hex) OR shared secret token (?token= / Bearer / Basic)
-  const mjSecret = String(env.MAILJET_WEBHOOK_SECRET || "").trim();
-  if (!mjSecret) {
-    return { ok: false, statusCode: 503, error: "MAILJET_WEBHOOK_SECRET is not configured.", processed: 0, duplicates: 0 };
-  }
-
-  const sigHeader = (h["x-mailjet-signature"] || "").trim().toLowerCase();
-  const authHeader = (h["authorization"] || "").trim();
-  const queryToken = String(opts.queryToken || "").trim();
-  let authorized = false;
-
-  if (sigHeader) {
-    const expectedHex = bytesToHex(
-      await computeHmacSha256(new TextEncoder().encode(mjSecret), rawBody)
-    );
-    authorized = constantTimeEqualStrings(sigHeader, expectedHex);
-  } else if (queryToken) {
-    authorized = constantTimeEqualStrings(queryToken, mjSecret);
-  } else if (authHeader.startsWith("Bearer ")) {
-    authorized = constantTimeEqualStrings(authHeader.slice(7).trim(), mjSecret);
-  }
-
-  if (!authorized) {
-    return { ok: false, statusCode: 401, error: "Invalid Mailjet webhook credentials or signature.", processed: 0, duplicates: 0 };
-  }
-
-  let parsed: any;
-  try {
-    parsed = JSON.parse(rawBody || "[]");
-  } catch {
-    return { ok: false, statusCode: 400, error: "Invalid JSON payload.", processed: 0, duplicates: 0 };
-  }
-  const events: any[] = Array.isArray(parsed) ? parsed : parsed && typeof parsed === "object" ? [parsed] : [];
-  let processed = 0;
-  let duplicates = 0;
-
-  for (const evt of events) {
-    const rawType = String(evt?.event || "");
-    const nextStatus = mapMailjetEventToStatus(rawType);
-    const customId = String(evt?.CustomID || "").trim();
-    const messageId = evt?.MessageID !== undefined ? String(evt.MessageID) : "";
-    const eventKey = String(
-      evt?.mj_event_id || `${messageId || customId}:${rawType}:${evt?.time || ""}`
-    );
-    const dedupHash = await sha256HexSafe(`mailjet:${eventKey}`);
-    const existingEvt = await store.getDoc(`emailWebhookEvents/${dedupHash}`).catch(() => null);
-    if (existingEvt) {
-      duplicates++;
-      continue;
-    }
-
-    if (nextStatus && (customId || messageId)) {
-      let targetLog: Record<string, any> | null = null;
-      if (customId) {
-        targetLog = await store.getDoc(`mail_logs/${customId}`).catch(() => null);
-      }
-      if (!targetLog && messageId) {
-        const matches = await store
-          .runQueryField("mail_logs", "providerMessageId", "EQUAL", messageId, 1)
-          .catch(() => []);
-        if (matches.length > 0) targetLog = matches[0];
-      }
-      if (targetLog && targetLog.id && canTransitionStatus(targetLog.status, nextStatus)) {
-        const nowIso = new Date().toISOString();
-        await store
-          .setDoc(
-            `mail_logs/${targetLog.id}`,
-            {
-              status: nextStatus,
-              reason: `webhook:${rawType || nextStatus}`,
-              lastWebhookEventId: eventKey,
-              webhookUpdatedAt: nowIso,
-              updatedAt: nowIso,
-              ...(evt?.error ? { errorSummary: String(evt.error).slice(0, 180) } : {}),
-            },
-            true
-          )
-          .catch(() => {});
-        processed++;
-      }
-    }
-
-    await store
-      .setDoc(
-        `emailWebhookEvents/${dedupHash}`,
-        {
-          provider: "mailjet",
-          eventId: eventKey,
-          type: rawType,
-          processedAt: new Date().toISOString(),
-        },
-        false
-      )
-      .catch(() => {});
-  }
-
-  return { ok: true, statusCode: 200, processed, duplicates };
-}
+// Webhook verification and event processing live exclusively in src/lib/mail-webhook-core.ts.
 
 export interface ManagedEmailTemplateItem extends EmailTemplateRecord {
   name: string;

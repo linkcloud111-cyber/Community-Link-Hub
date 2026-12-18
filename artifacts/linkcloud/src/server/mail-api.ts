@@ -11,8 +11,16 @@ import {
   retrySingleMailLog,
   saveManagedEmailTemplate,
   sendWebmasterTestEmail,
-  verifyAndProcessEmailWebhook,
 } from "../lib/mail-core";
+import {
+  MAIL_WEBHOOK_MAX_BODY_BYTES,
+  listEmailSuppressions,
+  listMailEventsForLog,
+  processEmailWebhookRequest,
+  removeEmailSuppression,
+  type WebhookHttpResponse,
+  type WebhookProviderMode,
+} from "../lib/mail-webhook-core";
 import { EMAIL_TEMPLATE_VARS, isValidEmailTemplateKey } from "../lib/email-design";
 import { buildCorsHeaders } from "../lib/cors-config";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
@@ -25,7 +33,7 @@ function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMe
     env: process.env as any,
     methods: "GET, POST, PUT, DELETE, OPTIONS",
     allowHeaders:
-      "Content-Type, Authorization, X-Cron-Secret, svix-id, svix-timestamp, svix-signature, X-Mailjet-Signature",
+      "Content-Type, Authorization, X-Cron-Secret",
   });
   res.statusCode = status;
   res.setHeader("Content-Type", "application/json");
@@ -35,52 +43,136 @@ function sendJson(res: ServerResponse, data: any, status = 200, req?: IncomingMe
   res.end(JSON.stringify(data));
 }
 
+function sendWebhookResponse(res: ServerResponse, outcome: WebhookHttpResponse) {
+  // Strictly zero CORS headers on webhook responses.
+  res.writeHead(outcome.status, outcome.headers);
+  res.end(JSON.stringify(outcome.body));
+}
+
 function readRawBody(req: IncomingMessage): Promise<string> {
   return new Promise((resolve) => {
-    let body = "";
+    const chunks: Buffer[] = [];
     req.on("data", (chunk) => {
-      body += chunk;
+      chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
     });
-    req.on("end", () => resolve(body));
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", () => resolve(""));
   });
 }
 
-export async function handleEmailWebhookRequest(req: IncomingMessage, res: ServerResponse) {
-  if (req.method === "OPTIONS") {
-    sendJson(res, {}, 204, req);
-    return;
+function readBoundedNodeBody(
+  req: IncomingMessage,
+  maxBytes: number
+): Promise<{ rawBody: string; byteLength: number; tooLarge: boolean }> {
+  const clRaw = req.headers["content-length"];
+  const clStr = Array.isArray(clRaw) ? clRaw[0] : clRaw;
+  if (typeof clStr === "string" && clStr.trim() !== "") {
+    const declared = Number(clStr);
+    if (Number.isFinite(declared) && declared > maxBytes) {
+      return Promise.resolve({ rawBody: "", byteLength: declared, tooLarge: true });
+    }
   }
-  if (req.method !== "POST") {
-    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+  return new Promise((resolve) => {
+    const chunks: Buffer[] = [];
+    let total = 0;
+    let settled = false;
+    const finish = (result: { rawBody: string; byteLength: number; tooLarge: boolean }) => {
+      if (settled) return;
+      settled = true;
+      resolve(result);
+    };
+    req.on("data", (chunk) => {
+      if (settled) return;
+      const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+      total += buf.byteLength;
+      if (total > maxBytes) {
+        req.pause();
+        finish({ rawBody: "", byteLength: total, tooLarge: true });
+        return;
+      }
+      chunks.push(buf);
+    });
+    req.on("end", () => {
+      finish({
+        rawBody: Buffer.concat(chunks).toString("utf8"),
+        byteLength: total,
+        tooLarge: false,
+      });
+    });
+    req.on("error", () => {
+      finish({ rawBody: "", byteLength: total, tooLarge: false });
+    });
+  });
+}
+
+async function dispatchNodeWebhook(
+  req: IncomingMessage,
+  res: ServerResponse,
+  providerMode: WebhookProviderMode
+) {
+  const method = String(req.method || "").toUpperCase();
+  if (method !== "POST") {
+    sendWebhookResponse(res, {
+      status: 405,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+        Allow: "POST",
+      },
+      body: { error: "Method not allowed" },
+    });
     return;
-  }
-  const app = getFirebaseAdminApp();
-  if (!app) {
-    sendJson(res, { error: "Database service unavailable." }, 503, req);
-    return;
-  }
-  const rawBody = await readRawBody(req);
-  const parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
-  const headers: Record<string, string | undefined> = {};
-  for (const [k, v] of Object.entries(req.headers)) {
-    headers[k.toLowerCase()] = Array.isArray(v) ? v[0] : v;
   }
 
-  const store = createNodeMailStore(getFirestore(app));
-  const result = await verifyAndProcessEmailWebhook({
-    store,
+  const bodyState = await readBoundedNodeBody(req, MAIL_WEBHOOK_MAX_BODY_BYTES);
+  let queryProviderHint: string | null = null;
+  let queryToken: string | null = null;
+  try {
+    const parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
+    queryProviderHint = parsedUrl.searchParams.get("provider");
+    queryToken = parsedUrl.searchParams.get("token");
+  } catch {
+    sendWebhookResponse(res, {
+      status: 401,
+      headers: {
+        "Content-Type": "application/json",
+        "Cache-Control": "no-store",
+      },
+      body: { error: "Unauthorized" },
+    });
+    return;
+  }
+
+  const outcome = await processEmailWebhookRequest({
+    method,
+    providerMode,
     env: process.env as any,
-    rawBody,
-    headers,
-    providerHint: parsedUrl.searchParams.get("provider"),
-    queryToken: parsedUrl.searchParams.get("token"),
+    headers: req.headers,
+    queryProviderHint,
+    queryToken,
+    rawBody: bodyState.rawBody,
+    bodyByteLength: bodyState.byteLength,
+    bodyTooLarge: bodyState.tooLarge,
+    // Resolved lazily AFTER method, size, auth, and schema checks succeed.
+    getStore: () => {
+      const app = getFirebaseAdminApp();
+      return app ? createNodeMailStore(getFirestore(app)) : null;
+    },
   });
 
-  if (!result.ok) {
-    sendJson(res, { success: false, error: result.error || "Webhook verification failed." }, result.statusCode || 401, req);
-    return;
-  }
-  sendJson(res, { success: true, processed: result.processed, duplicates: result.duplicates }, 200, req);
+  sendWebhookResponse(res, outcome);
+}
+
+export async function handleResendWebhookRequest(req: IncomingMessage, res: ServerResponse) {
+  return dispatchNodeWebhook(req, res, "resend");
+}
+
+export async function handleMailjetWebhookRequest(req: IncomingMessage, res: ServerResponse) {
+  return dispatchNodeWebhook(req, res, "mailjet");
+}
+
+export async function handleEmailWebhookRequest(req: IncomingMessage, res: ServerResponse) {
+  return dispatchNodeWebhook(req, res, "auto");
 }
 
 export async function handleAdminMailStatusRequest(req: IncomingMessage, res: ServerResponse) {
@@ -345,6 +437,146 @@ export async function handleAdminEmailTemplatesRequest(req: IncomingMessage, res
       return;
     }
     sendJson(res, { success: true, template: outcome.template, timestamp: new Date().toISOString() }, 200, req);
+    return;
+  }
+
+  sendJson(res, { error: "Method not allowed." }, 405, req);
+}
+
+export async function handleAdminMailEventsRequest(req: IncomingMessage, res: ServerResponse) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "GET") {
+    sendJson(res, { error: "Method not allowed. Use GET." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error || "Unauthorized" }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Database service unavailable." }, 503, req);
+    return;
+  }
+  let mailLogId = "";
+  try {
+    const parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
+    mailLogId = (parsedUrl.searchParams.get("mailLogId") || "").trim();
+  } catch {
+    sendJson(res, { error: "Invalid request URL." }, 400, req);
+    return;
+  }
+  try {
+    const store = createNodeMailStore(getFirestore(app));
+    const outcome = await listMailEventsForLog(store, mailLogId);
+    if (!outcome.ok) {
+      sendJson(res, { success: false, error: outcome.error || "Invalid mailLogId." }, outcome.statusCode || 400, req);
+      return;
+    }
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(
+      res,
+      {
+        success: true,
+        mailLogId,
+        events: outcome.events || [],
+        timestamp: new Date().toISOString(),
+      },
+      200,
+      req
+    );
+  } catch {
+    sendJson(res, { error: "Failed to load mail event timeline." }, 500, req);
+  }
+}
+
+export async function handleAdminMailSuppressionsRequest(req: IncomingMessage, res: ServerResponse) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error || "Unauthorized" }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Database service unavailable." }, 503, req);
+    return;
+  }
+  const store = createNodeMailStore(getFirestore(app));
+
+  if (req.method === "GET") {
+    try {
+      const suppressions = await listEmailSuppressions(store);
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(
+        res,
+        {
+          success: true,
+          suppressions,
+          timestamp: new Date().toISOString(),
+        },
+        200,
+        req
+      );
+    } catch {
+      sendJson(res, { error: "Failed to load email suppressions." }, 500, req);
+    }
+    return;
+  }
+
+  if (req.method === "DELETE") {
+    let emailHash = "";
+    try {
+      const parsedUrl = new URL(req.url || "/", "http://127.0.0.1");
+      emailHash = (
+        parsedUrl.searchParams.get("hash") ||
+        parsedUrl.searchParams.get("emailHash") ||
+        ""
+      ).trim();
+    } catch {
+      emailHash = "";
+    }
+    if (!emailHash) {
+      const rawBody = await readRawBody(req);
+      try {
+        const body: any = JSON.parse(rawBody || "{}");
+        if (typeof body?.emailHash === "string") emailHash = body.emailHash.trim();
+        else if (typeof body?.hash === "string") emailHash = body.hash.trim();
+      } catch {
+        emailHash = "";
+      }
+    }
+    try {
+      const outcome = await removeEmailSuppression(store, {
+        emailHash,
+        actorUid: authResult.uid || "webmaster",
+        actorEmail: resolveWebmasterActorEmail(authResult.email),
+      });
+      if (!outcome.ok) {
+        sendJson(res, { success: false, error: outcome.error || "Failed to remove suppression." }, outcome.statusCode || 400, req);
+        return;
+      }
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(
+        res,
+        {
+          success: true,
+          emailHash: outcome.emailHash,
+          timestamp: new Date().toISOString(),
+        },
+        200,
+        req
+      );
+    } catch {
+      sendJson(res, { error: "Failed to remove email suppression." }, 500, req);
+    }
     return;
   }
 
