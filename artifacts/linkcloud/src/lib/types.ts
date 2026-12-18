@@ -121,6 +121,7 @@ export interface Group {
   submittedByName: string;
   submittedByEmail: string;
   submitterType?: "visitor" | "user";
+  submitterDeleted?: boolean;
   publicContactPhone?: string;
   status: GroupStatus;
   featured: boolean;
@@ -523,7 +524,7 @@ export interface SiteSettings {
   emailProvider?: EmailProviderMode;
   emailQuotaSettings?: EmailQuotaSettings;
 
-  updatedAt?: Timestamp;
+  updatedAt?: Timestamp | string;
 }
 
 export type EmailProviderMode = "resend" | "mailjet" | "off";
@@ -762,7 +763,9 @@ export type CmsPageSlug =
   | "privacy"
   | "terms"
   | "dmca"
-  | "disclaimer";
+  | "disclaimer"
+  | "contact"
+  | "complaint";
 
 export type CmsPageStatus = "draft" | "published";
 

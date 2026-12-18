@@ -19,6 +19,7 @@ import React, { lazy, Suspense, Component, type ReactNode } from 'react';
 import AppChrome from '@/components/app-chrome';
 import Footer from '@/components/footer';
 import { useGlobalSEO } from '@/lib/page-meta';
+import { resetAllScrollLocks } from '@/lib/scroll-lock';
 
 // Core direct imports only for immediate landing & fallback; secondary routes are lazy-loaded to keep index <500 kB
 import Home from '@/pages/home';
@@ -135,17 +136,28 @@ class RouteErrorBoundary extends Component<
           <p className="text-sm text-slate-600 dark:text-slate-400 max-w-md mb-6">
             We encountered a temporary loading issue. Please reload the view to continue.
           </p>
-          <button
-            type="button"
-            onClick={() => {
-              this.setState({ hasError: false, error: null });
-              window.location.reload();
-            }}
-            className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90 transition shadow-sm"
-          >
-            <RefreshCw className="w-4 h-4" />
-            Reload Page
-          </button>
+          <div className="flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+              }}
+              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border border-border bg-card text-foreground font-semibold hover:bg-muted transition"
+            >
+              Try Again
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                this.setState({ hasError: false, error: null });
+                window.location.reload();
+              }}
+              className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-primary text-primary-foreground font-semibold hover:bg-primary/90 transition shadow-sm"
+            >
+              <RefreshCw className="w-4 h-4" />
+              Reload Page
+            </button>
+          </div>
         </div>
       );
     }
@@ -393,6 +405,7 @@ function Router() {
   const normalizedLocation = location.length > 1 ? location.replace(/\/+$/, '') : location;
 
   React.useEffect(() => {
+    resetAllScrollLocks();
     if (normalizedLocation !== '/') {
       void ensureDistrictsAndCitiesLoaded();
     }
@@ -428,7 +441,7 @@ function Router() {
       </div>
     </div>
   ) : (
-    <RouteErrorBoundary>
+    <RouteErrorBoundary key={normalizedLocation}>
       <Suspense
         fallback={
           <div className="min-h-[50vh] flex items-center justify-center">
@@ -537,13 +550,13 @@ function Router() {
       </div>
 
       {isAdminShellRoute ? (
-        <div className="flex-1 flex flex-col z-10 min-w-0">
+        <div className="flex-1 flex flex-col min-w-0">
           {routeContent}
         </div>
       ) : (
         <>
           <AppChrome />
-          <main id="main-content" tabIndex={-1} className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8 z-10 min-w-0 outline-none">
+          <main id="main-content" tabIndex={-1} className="flex-1 w-full max-w-7xl mx-auto px-2 sm:px-6 lg:px-8 py-3 sm:py-8 min-w-0 outline-none">
             {routeContent}
           </main>
           <Footer />

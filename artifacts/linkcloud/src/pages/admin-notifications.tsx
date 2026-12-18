@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, lazy, Suspense } from "react";
 import {
   broadcastAnnouncement,
   sendUserNotification,
@@ -36,7 +36,6 @@ import {
   ADMIN_TEXTAREA_CLASS,
   ADMIN_SELECT_CLASS,
 } from "@/components/admin/AdminConsoleUI";
-import EmailTemplatesStudio from "@/components/admin/EmailTemplatesStudio";
 import { toast } from "sonner";
 import {
   Bell,
@@ -57,6 +56,10 @@ import {
   ChevronUp,
   History,
 } from "lucide-react";
+
+const EmailTemplatesStudio = lazy(
+  () => import("@/components/admin/EmailTemplatesStudio")
+);
 
 type NotificationTab = "dispatch" | "mail_logs" | "templates";
 type MailLogFilter =
@@ -347,7 +350,9 @@ export default function AdminNotifications() {
       />
 
       {activeTab === "templates" ? (
-        <EmailTemplatesStudio />
+        <Suspense fallback={<AdminLoadingBox label="Loading email templates..." />}>
+          <EmailTemplatesStudio />
+        </Suspense>
       ) : activeTab === "dispatch" ? (
         <>
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

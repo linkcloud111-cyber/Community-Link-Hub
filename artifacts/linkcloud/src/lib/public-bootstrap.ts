@@ -94,6 +94,7 @@ export const PUBLIC_SETTINGS_ALLOWLIST_KEYS = [
   "twitterUrl",
   "redditUrl",
   "githubUrl",
+  "updatedAt",
 ] as const;
 
 export interface BootstrapCategory {
@@ -223,6 +224,50 @@ function toEpochMs(value: unknown): number {
   return 0;
 }
 
+/**
+ * Normalizes a settings `updatedAt` value (ISO string, epoch ms, or Firestore Timestamp)
+ * into a deterministic ISO-8601 version string for cache keys and stale-cache comparisons.
+ */
+export function normalizeSettingsVersion(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  const ms = toEpochMs(value);
+  if (ms > 0) {
+    try {
+      return new Date(ms).toISOString();
+    } catch {
+      return null;
+    }
+  }
+  if (typeof value === "string") {
+    const trimmed = value.trim();
+    return trimmed ? trimmed.slice(0, 64) : null;
+  }
+  return null;
+}
+
+export function getSettingsVersionMs(
+  settings: Partial<SiteSettings> | Record<string, any> | null | undefined
+): number {
+  if (!settings || typeof settings !== "object") return 0;
+  return toEpochMs((settings as Record<string, unknown>).updatedAt);
+}
+
+/**
+ * Returns true if `incoming` settings may replace `current` without regressing to
+ * an older cached revision from a lagging POP or browser tab.
+ */
+export function shouldAcceptIncomingSettings(
+  current: Partial<SiteSettings> | Record<string, any> | null | undefined,
+  incoming: Partial<SiteSettings> | Record<string, any> | null | undefined
+): boolean {
+  if (!incoming || typeof incoming !== "object") return false;
+  const currentMs = getSettingsVersionMs(current);
+  if (currentMs <= 0) return true;
+  const incomingMs = getSettingsVersionMs(incoming);
+  if (incomingMs <= 0) return false;
+  return incomingMs >= currentMs;
+}
+
 function cleanSlug(raw: unknown): string {
   return String(raw || "")
     .trim()
@@ -240,6 +285,11 @@ export function pickPublicSiteSettings(
   const normalized = normalizeSiteSettings(raw as Partial<SiteSettings>) as unknown as Record<string, unknown>;
   const out: Record<string, unknown> = {};
   for (const key of PUBLIC_SETTINGS_ALLOWLIST_KEYS) {
+    if (key === "updatedAt") {
+      const version = normalizeSettingsVersion(normalized.updatedAt);
+      if (version) out.updatedAt = version;
+      continue;
+    }
     if (key in normalized && normalized[key] !== undefined) {
       out[key] = normalized[key];
     }

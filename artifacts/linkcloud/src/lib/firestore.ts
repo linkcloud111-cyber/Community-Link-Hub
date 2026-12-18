@@ -66,12 +66,13 @@ import {
   parseAndValidateTags,
   validateReportPayload,
   getGroupLimits,
-  getGroupOwnerUid,
   validateFullName,
   validateVisitorEmail,
   normalizeLegacyTagsArray,
+  toPublicGroupDto,
   MIN_GROUP_DESCRIPTION_LENGTH,
 } from "./group-validation";
+import { emitAdminStatsInvalidated } from "./counting";
 import {
   DEFAULT_SITE_SETTINGS,
   normalizeBlockedSubmissionEmails,
@@ -139,17 +140,14 @@ function groupFromDoc(snap: DocumentSnapshot | QueryDocumentSnapshot): Group {
 }
 
 /**
- * Strips PII (submittedByName, submittedByEmail, submittedBy) from public group records
- * to strictly prevent forensic data leakage to unauthenticated or unauthorized visitors.
+ * Strict allowlist projection for public group records.
+ * Strips all ownership/PII fields (including submittedBy, submitterUid, ownerId,
+ * ownerUid, userId, submittedByName, submittedByEmail, submittedByPhone, author*)
+ * for ALL callers, including the group owner.
  */
 export function sanitizePublicGroup(group: Group): Group {
   if (!group) return group;
-  const currentUid = auth?.currentUser?.uid;
-  if (currentUid && getGroupOwnerUid(group as any) === currentUid) {
-    return group;
-  }
-  const { submittedByName, submittedByEmail, submittedBy, submitterUid, ...sanitized } = group as any;
-  return sanitized as Group;
+  return toPublicGroupDto(group as Record<string, any>, { includeOwnerStatus: true }) as Group;
 }
 
 // ─── Groups ───────────────────────────────────────────────────────────────────
@@ -202,7 +200,7 @@ async function fetchApprovedGroupsBundle(forceRefresh = false): Promise<{ data: 
         return bTime - aTime;
       });
 
-      const result = { data: sortedPublic, raw: rawDocs };
+      const result = { data: sortedPublic, raw: docs };
       if (approvedGroupsEpoch === requestEpoch) {
         lastApprovedGroupsError = null;
         cachedApprovedGroups = {
@@ -524,11 +522,11 @@ export async function checkDuplicateGroup(
 
     if (!urlClean && !nameClean) return { duplicateName: false, duplicateUrl: false };
 
-    const [{ raw: approvedGroups }, userSnap] = await Promise.all([
+    const [{ raw: approvedGroups }, userGroups] = await Promise.all([
       fetchApprovedGroupsBundle(),
       auth?.currentUser?.uid
-        ? getDocs(query(collection(db, "groups"), where("submittedBy", "==", auth.currentUser.uid), limit(200))).catch(() => null)
-        : Promise.resolve(null),
+        ? getUserGroups(auth.currentUser.uid).catch(() => [])
+        : Promise.resolve([]),
     ]);
 
     const seenIds = new Set<string>();
@@ -551,8 +549,8 @@ export async function checkDuplicateGroup(
       inspectRecord(g.id, g);
     }
 
-    if (userSnap) {
-      userSnap.forEach((d) => inspectRecord(d.id, d.data() as { name?: string; joinUrl?: string }));
+    for (const ug of userGroups) {
+      inspectRecord(ug.id, ug);
     }
 
     return { duplicateName, duplicateUrl };
@@ -789,7 +787,7 @@ async function resolveGroupSubmitterInfo(
   let submitterType: "visitor" | "user" =
     groupData?.submitterType === "visitor" || !submittedBy ? "visitor" : "user";
 
-  if ((!submittedByEmail || !submittedByName) && groupId && db && typeof db === "object" && "app" in db) {
+  if ((!submittedBy || !submittedByEmail || !submittedByName) && groupId && db && typeof db === "object" && "app" in db) {
     try {
       const ownSnap = await getDoc(doc(db, "groupOwnership", groupId));
       if (ownSnap.exists()) {
@@ -3382,6 +3380,7 @@ let inFlightAdminStats: Promise<Awaited<ReturnType<typeof computeAdminStats>>> |
 export function invalidateAdminStatsCache(): void {
   cachedNavBadges = null;
   cachedAdminStats = null;
+  emitAdminStatsInvalidated();
 }
 
 export async function getAdminNavBadgeCounts(forceRefresh = false): Promise<AdminNavBadgeCounts> {
@@ -3452,8 +3451,8 @@ async function getSessionLocationCounts(forceRefresh = false): Promise<{
 
   const rawDistricts = districtsCountSnap?.data()?.count ?? 0;
   const result = {
-    totalDistricts: rawDistricts > 0 ? rawDistricts : DEFAULT_LOCATION_DISTRICTS.length,
-    totalCities: citiesCountSnap?.data()?.count ?? 0,
+    totalDistricts: Math.max(0, rawDistricts),
+    totalCities: Math.max(0, citiesCountSnap?.data()?.count ?? 0),
   };
 
   if (typeof window !== "undefined" && window.sessionStorage) {
@@ -3568,7 +3567,7 @@ async function computeAdminStats(forceRefresh = false) {
     (sum: number, d: any) => sum + (Number(d.data()?.count) || 0),
     0
   );
-  const totalVisitors = realVisitorHits > 0 ? realVisitorHits : totalViews;
+  const totalVisitors = Math.max(0, realVisitorHits);
 
   const rawCategoriesCount = categoriesCountSnap?.data()?.count ?? 0;
   const rawPlatformsCount = platformsCountSnap?.data()?.count ?? 0;
@@ -3596,10 +3595,10 @@ async function computeAdminStats(forceRefresh = false) {
     hiddenGroups: hidden,
     activeLinks,
     inactiveLinks,
-    totalCategories: rawCategoriesCount > 0 ? rawCategoriesCount : DEFAULT_CATEGORIES.length,
-    totalPlatforms: rawPlatformsCount > 0 ? rawPlatformsCount : DEFAULT_PLATFORMS.length,
-    totalLanguages: rawLanguagesCount > 0 ? rawLanguagesCount : DEFAULT_LANGUAGES.length,
-    totalStates: rawStatesCount > 0 ? rawStatesCount : DEFAULT_LOCATION_STATES.length,
+    totalCategories: Math.max(0, rawCategoriesCount),
+    totalPlatforms: Math.max(0, rawPlatformsCount),
+    totalLanguages: Math.max(0, rawLanguagesCount),
+    totalStates: Math.max(0, rawStatesCount),
     totalDistricts: locAggCounts.totalDistricts,
     totalCities: locAggCounts.totalCities,
     totalFavorites: favoritesCountSnap?.data()?.count ?? 0,
@@ -5006,13 +5005,20 @@ export async function syncUserPublicPhoneOnGroups(
 ): Promise<number> {
   if (!uid) return 0;
   const canonical = showPhonePublicly && verifiedPhone ? formatIndianMobileE164(verifiedPhone) || verifiedPhone.trim() : "";
-  const snap = await getDocs(query(collection(db, "groups"), where("submittedBy", "==", uid), limit(500)));
-  if (snap.empty) return 0;
+  const [snap, ownSnap] = await Promise.all([
+    getDocs(query(collection(db, "groups"), where("submittedBy", "==", uid), limit(500))).catch(() => null),
+    getDocs(query(collection(db, "groupOwnership"), where("submittedBy", "==", uid), limit(500))).catch(() => null),
+  ]);
+  const groupIds = new Set<string>();
+  snap?.docs.forEach((d) => groupIds.add(d.id));
+  ownSnap?.docs.forEach((d) => groupIds.add(d.id));
+  const ids = Array.from(groupIds);
+  if (ids.length === 0) return 0;
   let updated = 0;
-  for (let i = 0; i < snap.docs.length; i += 400) {
+  for (let i = 0; i < ids.length; i += 400) {
     const batch = writeBatch(db);
-    for (const gDoc of snap.docs.slice(i, i + 400)) {
-      batch.update(gDoc.ref, {
+    for (const gId of ids.slice(i, i + 400)) {
+      batch.update(doc(db, "groups", gId), {
         publicContactPhone: canonical,
         updatedAt: serverTimestamp(),
       });
@@ -5479,6 +5485,212 @@ export async function retryAdminMailLog(mailLogId?: string): Promise<{
     result: data?.result,
   };
 }
+
+// ─── Role-Scoped Group Detail & Ownership Migration (P2) ──────────────────────
+
+export interface GroupOwnershipMetadata {
+  groupId: string;
+  submittedBy: string;
+  submittedByName: string;
+  submittedByEmail: string;
+  submitterType: "visitor" | "user";
+}
+
+export interface GroupDetailByRoleResult {
+  group: Group | null;
+  viewerRole: "public" | "owner" | "webmaster";
+  isOwner: boolean;
+  restricted?: boolean;
+  ownership?: GroupOwnershipMetadata | null;
+}
+
+export async function getUserOwnsGroup(groupId: string, uid: string): Promise<boolean> {
+  if (!groupId || !uid || !db || typeof db !== "object" || !("app" in db)) return false;
+  try {
+    const ownSnap = await getDoc(doc(db, "groupOwnership", groupId));
+    if (ownSnap.exists()) {
+      const d = ownSnap.data() || {};
+      const ownerUid = String(d.submittedBy || d.ownerUid || "").trim();
+      if (ownerUid && ownerUid !== "deleted") return ownerUid === uid;
+    }
+  } catch {
+    // permission-denied or missing
+  }
+  return false;
+}
+
+export async function getGroupOwnershipForWebmaster(
+  groupId: string
+): Promise<GroupOwnershipMetadata | null> {
+  if (!groupId || !db || typeof db !== "object" || !("app" in db)) return null;
+  try {
+    const ownSnap = await getDoc(doc(db, "groupOwnership", groupId));
+    if (!ownSnap.exists()) return null;
+    const d = ownSnap.data() || {};
+    const submittedBy = String(d.submittedBy || d.ownerUid || "").trim();
+    return {
+      groupId,
+      submittedBy: submittedBy === "deleted" ? "" : submittedBy,
+      submittedByName: String(d.submittedByName || "").trim(),
+      submittedByEmail: String(d.submittedByEmail || "").trim(),
+      submitterType: d.submitterType === "visitor" || !submittedBy ? "visitor" : "user",
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function fetchGroupDetailByRole(
+  groupId: string,
+  opts?: { isWebmasterHint?: boolean; currentUid?: string | null; signal?: AbortSignal }
+): Promise<GroupDetailByRoleResult> {
+  const headers: Record<string, string> = {};
+  if (auth?.currentUser) {
+    const token = await auth.currentUser.getIdToken().catch(() => "");
+    if (token) headers.Authorization = `Bearer ${token}`;
+  }
+
+  try {
+    const res = await fetch(`/api/groups/detail?id=${encodeURIComponent(groupId)}`, {
+      method: "GET",
+      headers,
+      signal: opts?.signal,
+    });
+    if (res.status === 404) {
+      return { group: null, viewerRole: "public", isOwner: false };
+    }
+    if (res.status === 403) {
+      return { group: null, viewerRole: "public", isOwner: false, restricted: true };
+    }
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.success && data.group) {
+        const g = sanitizePublicGroup(data.group as Group);
+        const viewerRole =
+          data.viewerRole === "webmaster" || data.viewerRole === "owner" ? data.viewerRole : "public";
+        return {
+          group: g,
+          viewerRole,
+          isOwner: Boolean(data.isOwner),
+          ownership: viewerRole === "webmaster" ? (data.ownership as GroupOwnershipMetadata) || null : null,
+        };
+      }
+    }
+    if (res.status !== 503 && res.status !== 404) {
+      throw new Error(`Group detail request failed (${res.status}).`);
+    }
+  } catch (err: any) {
+    if (err?.name === "AbortError") throw err;
+    // Fallback to direct Firestore read when server endpoint is unavailable in minimal local dev
+  }
+
+  const group = await getGroupById(groupId);
+  if (!group) {
+    return { group: null, viewerRole: "public", isOwner: false };
+  }
+  const uid = opts?.currentUid || auth?.currentUser?.uid || "";
+  const isWm = Boolean(opts?.isWebmasterHint);
+  const isOwner = uid ? await getUserOwnsGroup(groupId, uid) : false;
+  const ownership = isWm ? await getGroupOwnershipForWebmaster(groupId) : null;
+  return {
+    group,
+    viewerRole: isWm ? "webmaster" : isOwner ? "owner" : "public",
+    isOwner,
+    ownership,
+  };
+}
+
+export interface GroupOwnershipMigrationResponse {
+  success: boolean;
+  mode?: "dry-run" | "apply";
+  scannedCount?: number;
+  groupsNeedingMigration?: number;
+  missingOwnershipDocsToBackfill?: number;
+  migratedCount?: number;
+  backfilledOwnershipCount?: number;
+  failedCount?: number;
+  fieldCounts?: Record<string, number>;
+  sampleGroupIds?: string[];
+  auditId?: string;
+  truncated?: boolean;
+  error?: string;
+}
+
+export async function runAdminGroupOwnershipMigration(params: {
+  mode: "dry-run" | "apply";
+  confirmationPhrase?: string;
+  limit?: number;
+}): Promise<GroupOwnershipMigrationResponse> {
+  if (!auth?.currentUser) {
+    return { success: false, error: "Not authenticated." };
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/groups/migrate-ownership", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    return { success: false, error: data?.error || `Migration request failed (${res.status}).` };
+  }
+  return data as GroupOwnershipMigrationResponse;
+}
+
+export interface AdminCountersRecountResponse {
+  success: boolean;
+  mode?: "dry-run" | "apply";
+  scannedGroups?: number;
+  summaryChanged?: boolean;
+  currentSummary?: Record<string, number>;
+  expectedSummary?: Record<string, number>;
+  countsByCollection?: Record<string, number>;
+  totalDrifted?: number;
+  updatedCount?: number;
+  failedCount?: number;
+  sampleDiffs?: Array<{
+    collection: string;
+    id: string;
+    label: string;
+    current: number;
+    expected: number;
+    delta: number;
+  }>;
+  auditId?: string;
+  truncated?: boolean;
+  error?: string;
+}
+
+export async function runAdminCountersRecount(params: {
+  mode: "dry-run" | "apply";
+  confirmationPhrase?: string;
+  limit?: number;
+}): Promise<AdminCountersRecountResponse> {
+  if (!auth?.currentUser) {
+    return { success: false, error: "Not authenticated." };
+  }
+  const idToken = await auth.currentUser.getIdToken();
+  const res = await fetch("/api/admin/counters/recount", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${idToken}`,
+    },
+    body: JSON.stringify(params),
+  });
+  const data = await res.json().catch(() => null);
+  if (!res.ok) {
+    return { success: false, error: data?.error || `Recount request failed (${res.status}).` };
+  }
+  if (params.mode === "apply" && data?.success) {
+    invalidateAdminStatsCache();
+  }
+  return data as AdminCountersRecountResponse;
+}
+
 
 
 

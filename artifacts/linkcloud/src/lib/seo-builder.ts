@@ -440,8 +440,26 @@ export async function buildDynamicSitemapResult(
         return oa - ob;
       });
 
+    for (const rawPage of cmsPages) {
+      const slug = String(rawPage.slug || rawPage.id).trim();
+      if (
+        (slug === "contact" || slug === "complaint") &&
+        rawPage.status === "published" &&
+        rawPage.enabled !== false &&
+        rawPage.seo?.noIndex === true
+      ) {
+        const targetLoc = `${origin}/${slug}`;
+        const idx = entries.findIndex((e) => e.loc === targetLoc);
+        if (idx >= 0) entries.splice(idx, 1);
+        seenLocs.delete(targetLoc);
+      }
+    }
+
     for (const page of publishedPages) {
       const slug = String(page.slug || page.id).trim();
+      if ((slug === "contact" && !isContactEnabled) || (slug === "complaint" && !isComplaintEnabled)) {
+        continue;
+      }
       const rawRoute =
         typeof page.route === "string" && page.route.startsWith("/") ? page.route : `/${slug}`;
       const normalizedRoute = rawRoute.length > 1 ? rawRoute.replace(/\/+$/, "") : "/";

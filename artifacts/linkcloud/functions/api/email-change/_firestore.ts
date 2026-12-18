@@ -166,6 +166,54 @@ export async function firestoreSetDoc(
   }
 }
 
+/**
+ * Atomically updates `setData` fields AND removes `deleteFields` from a Firestore document
+ * via Firestore REST v1 `updateMask.fieldPaths` (any field listed in updateMask but omitted
+ * from `fields` is deleted by Firestore).
+ */
+export async function firestorePatchAndDeleteFields(
+  path: string,
+  setData: Record<string, any>,
+  deleteFields: string[],
+  env: Env
+): Promise<void> {
+  const projectId = getProjectId(env);
+  const serviceAccount = getServiceAccount(env);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  if (serviceAccount) {
+    const token = await getGoogleAccessToken(serviceAccount);
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const deleteSet = new Set(deleteFields.filter((f) => typeof f === "string" && f.length > 0));
+  const cleanSet: Record<string, any> = {};
+  for (const [k, v] of Object.entries(setData || {})) {
+    if (!deleteSet.has(k) && v !== undefined) {
+      cleanSet[k] = v;
+    }
+  }
+
+  const maskKeys = Array.from(new Set([...Object.keys(cleanSet), ...Array.from(deleteSet)]));
+  if (maskKeys.length === 0) return;
+
+  const qs = maskKeys.map((k) => `updateMask.fieldPaths=${encodeURIComponent(k)}`).join("&");
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${path}?${qs}`;
+
+  const res = await fetchWithTimeout(url, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ fields: toFirestoreFields(cleanSet) }),
+  });
+
+  if (!res.ok && res.status !== 404) {
+    const text = await res.text();
+    throw makeFirestoreHttpError(`Firestore PATCH-DELETE ${path}`, res.status, text);
+  }
+}
+
 export async function firestoreAddDoc(
   collectionPath: string,
   data: Record<string, any>,

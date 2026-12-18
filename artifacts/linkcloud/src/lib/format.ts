@@ -10,14 +10,37 @@ const enInFormatter = new Intl.NumberFormat("en-IN");
 export const NEUTRAL_HERO_SUBTITLE =
   "Discover and join moderated public communities across India by topic, platform, and location." as const;
 
-export const DEFAULT_HERO_HEADLINE = "Discover & Join India's Best Communities" as const;
+export const DEFAULT_HERO_HEADLINE = "Discover & Join Indian Communities" as const;
 export const DEFAULT_HERO_BADGE = "India's Community Link Directory" as const;
+
+function stripTrailingDecimalZeros(raw: string): string {
+  return raw.replace(/\.0+$|(\.\d*[1-9])0+$/, "$1");
+}
 
 export function formatIndianNumber(value: number | string | null | undefined): string {
   if (value === null || value === undefined || value === "") return "0";
   const num = typeof value === "number" ? value : Number(value);
-  if (!Number.isFinite(num)) return String(value);
+  if (!Number.isFinite(num)) return "0";
   return enInFormatter.format(num);
+}
+
+/** Clamps null/undefined/non-finite/negative values to 0 and formats in Indian grouping. */
+export function formatSafeCount(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "0";
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) return "0";
+  return enInFormatter.format(Math.trunc(num));
+}
+
+/** Formats non-negative counts using compact Indian units (K, L, Cr). */
+export function formatCompactIndianNumber(value: number | string | null | undefined): string {
+  if (value === null || value === undefined || value === "") return "0";
+  const num = typeof value === "number" ? value : Number(value);
+  if (!Number.isFinite(num) || num <= 0) return "0";
+  if (num < 1_000) return String(Math.floor(num));
+  if (num < 100_000) return `${stripTrailingDecimalZeros((num / 1_000).toFixed(2))}K`;
+  if (num < 10_000_000) return `${stripTrailingDecimalZeros((num / 100_000).toFixed(2))}L`;
+  return `${stripTrailingDecimalZeros((num / 10_000_000).toFixed(2))}Cr`;
 }
 
 export function formatCountLabel(
@@ -25,7 +48,7 @@ export function formatCountLabel(
   singular: string,
   plural = `${singular}s`
 ): string {
-  const n = Number.isFinite(count) ? count : 0;
+  const n = Number.isFinite(count) ? Math.max(0, count) : 0;
   return `${formatIndianNumber(n)} ${n === 1 ? singular : plural}`;
 }
 

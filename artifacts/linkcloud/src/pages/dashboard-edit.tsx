@@ -4,12 +4,11 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
-import { checkDuplicateGroup, getGroupById, updateGroup } from "@/lib/firestore";
+import { checkDuplicateGroup, fetchGroupDetailByRole, updateGroup } from "@/lib/firestore";
 import {
   parseAndValidateTags,
   getLiveTagStats,
   getGroupLimits,
-  getGroupOwnerUid,
   normalizeLegacyTagsArray,
   trimTagsInputToMax,
   MAX_TAG_LENGTH,
@@ -53,6 +52,7 @@ export default function DashboardEdit() {
   const { states, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
 
   const [group, setGroup] = useState<Group | null>(null);
+  const [verifiedOwner, setVerifiedOwner] = useState(false);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -77,10 +77,19 @@ export default function DashboardEdit() {
   const [logoPreview, setLogoPreview] = useState<string>("");
 
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
     async function load() {
       if (!id) return;
       try {
-        const g = await getGroupById(id);
+        const res = await fetchGroupDetailByRole(id, {
+          isWebmasterHint: Boolean(isWebmaster || profile?.role === "webmaster"),
+          currentUid: user?.uid || null,
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+        const g = res.group;
+        setVerifiedOwner(Boolean(res.isOwner));
         if (g) {
           setGroup(g);
           setName(g.name);
@@ -101,14 +110,19 @@ export default function DashboardEdit() {
           setJoinUrl(g.joinUrl);
           setLogoPreview(g.logoUrl || "");
         }
-      } catch (err) {
+      } catch (err: any) {
+        if (cancelled || err?.name === "AbortError") return;
         toast.error("Failed to load community details.");
       } finally {
-        setLoading(false);
+        if (!cancelled) setLoading(false);
       }
     }
     load();
-  }, [id]);
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [id, user?.uid, isWebmaster, profile?.role]);
 
   const districts = state ? getDistrictsForState(state, true) : [];
   const cities = state && district ? getCitiesForDistrict(state, district, true) : [];
@@ -141,7 +155,7 @@ export default function DashboardEdit() {
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!group || !user) return;
-    const isOwner = getGroupOwnerUid(group) === user.uid;
+    const isOwner = verifiedOwner;
     const isWebmasterRole = isWebmaster || profile?.role === "webmaster";
     const ownerCanEditStatus = group.status === "pending" || group.allowResubmit === true;
     const hasEditPermission = isWebmasterRole || (isOwner && ownerCanEditStatus);
@@ -289,7 +303,7 @@ export default function DashboardEdit() {
     );
   }
 
-  const isOwner = Boolean(user && getGroupOwnerUid(group) === user.uid);
+  const isOwner = Boolean(user && verifiedOwner);
   const isWebmasterRole = Boolean(isWebmaster || profile?.role === "webmaster");
   const ownerCanEditStatus = Boolean(group && (group.status === "pending" || group.allowResubmit === true));
   const canEdit = Boolean(isWebmasterRole || (isOwner && ownerCanEditStatus));

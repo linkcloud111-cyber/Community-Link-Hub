@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { toast } from "sonner";
+import { useScrollLock } from "@/lib/scroll-lock";
 import type {
   AuthorableCmsBlockType,
   CmsPageAdminOverview,
@@ -127,6 +128,7 @@ export default function CmsPageEditorModal({
   onChanged,
 }: CmsPageEditorModalProps) {
   const [subTab, setSubTab] = useState<EditorSubTab>("content");
+  useScrollLock(Boolean(open && overview));
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
   const [form, setForm] = useState<CmsPageDocument | null>(null);
   const [saving, setSaving] = useState(false);
@@ -327,10 +329,15 @@ export default function CmsPageEditorModal({
     "w-full p-2.5 bg-muted/30 border border-border rounded-xl text-xs outline-none focus:ring-2 focus:ring-primary font-mono";
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-y-auto">
-      <div className="bg-card border border-border rounded-3xl max-w-5xl w-full shadow-2xl flex flex-col max-h-[94vh] overflow-hidden">
+    <div className="fixed inset-0 z-[60] bg-black/70 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 overflow-hidden overscroll-contain">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`CMS Editor: ${CMS_PAGE_LABELS[overview.slug]}`}
+        className="bg-card border border-border rounded-3xl max-w-5xl w-full shadow-2xl flex flex-col lc-modal-panel-h overflow-hidden"
+      >
         {/* Header */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-border bg-muted/20">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-b border-border bg-muted/20">
           <div className="space-y-0.5">
             <div className="flex items-center gap-2 flex-wrap">
               <h2 className="font-extrabold text-base sm:text-lg">
@@ -369,7 +376,7 @@ export default function CmsPageEditorModal({
         </div>
 
         {/* Sub-Tabs */}
-        <div className="flex items-center gap-2 px-6 py-2.5 border-b border-border bg-card overflow-x-auto">
+        <div className="shrink-0 flex items-center gap-2 px-6 py-2.5 border-b border-border bg-card overflow-x-auto">
           <button
             type="button"
             onClick={() => setSubTab("content")}
@@ -417,7 +424,7 @@ export default function CmsPageEditorModal({
         </div>
 
         {/* Scrollable Body */}
-        <div className="flex-1 overflow-y-auto p-6 space-y-5">
+        <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
           {!liveValidation.valid && (
             <div className="p-3 rounded-2xl bg-destructive/10 border border-destructive/30 text-xs text-destructive flex items-center gap-2">
               <AlertTriangle className="w-4 h-4 shrink-0" />
@@ -1138,7 +1145,7 @@ export default function CmsPageEditorModal({
         </div>
 
         {/* Footer Action Bar */}
-        <div className="flex flex-wrap items-center justify-between gap-3 px-6 py-4 border-t border-border bg-muted/20">
+        <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 sm:px-6 py-3.5 border-t border-border bg-muted/20">
           <div className="flex items-center gap-2 flex-wrap">
             {isProtectedCoreCmsSlug(overview.slug) ? (
               <span

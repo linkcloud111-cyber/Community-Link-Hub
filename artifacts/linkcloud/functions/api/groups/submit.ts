@@ -44,8 +44,10 @@ import {
   firestoreSetDoc,
 } from "../email-change/_firestore";
 import { handleAdminFirestoreError } from "../admin/_admin-common";
-import { purgeCfSitemapEdgeCache } from "../../sitemap.xml";
+import { invalidateCfDirectoryCaches } from "../../_cache";
 import { consumeVisitorTurnstileGrant } from "../../../src/server/media-core";
+import { computeGroupCounterDeltas } from "../../../src/lib/counting";
+import { applyCounterDeltasNonNegative } from "../../../src/server/group-counters-core";
 
 const cfIpBurstMap = new Map<string, number[]>();
 
@@ -585,6 +587,27 @@ export async function onRequestPost(context: {
       console.warn("[Cloudflare Groups] Ownership doc creation warning:", ownErr?.message);
     });
 
+    const createDeltas = computeGroupCounterDeltas(null, {
+      id: groupId,
+      status: safeStatus,
+      hidden: false,
+      categoryId,
+      platform,
+      state,
+      district,
+      city,
+      ownerUid: isVisitor ? "" : uid,
+    });
+    await applyCounterDeltasNonNegative(
+      {
+        getDoc: (docPath) => firestoreGetDoc(docPath, env),
+        setDocMerge: (docPath, data) => firestoreSetDoc(docPath, data, env, true),
+        listCollection: (col, maxDocs) => firestoreListCollection(col, env, maxDocs),
+      },
+      createDeltas,
+      nowIso
+    ).catch(() => {});
+
     if (isVisitor && emailBucketId) {
       await firestoreSetDoc(
         `submissionRateLimits/${emailBucketId}`,
@@ -624,7 +647,7 @@ export async function onRequestPost(context: {
     }
 
     if (safeStatus === "approved") {
-      await purgeCfSitemapEdgeCache(request.url).catch(() => {});
+      await invalidateCfDirectoryCaches(request.url).catch(() => {});
     }
 
     return ok({

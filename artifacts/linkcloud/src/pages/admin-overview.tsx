@@ -1,16 +1,28 @@
 import { useState, useEffect } from "react";
 import { Link } from "wouter";
-import { getAdminStats } from "@/lib/firestore";
+import {
+  getAdminStats,
+  runAdminCountersRecount,
+  type AdminCountersRecountResponse,
+} from "@/lib/firestore";
 import { formatCountLabel, formatIndianNumber } from "@/lib/format";
+import {
+  ADMIN_STATS_INVALIDATED_EVENT,
+  RECOUNT_CONFIRMATION_PHRASE,
+} from "@/lib/counting";
 import { AdminShell } from "@/components/admin/AdminShell";
 import {
+  ADMIN_INPUT_MONO_CLASS,
   AdminActionButton,
   AdminCard,
   AdminCardTitle,
+  AdminField,
+  AdminModal,
   AdminStatCard,
   AdminBadge,
   AdminEmptyState,
 } from "@/components/admin/AdminConsoleUI";
+import { toast } from "sonner";
 import {
   Users,
   LayoutGrid,
@@ -31,6 +43,7 @@ import {
   EyeOff,
   Flame,
   RefreshCw,
+  Calculator,
 } from "lucide-react";
 import { BarChart, Bar, XAxis, YAxis, Tooltip, ResponsiveContainer, Cell } from "recharts";
 import { getPlatformVisual } from "@/lib/taxonomy-visuals";
@@ -52,6 +65,11 @@ export default function AdminOverview() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
+  const [recountOpen, setRecountOpen] = useState(false);
+  const [recountBusy, setRecountBusy] = useState(false);
+  const [recountPhrase, setRecountPhrase] = useState("");
+  const [recountResult, setRecountResult] = useState<AdminCountersRecountResponse | null>(null);
+
   const loadStats = (forceRefresh = false) => {
     setLoading(true);
     setError(null);
@@ -68,7 +86,44 @@ export default function AdminOverview() {
 
   useEffect(() => {
     loadStats(false);
+    const onInvalidated = () => loadStats(true);
+    if (typeof window !== "undefined") {
+      window.addEventListener(ADMIN_STATS_INVALIDATED_EVENT, onInvalidated);
+    }
+    return () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener(ADMIN_STATS_INVALIDATED_EVENT, onInvalidated);
+      }
+    };
   }, []);
+
+  const handleRunRecount = async (mode: "dry-run" | "apply") => {
+    setRecountBusy(true);
+    try {
+      const res = await runAdminCountersRecount({
+        mode,
+        ...(mode === "apply" ? { confirmationPhrase: recountPhrase.trim() } : {}),
+      });
+      setRecountResult(res);
+      if (!res.success) {
+        toast.error(res.error || "Counter recount failed.");
+      } else if (mode === "dry-run") {
+        toast.success(
+          `Dry run complete: ${formatIndianNumber(res.totalDrifted || 0)} drifted counter document(s).`
+        );
+      } else {
+        toast.success(
+          `Recount applied: updated ${formatIndianNumber(res.updatedCount || 0)} counter document(s).`
+        );
+        setRecountPhrase("");
+        loadStats(true);
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Counter recount request failed.");
+    } finally {
+      setRecountBusy(false);
+    }
+  };
 
   const isInitialLoading = loading && !stats;
   const hasStatsError = Boolean(error && !stats);
@@ -94,6 +149,17 @@ export default function AdminOverview() {
             <span className="w-2 h-2 rounded-full bg-emerald-500" aria-hidden="true" />
             <span>Live Firestore Sync</span>
           </span>
+          <AdminActionButton
+            variant="secondary"
+            icon={Calculator}
+            onClick={() => {
+              setRecountOpen(true);
+              setRecountResult(null);
+              setRecountPhrase("");
+            }}
+          >
+            Recount Counters
+          </AdminActionButton>
           <AdminActionButton
             variant="secondary"
             icon={RefreshCw}
@@ -532,6 +598,113 @@ export default function AdminOverview() {
           )}
         </AdminCard>
       </div>
+
+      <AdminModal
+        open={recountOpen}
+        onClose={() => {
+          if (!recountBusy) setRecountOpen(false);
+        }}
+        title="Recount Directory Counters"
+        icon={Calculator}
+        maxWidthClass="max-w-xl"
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Compare stored <span className="font-mono text-foreground">groupCount</span> values across
+            categories, platforms, locations, users, and the summary counter against actual group
+            documents. Always run a dry run first; dry runs make zero database writes.
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <AdminActionButton
+              variant="secondary"
+              loading={recountBusy}
+              onClick={() => handleRunRecount("dry-run")}
+            >
+              Run Dry Run
+            </AdminActionButton>
+          </div>
+
+          {recountResult && (
+            <div className="rounded-lg border border-border bg-muted/40 p-3 text-sm space-y-2">
+              {recountResult.error ? (
+                <p className="text-destructive font-medium">{recountResult.error}</p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    <div>
+                      <span className="text-muted-foreground block text-xs">Groups Scanned</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatIndianNumber(recountResult.scannedGroups || 0)}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block text-xs">Drifted Docs</span>
+                      <span className="font-semibold tabular-nums">
+                        {formatIndianNumber(recountResult.totalDrifted || 0)}
+                      </span>
+                    </div>
+                    {recountResult.mode === "apply" && (
+                      <div>
+                        <span className="text-muted-foreground block text-xs">Updated / Failed</span>
+                        <span className="font-semibold tabular-nums">
+                          {formatIndianNumber(recountResult.updatedCount || 0)} /{" "}
+                          {formatIndianNumber(recountResult.failedCount || 0)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                  {recountResult.countsByCollection &&
+                    Object.values(recountResult.countsByCollection).some((c) => c > 0) && (
+                      <div className="pt-2 border-t border-border flex flex-wrap gap-1.5 text-xs font-mono">
+                        {Object.entries(recountResult.countsByCollection)
+                          .filter(([, count]) => count > 0)
+                          .map(([col, count]) => (
+                            <span
+                              key={col}
+                              className="rounded bg-background border border-border px-1.5 py-0.5"
+                            >
+                              {col}: {formatIndianNumber(count)}
+                            </span>
+                          ))}
+                      </div>
+                    )}
+                  {recountResult.truncated && (
+                    <p className="text-xs text-muted-foreground">
+                      Scan limit reached. Review the summary before applying.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {recountResult?.success &&
+            recountResult.mode === "dry-run" &&
+            (recountResult.totalDrifted || 0) > 0 && (
+              <div className="space-y-2 border-t border-border pt-3">
+                <AdminField label={`Type "${RECOUNT_CONFIRMATION_PHRASE}" to apply`}>
+                  <input
+                    type="text"
+                    value={recountPhrase}
+                    onChange={(e) => setRecountPhrase(e.target.value)}
+                    placeholder={RECOUNT_CONFIRMATION_PHRASE}
+                    className={ADMIN_INPUT_MONO_CLASS}
+                    disabled={recountBusy}
+                  />
+                </AdminField>
+                <AdminActionButton
+                  variant="primary"
+                  loading={recountBusy}
+                  disabled={recountPhrase.trim() !== RECOUNT_CONFIRMATION_PHRASE}
+                  onClick={() => handleRunRecount("apply")}
+                >
+                  Apply Recount
+                </AdminActionButton>
+              </div>
+            )}
+        </div>
+      </AdminModal>
     </AdminShell>
   );
 }

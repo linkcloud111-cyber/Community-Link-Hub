@@ -31,6 +31,7 @@ import {
 } from "@/lib/cloudinary";
 import { isLocationOptionDisabled } from "@/lib/location-utils";
 import { CityRequestInline } from "@/components/CityRequestInline";
+import { useScrollLock } from "@/lib/scroll-lock";
 import type { UserProfile } from "@/lib/types";
 
 const makeAvatarSvg = (bg1: string, bg2: string, label: string) =>
@@ -58,6 +59,7 @@ interface EditProfileModalProps {
 export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerifyPhone }: EditProfileModalProps) {
   const { states, getDistrictsForState, getCitiesForDistrict } = useAppLocation();
   const { settings } = useSiteSettings();
+  useScrollLock(isOpen);
 
   // Form Fields
   const [fullName, setFullName] = useState("");
@@ -409,14 +411,19 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
   const todayIso = new Date().toISOString().split("T")[0];
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 overflow-y-auto">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 overflow-hidden overscroll-contain">
       <div
         className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
         onClick={() => !saving && onClose()}
       />
-      <div className="relative w-full max-w-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden z-10 my-8 animate-in fade-in zoom-in-95 duration-150">
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Edit User Profile"
+        className="relative w-full max-w-2xl flex flex-col lc-modal-panel-h bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-2xl overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-150"
+      >
         {/* Header */}
-        <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
+        <div className="shrink-0 p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between bg-slate-50/50 dark:bg-slate-800/40">
           <div className="flex items-center gap-2.5">
             <div className="w-8 h-8 rounded-lg bg-purple-100 dark:bg-purple-950 flex items-center justify-center text-purple-600 dark:text-purple-400">
               <User className="w-4 h-4" />
@@ -443,7 +450,7 @@ export function EditProfileModal({ isOpen, onClose, profile, onSave, onOpenVerif
         </div>
 
         {/* Form Body */}
-        <form onSubmit={handleSubmit} className="p-5 sm:p-6 space-y-5 max-h-[calc(85vh-8rem)] overflow-y-auto">
+        <form onSubmit={handleSubmit} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-6 space-y-5">
           {/* 1. Avatar Section (Required) */}
           <div
             className={`p-4 rounded-xl border transition ${

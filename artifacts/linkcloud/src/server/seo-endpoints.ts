@@ -12,6 +12,7 @@ import {
   type DynamicSitemapResult,
   type SeoStorageAdapter,
 } from "../lib/seo-builder";
+import { CACHE_CONTROL_HEADERS, CACHE_TTL_MS } from "../lib/cache-policy";
 import firebaseConfig from "../../firebase-applet-config.json";
 
 export {
@@ -309,8 +310,8 @@ function createNodeSeoStorage(): SeoStorageAdapter {
   };
 }
 
-const SEO_CACHE_TTL_MS = 10 * 60 * 1000;
-const SEO_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+const SEO_CACHE_TTL_MS = CACHE_TTL_MS.SITEMAP;
+const SEO_STALE_MAX_AGE_MS = CACHE_TTL_MS.SITEMAP_STALE;
 
 interface CacheEntry<T> {
   value: T;
@@ -365,7 +366,7 @@ export async function handleDynamicRobotsRequest(
 
   res.statusCode = 200;
   res.setHeader("Content-Type", "text/plain; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=3600, stale-while-revalidate=86400");
+  res.setHeader("Cache-Control", CACHE_CONTROL_HEADERS.ROBOTS);
   res.end(req.method === "HEAD" ? "" : result.txt);
 }
 
@@ -438,8 +439,8 @@ export async function handleDynamicSitemapRequest(
     res.setHeader(
       "Cache-Control",
       isShortCache
-        ? "public, max-age=60, stale-while-revalidate=300"
-        : "public, max-age=600, stale-while-revalidate=3600"
+        ? CACHE_CONTROL_HEADERS.SITEMAP_DEGRADED
+        : CACHE_CONTROL_HEADERS.SITEMAP
     );
     if (usedStaleFallback) {
       res.setHeader("X-Sitemap-Cache", "stale-if-error");
@@ -460,6 +461,6 @@ export async function handleDynamicSitemapRequest(
   }
   res.statusCode = 200;
   res.setHeader("Content-Type", "application/xml; charset=utf-8");
-  res.setHeader("Cache-Control", "public, max-age=600, stale-while-revalidate=3600");
+  res.setHeader("Cache-Control", CACHE_CONTROL_HEADERS.SITEMAP);
   res.end(req.method === "HEAD" ? "" : result.xml);
 }

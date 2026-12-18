@@ -9,7 +9,8 @@ import {
   MAX_REPORT_DETAILS_LENGTH,
 } from "@/lib/group-validation";
 import { toast } from "sonner";
-import { X, ShieldAlert, Loader2, AlertCircle } from "lucide-react";
+import { ShieldAlert, Loader2, AlertCircle } from "lucide-react";
+import { ModalShell } from "@/components/ui/modal-shell";
 
 interface ReportModalProps {
   isOpen: boolean;
@@ -123,22 +124,20 @@ export default function ReportModal({ isOpen, onClose, groupId, groupName }: Rep
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-      <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={onClose} />
-      <div className="relative w-full max-w-md bg-card border border-border rounded-3xl shadow-2xl p-6 space-y-5">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-bold flex items-center gap-2">
-            <ShieldAlert className="w-5 h-5 text-destructive" /> Report Issue
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 hover:bg-muted rounded-lg text-muted-foreground hover:text-foreground transition-colors"
-            aria-label="Close report modal"
-          >
-            <X className="w-4 h-4" />
-          </button>
-        </div>
+    <ModalShell
+      open={isOpen}
+      onClose={onClose}
+      closeDisabled={submitting}
+      closeLabel="Close report modal"
+      maxWidthClass="max-w-md"
+      backdropClassName="bg-black/60"
+      bodyClassName="p-5 sm:p-6 space-y-4"
+      title={
+        <span className="inline-flex items-center gap-2 text-lg font-bold">
+          <ShieldAlert className="w-5 h-5 text-destructive shrink-0" /> Report Issue
+        </span>
+      }
+    >
 
         <p className="text-sm text-muted-foreground">
           Reporting: <span className="font-medium text-foreground">{groupName}</span>
@@ -284,7 +283,6 @@ export default function ReportModal({ isOpen, onClose, groupId, groupName }: Rep
             </button>
           </div>
         </form>
-      </div>
-    </div>
+    </ModalShell>
   );
 }

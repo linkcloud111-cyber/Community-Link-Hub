@@ -54,7 +54,7 @@ export function AppChrome() {
       ref={chromeRef}
       style={{ paddingTop: "env(safe-area-inset-top)" }}
       className={cn(
-        "sticky top-0 z-50 w-full bg-background transition-shadow duration-200",
+        "sticky top-0 z-40 w-full bg-background transition-shadow duration-200",
         hasContent ? "border-b border-border" : "",
         scrolled && hasContent ? "shadow-sm" : ""
       )}

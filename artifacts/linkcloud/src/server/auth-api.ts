@@ -33,7 +33,11 @@ import {
   recordLoginFailure,
 } from "../lib/auth-throttle.ts";
 import { maskEmailAddress } from "../lib/email-templates.ts";
-import { normalizeIndianMobileNumber, validateFullName } from "../lib/group-validation.ts";
+import {
+  GROUP_OWNERSHIP_FIELD_KEYS,
+  normalizeIndianMobileNumber,
+  validateFullName,
+} from "../lib/group-validation.ts";
 import { dispatchManagedTemplateEmail } from "../lib/managed-email-dispatch.ts";
 import { destroyCloudinaryPublicIdServer } from "./media-core.ts";
 import {
@@ -1673,23 +1677,35 @@ export async function handleAuthDeleteAccount(
 
     const batch = firestore.batch();
 
-    // 1. Anonymize groups submitted by user
-    const groupsSnap = await firestore.collection("groups").where("submittedBy", "==", uid).get();
+    // 1. Anonymize groups submitted by user (consult both collections for legacy + new docs)
+    const [groupsSnap, ownershipSnap] = await Promise.all([
+      firestore.collection("groups").where("submittedBy", "==", uid).get(),
+      firestore.collection("groupOwnership").where("submittedBy", "==", uid).get(),
+    ]);
+    const affectedGroupIds = new Set<string>();
+    const existingGroupDocs = new Map<string, FirebaseFirestore.DocumentReference>();
     for (const gDoc of groupsSnap.docs) {
-      batch.update(gDoc.ref, {
-        submittedBy: "deleted",
-        submitterDeleted: true,
-        submittedByName: "Deleted User",
-        submittedByEmail: "",
-        submittedByPhone: "",
-        publicContactPhone: "",
-        authorName: "Deleted User",
-        authorAccountUid: null,
-        authorFirebaseUid: null,
-        ownerId: null,
-        updatedAt: FieldValue.serverTimestamp(),
-      });
-      batch.delete(firestore.collection("groupOwnership").doc(gDoc.id));
+      affectedGroupIds.add(gDoc.id);
+      existingGroupDocs.set(gDoc.id, gDoc.ref);
+    }
+    for (const oDoc of ownershipSnap.docs) {
+      affectedGroupIds.add(oDoc.id);
+    }
+    for (const gId of affectedGroupIds) {
+      const gRef = existingGroupDocs.get(gId) || firestore.collection("groups").doc(gId);
+      const exists = existingGroupDocs.has(gId) || (await gRef.get().then((s) => s.exists).catch(() => false));
+      if (exists) {
+        const updatePayload: Record<string, any> = {
+          submitterDeleted: true,
+          publicContactPhone: "",
+          updatedAt: FieldValue.serverTimestamp(),
+        };
+        for (const key of GROUP_OWNERSHIP_FIELD_KEYS) {
+          updatePayload[key] = FieldValue.delete();
+        }
+        batch.update(gRef, updatePayload);
+      }
+      batch.delete(firestore.collection("groupOwnership").doc(gId));
     }
 
     // 2. Delete favorites, notifications, mark deletionRequests completed, complaints/contacts by email, subcollections

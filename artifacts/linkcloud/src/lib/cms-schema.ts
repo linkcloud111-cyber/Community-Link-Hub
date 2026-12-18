@@ -19,6 +19,8 @@ export const CMS_PAGE_SLUGS: readonly CmsPageSlug[] = [
   "terms",
   "dmca",
   "disclaimer",
+  "contact",
+  "complaint",
 ] as const;
 
 export const LEGAL_PAGE_SLUGS: readonly CmsPageSlug[] = [
@@ -36,6 +38,8 @@ export const CMS_PAGE_ROUTES: Record<CmsPageSlug, string> = {
   terms: "/terms",
   dmca: "/dmca",
   disclaimer: "/disclaimer",
+  contact: "/contact",
+  complaint: "/complaint",
 };
 
 export const CMS_PAGE_LABELS: Record<CmsPageSlug, string> = {
@@ -46,6 +50,8 @@ export const CMS_PAGE_LABELS: Record<CmsPageSlug, string> = {
   terms: "Terms & Conditions",
   dmca: "DMCA Copyright Policy",
   disclaimer: "Legal Disclaimer",
+  contact: "Contact Us",
+  complaint: "Grievance Desk",
 };
 
 export const CMS_PAGE_DEFAULT_ORDER: Record<CmsPageSlug, number> = {
@@ -56,6 +62,8 @@ export const CMS_PAGE_DEFAULT_ORDER: Record<CmsPageSlug, number> = {
   terms: 5,
   dmca: 6,
   disclaimer: 7,
+  contact: 8,
+  complaint: 9,
 };
 
 export const CMS_PAGE_DEFAULT_NAV_VISIBLE: Record<CmsPageSlug, boolean> = {
@@ -66,6 +74,8 @@ export const CMS_PAGE_DEFAULT_NAV_VISIBLE: Record<CmsPageSlug, boolean> = {
   terms: false,
   dmca: false,
   disclaimer: false,
+  contact: false,
+  complaint: false,
 };
 
 export const ALLOWED_BLOCK_TYPES: readonly AuthorableCmsBlockType[] = [
@@ -1026,6 +1036,84 @@ export function buildDefaultCmsSeedTemplate(
             text: "If you encounter a revoked invite link or misleading group entry, flag it via our Complaint portal or the listing Report action.",
             label: "Submit a Complaint",
             url: "/complaint",
+          },
+        ],
+      };
+
+    case "contact":
+      return {
+        ...baseMeta,
+        footerVisible: false,
+        title: "Contact Webmaster",
+        subtitle: "Support & Inquiries",
+        description:
+          "Reach the LinkCloud Webmaster team for directory support, community listing inquiries, or account assistance.",
+        seo: {
+          seoTitle: "Contact Webmaster — LinkCloud",
+          seoDescription:
+            "Contact the LinkCloud Webmaster team for directory support, community listing questions, or assistance.",
+          seoKeywords: "contact linkcloud, directory support, webmaster helpdesk",
+          canonicalUrl: "/contact",
+          noIndex: false,
+        },
+        blocks: [
+          {
+            id: "contact_intro",
+            type: "paragraph",
+            heading: "How to Reach Us",
+            text: "Use the contact form below for general questions, feedback, or assistance with a community listing. Published contact channels such as email, office hours, and address are configured separately in Settings & SEO -> Contact & Social.",
+          },
+          {
+            id: "contact_grievance_link",
+            type: "link",
+            heading: "Reporting Policy or Copyright Issues",
+            text: "For formal takedown notices, copyright claims, or listing abuse grievances, please submit a report through the Grievance Desk so it receives a tracking reference number.",
+            label: "Open Grievance Desk",
+            url: "/complaint",
+          },
+          ...(safeSupportEmail
+            ? [
+                {
+                  id: "contact_email_info",
+                  type: "contact_info" as const,
+                  heading: "Configured Support Address",
+                  text: "You may also email our configured support address directly.",
+                  contactEmail: safeSupportEmail,
+                },
+              ]
+            : []),
+        ],
+      };
+
+    case "complaint":
+      return {
+        ...baseMeta,
+        footerVisible: false,
+        title: "Submit a Grievance",
+        subtitle: "Public Grievance Desk",
+        description:
+          "Report copyright infringement, unlawful content, unauthorized listings, or policy violations for Webmaster review.",
+        seo: {
+          seoTitle: "Submit a Grievance — LinkCloud",
+          seoDescription:
+            "Submit a public grievance, broken invite alert, or policy complaint to the LinkCloud review team.",
+          seoKeywords: "linkcloud grievance desk, report listing, dmca complaint",
+          canonicalUrl: "/complaint",
+          noIndex: false,
+        },
+        blocks: [
+          {
+            id: "complaint_intro",
+            type: "paragraph",
+            heading: "What to Include in a Grievance",
+            text: "Provide the exact community listing URL or name, a clear summary of the issue, and any relevant supporting details so the moderation team can review your request promptly.",
+          },
+          {
+            id: "complaint_notice",
+            type: "notice",
+            heading: "Tracking Reference Number",
+            tone: "info",
+            text: "After submitting the form below, save the generated grievance reference number for follow-up correspondence. For broken or expired invite links on a specific group, you can also use the Report action directly on that listing page.",
           },
         ],
       };

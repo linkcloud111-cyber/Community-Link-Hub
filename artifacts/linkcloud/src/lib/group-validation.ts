@@ -1,5 +1,7 @@
 import { isSafePublicUrl } from "./settings-validation";
 
+export const MIGRATE_OWNERSHIP_CONFIRMATION_PHRASE = "MIGRATE GROUP OWNERSHIP" as const;
+
 export function sanitizeString(val: string | undefined | null): string {
   if (!val) return "";
   return val.replace(/[\x00-\x1F\x7F]/g, "").trim();
@@ -345,9 +347,107 @@ export const MAX_GROUP_DESCRIPTION_UPPER = 2000;
 export const MAX_GROUP_RULES_UPPER = 2000;
 export const MAX_GROUP_TAGS_UPPER = 25;
 
-export function getGroupOwnerUid(group?: { submittedBy?: string; submitterUid?: string } | null): string {
+export function getGroupOwnerUid(group?: { submittedBy?: string; submitterUid?: string; ownerUid?: string; userId?: string } | null): string {
   if (!group) return "";
-  return String(group.submittedBy || group.submitterUid || "").trim();
+  return String(group.submittedBy || group.submitterUid || group.ownerUid || group.userId || "").trim();
+}
+
+export const GROUP_OWNERSHIP_FIELD_KEYS = [
+  "submittedBy",
+  "submittedByName",
+  "submittedByEmail",
+  "submittedByPhone",
+  "submitterUid",
+  "userId",
+  "ownerId",
+  "ownerUid",
+  "authorName",
+  "authorAccountUid",
+  "authorFirebaseUid",
+] as const;
+
+export const PUBLIC_GROUP_ALLOWLIST_KEYS = [
+  "id",
+  "name",
+  "tagline",
+  "description",
+  "platform",
+  "categoryId",
+  "categoryName",
+  "contentType",
+  "language",
+  "state",
+  "district",
+  "city",
+  "country",
+  "logoUrl",
+  "logoPublicId",
+  "joinUrl",
+  "rules",
+  "minimumAge",
+  "tags",
+  "publicContactPhone",
+  "status",
+  "hidden",
+  "featured",
+  "trending",
+  "pinned",
+  "linkStatus",
+  "memberCount",
+  "joinCount",
+  "viewsCount",
+  "reportCount",
+  "submitterType",
+  "submitterDeleted",
+  "createdAt",
+  "updatedAt",
+  "approvedAt",
+] as const;
+
+export const OWNER_STATUS_GROUP_KEYS = [
+  "rejectionReason",
+  "changesRequested",
+  "changesRequestedMessage",
+  "allowResubmit",
+] as const;
+
+const PUBLIC_GROUP_KEY_SET = new Set<string>(PUBLIC_GROUP_ALLOWLIST_KEYS);
+const OWNER_STATUS_KEY_SET = new Set<string>(OWNER_STATUS_GROUP_KEYS);
+const OWNERSHIP_KEY_SET = new Set<string>(GROUP_OWNERSHIP_FIELD_KEYS);
+
+/**
+ * Strict allowlist projection for publicly readable group payloads.
+ * Strips all ownership/PII keys (including submittedBy/submitterUid/ownerId/ownerUid/userId/
+ * submittedByName/submittedByEmail/submittedByPhone/author*) and any unknown/internal fields.
+ */
+export function toPublicGroupDto<T extends Record<string, any>>(
+  raw: T | null | undefined,
+  opts?: { includeOwnerStatus?: boolean }
+): Partial<T> {
+  if (!raw || typeof raw !== "object") return {} as Partial<T>;
+  const out: Record<string, any> = {};
+  const includeOwnerStatus = Boolean(opts?.includeOwnerStatus);
+  for (const key of Object.keys(raw)) {
+    if (OWNERSHIP_KEY_SET.has(key)) continue;
+    if (PUBLIC_GROUP_KEY_SET.has(key) || (includeOwnerStatus && OWNER_STATUS_KEY_SET.has(key))) {
+      const val = raw[key];
+      if (val !== undefined) {
+        out[key] = val;
+      }
+    }
+  }
+  return out as Partial<T>;
+}
+
+export function listLegacyOwnershipFields(raw: Record<string, any> | null | undefined): string[] {
+  if (!raw || typeof raw !== "object") return [];
+  const found: string[] = [];
+  for (const key of GROUP_OWNERSHIP_FIELD_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(raw, key) && raw[key] !== undefined) {
+      found.push(key);
+    }
+  }
+  return found;
 }
 
 export interface GroupSubmissionLimits {
@@ -1209,7 +1309,6 @@ export function buildSubmissionDocuments(input: {
     tags: input.validated.tags,
     joinUrl: input.validated.joinUrl,
     publicContactPhone: safePhone,
-    submittedBy: safeSubmittedBy,
     submitterType: input.submitterType,
     status: safeStatus,
     featured: false,

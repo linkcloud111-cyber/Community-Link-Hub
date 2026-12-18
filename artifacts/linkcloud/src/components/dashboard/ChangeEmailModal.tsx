@@ -24,6 +24,7 @@ import { doc, getDoc, setDoc } from "firebase/firestore";
 import { useAuth } from "@/contexts/AuthContext";
 import type { UserProfile } from "@/lib/types";
 import { validateNewGmail, STRICT_EMAIL_REGEX } from "@/lib/utils";
+import { useScrollLock } from "@/lib/scroll-lock";
 import {
   updateUserEmailAddress,
   resendPendingEmailVerification,
@@ -802,10 +803,12 @@ export function ChangeEmailModal({
     }
   };
 
+  useScrollLock(isOpen);
+
   if (!isOpen) return null;
 
   return (
-    <div id="lc_change_email_modal_root" className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div id="lc_change_email_modal_root" className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 overflow-hidden overscroll-contain">
       {/* Backdrop */}
       <div
         id="lc_change_email_backdrop"
@@ -819,7 +822,7 @@ export function ChangeEmailModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="lc_change_email_title"
-        className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden z-10 p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150"
+        className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl z-10 p-5 sm:p-6 space-y-4 lc-modal-panel-h overflow-y-auto overscroll-contain animate-in fade-in zoom-in-95 duration-150"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">

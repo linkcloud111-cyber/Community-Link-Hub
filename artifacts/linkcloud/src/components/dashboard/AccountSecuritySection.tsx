@@ -23,6 +23,7 @@ import {
 import { EmailAuthProvider, reauthenticateWithCredential } from "firebase/auth";
 import { auth } from "@/lib/firebase";
 import { toast } from "sonner";
+import { useScrollLock } from "@/lib/scroll-lock";
 import type { UserProfile } from "@/lib/types";
 import {
   DELETION_REASON_MAX_LENGTH,
@@ -53,6 +54,7 @@ export function AccountSecuritySection({
   const [copiedUid, setCopiedUid] = useState(false);
   const [deletionModalOpen, setDeletionModalOpen] = useState(false);
   const [cancelModalOpen, setCancelModalOpen] = useState(false);
+  useScrollLock(deletionModalOpen || cancelModalOpen);
   const [reason, setReason] = useState("");
   const [confirmedCheck, setConfirmedCheck] = useState(false);
   const [currentPassword, setCurrentPassword] = useState("");
@@ -570,7 +572,7 @@ export function AccountSecuritySection({
 
       {/* MODAL 1: REQUEST ACCOUNT DELETION */}
       {deletionModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 overflow-hidden overscroll-contain">
           <div
             className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
             onClick={closeDeletionModal}
@@ -579,10 +581,10 @@ export function AccountSecuritySection({
             role="dialog"
             aria-modal="true"
             aria-labelledby="deletion-modal-title"
-            className="relative w-full max-w-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden z-10 max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150"
+            className="relative w-full max-w-lg flex flex-col lc-modal-panel-h bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden z-10 animate-in fade-in zoom-in-95 duration-150"
           >
             {/* Modal Header */}
-            <div className="p-5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3 bg-rose-50/50 dark:bg-rose-950/20">
+            <div className="shrink-0 p-4 sm:p-5 border-b border-slate-100 dark:border-slate-800 flex items-center gap-3 bg-rose-50/50 dark:bg-rose-950/20">
               <div className="w-10 h-10 rounded-xl bg-rose-100 dark:bg-rose-900/60 flex items-center justify-center text-rose-600 dark:text-rose-300 flex-shrink-0">
                 <FileWarning className="w-5 h-5" />
               </div>
@@ -598,7 +600,7 @@ export function AccountSecuritySection({
             </div>
 
             {/* Modal Body */}
-            <form onSubmit={handleSubmitRequest} className="p-5 space-y-4">
+            <form onSubmit={handleSubmitRequest} className="min-h-0 flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-4">
               {/* Warning Box */}
               <div className="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-xs text-rose-900 dark:text-rose-200 space-y-1.5">
                 <div className="flex items-center gap-1.5 font-bold">
@@ -740,12 +742,17 @@ export function AccountSecuritySection({
 
       {/* MODAL 2: CANCEL DELETION REQUEST */}
       {cancelModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
+        <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 overflow-hidden overscroll-contain">
           <div
             className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
             onClick={() => !cancelling && setCancelModalOpen(false)}
           />
-          <div className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden z-10 p-5 space-y-4 animate-in fade-in zoom-in-95 duration-150">
+          <div
+            role="dialog"
+            aria-modal="true"
+            aria-label="Cancel Deletion Request"
+            className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl lc-modal-panel-h overflow-y-auto overscroll-contain z-10 p-5 space-y-4 animate-in fade-in zoom-in-95 duration-150"
+          >
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-xl bg-purple-50 dark:bg-purple-950 flex items-center justify-center text-purple-600 dark:text-purple-300 flex-shrink-0">
                 <CheckCircle2 className="w-5 h-5" />

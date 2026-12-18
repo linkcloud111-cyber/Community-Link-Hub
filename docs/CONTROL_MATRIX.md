@@ -18,8 +18,8 @@ Single-source-of-truth inventory of every route, navigation entry, member dashbo
 | Taxonomy & Geo Hubs | `/category/:slug`, `/platform/:slug`, `/state/:slug`, `/district/:slug` | Public (gated by `filterSettings.*`) | `index, follow` if `>= MIN_INDEXABLE_GROUPS` (3); else `noindex` | `test-seo-keyword-drafts`, `test-edge-middleware` |
 | Group Detail | `/groups/:id` | Public (approved & non-hidden only) | `index, follow` for approved active; `404` if missing | `test-edge-middleware`, `test-structured-data` |
 | Auth & Action Handler | `/login`, `/register`, `/verify-email`, `/acctmgmt`, `/email-action`, `/verify-handler` | Public / Member | `noindex, nofollow`, `Referrer-Policy: no-referrer` on action routes | `test-acctmgmt-auth-handler`, `test-auth-responsive-a11y-l9` |
-| Editorial & Legal CMS | `/about`, `/faq`, `/help`, `/privacy`, `/terms`, `/dmca`, `/disclaimer` | Public | `index, follow` when published / static | `test-gap-closure-sitemap-cms`, `test-browser-seo` |
-| Contact & Grievance | `/contact`, `/complaint` | Public (gated by `contactFormEnabled` / `complaintSystemEnabled`) | `index, follow` | `test-control-matrix-g1`, `G5` |
+| Editorial & Legal CMS | `/about`, `/faq`, `/help`, `/privacy`, `/terms`, `/dmca`, `/disclaimer` | Public | `index, follow` when published / static | `test-gap-closure-sitemap-cms`, `test-browser-seo`, `P5` |
+| Contact & Grievance | `/contact`, `/complaint` (optional CMS-editable intro/blocks/SEO via `contact` / `complaint` slugs) | Public (gated by `contactFormEnabled` / `complaintSystemEnabled`) | `index, follow` when form enabled & not CMS-`noIndex` | `test-control-matrix-g1`, `P5`, `G5` |
 | Public Submission | `/submit` | Public / Member (by `submissionMode`) | `noindex, nofollow` (also disallowed in `robots.txt`) | `test-submission-modes`, `G2` |
 | Member Dashboard | `/dashboard` and `/dashboard/{groups,saved,profile,settings,security,notifications,messages,activity,help,complaint}` plus legacy aliases (`/my-groups`, `/profile`, `/settings`, `/submitted-groups`, `/my-submitted-groups`, `/my-profile`, `/profile-settings`, `/change-password`, `/account-security`, `/favorites`, `/notifications`) | Authenticated verified member (or Webmaster) | `noindex, nofollow` | `test-account-flows-f4`, `test-all-panels-integration` |
 | Member Group Forms | `/dashboard/submit`, `/dashboard/edit/:id` | Authenticated verified member | `noindex, nofollow` | `G2`, `test-all-panels-integration` |
@@ -72,7 +72,7 @@ Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
 | 2 | `homepage` | Homepage | `settings/site` | Yes |
 | 3 | `announcements` | Announcements | `announcements/*` (`POST /api/admin/announcements`) | Separate CRUD |
 | 4 | `security` | Security | Auth/account security controls | Separate |
-| 5 | `aboutHelp` | About & Help | `settings/cms_*` & `help_articles/*` | Separate CRUD |
+| 5 | `aboutHelp` | About & Help | `cms_pages/{about,help,faq,contact,complaint}` & `help_articles/*` | Separate CRUD |
 | 6 | `faq` | FAQ | `faqs/*` | Separate CRUD |
 | 7 | `contactSocial` | Contact & Social | `settings/site` | Yes |
 | 8 | `legal` | Legal Pages | `settings/cms_*` (Privacy, Terms, DMCA, Disclaimer) | Separate CRUD |
@@ -104,12 +104,12 @@ Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
 | `logoUrl` | `general` | `""` | Tier 2 | Header/footer/email brand mark URL | `G1` |
 | `faviconUrl` | `general` | `""` | Tier 2 | Dynamic `<link rel="icon">` override | `G1` |
 | `primaryColor` | `general` | `"#3b82f6"` | Tier 2 | CSS `--primary` accent injection | `test-settings-behavior`, `G1` |
-| `heroTitle` | `homepage` | `"Discover & Join India's Best Communities"` | Tier 2 | Home H1 headline | `G1` |
+| `heroTitle` | `homepage` | `"Discover & Join Indian Communities"` | Tier 2 | Home H1 headline (no unverifiable superlative) | `G1`, `P5` |
 | `heroSubtitle` | `homepage` | *(dynamic `{states}/{categories}/{platforms}`)* | Tier 2 | Home hero lead copy | `G1` |
 | `searchPlaceholder` | `homepage` | `"Search communities by keyword..."` | Tier 2 | Home/directory search input placeholder | `G1` |
 | `heroButtonText` | `homepage` | `"Explore Groups"` | Tier 2 | Primary hero CTA text | `G1` |
 | `heroButtonLink` | `homepage` | `"/groups"` | Tier 2 | Primary hero CTA target path | `G1` |
-| `footerDescription` | `general` | *(footer summary)* | Tier 2 | Footer brand blurb | `G1` |
+| `footerDescription` | `general` | `"Discover and join public online communities across India on WhatsApp, Telegram, Discord, and more."` | Tier 2 | Footer brand blurb (no superlative) | `G1`, `P5` |
 | `copyrightText` | `general` | `"© 2026 LinkCloud. Built for Indian Communities."` | Tier 2 | Footer legal line | `G1` |
 | `themePolicy` | `general` | `{ mode: "system", locked: false }` | Tier 2 | Canonical site theme policy (`system` / `light` / `dark` + `locked` flag); migrated from legacy `websiteTheme`/`theme`/`themeLocked` | `H1`, `test-settings-registry`, `G5`, `test-responsive-a11y` |
 | `maintenanceMode` | `system` | `false` | Tier 3 (Protected) | Client pauses non-webmaster routes; Edge SEO returns HTTP `503` + `Retry-After: 3600` + `no-store` (404 for unknown); blocks `groups/submit`, `contacts/submit`, `complaints/submit`, `reports/submit`, `profile/sync-phone`, `profile/sync-display-name`, `locations-core` `submitCityRequest` with `503` for non-webmasters; suppresses sitemap. **Must be `false` at launch.** | `G1`, `G2`, `G3` |
@@ -158,14 +158,14 @@ Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
 | `metaDescription` | `seo` | *(directory summary)* | Tier 2 | Default `<meta name="description">` |
 | `metaKeywords` | `seo` | *(comma-separated keywords)* | Tier 2 | Default `<meta name="keywords">` |
 | `canonicalUrl` | `seo` | `""` | Tier 3 (Protected) | Optional verified canonical origin (legacy `linkcloud.in` rejected unless actively hosted there) |
-| `ogTitle` | `seo` | `"LinkCloud — Join India's Verified Communities"` | Tier 2 | Default `og:title` |
-| `ogDescription` | `seo` | *(summary)* | Tier 2 | Default `og:description` |
+| `ogTitle` | `seo` | `""` | Tier 2 | Optional `og:title` override; blank inherits `metaTitle` / page `<title>` |
+| `ogDescription` | `seo` | `""` | Tier 2 | Optional `og:description` override; blank inherits `metaDescription` / page description |
 | `ogImage` | `seo` | `""` | Tier 2 | Default `og:image` (falls back to `/og-default.png`) |
-| `twitterCardTitle` | `seo` | `"LinkCloud — India's Community Directory"` | Tier 2 | Default `twitter:title` |
-| `twitterCardDescription` | `seo` | *(summary)* | Tier 2 | Default `twitter:description` |
+| `twitterCardTitle` | `seo` | `""` | Tier 2 | Optional `twitter:title` override; blank inherits `og:title` -> `metaTitle` |
+| `twitterCardDescription` | `seo` | `""` | Tier 2 | Optional `twitter:description` override; blank inherits `og:description` -> `metaDescription` |
 | `twitterCardImage` | `seo` | `""` | Tier 2 | Default `twitter:image` |
-| `structuredDataJson` | `seo` | `WebSite` JSON-LD | Tier 3 (Protected) | Optional validated JSON-LD payload |
-| `allowIndexing` | `seo` | `true` | Tier 3 (Protected) | When `false`, pages emit `noindex` and `/sitemap.xml` returns `404` |
+| `structuredDataJson` | `seo` | `WebSite` JSON-LD | Tier 3 (Protected) | Optional validated JSON-LD payload (there is no separate `structuredDataEnabled` boolean; `searchEnabled` toggles `SearchAction`) |
+| `allowIndexing` | `seo` | `true` | Tier 3 (Protected) | When `false` (or `maintenanceMode === true`), pages emit `noindex, nofollow` and `/sitemap.xml` returns `404` (there is no separate `sitemapEnabled` boolean) |
 | `googleSiteVerification` | `seo` | `""` | Tier 3 (Protected) | Emits `<meta name="google-site-verification">` when set |
 
 ### 5.6 System Master Toggles & Limits (23 keys)
@@ -222,3 +222,13 @@ All default to `true`, edited in `Settings & SEO -> Directory Filters` (`filters
 3. Enforced `maintenanceMode === true` (`503`) on the server across `groups/submit`, `contacts/submit`, `complaints/submit`, `reports/submit`, `profile/sync-phone`, `profile/sync-display-name`, and `locations-core` `submitCityRequest` (both CF Functions and Node dev handlers), plus HTTP `503` + `Retry-After: 3600` in Edge SEO middleware.
 4. Enforced `announcementsEnabled === false` in `GET /api/announcements` (with `Cache-Control: public, max-age=60` when enabled) and `searchEnabled === false` in `POST /api/telemetry/search-query`.
 5. Confirmed `RETIRED_SETTINGS_KEYS` exist only in `default-site-settings.ts` (stripped on read/save) and zero dead switches remain.
+
+---
+
+## 8. Gaps Closed in P5 (CMS, SEO Defaults & Cookie Hygiene)
+
+1. **9 CMS-editable page slugs (`src/lib/cms-schema.ts`):** Added `contact` and `complaint` alongside `about`, `faq`, `help`, `privacy`, `terms`, `dmca`, and `disclaimer`, each with honest draft seed templates (`footerVisible: false` so fixed footer links are not duplicated). Both appear in `Settings & SEO -> About & Help` (`CmsPagesManager`).
+2. **Client & Edge support-page rendering:** `contact.tsx`, `complaint.tsx`, `edge-seo.ts`, and `functions/_middleware.ts` load optional published CMS copy, content blocks (`CmsBlockRenderer`), and per-page SEO overrides while keeping `/contact` and `/complaint` indexable by default when enabled and governed strictly by `contactFormEnabled` / `complaintSystemEnabled` (plus `seo.noIndex`). `seo-builder.ts` deduplicates `/contact` and `/complaint` and omits them when the form toggle is disabled or CMS `seo.noIndex === true`.
+3. **Single SEO title/description source:** Defaulted `ogTitle`, `ogDescription`, `twitterCardTitle`, and `twitterCardDescription` to `""` so `metaTitle` and `metaDescription` feed `<title>`, Open Graph, and Twitter Card tags uniformly unless explicitly overridden.
+4. **Unverifiable superlatives removed:** Updated `DEFAULT_HERO_HEADLINE` (`src/lib/format.ts`) to `"Discover & Join Indian Communities"` and `DEFAULT_SITE_SETTINGS.footerDescription` to `"Discover and join public online communities across India on WhatsApp, Telegram, Discord, and more."`.
+5. **Cookie-free storage audit:** Verified zero `document.cookie` calls and zero third-party analytics or ad scripts (`gtag`, `googletagmanager`, `adsbygoogle`, `fbq`) in `src/`, `functions/`, and `index.html`. Only strictly essential browser storage is used (Firebase Auth persistence, user theme preference, cached public settings/bootstrap, and dismissed announcements), so no cookie-consent banner or standalone cookies policy page is required.

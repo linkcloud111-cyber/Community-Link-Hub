@@ -433,12 +433,13 @@ async function runTests() {
           groupWrite.data.viewsCount === 0 &&
           groupWrite.data.joinCount === 0 &&
           groupWrite.data.reportCount === 0 &&
-          groupWrite.data.submittedBy === "user_123" &&
+          groupWrite.data.submittedBy === undefined &&
           groupWrite.data.submittedByEmail === undefined &&
           groupWrite.data.submittedByName === undefined &&
           ownerWrite &&
+          ownerWrite.data.submittedBy === "user_123" &&
           ownerWrite.data.submittedByEmail === "member@example.com",
-        "5d. Node /api/groups/submit enforces anti-tamper defaults & isolates submitter PII into groupOwnership"
+        "5d. Node /api/groups/submit enforces anti-tamper defaults & isolates submitter UID/PII into groupOwnership"
       );
 
       // Auto-approve invalidates Node SEO caches
@@ -483,7 +484,7 @@ async function runTests() {
             setup(build) {
               build.onResolve({ filter: /_firebase-admin$/ }, () => ({ path: "mock-cf-fb-admin", namespace: "mock" }));
               build.onResolve({ filter: /_firestore$/ }, () => ({ path: "mock-cf-firestore", namespace: "mock" }));
-              build.onResolve({ filter: /sitemap\.xml$/ }, () => ({ path: "mock-cf-sitemap", namespace: "mock" }));
+              build.onResolve({ filter: /_cache$/ }, () => ({ path: "mock-cf-cache", namespace: "mock" }));
 
               build.onLoad({ filter: /^mock-cf-fb-admin$/, namespace: "mock" }, () => ({
                 contents: `
@@ -504,8 +505,11 @@ async function runTests() {
                 `,
                 loader: "js",
               }));
-              build.onLoad({ filter: /^mock-cf-sitemap$/, namespace: "mock" }, () => ({
-                contents: `exports.purgeCfSitemapEdgeCache = async () => { globalThis.__MOCK_CF_PURGE__(); };`,
+              build.onLoad({ filter: /^mock-cf-cache$/, namespace: "mock" }, () => ({
+                contents: `
+                  exports.purgeCfSitemapEdgeCache = async () => { globalThis.__MOCK_CF_PURGE__(); };
+                  exports.invalidateCfDirectoryCaches = async () => { globalThis.__MOCK_CF_PURGE__(); };
+                `,
                 loader: "js",
               }));
             },

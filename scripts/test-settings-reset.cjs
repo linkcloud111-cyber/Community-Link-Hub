@@ -369,23 +369,17 @@ async function buildCloudflareResetHandler(mockState) {
             loader: "js",
           }));
 
-          build.onResolve({ filter: /sitemap\.xml$/ }, () => ({
-            path: "mock-sitemap",
-            namespace: "ms",
+          build.onResolve({ filter: /functions\/_cache$|\.\.\/_cache$/ }, () => ({
+            path: "mock-cf-cache",
+            namespace: "mcache",
           }));
-          build.onLoad({ filter: /.*/, namespace: "ms" }, () => ({
+          build.onLoad({ filter: /.*/, namespace: "mcache" }, () => ({
             contents: `
+              exports.invalidateCfSettingsCaches = async () => {
+                globalThis.__mock.cachePurged++;
+                globalThis.__mock.robotsInvalidated++;
+              };
               exports.purgeCfSitemapEdgeCache = async () => { globalThis.__mock.cachePurged++; };
-            `,
-            loader: "js",
-          }));
-
-          build.onResolve({ filter: /robots\.txt$/ }, () => ({
-            path: "mock-robots",
-            namespace: "mr",
-          }));
-          build.onLoad({ filter: /.*/, namespace: "mr" }, () => ({
-            contents: `
               exports.invalidateCfRobotsCache = () => { globalThis.__mock.robotsInvalidated++; };
             `,
             loader: "js",
@@ -460,6 +454,11 @@ async function buildNodeResetHandler(mockState) {
             if (args.path === "fa-fs") {
               return {
                 contents: `
+                  exports.FieldValue = {
+                    delete: () => ({ __lcDeleteField: true }),
+                    serverTimestamp: () => new Date().toISOString(),
+                    increment: (n) => n,
+                  };
                   exports.getFirestore = () => ({
                     collection: (colName) => ({
                       doc: (docId) => ({

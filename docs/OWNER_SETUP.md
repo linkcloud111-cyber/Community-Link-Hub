@@ -29,7 +29,7 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
 - [ ] Set **Authentication -> Templates** action URL to `https://community-link-hub.pages.dev/acctmgmt` and keep **custom SMTP OFF**.
   - **Verify email:** say link is `valid for a limited time and works once` + `Please verify within 4 hours. Unverified accounts are removed automatically after 4 hours.` (no minute/hour link lifetime).
   - **Password reset:** say link is `valid for a limited time and works once` (no minute/hour link lifetime).
-- [ ] Verify and deploy rules *(unchanged in W0–W6 at `30,903` bytes — `mail_events` and `mail_suppressions` are already blocked for all client SDKs by the default-deny catch-all rule; skip re-deploy only if this exact revision is already live)*:
+- [ ] Verify and deploy rules *(unchanged in W0–W6 and P0–P9 at `30,903` bytes — `mail_events` and `mail_suppressions` are already blocked for all client SDKs by the default-deny catch-all rule; skip re-deploy only if this exact revision is already live)*:
   ```bash
   node scripts/sync-rules.cjs --check
   firebase deploy --only firestore:rules --project linkcloud-5bb2f
@@ -48,4 +48,8 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
 - [ ] Confirm **Maintenance Mode** (`Settings & SEO -> System & Features`) is **OFF**, **no maintenance announcement** is active (`Broadcasts`), **Allow Indexing** is **ON**, and desired **Submission Mode** (`signin` / `public` / `closed`).
 - [ ] Choose active provider in **Settings & SEO -> Email & Quotas**, confirm the active provider's **Secret configured** badge in **Delivery Webhooks**, and send 1 test email; verify the last event & 24h counts update and expand **Timeline** on **Notifications -> Transactional Mail Log** (check **Email Suppression List** to inspect/remove entries).
 - [ ] Promote to **Production**, run **Users -> Username Backfill** (**Dry Run** first, then **Apply**), and follow `docs/SEARCH_CONSOLE_CHECKLIST.md`.
+- [ ] Run **Webmaster Console -> Groups -> Ownership Migration** (**Dry Run** first, verify counts, then **Apply**) to backfill `groupOwnership/{id}` and remove legacy ownership fields from pre-existing public `groups/{id}` documents (`docs/DATA_CHANGES.md` §4.5).
+- [ ] Run **Webmaster Console -> Overview -> Recount Counters** (**Dry Run** first, verify diff, then **Apply**) to align maintained taxonomy, location, user, and overview counters (`docs/DATA_CHANGES.md` §4.6).
+- [ ] Run **PageSpeed Insights** (`https://pagespeed.web.dev/`) on `https://community-link-hub.pages.dev` after deploy (real scores cannot be measured offline).
+- [ ] *(Optional later maintenance)* Review the `37` deferred unused npm dependencies in `docs/REMOVALS.md` §4 when dependency edits are approved.
 - [ ] Run the live-boundary suites from your workstation (`test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs`, plus optional `test-phase1-remediation.cjs` and `test-telemetry-behavior.cjs`).

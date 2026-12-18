@@ -369,4 +369,33 @@
   }
 }
 
+/* Viewport-safe overlay & sticky heights (vh fallback -> dvh + safe-area insets) */
+.lc-modal-panel-h {
+  max-height: calc(100vh - 1.5rem);
+  max-height: calc(
+    100dvh - 1.5rem - env(safe-area-inset-top, 0px) - env(safe-area-inset-bottom, 0px)
+  );
+}
+
+.lc-modal-sheet-h {
+  max-height: 82vh;
+  max-height: calc(82dvh - env(safe-area-inset-bottom, 0px));
+}
+
+.lc-mobile-menu-h {
+  max-height: calc(100vh - var(--chrome-h, 56px));
+  max-height: calc(100dvh - var(--chrome-h, 56px) - env(safe-area-inset-bottom, 0px));
+}
+
+.lc-sidebar-sticky-h {
+  height: calc(100vh - 6rem);
+  height: calc(100dvh - 6rem - env(safe-area-inset-bottom, 0px));
+}
+
+.lc-popover-h {
+  max-height: 70vh;
+  max-height: 70dvh;
+}
+
+
 

@@ -222,16 +222,16 @@ export function classifyEdgeRoute(pathname: string): EdgeRouteClassification {
     return { kind: "not_found", cleanPath };
   }
 
-  const slugCandidate = cleanPath.slice(1) as CmsPageSlug;
-  if ((CMS_PAGE_SLUGS as readonly string[]).includes(slugCandidate)) {
-    return { kind: "cms_page", cleanPath, slug: slugCandidate };
-  }
-
   if (cleanPath === "/contact") {
     return { kind: "contact", cleanPath };
   }
   if (cleanPath === "/complaint") {
     return { kind: "complaint", cleanPath };
+  }
+
+  const slugCandidate = cleanPath.slice(1) as CmsPageSlug;
+  if ((CMS_PAGE_SLUGS as readonly string[]).includes(slugCandidate)) {
+    return { kind: "cms_page", cleanPath, slug: slugCandidate };
   }
 
   if (
@@ -1125,42 +1125,82 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
         .join("")
     );
   } else if (route.kind === "contact") {
-    const isNoIndex = settings.contactFormEnabled === false;
+    const page = input.cmsPage;
+    const hasPublishedCms =
+      Boolean(page) &&
+      page!.status === "published" &&
+      page!.enabled !== false &&
+      page!.publicVisible !== false;
+    const isNoIndex = settings.contactFormEnabled === false || Boolean(hasPublishedCms && page?.seo?.noIndex);
+    const resolvedTitle = hasPublishedCms
+      ? page?.seo?.seoTitle || page?.title || "Contact Webmaster"
+      : "Contact Webmaster";
+    const resolvedHeading = hasPublishedCms && page?.title ? page.title : `Contact ${siteName}`;
+    const resolvedDesc = hasPublishedCms
+      ? page?.seo?.seoDescription ||
+        page?.description ||
+        `Contact the ${siteName} Webmaster team for directory support, community listing inquiries, or assistance.`
+      : `Contact the ${siteName} Webmaster team for directory support, community listing inquiries, or assistance.`;
     pageSeo = {
-      title: "Contact Webmaster",
-      subtitle: "Support & Inquiries",
-      description: `Contact the ${siteName} Webmaster team for directory support, community listing inquiries, or assistance.`,
+      title: resolvedTitle,
+      subtitle: hasPublishedCms && page?.subtitle ? page.subtitle : "Support & Inquiries",
+      description: resolvedDesc,
+      keywords: hasPublishedCms ? page?.seo?.seoKeywords : undefined,
       canonicalPath: "/contact",
+      canonicalUrl: hasPublishedCms ? page?.seo?.canonicalUrl : undefined,
+      ogTitle: hasPublishedCms ? page?.seo?.ogTitle : undefined,
+      ogDescription: hasPublishedCms ? page?.seo?.ogDescription : undefined,
+      ogImage: hasPublishedCms ? page?.seo?.ogImage : undefined,
       noIndex: isNoIndex,
       jsonLd: !isNoIndex
         ? buildBreadcrumbJsonLd(canonicalBase, [
             { name: "Home", path: "/" },
-            { name: "Contact Webmaster", path: "/contact" },
+            { name: hasPublishedCms && page?.title ? page.title : "Contact Webmaster", path: "/contact" },
           ])
         : undefined,
     };
     fallbackHtml = renderFallbackShell(
-      `<h1>Contact ${escapeHtmlText(siteName)}</h1><p>${escapeHtmlText(
+      `<h1>${escapeHtmlText(resolvedHeading)}</h1><p>${escapeHtmlText(
         pageSeo.description || ""
       )}</p>${renderNavFooterLinks(siteName)}`
     );
   } else if (route.kind === "complaint") {
-    const isNoIndex = settings.complaintSystemEnabled === false;
+    const page = input.cmsPage;
+    const hasPublishedCms =
+      Boolean(page) &&
+      page!.status === "published" &&
+      page!.enabled !== false &&
+      page!.publicVisible !== false;
+    const isNoIndex = settings.complaintSystemEnabled === false || Boolean(hasPublishedCms && page?.seo?.noIndex);
+    const resolvedTitle = hasPublishedCms
+      ? page?.seo?.seoTitle || page?.title || "Submit a Grievance"
+      : "Submit a Grievance";
+    const resolvedHeading = hasPublishedCms && page?.title ? page.title : "Submit a Grievance";
+    const resolvedDesc = hasPublishedCms
+      ? page?.seo?.seoDescription ||
+        page?.description ||
+        `Submit a public grievance, broken invite alert, or policy complaint to the ${siteName} review team.`
+      : `Submit a public grievance, broken invite alert, or policy complaint to the ${siteName} review team.`;
     pageSeo = {
-      title: "Submit a Grievance",
-      subtitle: "Public Grievance Desk",
-      description: `Submit a public grievance, broken invite alert, or policy complaint to the ${siteName} review team.`,
+      title: resolvedTitle,
+      subtitle: hasPublishedCms && page?.subtitle ? page.subtitle : "Public Grievance Desk",
+      description: resolvedDesc,
+      keywords: hasPublishedCms ? page?.seo?.seoKeywords : undefined,
       canonicalPath: "/complaint",
+      canonicalUrl: hasPublishedCms ? page?.seo?.canonicalUrl : undefined,
+      ogTitle: hasPublishedCms ? page?.seo?.ogTitle : undefined,
+      ogDescription: hasPublishedCms ? page?.seo?.ogDescription : undefined,
+      ogImage: hasPublishedCms ? page?.seo?.ogImage : undefined,
       noIndex: isNoIndex,
       jsonLd: !isNoIndex
         ? buildBreadcrumbJsonLd(canonicalBase, [
             { name: "Home", path: "/" },
-            { name: "Submit a Grievance", path: "/complaint" },
+            { name: hasPublishedCms && page?.title ? page.title : "Submit a Grievance", path: "/complaint" },
           ])
         : undefined,
     };
     fallbackHtml = renderFallbackShell(
-      `<h1>Submit a Grievance</h1><p>${escapeHtmlText(
+      `<h1>${escapeHtmlText(resolvedHeading)}</h1><p>${escapeHtmlText(
         pageSeo.description || ""
       )}</p>${renderNavFooterLinks(siteName)}`
     );

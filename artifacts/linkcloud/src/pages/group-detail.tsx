@@ -1,13 +1,14 @@
 import { useState, useEffect } from "react";
 import { useParams, Link } from "wouter";
 import {
-  getGroupById,
+  fetchGroupDetailByRole,
   getRelatedGroups,
   incrementJoinCount,
   incrementViewCount,
   addFavorite,
   removeFavorite,
   isFavorited,
+  type GroupOwnershipMetadata,
 } from "@/lib/firestore";
 import type { Group } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
@@ -53,7 +54,7 @@ import {
   usePageSEO,
 } from "@/lib/page-meta";
 import { slugifySeoSegment } from "@/lib/seo-builder";
-import { getGroupOwnerUid } from "@/lib/group-validation";
+import { formatIndianNumber } from "@/lib/format";
 import { formatIndianMobileDisplay } from "@/lib/utils";
 
 export default function GroupDetail() {
@@ -70,6 +71,10 @@ export default function GroupDetail() {
   const [favorited, setFavorited] = useState(false);
   const [favLoading, setFavLoading] = useState(false);
   const [accessDenied, setAccessDenied] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [retryTick, setRetryTick] = useState(0);
+  const [viewerRole, setViewerRole] = useState<"public" | "owner" | "webmaster">("public");
+  const [ownershipDetails, setOwnershipDetails] = useState<GroupOwnershipMetadata | null>(null);
 
   const canonicalBase = resolveActiveCanonicalOrigin({
     configuredCanonicalUrl: settings?.canonicalUrl,
@@ -140,25 +145,46 @@ export default function GroupDetail() {
   });
 
   useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+
     async function loadData() {
       if (!id) return;
       setLoading(true);
       setAccessDenied(false);
+      setLoadError(null);
+      setOwnershipDetails(null);
+      setViewerRole("public");
       try {
-        const data = await getGroupById(id);
+        const isWebmasterHint = Boolean(isWebmaster || profile?.role === "webmaster");
+        const result = await fetchGroupDetailByRole(id, {
+          isWebmasterHint,
+          currentUid: user?.uid || null,
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+
+        if (result.restricted) {
+          setAccessDenied(true);
+          setGroup(null);
+          setLoading(false);
+          return;
+        }
+        const data = result.group;
         if (!data) {
           setGroup(null);
           setLoading(false);
           return;
         }
 
-        // Security & Directory gate: Only approved & non-hidden groups are visible publicly when directory is enabled
-        const isOwner = user && getGroupOwnerUid(data) === user.uid;
-        const isWebmasterUser = isWebmaster || profile?.role === "webmaster";
         const isApprovedPublic = data.status === "approved" && !data.hidden;
         const directoryPaused = settings?.publicDirectoryEnabled === false;
+        const canView =
+          (isApprovedPublic && !directoryPaused) ||
+          result.isOwner ||
+          result.viewerRole === "webmaster";
 
-        if ((!isApprovedPublic || directoryPaused) && !isOwner && !isWebmasterUser) {
+        if (!canView) {
           setAccessDenied(true);
           setGroup(null);
           setLoading(false);
@@ -166,24 +192,37 @@ export default function GroupDetail() {
         }
 
         setGroup(data);
+        setViewerRole(result.viewerRole);
+        setOwnershipDetails(result.viewerRole === "webmaster" ? result.ownership || null : null);
 
         // Increment view count in Firestore (preventing fake view inflation via session storage)
-        incrementViewCount(id);
+        if (isApprovedPublic) {
+          incrementViewCount(id);
+        }
 
         const [rel, fav] = await Promise.all([
           getRelatedGroups(data, 4),
           user ? isFavorited(user.uid, id) : Promise.resolve(false),
         ]);
+        if (cancelled) return;
         setRelated(rel);
         setFavorited(fav);
-      } catch (err) {
+      } catch (err: any) {
+        if (cancelled || err?.name === "AbortError") return;
         console.error("Error loading group details:", err);
+        setLoadError("Unable to load community details right now. Please try again.");
       } finally {
-        setLoading(false);
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     }
     loadData();
-  }, [id, user, profile, settings?.publicDirectoryEnabled, isWebmaster]);
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [id, user, profile, settings?.publicDirectoryEnabled, isWebmaster, retryTick]);
 
   const isLinkActive = group?.linkStatus?.toLowerCase() !== "inactive";
 
@@ -271,6 +310,33 @@ export default function GroupDetail() {
     );
   }
 
+  if (loadError) {
+    return (
+      <div className="flex flex-col items-center justify-center min-h-[60vh] text-center space-y-4 max-w-md mx-auto p-8 bg-card border border-border rounded-3xl shadow-sm">
+        <div className="w-16 h-16 bg-destructive/10 rounded-2xl flex items-center justify-center text-destructive">
+          <AlertTriangle className="w-8 h-8" />
+        </div>
+        <h1 className="text-2xl font-bold">Something went wrong</h1>
+        <p className="text-sm text-muted-foreground">{loadError}</p>
+        <div className="flex items-center gap-3">
+          <button
+            type="button"
+            onClick={() => setRetryTick((t) => t + 1)}
+            className="px-6 py-2.5 bg-primary text-primary-foreground text-sm font-bold rounded-xl hover:bg-primary/90 transition-colors"
+          >
+            Try Again
+          </button>
+          <Link
+            href="/groups"
+            className="px-5 py-2.5 bg-muted text-foreground text-sm font-semibold rounded-xl hover:bg-muted/80 transition-colors"
+          >
+            Browse Communities
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
   if (!group) {
     return (
       <div className="flex flex-col items-center justify-center min-h-[60vh] text-center space-y-4">
@@ -291,9 +357,9 @@ export default function GroupDetail() {
     );
   }
 
-  const isOwner = Boolean(user && getGroupOwnerUid(group) === user.uid);
-  const isWebmasterUser = Boolean(isWebmaster || profile?.role === "webmaster");
-  const canSeePrivateDetails = isOwner || isWebmasterUser;
+  const isVerifiedWebmaster = Boolean(
+    viewerRole === "webmaster" && (isWebmaster || profile?.role === "webmaster")
+  );
 
   const createdDateStr = group.createdAt?.toDate
     ? group.createdAt.toDate().toLocaleDateString("en-IN", {
@@ -451,35 +517,35 @@ export default function GroupDetail() {
             </div>
           )}
 
-          {/* Private Owner & Webmaster Details */}
-          {canSeePrivateDetails && (
+          {/* Webmaster-only Submission & Ownership Details */}
+          {isVerifiedWebmaster && (
             <div className="bg-card border border-primary/20 bg-primary/5 rounded-3xl p-6 sm:p-8 shadow-sm space-y-4">
-              <h2 className="text-base font-bold text-foreground flex items-center justify-between">
-                <span>Submission & Ownership Details</span>
-                <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-primary/10 text-primary uppercase tracking-wide">
-                  {isWebmasterUser ? "Webmaster Access" : "Owner Access"}
+              <h2 className="text-base font-bold text-foreground flex items-center justify-between gap-2">
+                <span>Submission &amp; Ownership Details</span>
+                <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-primary/10 text-primary uppercase tracking-wide shrink-0">
+                  Webmaster Access
                 </span>
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                {group.submittedByName && (
+                {ownershipDetails?.submittedByName && (
                   <div className="p-3 bg-background/80 rounded-2xl space-y-1 border border-border/50">
                     <p className="text-muted-foreground font-medium">Submitted By Name</p>
-                    <p className="font-bold text-foreground">{group.submittedByName}</p>
+                    <p className="font-bold text-foreground">{ownershipDetails.submittedByName}</p>
                   </div>
                 )}
-                {group.submittedByEmail && (
+                {ownershipDetails?.submittedByEmail && (
                   <div className="p-3 bg-background/80 rounded-2xl space-y-1 border border-border/50">
                     <p className="text-muted-foreground font-medium">Submitter Email</p>
-                    <p className="font-bold text-foreground">{group.submittedByEmail}</p>
+                    <p className="font-bold text-foreground">{ownershipDetails.submittedByEmail}</p>
                   </div>
                 )}
-                {group.submittedBy && (
+                {ownershipDetails?.submittedBy && (
                   <div className="p-3 bg-background/80 rounded-2xl space-y-1 border border-border/50">
                     <p className="text-muted-foreground font-medium">Submitter UID</p>
-                    <p className="font-bold text-foreground font-mono text-[11px] truncate">{group.submittedBy}</p>
+                    <p className="font-bold text-foreground font-mono text-[11px] truncate">{ownershipDetails.submittedBy}</p>
                   </div>
                 )}
-                {isWebmasterUser && group.id && (
+                {group.id && (
                   <div className="p-3 bg-background/80 rounded-2xl space-y-1 border border-border/50">
                     <p className="text-muted-foreground font-medium">Firestore Document ID</p>
                     <p className="font-bold text-foreground font-mono text-[11px] truncate">{group.id}</p>
@@ -572,7 +638,7 @@ export default function GroupDetail() {
                   <Users className="w-3.5 h-3.5 text-primary" /> {(group.joinCount ?? 0) === 1 ? "Join" : "Joins"}
                 </p>
                 <p className="text-xl font-bold tabular-nums">
-                  {new Intl.NumberFormat("en-IN").format(group.joinCount ?? 0)}
+                  {formatIndianNumber(group.joinCount ?? 0)}
                 </p>
               </div>
 
@@ -581,7 +647,7 @@ export default function GroupDetail() {
                   <Eye className="w-3.5 h-3.5 text-blue-500" /> {(group.viewsCount ?? 0) === 1 ? "View" : "Views"}
                 </p>
                 <p className="text-xl font-bold tabular-nums">
-                  {new Intl.NumberFormat("en-IN").format(group.viewsCount ?? 0)}
+                  {formatIndianNumber(group.viewsCount ?? 0)}
                 </p>
               </div>
             </div>

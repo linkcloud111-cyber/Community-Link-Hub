@@ -537,8 +537,15 @@ export async function deleteMediaAssetAuthorized(opts: {
       return { ok: false, status: 403, error: "You do not have permission to delete this media asset." };
     }
     if (ownsGroupPrefix && opts.groupId) {
-      const groupDoc = await opts.store.getDoc(`groups/${encodeURIComponent(opts.groupId)}`).catch(() => null);
-      if (groupDoc && groupDoc.submittedBy && groupDoc.submittedBy !== opts.uid) {
+      const encodedId = encodeURIComponent(opts.groupId);
+      const [groupDoc, ownDoc] = await Promise.all([
+        opts.store.getDoc(`groups/${encodedId}`).catch(() => null),
+        opts.store.getDoc(`groupOwnership/${encodedId}`).catch(() => null),
+      ]);
+      const resolvedOwner = String(
+        ownDoc?.submittedBy || ownDoc?.ownerUid || groupDoc?.submittedBy || groupDoc?.submitterUid || ""
+      ).trim();
+      if (resolvedOwner && resolvedOwner !== opts.uid) {
         return { ok: false, status: 403, error: "You do not own the specified group listing." };
       }
     }

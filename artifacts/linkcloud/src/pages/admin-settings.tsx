@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, type SetStateAction } from "react";
+import { useState, useEffect, useCallback, lazy, Suspense, type SetStateAction } from "react";
 import { useLocation } from "wouter";
 import {
   getAuditLogs,
@@ -45,6 +45,7 @@ import {
   validateAdminSettingsPayload,
 } from "@/lib/settings-validation";
 import { analyzeContactPreview } from "@/lib/contact-utils";
+import { formatIndianNumber } from "@/lib/format";
 import {
   getAuthEventLogs,
   type AuthEventLogRecord,
@@ -55,7 +56,6 @@ import { validatePasswordStrength } from "@/lib/utils";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { PhoneInput } from "@/components/ui/phone-input";
 import CmsPagesManager from "@/components/cms/CmsPagesManager";
-import CmsPageEditorModal from "@/components/cms/CmsPageEditorModal";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import AnnouncementBanner, {
@@ -137,6 +137,10 @@ import {
   MailSuppressionsCard,
   MailWebhooksStatusCard,
 } from "@/components/admin/MailWebhooksPanel";
+
+const CmsPageEditorModal = lazy(
+  () => import("@/components/cms/CmsPageEditorModal")
+);
 
 type SettingsTab =
   | "general"
@@ -3845,7 +3849,7 @@ export default function AdminSettings() {
                             </AdminBadge>
                           </div>
                           <span className="text-muted-foreground">
-                            {mediaUsage.resourcesCount.toLocaleString()} stored assets · Updated{" "}
+                            {formatIndianNumber(mediaUsage.resourcesCount)} stored assets · Updated{" "}
                             {new Date(mediaUsage.fetchedAt).toLocaleString()}
                           </span>
                         </div>
@@ -3869,7 +3873,7 @@ export default function AdminSettings() {
                             },
                             {
                               label: "Transformations",
-                              detail: `${mediaUsage.transformationsCount.toLocaleString()} (${mediaUsage.transformationsUsedPct}%)`,
+                              detail: `${formatIndianNumber(mediaUsage.transformationsCount)} (${mediaUsage.transformationsUsedPct}%)`,
                               pct: mediaUsage.transformationsUsedPct,
                             },
                           ].map((metric) => {
@@ -4682,9 +4686,9 @@ export default function AdminSettings() {
                     pages={cmsPages}
                     loading={cmsLoading}
                     user={user}
-                    filterSlugs={["about", "help", "faq"]}
-                    title="Public Info Pages CMS (/about, /help, /faq)"
-                    subtitle="Edit structured content blocks, SEO metadata, live previews, and revision history for public information pages."
+                    filterSlugs={["about", "help", "faq", "contact", "complaint"]}
+                    title="Public Info & Support Pages CMS (/about, /help, /faq, /contact, /complaint)"
+                    subtitle="Edit structured content blocks, intro copy, SEO metadata, live previews, and revision history for public information and support pages."
                     onEditPage={(pg) => setEditingCmsPage(pg)}
                     onRefreshState={refreshCmsAndContent}
                   />
@@ -4696,11 +4700,20 @@ export default function AdminSettings() {
                     <Info className="w-4 h-4 text-primary shrink-0 mt-0.5" />
                     <p>
                       The <strong className="text-foreground">/about</strong>,{" "}
-                      <strong className="text-foreground">/help</strong>, and{" "}
-                      <strong className="text-foreground">/faq</strong> page
-                      wrappers and per-page SEO are managed authoritatively
-                      through the CMS Pages Manager above. Legacy Firestore
-                      summary fields are preserved untouched and sync
+                      <strong className="text-foreground">/help</strong>,{" "}
+                      <strong className="text-foreground">/faq</strong>,{" "}
+                      <strong className="text-foreground">/contact</strong>, and{" "}
+                      <strong className="text-foreground">/complaint</strong>{" "}
+                      page wrappers and per-page SEO are managed authoritatively
+                      through the CMS Pages Manager above. For{" "}
+                      <code className="font-mono text-foreground">/contact</code>{" "}
+                      and{" "}
+                      <code className="font-mono text-foreground">/complaint</code>,
+                      published CMS copy appears above the live intake form while
+                      contact channels and master form toggles stay governed by{" "}
+                      <strong className="text-foreground">Contact &amp; Social</strong>{" "}
+                      and <strong className="text-foreground">System &amp; Features</strong>.
+                      Legacy Firestore summary fields are preserved untouched and sync
                       automatically only when publishing{" "}
                       <code className="font-mono text-foreground">/about</code>.
                     </p>
@@ -5561,19 +5574,23 @@ export default function AdminSettings() {
         </form>
       </AdminModal>
 
-      {/* CMS Structured Page Editor Modal */}
-      <CmsPageEditorModal
-        open={!!editingCmsPage}
-        overview={editingCmsPage}
-        user={user}
-        supportEmail={
-          settings.supportEmail ||
-          settings.officialContactEmail ||
-          ""
-        }
-        onClose={() => setEditingCmsPage(null)}
-        onChanged={refreshCmsAndContent}
-      />
+      {/* CMS Structured Page Editor Modal (lazy-loaded on demand) */}
+      {editingCmsPage && (
+        <Suspense fallback={null}>
+          <CmsPageEditorModal
+            open={!!editingCmsPage}
+            overview={editingCmsPage}
+            user={user}
+            supportEmail={
+              settings.supportEmail ||
+              settings.officialContactEmail ||
+              ""
+            }
+            onClose={() => setEditingCmsPage(null)}
+            onChanged={refreshCmsAndContent}
+          />
+        </Suspense>
+      )}
 
       {/* Announcement Modal with Live Device Preview */}
       <AdminModal

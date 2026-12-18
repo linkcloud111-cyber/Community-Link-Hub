@@ -264,7 +264,7 @@ async function runTests() {
             setup(build) {
               build.onResolve({ filter: /_firebase-admin$/ }, () => ({ path: "mock-cf-auth", namespace: "mock" }));
               build.onResolve({ filter: /_firestore$/ }, () => ({ path: "mock-cf-fs", namespace: "mock" }));
-              build.onResolve({ filter: /sitemap\.xml$/ }, () => ({ path: "mock-cf-sm", namespace: "mock" }));
+              build.onResolve({ filter: /_cache$/ }, () => ({ path: "mock-cf-sm", namespace: "mock" }));
 
               build.onLoad({ filter: /^mock-cf-auth$/, namespace: "mock" }, () => ({
                 contents: `
@@ -288,7 +288,7 @@ async function runTests() {
                 loader: "js",
               }));
               build.onLoad({ filter: /^mock-cf-sm$/, namespace: "mock" }, () => ({
-                contents: `exports.purgeCfSitemapEdgeCache = async () => {};`,
+                contents: `exports.purgeCfSitemapEdgeCache = async () => {}; exports.invalidateCfDirectoryCaches = async () => {};`,
                 loader: "js",
               }));
             },
@@ -696,7 +696,7 @@ async function runTests() {
         visTamperOut.json?.status === "pending" &&
         visTamperOut.json?.submitterType === "visitor" &&
         gDoc1?.status === "pending" &&
-        gDoc1?.submittedBy === "" &&
+        gDoc1?.submittedBy === undefined &&
         gDoc1?.submitterType === "visitor" &&
         gDoc1?.publicContactPhone === "" &&
         gDoc1?.featured === false &&
@@ -705,6 +705,7 @@ async function runTests() {
         gDoc1?.viewsCount === 0 &&
         gDoc1?.submittedByEmail === undefined &&
         gDoc1?.submittedByName === undefined &&
+        oDoc1?.submittedBy === "" &&
         oDoc1?.submittedByName === "तुषार शर्मा" &&
         oDoc1?.submittedByEmail === "visitor.one@example.com" &&
         oDoc1?.submitterType === "visitor" &&

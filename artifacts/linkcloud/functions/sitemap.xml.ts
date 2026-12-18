@@ -11,50 +11,24 @@ import {
   type SeoStorageAdapter,
 } from "../src/lib/seo-builder";
 
-const SEO_CACHE_TTL_MS = 10 * 60 * 1000;
-const SEO_STALE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
+import {
+  CACHE_CONTROL_HEADERS,
+  CACHE_TTL_MS,
+} from "../src/lib/cache-policy";
+import {
+  getCfEdgeCache,
+  inflightSitemap,
+  invalidateCfSitemapCache,
+  isolateSitemapCache,
+  purgeCfSitemapEdgeCache,
+  resetCfSitemapCacheForTests,
+} from "./_cache";
 
-interface SitemapCacheEntry {
-  result: DynamicSitemapResult;
-  expiresAt: number;
-  staleUntil: number;
-}
-
-const isolateSitemapCache = new Map<string, SitemapCacheEntry>();
-const inflightSitemap = new Map<string, Promise<DynamicSitemapResult>>();
-
-export function invalidateCfSitemapCache(): void {
-  isolateSitemapCache.clear();
-  inflightSitemap.clear();
-}
-
-export function resetCfSitemapCacheForTests(): void {
-  invalidateCfSitemapCache();
-}
-
-function getEdgeCache(): any | null {
-  try {
-    return (globalThis as any)?.caches?.default || null;
-  } catch {
-    return null;
-  }
-}
-
-export async function purgeCfSitemapEdgeCache(requestUrl: string): Promise<void> {
-  invalidateCfSitemapCache();
-  const edgeCache = getEdgeCache();
-  if (!edgeCache) return;
-  try {
-    const origin = new URL(requestUrl).origin;
-    await Promise.all([
-      edgeCache.delete(new Request(`${origin}/sitemap.xml`, { method: "GET" })),
-      edgeCache.delete(new Request(`${origin}/__cache/sitemap-last-good.xml`, { method: "GET" })),
-      edgeCache.delete(new Request(`${origin}/robots.txt`, { method: "GET" })),
-    ]);
-  } catch {
-    // ignore edge cache purge errors
-  }
-}
+export {
+  invalidateCfSitemapCache,
+  purgeCfSitemapEdgeCache,
+  resetCfSitemapCacheForTests,
+};
 
 export function isCompleteValidSitemapResult(result: DynamicSitemapResult): boolean {
   if (!result || result.queryFailed || result.groupQueryFailed) return false;
@@ -110,7 +84,7 @@ export async function handleCfSitemapRequest(
   const hostHeader = request.headers.get("host");
   const envOrigin = env.APP_URL || env.VITE_APP_URL || null;
   const cacheKey = `${hostHeader || ""}|${envOrigin || ""}`;
-  const edgeCache = getEdgeCache();
+  const edgeCache = getCfEdgeCache();
   const reqOrigin = new URL(request.url).origin;
   const edgeReq = new Request(`${reqOrigin}/sitemap.xml`, { method: "GET" });
   const staleEdgeReq = new Request(`${reqOrigin}/__cache/sitemap-last-good.xml`, { method: "GET" });
@@ -195,8 +169,8 @@ export async function handleCfSitemapRequest(
     } else if (!result.partialDegraded) {
       isolateSitemapCache.set(cacheKey, {
         result,
-        expiresAt: now + SEO_CACHE_TTL_MS,
-        staleUntil: now + SEO_STALE_MAX_AGE_MS,
+        expiresAt: now + CACHE_TTL_MS.SITEMAP,
+        staleUntil: now + CACHE_TTL_MS.SITEMAP_STALE,
       });
     }
   }
@@ -217,8 +191,8 @@ export async function handleCfSitemapRequest(
 
   const isDegradedOrStale = Boolean(result.partialDegraded || servedStaleFromEdge);
   const cacheControl = isDegradedOrStale
-    ? "public, max-age=60, stale-while-revalidate=300"
-    : "public, max-age=600, stale-while-revalidate=3600";
+    ? CACHE_CONTROL_HEADERS.SITEMAP_DEGRADED
+    : CACHE_CONTROL_HEADERS.SITEMAP;
 
   const headers: Record<string, string> = {
     "Content-Type": "application/xml; charset=utf-8",
@@ -245,7 +219,7 @@ export async function handleCfSitemapRequest(
             status: 200,
             headers: {
               "Content-Type": "application/xml; charset=utf-8",
-              "Cache-Control": "public, max-age=86400",
+              "Cache-Control": CACHE_CONTROL_HEADERS.SITEMAP_STALE_STORE,
             },
           })
         ),

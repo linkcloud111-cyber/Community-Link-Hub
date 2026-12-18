@@ -19,6 +19,8 @@ import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
 import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
+import { usePublishedCmsPage } from "@/lib/cms-client";
+import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import {
   formatIndianMobileDisplay,
@@ -38,23 +40,40 @@ import {
 export default function ContactPage() {
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  const { page: cmsPage, published: cmsPublished } = usePublishedCmsPage("contact");
+  const hasPublishedCms = Boolean(cmsPublished && cmsPage);
   const canonicalBase = resolveActiveCanonicalOrigin({
     configuredCanonicalUrl: settings?.canonicalUrl,
     envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
     runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
   });
-  const isNoIndex = settings?.contactFormEnabled === false;
+  const pageTitle = hasPublishedCms && cmsPage?.title ? cmsPage.title : "Contact Webmaster";
+  const pageSubtitle = hasPublishedCms && cmsPage?.subtitle ? cmsPage.subtitle : "Support & Inquiries";
+  const pageDescription =
+    hasPublishedCms && cmsPage?.description
+      ? cmsPage.description
+      : "Have a question, feedback, partnership request, or need help with a listing? Connect directly with our team.";
+  const isNoIndex = settings?.contactFormEnabled === false || Boolean(hasPublishedCms && cmsPage?.seo?.noIndex);
   usePageSEO({
-    title: "Contact Webmaster",
-    subtitle: "Support & Inquiries",
+    title: hasPublishedCms && cmsPage?.seo?.seoTitle ? cmsPage.seo.seoTitle : pageTitle,
+    subtitle: pageSubtitle,
     description:
-      "Contact the LinkCloud Webmaster team for directory support, community listing inquiries, or assistance.",
+      hasPublishedCms && cmsPage?.seo?.seoDescription
+        ? cmsPage.seo.seoDescription
+        : hasPublishedCms && cmsPage?.description
+        ? cmsPage.description
+        : "Contact the LinkCloud Webmaster team for directory support, community listing inquiries, or assistance.",
+    keywords: hasPublishedCms ? cmsPage?.seo?.seoKeywords : undefined,
     canonicalPath: "/contact",
+    canonicalUrl: hasPublishedCms ? cmsPage?.seo?.canonicalUrl : undefined,
+    ogTitle: hasPublishedCms ? cmsPage?.seo?.ogTitle : undefined,
+    ogDescription: hasPublishedCms ? cmsPage?.seo?.ogDescription : undefined,
+    ogImage: hasPublishedCms ? cmsPage?.seo?.ogImage : undefined,
     noIndex: isNoIndex,
     jsonLd: !isNoIndex
       ? buildBreadcrumbJsonLd(canonicalBase, [
           { name: "Home", path: "/" },
-          { name: "Contact Webmaster", path: "/contact" },
+          { name: pageTitle, path: "/contact" },
         ])
       : undefined,
   });
@@ -182,13 +201,19 @@ export default function ContactPage() {
 
       <div className="text-center space-y-3">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
-          Support &amp; Inquiries
+          {pageSubtitle}
         </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Contact Webmaster</h1>
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">{pageTitle}</h1>
         <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
-          Have a question, feedback, partnership request, or need help with a listing? Connect directly with our team.
+          {pageDescription}
         </p>
       </div>
+
+      {hasPublishedCms && Array.isArray(cmsPage?.blocks) && cmsPage.blocks.length > 0 && (
+        <div className="bg-card border border-border/80 rounded-3xl p-6 shadow-sm">
+          <CmsBlockRenderer blocks={cmsPage.blocks} compact />
+        </div>
+      )}
 
       {/* Official Directory Contact Information from Webmaster Settings */}
       {hasAnyVisibleCard && (

@@ -1,6 +1,6 @@
 import { canonicalGmailKey } from "../../../src/lib/auth-policy";
 import { maskEmailAddress } from "../../../src/lib/email-templates";
-import { normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
+import { GROUP_OWNERSHIP_FIELD_KEYS, normalizeIndianMobileNumber } from "../../../src/lib/group-validation";
 import { dispatchManagedTemplateEmail } from "../../../src/lib/managed-email-dispatch";
 import { isConfiguredServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { createCfMailStore } from "../_mail-store";
@@ -15,6 +15,7 @@ import {
   firestoreDeleteDoc,
   firestoreGetDoc,
   firestoreListCollection,
+  firestorePatchAndDeleteFields,
   firestoreRunQueryField,
   firestoreSetDoc,
 } from "../email-change/_firestore";
@@ -83,28 +84,26 @@ export async function onRequestPost(context: {
     const accountUid = userDoc?.accountUid || uid;
     const nowIso = new Date().toISOString();
 
-    // 1. Anonymize groups submitted by this user & delete groupOwnership
-    const userGroups = await firestoreRunQueryField("groups", "submittedBy", "EQUAL", uid, env, 200).catch(() => []);
-    for (const g of userGroups) {
-      await firestoreSetDoc(
-        `groups/${g.id}`,
+    // 1. Anonymize groups submitted by this user (query both legacy groups & groupOwnership) & strip ownership fields
+    const [userGroups, ownByUid] = await Promise.all([
+      firestoreRunQueryField("groups", "submittedBy", "EQUAL", uid, env, 200).catch(() => []),
+      firestoreRunQueryField("groupOwnership", "submittedBy", "EQUAL", uid, env, 200).catch(() => []),
+    ]);
+    const targetGroupIds = Array.from(
+      new Set([...userGroups.map((g) => g.id), ...ownByUid.map((o) => o.id)].filter(Boolean))
+    );
+    for (const groupId of targetGroupIds) {
+      await firestorePatchAndDeleteFields(
+        `groups/${groupId}`,
         {
-          submittedBy: "deleted",
           submitterDeleted: true,
-          submittedByName: "Deleted User",
-          submittedByEmail: "",
-          submittedByPhone: "",
           publicContactPhone: "",
-          authorName: "Deleted User",
-          authorAccountUid: null,
-          authorFirebaseUid: null,
-          ownerId: null,
           updatedAt: nowIso,
         },
-        env,
-        true
+        [...GROUP_OWNERSHIP_FIELD_KEYS],
+        env
       ).catch(() => {});
-      await firestoreDeleteDoc(`groupOwnership/${g.id}`, env).catch(() => {});
+      await firestoreDeleteDoc(`groupOwnership/${groupId}`, env).catch(() => {});
     }
 
     // 2. Delete favorites, notifications, deletionRequests, emailChangeRequests, complaints, contacts

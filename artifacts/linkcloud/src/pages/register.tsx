@@ -16,6 +16,7 @@ import { PasswordStrengthMeter } from "@/components/auth/PasswordStrengthMeter";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { FullNameInput } from "@/components/ui/full-name-input";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { ModalShell } from "@/components/ui/modal-shell";
 import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
 import {
@@ -44,59 +45,17 @@ function LegalDocumentModal({
   const pageHref = slug === "privacy" ? "/privacy" : "/terms";
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-background/80 backdrop-blur-sm p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-labelledby="legal-modal-title"
-    >
-      <div className="bg-card border border-border rounded-2xl shadow-2xl w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden">
-        <div className="flex items-center justify-between gap-3 px-5 py-4 border-b border-border">
-          <h2 id="legal-modal-title" className="text-lg font-bold text-foreground">
-            {published && page?.title ? page.title : fallbackTitle}
-          </h2>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label={`Close ${fallbackTitle}`}
-            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-lg text-muted-foreground hover:text-foreground hover:bg-muted transition"
-          >
-            <X className="w-5 h-5" />
-          </button>
-        </div>
-
-        <div className="p-5 overflow-y-auto flex-1 space-y-4 text-sm">
-          {loading ? (
-            <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground">
-              <Loader2 className="w-6 h-6 animate-spin text-primary" />
-              <span className="text-xs">Loading {fallbackTitle}...</span>
-            </div>
-          ) : published && page ? (
-            <>
-              {page.description && (
-                <p className="text-xs text-muted-foreground leading-relaxed border-b border-border pb-3">
-                  {page.description}
-                </p>
-              )}
-              <CmsBlockRenderer blocks={page.blocks} />
-            </>
-          ) : (
-            <div className="p-4 rounded-xl border border-border bg-muted/40 space-y-2 text-xs text-muted-foreground">
-              <p className="font-semibold text-foreground">
-                {fallbackTitle} is currently unavailable.
-              </p>
-              <p className="leading-relaxed">
-                This published document could not be loaded right now. You can also view it directly on the{" "}
-                <Link href={pageHref} className="text-primary font-semibold hover:underline">
-                  {fallbackTitle} page
-                </Link>
-                .
-              </p>
-            </div>
-          )}
-        </div>
-
-        <div className="px-5 py-3 border-t border-border flex items-center justify-between gap-3 bg-muted/20">
+    <ModalShell
+      open
+      onClose={onClose}
+      ariaLabelledBy="legal-modal-title"
+      title={published && page?.title ? page.title : fallbackTitle}
+      closeLabel={`Close ${fallbackTitle}`}
+      maxWidthClass="max-w-2xl"
+      bodyClassName="p-5 space-y-4 text-sm"
+      footerClassName="px-5 py-3 bg-muted/20"
+      footer={
+        <div className="flex items-center justify-between gap-3">
           <Link
             href={pageHref}
             className="min-h-[44px] inline-flex items-center text-xs font-semibold text-primary hover:underline"
@@ -111,8 +70,37 @@ function LegalDocumentModal({
             Close
           </button>
         </div>
-      </div>
-    </div>
+      }
+    >
+      {loading ? (
+        <div className="py-12 flex flex-col items-center justify-center gap-2 text-muted-foreground">
+          <Loader2 className="w-6 h-6 animate-spin text-primary" />
+          <span className="text-xs">Loading {fallbackTitle}...</span>
+        </div>
+      ) : published && page ? (
+        <>
+          {page.description && (
+            <p className="text-xs text-muted-foreground leading-relaxed border-b border-border pb-3">
+              {page.description}
+            </p>
+          )}
+          <CmsBlockRenderer blocks={page.blocks} />
+        </>
+      ) : (
+        <div className="p-4 rounded-xl border border-border bg-muted/40 space-y-2 text-xs text-muted-foreground">
+          <p className="font-semibold text-foreground">
+            {fallbackTitle} is currently unavailable.
+          </p>
+          <p className="leading-relaxed">
+            This published document could not be loaded right now. You can also view it directly on the{" "}
+            <Link href={pageHref} className="text-primary font-semibold hover:underline">
+              {fallbackTitle} page
+            </Link>
+            .
+          </p>
+        </div>
+      )}
+    </ModalShell>
   );
 }
 

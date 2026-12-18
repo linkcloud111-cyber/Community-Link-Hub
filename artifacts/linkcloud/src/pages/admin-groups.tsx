@@ -19,6 +19,8 @@ import {
   getUserProfile,
   getUserGroups,
   blockSubmissionEmailAdmin,
+  runAdminGroupOwnershipMigration,
+  type GroupOwnershipMigrationResponse,
 } from "@/lib/firestore";
 import {
   parseAndValidateTags,
@@ -29,7 +31,14 @@ import {
   trimTagsInputToMax,
   MAX_TAG_LENGTH,
   MIN_GROUP_DESCRIPTION_LENGTH,
+  MIGRATE_OWNERSHIP_CONFIRMATION_PHRASE,
 } from "@/lib/group-validation";
+import { formatIndianNumber } from "@/lib/format";
+import {
+  DEFAULT_ADMIN_PAGE_SIZE,
+  formatSerialNumber,
+  paginateItems,
+} from "@/lib/counting";
 import { validateInviteLink, formatIndianMobileDisplay } from "@/lib/utils";
 import {
   deleteMediaFromCloudinary,
@@ -53,6 +62,7 @@ import {
   AdminModal,
   AdminEmptyState,
   AdminLoadingBox,
+  AdminPagination,
   ADMIN_INPUT_CLASS,
   ADMIN_INPUT_MONO_CLASS,
   ADMIN_TEXTAREA_CLASS,
@@ -119,14 +129,48 @@ export default function AdminGroups() {
 
   const [filter, setFilter] = useState<FilterTab>("all");
   const [search, setSearch] = useState("");
+  const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPage(1);
+  }, [filter, search]);
 
   // Bulk confirmation modal state
   type BulkActionType = "approve" | "reject" | "delete" | "hide" | "unhide" | "feature" | "unfeature" | null;
   const [bulkModalAction, setBulkModalAction] = useState<BulkActionType>(null);
   const [bulkReasonInput, setBulkReasonInput] = useState("");
   const [isProcessingBulk, setIsProcessingBulk] = useState(false);
+
+  // Legacy ownership migration modal state (dry-run -> apply)
+  const [migrationOpen, setMigrationOpen] = useState(false);
+  const [migrationBusy, setMigrationBusy] = useState(false);
+  const [migrationPhrase, setMigrationPhrase] = useState("");
+  const [migrationResult, setMigrationResult] = useState<GroupOwnershipMigrationResponse | null>(null);
+
+  const handleRunOwnershipMigration = async (mode: "dry-run" | "apply") => {
+    setMigrationBusy(true);
+    try {
+      const res = await runAdminGroupOwnershipMigration({
+        mode,
+        ...(mode === "apply" ? { confirmationPhrase: migrationPhrase.trim() } : {}),
+      });
+      setMigrationResult(res);
+      if (!res.success) {
+        toast.error(res.error || "Ownership migration failed.");
+      } else if (mode === "dry-run") {
+        toast.success(`Dry run complete: ${formatIndianNumber(res.groupsNeedingMigration || 0)} group(s) need migration.`);
+      } else {
+        toast.success(`Migrated ${formatIndianNumber(res.migratedCount || 0)} group(s).`);
+        setMigrationPhrase("");
+      }
+    } catch (err: any) {
+      toast.error(err?.message || "Ownership migration request failed.");
+    } finally {
+      setMigrationBusy(false);
+    }
+  };
 
   // Single moderation reason modal state (Reject, Hide, Delete)
   const [moderationPrompt, setModerationPrompt] = useState<{
@@ -682,6 +726,8 @@ export default function AdminGroups() {
     return true;
   });
 
+  const paged = paginateItems(filtered, page, DEFAULT_ADMIN_PAGE_SIZE);
+
   const counts = {
     all: groups.length,
     pending: groups.filter((g) => g.status === "pending").length,
@@ -700,14 +746,28 @@ export default function AdminGroups() {
       icon={ShieldCheck}
       activeTab="groups"
       actions={
-        <AdminActionButton
-          variant="secondary"
-          icon={Download}
-          onClick={handleExportCSV}
-          title="Export filtered groups to CSV"
-        >
-          Export CSV
-        </AdminActionButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <AdminActionButton
+            variant="secondary"
+            icon={Shield}
+            onClick={() => {
+              setMigrationOpen(true);
+              setMigrationResult(null);
+              setMigrationPhrase("");
+            }}
+            title="Inspect and move legacy ownership fields off public group documents"
+          >
+            Ownership Migration
+          </AdminActionButton>
+          <AdminActionButton
+            variant="secondary"
+            icon={Download}
+            onClick={handleExportCSV}
+            title="Export filtered groups to CSV"
+          >
+            Export CSV
+          </AdminActionButton>
+        </div>
       }
       navStats={{ pendingGroups: counts.pending }}
     >
@@ -841,13 +901,20 @@ export default function AdminGroups() {
           <AdminEmptyState icon={Filter} message="No groups match your current filter." />
         ) : (
           <div className="space-y-3">
-            {filtered.map((group) => {
+            {paged.items.map((group, idx) => {
               const isSelected = selectedIds.includes(group.id);
               const isBusy = actionLoading === group.id;
+              const serialNo = formatSerialNumber(paged.page, paged.pageSize, idx);
 
               return (
                 <AdminRow key={group.id} highlighted={isSelected}>
                   <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <span
+                      title="Sr. No."
+                      className="mt-2.5 min-w-[2rem] text-xs font-mono text-muted-foreground tabular-nums shrink-0"
+                    >
+                      #{serialNo}
+                    </span>
                     <button
                       type="button"
                       onClick={() => toggleSelect(group.id)}
@@ -1070,6 +1137,15 @@ export default function AdminGroups() {
             })}
           </div>
         )}
+        <AdminPagination
+          page={paged.page}
+          totalPages={paged.totalPages}
+          totalItems={paged.totalItems}
+          startItem={paged.startItem}
+          endItem={paged.endItem}
+          onPageChange={setPage}
+          itemLabel="groups"
+        />
       </AdminCard>
 
       {/* Modal: View Group Details */}
@@ -2143,6 +2219,140 @@ export default function AdminGroups() {
         loading={blockingEmail}
         onConfirm={handleConfirmBlockEmail}
       />
+
+      <AdminModal
+        open={migrationOpen}
+        onClose={() => {
+          if (!migrationBusy) setMigrationOpen(false);
+        }}
+        title="Legacy Group Ownership Migration"
+        icon={Shield}
+      >
+        <div className="space-y-4">
+          <p className="text-sm text-muted-foreground">
+            Firestore Security Rules cannot hide individual fields inside a readable document. New
+            submissions no longer store ownership keys on public group records. Run a dry run first
+            to inspect legacy documents, then apply to backfill{" "}
+            <span className="font-mono text-foreground">groupOwnership</span> and delete legacy keys.
+          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <AdminActionButton
+              variant="secondary"
+              loading={migrationBusy}
+              onClick={() => handleRunOwnershipMigration("dry-run")}
+            >
+              Run Dry Run
+            </AdminActionButton>
+          </div>
+
+          {migrationResult && (
+            <div className="rounded-lg border border-border bg-muted/40 p-3 text-sm space-y-2">
+              {migrationResult.error ? (
+                <p className="text-destructive font-medium">{migrationResult.error}</p>
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 gap-2">
+                    <div>
+                      <span className="text-muted-foreground block text-xs">Scanned</span>
+                      <span className="font-semibold">{formatIndianNumber(migrationResult.scannedCount || 0)}</span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block text-xs">
+                        {migrationResult.mode === "apply" ? "Migrated" : "Needs Migration"}
+                      </span>
+                      <span className="font-semibold">
+                        {formatIndianNumber(
+                          migrationResult.mode === "apply"
+                            ? migrationResult.migratedCount || 0
+                            : migrationResult.groupsNeedingMigration || 0
+                        )}
+                      </span>
+                    </div>
+                    <div>
+                      <span className="text-muted-foreground block text-xs">
+                        {migrationResult.mode === "apply" ? "Backfilled Ownership" : "Missing Ownership Docs"}
+                      </span>
+                      <span className="font-semibold">
+                        {formatIndianNumber(
+                          migrationResult.mode === "apply"
+                            ? migrationResult.backfilledOwnershipCount || 0
+                            : migrationResult.missingOwnershipDocsToBackfill || 0
+                        )}
+                      </span>
+                    </div>
+                    {migrationResult.mode === "apply" && (
+                      <div>
+                        <span className="text-muted-foreground block text-xs">Failed</span>
+                        <span className="font-semibold">{formatIndianNumber(migrationResult.failedCount || 0)}</span>
+                      </div>
+                    )}
+                  </div>
+                  {migrationResult.fieldCounts &&
+                    Object.values(migrationResult.fieldCounts).some((c) => c > 0) && (
+                      <div className="pt-1 border-t border-border">
+                        <span className="text-xs text-muted-foreground block mb-1">Legacy field counts</span>
+                        <div className="flex flex-wrap gap-1.5 text-xs font-mono">
+                          {Object.entries(migrationResult.fieldCounts)
+                            .filter(([, count]) => count > 0)
+                            .map(([key, count]) => (
+                              <span key={key} className="rounded bg-background border border-border px-1.5 py-0.5">
+                                {key}: {formatIndianNumber(count)}
+                              </span>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  {migrationResult.truncated && (
+                    <p className="text-xs text-muted-foreground">
+                      Batch limit reached. Re-run after applying until 0 groups need migration.
+                    </p>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+
+          {migrationResult?.success &&
+            migrationResult.mode === "dry-run" &&
+            (migrationResult.groupsNeedingMigration || 0) > 0 && (
+              <div className="space-y-2 border-t border-border pt-3">
+                <AdminField
+                  label={`Type "${MIGRATE_OWNERSHIP_CONFIRMATION_PHRASE}" to apply`}
+                >
+                  <input
+                    type="text"
+                    value={migrationPhrase}
+                    onChange={(e) => setMigrationPhrase(e.target.value)}
+                    placeholder={MIGRATE_OWNERSHIP_CONFIRMATION_PHRASE}
+                    className={ADMIN_INPUT_MONO_CLASS}
+                    disabled={migrationBusy}
+                  />
+                </AdminField>
+                <div className="flex justify-end">
+                  <AdminActionButton
+                    variant="danger"
+                    loading={migrationBusy}
+                    disabled={migrationPhrase.trim() !== MIGRATE_OWNERSHIP_CONFIRMATION_PHRASE}
+                    onClick={() => handleRunOwnershipMigration("apply")}
+                  >
+                    Apply Migration
+                  </AdminActionButton>
+                </div>
+              </div>
+            )}
+
+          <div className="flex justify-end pt-2 border-t border-border">
+            <AdminActionButton
+              variant="secondary"
+              disabled={migrationBusy}
+              onClick={() => setMigrationOpen(false)}
+            >
+              Close
+            </AdminActionButton>
+          </div>
+        </div>
+      </AdminModal>
     </AdminShell>
   );
 }

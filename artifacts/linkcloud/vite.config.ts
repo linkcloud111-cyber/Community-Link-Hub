@@ -78,6 +78,9 @@ function adminApiPlugin(): Plugin {
             handleAdminReadinessRequest: adminMod.handleAdminReadinessRequest,
             handleAdminMigrationDryRunRequest: adminMod.handleAdminMigrationDryRunRequest,
             handleAdminCleanupUnverifiedRequest: adminMod.handleAdminCleanupUnverifiedRequest,
+            handleAdminMigrateGroupOwnershipRequest: adminMod.handleAdminMigrateGroupOwnershipRequest,
+            handleAdminCountersRecountRequest: adminMod.handleAdminCountersRecountRequest,
+            handleAdminGroupMutateRequest: adminMod.handleAdminGroupMutateRequest,
             handleAdminSettingsGetRequest: adminMod.handleAdminSettingsGetRequest,
             handleAdminSettingsUpdateRequest: adminMod.handleAdminSettingsUpdateRequest,
             handleAdminSettingsResetRequest: adminMod.handleAdminSettingsResetRequest,
@@ -106,6 +109,7 @@ function adminApiPlugin(): Plugin {
             handleAuthDeleteAccount: authMod.handleAuthDeleteAccount,
             handleProfileSyncPhoneRequest: authMod.handleProfileSyncPhoneRequest,
             handleProfileSyncDisplayNameRequest: authMod.handleProfileSyncDisplayNameRequest,
+            handleGroupDetailRequest: groupsMod.handleGroupDetailRequest,
             handleGroupSubmitRequest: groupsMod.handleGroupSubmitRequest,
             handleReportSubmitRequest: groupsMod.handleReportSubmitRequest,
             handleContactSubmitRequest: groupsMod.handleContactSubmitRequest,
@@ -315,6 +319,15 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/cleanup-unverified') {
               return h.handleAdminCleanupUnverifiedRequest(req, res);
             }
+            if (url === '/api/admin/groups/migrate-ownership') {
+              return h.handleAdminMigrateGroupOwnershipRequest(req, res);
+            }
+            if (url === '/api/admin/counters/recount') {
+              return h.handleAdminCountersRecountRequest(req, res);
+            }
+            if (url === '/api/admin/groups/mutate') {
+              return h.handleAdminGroupMutateRequest(req, res);
+            }
             if (url === '/api/auth/check-registration') {
               return h.handleAuthCheckRegistration(req, res);
             }
@@ -350,6 +363,9 @@ function adminApiPlugin(): Plugin {
             }
             if (url === '/api/auth/provision-phone-user') {
               return h.handleAuthProvisionPhoneUser(req, res);
+            }
+            if (url === '/api/groups/detail') {
+              return h.handleGroupDetailRequest(req, res);
             }
             if (url === '/api/groups/submit') {
               return h.handleGroupSubmitRequest(req, res);

@@ -366,7 +366,9 @@ async function main() {
           h1Count,
           heroSkeletons,
           footerSkeletons,
-          hasDefaultHeadline: mainText.includes("Discover & Join India's Best Communities"),
+          hasDefaultHeadline:
+            mainText.includes("Discover & Join Indian Communities") ||
+            mainText.includes("Discover & Join India's Best Communities"),
           has12Platforms: mainText.includes("12 platforms"),
           has28States: mainText.includes("28 states"),
           hasDefaultCopyright: footerText.includes("Built for Indian Communities"),

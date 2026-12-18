@@ -56,7 +56,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   heroButtonText: "Explore Groups",
   heroButtonLink: "/groups",
   footerDescription:
-    "Discover and join India's best online communities across WhatsApp, Telegram, Discord, and more.",
+    "Discover and join public online communities across India on WhatsApp, Telegram, Discord, and more.",
   copyrightText: "© 2026 LinkCloud. Built for Indian Communities.",
   themePolicy: { ...DEFAULT_THEME_POLICY },
   maintenanceMode: false,
@@ -118,13 +118,11 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   metaKeywords:
     "whatsapp groups india, telegram channels india, discord servers india, linkcloud, indian communities",
   canonicalUrl: "",
-  ogTitle: "LinkCloud — Join India's Verified Communities",
-  ogDescription:
-    "Discover active communities across WhatsApp, Telegram, Discord, and regional Indian hubs.",
+  ogTitle: "",
+  ogDescription: "",
   ogImage: "",
-  twitterCardTitle: "LinkCloud — India's Community Directory",
-  twitterCardDescription:
-    "Find verified WhatsApp groups, Telegram channels, and Discord servers across India.",
+  twitterCardTitle: "",
+  twitterCardDescription: "",
   twitterCardImage: "",
   structuredDataJson: JSON.stringify(
     {

@@ -11,12 +11,22 @@ import {
   shouldBypassEdgeMiddleware,
   type EdgeSeoContextInput,
 } from "../src/lib/edge-seo";
-import { buildPublicBootstrapSnapshot } from "../src/lib/public-bootstrap";
+import {
+  buildPublicBootstrapSnapshot,
+  normalizeSettingsVersion,
+} from "../src/lib/public-bootstrap";
 import {
   buildLocationDisabledSets,
   isApprovedPublicActiveGroup,
   type SeoStorageAdapter,
 } from "../src/lib/seo-builder";
+import { CACHE_TTL_MS, EDGE_CACHE_KEYS } from "../src/lib/cache-policy";
+import {
+  peekIsolateCacheValue,
+  primeCachedJson,
+  readCachedJson,
+  resetEdgeMiddlewareCachesForTests,
+} from "./_cache";
 
 export interface PagesEnv extends Env {
   ASSETS?: {
@@ -30,89 +40,7 @@ export interface PagesMiddlewareContext {
   next: () => Promise<Response>;
 }
 
-const EDGE_DATA_TTL_MS = 5 * 60 * 1000;
-
-interface TimedCacheValue<T> {
-  value: T;
-  expiresAt: number;
-}
-
-const memoryCache = new Map<string, TimedCacheValue<any>>();
-
-export function resetEdgeMiddlewareCachesForTests(): void {
-  memoryCache.clear();
-}
-
-function getEdgeCache(): any | null {
-  try {
-    return (globalThis as any)?.caches?.default || null;
-  } catch {
-    return null;
-  }
-}
-
-async function readCachedJson<T>(
-  cacheKey: string,
-  loader: () => Promise<T>,
-  useCaches: boolean,
-  ttlMs = EDGE_DATA_TTL_MS,
-  shouldCache?: (value: T) => boolean
-): Promise<T> {
-  if (!useCaches) {
-    return loader();
-  }
-
-  const now = Date.now();
-  const mem = memoryCache.get(cacheKey);
-  if (mem && mem.expiresAt > now) {
-    return mem.value as T;
-  }
-
-  const edgeCache = getEdgeCache();
-  const edgeCacheReq = edgeCache
-    ? new Request(`https://__lc-edge-cache.local/${encodeURIComponent(cacheKey)}`, {
-        method: "GET",
-      })
-    : null;
-
-  if (edgeCache && edgeCacheReq) {
-    try {
-      const hit = await edgeCache.match(edgeCacheReq);
-      if (hit && hit.ok) {
-        const parsed = (await hit.json()) as T;
-        memoryCache.set(cacheKey, { value: parsed, expiresAt: now + ttlMs });
-        return parsed;
-      }
-    } catch {
-      // ignore Edge Cache read miss
-    }
-  }
-
-  const value = await loader();
-  if (!shouldCache || shouldCache(value)) {
-    memoryCache.set(cacheKey, { value, expiresAt: now + ttlMs });
-
-    if (edgeCache && edgeCacheReq) {
-      try {
-        const ttlSecs = Math.max(30, Math.floor(ttlMs / 1000));
-        await edgeCache.put(
-          edgeCacheReq,
-          new Response(JSON.stringify(value), {
-            status: 200,
-            headers: {
-              "Content-Type": "application/json",
-              "Cache-Control": `public, max-age=${ttlSecs}`,
-            },
-          })
-        );
-      } catch {
-        // ignore Edge Cache write failures
-      }
-    }
-  }
-
-  return value;
-}
+export { resetEdgeMiddlewareCachesForTests };
 
 export function createCfEdgeStorage(env: PagesEnv): SeoStorageAdapter {
   const mergeUnique = (
@@ -230,7 +158,7 @@ export async function handleEdgeMiddlewareRequest(
 
   try {
     const settingsPromise = readCachedJson<{ ok: boolean; value: Record<string, any> | null }>(
-      "settings:site:v2",
+      EDGE_CACHE_KEYS.SETTINGS_SITE,
       async () => {
         try {
           const doc = await storage.getDoc("settings/site");
@@ -241,7 +169,7 @@ export async function handleEdgeMiddlewareRequest(
         }
       },
       useCaches,
-      EDGE_DATA_TTL_MS,
+      CACHE_TTL_MS.EDGE_SETTINGS,
       (res) => res.ok
     );
 
@@ -267,57 +195,94 @@ export async function handleEdgeMiddlewareRequest(
 
     if (isDirectorySnapshotRoute) {
       const isHome = route.kind === "home";
-      const [settingsRes, snapshot] = await Promise.all([
+      const hintedSettings = useCaches
+        ? peekIsolateCacheValue<{ ok: boolean; value: Record<string, any> | null }>(
+            EDGE_CACHE_KEYS.SETTINGS_SITE
+          )
+        : null;
+      const hintedVersion = hintedSettings?.ok
+        ? normalizeSettingsVersion(hintedSettings.value?.updatedAt)
+        : null;
+      const resolveSnapshotKey = (version: string | null) =>
+        isHome
+          ? EDGE_CACHE_KEYS.dirSnapshotHomeVersioned(version)
+          : EDGE_CACHE_KEYS.dirSnapshotVersioned(version);
+      const hintedKey = resolveSnapshotKey(hintedVersion);
+
+      let snapshotFetchedFresh = false;
+      const loadDirectorySnapshot = async () => {
+        snapshotFetchedFresh = true;
+        const [
+          categoriesRes,
+          platformsRes,
+          statesRes,
+          districtsRes,
+          groupsRes,
+          disabledLocRes,
+          faqsRes,
+        ] = await Promise.allSettled([
+          storage.listCollection("categories", 200),
+          storage.listCollection("platforms", 100),
+          storage.listCollection("states", 200),
+          isHome ? Promise.resolve([]) : storage.listCollection("districts", 1500),
+          storage.queryApprovedGroups
+            ? storage.queryApprovedGroups()
+            : storage.listCollection("groups", 500),
+          storage.queryDisabledLocations
+            ? storage.queryDisabledLocations()
+            : Promise.resolve({ states: [], districts: [], cities: [] }),
+          isHome ? storage.listCollection("faqs", 100) : Promise.resolve([]),
+        ]);
+        return {
+          categories: categoriesRes.status === "fulfilled" ? categoriesRes.value : [],
+          platforms: platformsRes.status === "fulfilled" ? platformsRes.value : [],
+          states: statesRes.status === "fulfilled" ? statesRes.value : [],
+          districts: districtsRes.status === "fulfilled" ? districtsRes.value : [],
+          recentGroups: groupsRes.status === "fulfilled" ? groupsRes.value : [],
+          disabledLocations:
+            disabledLocRes.status === "fulfilled"
+              ? disabledLocRes.value
+              : { states: [], districts: [], cities: [] },
+          faqs: faqsRes.status === "fulfilled" ? faqsRes.value : [],
+          groupsOk: groupsRes.status === "fulfilled",
+          faqsOk: isHome && faqsRes.status === "fulfilled",
+          hasAnySuccess:
+            categoriesRes.status === "fulfilled" ||
+            platformsRes.status === "fulfilled" ||
+            statesRes.status === "fulfilled" ||
+            groupsRes.status === "fulfilled",
+        };
+      };
+
+      const [settingsRes, initialSnapshot] = await Promise.all([
         settingsPromise,
         readCachedJson(
-          isHome ? "dir:snapshot:home:v4" : "dir:snapshot:v4",
-          async () => {
-            const [
-              categoriesRes,
-              platformsRes,
-              statesRes,
-              districtsRes,
-              groupsRes,
-              disabledLocRes,
-              faqsRes,
-            ] = await Promise.allSettled([
-              storage.listCollection("categories", 200),
-              storage.listCollection("platforms", 100),
-              storage.listCollection("states", 200),
-              isHome ? Promise.resolve([]) : storage.listCollection("districts", 1500),
-              storage.queryApprovedGroups
-                ? storage.queryApprovedGroups()
-                : storage.listCollection("groups", 500),
-              storage.queryDisabledLocations
-                ? storage.queryDisabledLocations()
-                : Promise.resolve({ states: [], districts: [], cities: [] }),
-              isHome ? storage.listCollection("faqs", 100) : Promise.resolve([]),
-            ]);
-            return {
-              categories: categoriesRes.status === "fulfilled" ? categoriesRes.value : [],
-              platforms: platformsRes.status === "fulfilled" ? platformsRes.value : [],
-              states: statesRes.status === "fulfilled" ? statesRes.value : [],
-              districts: districtsRes.status === "fulfilled" ? districtsRes.value : [],
-              recentGroups: groupsRes.status === "fulfilled" ? groupsRes.value : [],
-              disabledLocations:
-                disabledLocRes.status === "fulfilled"
-                  ? disabledLocRes.value
-                  : { states: [], districts: [], cities: [] },
-              faqs: faqsRes.status === "fulfilled" ? faqsRes.value : [],
-              groupsOk: groupsRes.status === "fulfilled",
-              faqsOk: isHome && faqsRes.status === "fulfilled",
-              hasAnySuccess:
-                categoriesRes.status === "fulfilled" ||
-                platformsRes.status === "fulfilled" ||
-                statesRes.status === "fulfilled" ||
-                groupsRes.status === "fulfilled",
-            };
-          },
+          hintedKey,
+          loadDirectorySnapshot,
           useCaches,
-          EDGE_DATA_TTL_MS,
+          CACHE_TTL_MS.EDGE_DATA,
           (snap) => snap.hasAnySuccess
         ),
       ]);
+      let snapshot = initialSnapshot;
+      const liveVersion = settingsRes.ok
+        ? normalizeSettingsVersion(settingsRes.value?.updatedAt)
+        : null;
+      if (useCaches && liveVersion && liveVersion !== hintedVersion) {
+        const liveKey = resolveSnapshotKey(liveVersion);
+        if (snapshotFetchedFresh && snapshot.hasAnySuccess) {
+          await primeCachedJson(liveKey, snapshot, CACHE_TTL_MS.EDGE_DATA);
+        } else if (!snapshotFetchedFresh) {
+          snapshot = await readCachedJson(
+            liveKey,
+            loadDirectorySnapshot,
+            true,
+            CACHE_TTL_MS.EDGE_DATA,
+            (snap) => snap.hasAnySuccess
+          );
+        }
+      }
+
       settingsOk = settingsRes.ok;
       contextInput.rawSettings = settingsRes.ok ? settingsRes.value : null;
       contextInput.categories = snapshot.categories;
@@ -336,7 +301,7 @@ export async function handleEdgeMiddlewareRequest(
         settingsPromise,
         storage.getDoc(`groups/${route.id}`),
         readCachedJson(
-          "loc:disabled:v1",
+          EDGE_CACHE_KEYS.DISABLED_LOCATIONS,
           async () =>
             storage.queryDisabledLocations
               ? storage.queryDisabledLocations()
@@ -370,7 +335,7 @@ export async function handleEdgeMiddlewareRequest(
       const [settingsRes, cmsData] = await Promise.all([
         settingsPromise,
         readCachedJson(
-          `cms:page:${slug}`,
+          EDGE_CACHE_KEYS.cmsPage(slug),
           async () => {
             const [pageRes, faqsRes] = await Promise.allSettled([
               storage.getDoc(`cms_pages/${slug}`),
@@ -388,6 +353,25 @@ export async function handleEdgeMiddlewareRequest(
       contextInput.rawSettings = settingsRes.ok ? settingsRes.value : null;
       contextInput.cmsPage = cmsData.cmsPage;
       contextInput.faqs = cmsData.faqs;
+    } else if (route.kind === "contact" || route.kind === "complaint") {
+      const slug = route.kind;
+      const [settingsRes, cmsPage] = await Promise.all([
+        settingsPromise,
+        readCachedJson(
+          EDGE_CACHE_KEYS.cmsPage(slug),
+          async () => {
+            try {
+              return await storage.getDoc(`cms_pages/${slug}`);
+            } catch {
+              return null;
+            }
+          },
+          useCaches
+        ),
+      ]);
+      settingsOk = settingsRes.ok;
+      contextInput.rawSettings = settingsRes.ok ? settingsRes.value : null;
+      contextInput.cmsPage = cmsPage;
     } else {
       const settingsRes = await settingsPromise;
       settingsOk = settingsRes.ok;

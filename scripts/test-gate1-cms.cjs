@@ -225,10 +225,10 @@ async function runTests() {
         rSeedDry.status === 200 &&
           rSeedDry.json.dryRun === true &&
           Array.isArray(rSeedDry.json.plan) &&
-          rSeedDry.json.plan.length === 7 &&
+          rSeedDry.json.plan.length === 9 &&
           rSeedDry.json.plan.every((p) => p.willAutoPublish === false) &&
           storage.docs.get("cms_drafts/privacy") === undefined,
-        "Auto Seed Dry-Run: Previews all 7 slugs with zero writes & willAutoPublish=false"
+        "Auto Seed Dry-Run: Previews all 9 slugs with zero writes & willAutoPublish=false"
       );
 
       const rSeedExec = await callApi("/api/admin/cms/seed", {
@@ -239,9 +239,9 @@ async function runTests() {
       check(
         rSeedExec.status === 200 &&
           rSeedExec.json.dryRun === false &&
-          rSeedExec.json.createdCount === 7 &&
+          rSeedExec.json.createdCount === 9 &&
           rSeedExec.json.plan.every((p) => p.willAutoPublish === false),
-        "Auto Seed Execute: Creates starter drafts for 7 missing slugs and auto-publishes 0 legal pages"
+        "Auto Seed Execute: Creates starter drafts for 9 missing slugs and auto-publishes 0 legal pages"
       );
 
       // Verify legal pages remain strictly draft & legacy placeholder was archived as v0
@@ -268,8 +268,8 @@ async function runTests() {
       check(
         rSeedAgain.status === 200 &&
           rSeedAgain.json.createdCount === 0 &&
-          rSeedAgain.json.skippedCount === 7,
-        "Auto Seed Idempotency: Second run preserves all 7 existing pages without overwriting"
+          rSeedAgain.json.skippedCount === 9,
+        "Auto Seed Idempotency: Second run preserves all 9 existing pages without overwriting"
       );
 
       // ── 4. Draft Save, Publish, Re-edit Isolation, Unpublish, Version Restore ──
@@ -508,9 +508,9 @@ async function runTests() {
       });
       check(
         rRefresh.status === 200 &&
-          rRefresh.json.summary.total === 7 &&
+          rRefresh.json.summary.total === 9 &&
           rRefresh.json.summary.published === 1 &&
-          rRefresh.json.summary.draft === 6 &&
+          rRefresh.json.summary.draft === 8 &&
           rRefresh.json.summary.incomplete + rRefresh.json.summary.missing === 0,
         "Refresh / Recheck: Accurately summarizes published/draft/missing counts without mutating data"
       );

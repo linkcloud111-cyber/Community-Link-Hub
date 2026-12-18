@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import type { DashboardTab } from "@/hooks/useDashboardTabs";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
+import { useScrollLock } from "@/lib/scroll-lock";
 import { useAuth } from "@/contexts/AuthContext";
 
 interface DashboardSidebarProps {
@@ -49,11 +50,12 @@ export function DashboardSidebar({
   const closeBtnRef = useRef<HTMLButtonElement | null>(null);
   const wasMobileOpenRef = useRef(false);
 
-  // Lock body scroll, manage drawer focus, and handle ESC key when mobile drawer is open
+  useScrollLock(isMobileOpen);
+
+  // Manage drawer focus and handle ESC key when mobile drawer is open
   useEffect(() => {
     if (isMobileOpen) {
       wasMobileOpenRef.current = true;
-      document.body.style.overflow = "hidden";
       requestAnimationFrame(() => closeBtnRef.current?.focus());
       const handleKeyDown = (e: KeyboardEvent) => {
         if (e.key === "Escape" && onCloseMobile) {
@@ -62,11 +64,9 @@ export function DashboardSidebar({
       };
       window.addEventListener("keydown", handleKeyDown);
       return () => {
-        document.body.style.overflow = "";
         window.removeEventListener("keydown", handleKeyDown);
       };
     } else {
-      document.body.style.overflow = "";
       if (wasMobileOpenRef.current) {
         wasMobileOpenRef.current = false;
         document.getElementById("mobile-header-drawer-toggle")?.focus();
@@ -293,21 +293,21 @@ export function DashboardSidebar({
           isCollapsed ? "w-16" : "w-64"
         }`}
       >
-        <div className="sticky top-20 h-[calc(100vh-6rem)] w-full">{getSidebarBody(false)}</div>
+        <div className="sticky top-20 lc-sidebar-sticky-h w-full">{getSidebarBody(false)}</div>
       </aside>
 
       {/* Mobile Drawer Overlay (< 1024px / lg:hidden) */}
       {isMobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Navigation Menu">
-          {/* Backdrop (z-40) */}
+        <div className="fixed inset-0 z-[60] lg:hidden overflow-hidden overscroll-contain" role="dialog" aria-modal="true" aria-label="Navigation Menu">
+          {/* Backdrop */}
           <div
             className="fixed inset-0 bg-slate-900/60 backdrop-blur-sm transition-opacity"
             onClick={onCloseMobile}
             aria-hidden="true"
           />
 
-          {/* Drawer Panel (z-50, anchored to right side) */}
-          <div className="fixed inset-y-0 right-0 z-50 w-80 max-w-[85vw] h-full shadow-2xl animate-in slide-in-from-right duration-200 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pl-2 pr-[calc(0.75rem+env(safe-area-inset-right,0px))]">
+          {/* Drawer Panel (anchored to right side) */}
+          <div className="fixed inset-y-0 right-0 z-10 w-80 max-w-[85vw] h-full shadow-2xl animate-in slide-in-from-right duration-200 pt-[calc(0.75rem+env(safe-area-inset-top,0px))] pb-[calc(0.75rem+env(safe-area-inset-bottom,0px))] pl-2 pr-[calc(0.75rem+env(safe-area-inset-right,0px))] overscroll-contain">
             {getSidebarBody(true)}
           </div>
         </div>

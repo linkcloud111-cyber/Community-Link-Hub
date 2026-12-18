@@ -3,6 +3,7 @@ import { firestoreGetDoc, firestoreSetDoc } from "../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
 import { validateAdminSettingsPayload } from "../../../src/lib/settings-validation";
 import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
+import { invalidateCfSettingsCaches } from "../../_cache";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -101,10 +102,16 @@ async function handleUpdateSettings(context: {
       false
     );
 
-    const { purgeCfSitemapEdgeCache } = await import("../../sitemap.xml");
-    const { invalidateCfRobotsCache } = await import("../../robots.txt");
-    invalidateCfRobotsCache();
-    await purgeCfSitemapEdgeCache(request.url);
+    // 3. Best-effort cache invalidation (current isolate + current POP); never fails a saved write
+    try {
+      await invalidateCfSettingsCaches(request.url);
+    } catch (cacheErr: unknown) {
+      const errName =
+        cacheErr && typeof cacheErr === "object" && "name" in cacheErr
+          ? String((cacheErr as { name?: unknown }).name || "Error")
+          : "Error";
+      console.warn(`[Admin Settings] Non-fatal cache invalidation failure: ${errName}`);
+    }
 
     return jsonResponse({
       success: true,

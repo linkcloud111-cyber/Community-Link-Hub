@@ -22,10 +22,16 @@ import {
   AdminField,
   AdminModal,
   AdminLoadingBox,
+  AdminPagination,
   ADMIN_SELECT_CLASS,
   ADMIN_TEXTAREA_CLASS,
   adminButtonClasses,
 } from "@/components/admin/AdminConsoleUI";
+import {
+  DEFAULT_ADMIN_PAGE_SIZE,
+  formatSerialNumber,
+  paginateItems,
+} from "@/lib/counting";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import {
@@ -65,6 +71,16 @@ export default function AdminContacts() {
   const [loading, setLoading] = useState(true);
   const [contactFilter, setContactFilter] = useState<ContactFilter>("all");
   const [complaintFilter, setComplaintFilter] = useState<ComplaintFilter>("all");
+  const [messagesPage, setMessagesPage] = useState(1);
+  const [complaintsPage, setComplaintsPage] = useState(1);
+
+  useEffect(() => {
+    setMessagesPage(1);
+  }, [contactFilter, activeTab]);
+
+  useEffect(() => {
+    setComplaintsPage(1);
+  }, [complaintFilter, activeTab]);
   const [deleteConfirm, setDeleteConfirm] = useState<{
     id: string;
     type: "message" | "complaint";
@@ -222,6 +238,8 @@ export default function AdminContacts() {
     (c) => complaintFilter === "all" || c.status === complaintFilter
   );
   const unreadCount = messages.filter((m) => m.status === "unread").length;
+  const pagedMessages = paginateItems(filteredMessages, messagesPage, DEFAULT_ADMIN_PAGE_SIZE);
+  const pagedComplaints = paginateItems(filteredComplaints, complaintsPage, DEFAULT_ADMIN_PAGE_SIZE);
 
   return (
     <AdminShell
@@ -294,10 +312,16 @@ export default function AdminContacts() {
             />
           ) : (
             <div className="space-y-3">
-              {filteredMessages.map((msg) => (
+              {pagedMessages.items.map((msg, idx) => (
                 <AdminRow key={msg.id} highlighted={msg.status === "unread"}>
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        title="Sr. No."
+                        className="text-xs font-mono text-muted-foreground tabular-nums"
+                      >
+                        #{formatSerialNumber(pagedMessages.page, pagedMessages.pageSize, idx)}
+                      </span>
                       <AdminBadge
                         variant={
                           msg.status === "unread"
@@ -386,6 +410,15 @@ export default function AdminContacts() {
               ))}
             </div>
           )}
+          <AdminPagination
+            page={pagedMessages.page}
+            totalPages={pagedMessages.totalPages}
+            totalItems={pagedMessages.totalItems}
+            startItem={pagedMessages.startItem}
+            endItem={pagedMessages.endItem}
+            onPageChange={setMessagesPage}
+            itemLabel="messages"
+          />
         </AdminCard>
       ) : (
         <AdminCard className="space-y-4">
@@ -426,10 +459,16 @@ export default function AdminContacts() {
             />
           ) : (
             <div className="space-y-3">
-              {filteredComplaints.map((comp) => (
+              {pagedComplaints.items.map((comp, idx) => (
                 <AdminRow key={comp.id} highlighted={comp.status === "pending"}>
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        title="Sr. No."
+                        className="text-xs font-mono text-muted-foreground tabular-nums"
+                      >
+                        #{formatSerialNumber(pagedComplaints.page, pagedComplaints.pageSize, idx)}
+                      </span>
                       <AdminBadge
                         variant={
                           comp.status === "pending"
@@ -513,6 +552,15 @@ export default function AdminContacts() {
               ))}
             </div>
           )}
+          <AdminPagination
+            page={pagedComplaints.page}
+            totalPages={pagedComplaints.totalPages}
+            totalItems={pagedComplaints.totalItems}
+            startItem={pagedComplaints.startItem}
+            endItem={pagedComplaints.endItem}
+            onPageChange={setComplaintsPage}
+            itemLabel="complaints"
+          />
         </AdminCard>
       )}
 

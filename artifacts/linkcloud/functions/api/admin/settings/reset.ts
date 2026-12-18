@@ -9,6 +9,7 @@ import {
   verifyRestoredSiteDoc,
 } from "../../../../src/lib/reset-manifest";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
+import { invalidateCfSettingsCaches } from "../../../_cache";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -126,14 +127,15 @@ export async function onRequestPost(context: {
     const afterDoc = await firestoreGetDoc("settings/site", env);
     const verification = verifyRestoredSiteDoc(afterDoc, plan.targetKeys);
 
-    // Purge edge/isolate caches regardless because settings/site was patched
+    // Purge edge/isolate caches regardless because settings/site was patched (non-fatal)
     try {
-      const { purgeCfSitemapEdgeCache } = await import("../../../sitemap.xml");
-      const { invalidateCfRobotsCache } = await import("../../../robots.txt");
-      invalidateCfRobotsCache();
-      await purgeCfSitemapEdgeCache(request.url);
-    } catch {
-      // Non-fatal cache purge warning
+      await invalidateCfSettingsCaches(request.url);
+    } catch (cacheErr: unknown) {
+      const errName =
+        cacheErr && typeof cacheErr === "object" && "name" in cacheErr
+          ? String((cacheErr as { name?: unknown }).name || "Error")
+          : "Error";
+      console.warn(`[Admin Settings Reset] Non-fatal cache invalidation failure: ${errName}`);
     }
 
     if (!verification.passed) {

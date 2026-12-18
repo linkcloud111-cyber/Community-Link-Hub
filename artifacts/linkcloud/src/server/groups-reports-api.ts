@@ -35,8 +35,10 @@ import {
   hasHoneypotTripped,
   isRecordDisabled,
   isSubmissionEmailBlocked,
+  normalizeLegacyTagsArray,
   normalizePlatformKey,
   sha256Hex,
+  toPublicGroupDto,
   validateComplaintPayload,
   validateContactPayload,
   validateFullName,
@@ -50,6 +52,8 @@ import { invalidateNodeSeoCaches } from "./seo-endpoints.ts";
 import { resolveServerWebmasterUid, isConfiguredServerWebmasterUid } from "../lib/webmaster-config.ts";
 import { buildCorsHeaders } from "../lib/cors-config.ts";
 import { consumeVisitorTurnstileGrant } from "./media-core.ts";
+import { computeGroupCounterDeltas } from "../lib/counting.ts";
+import { applyCounterDeltasNonNegative } from "./group-counters-core.ts";
 
 const TURNSTILE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FRIENDLY_VISITOR_UNAVAILABLE_MSG =
@@ -728,6 +732,35 @@ export async function handleGroupSubmitRequest(
     }
     await batch.commit();
 
+    const createDeltas = computeGroupCounterDeltas(null, {
+      id: groupId,
+      status: safeStatus,
+      hidden: false,
+      categoryId,
+      platform,
+      state,
+      district,
+      city,
+      ownerUid: isVisitor ? "" : uid,
+    });
+    await applyCounterDeltasNonNegative(
+      {
+        getDoc: async (docPath) => {
+          const snap = await firestore.doc(docPath).get();
+          return snap.exists ? ((snap.data() || {}) as Record<string, any>) : null;
+        },
+        setDocMerge: async (docPath, data) => {
+          await firestore.doc(docPath).set(data, { merge: true });
+        },
+        listCollection: async (col, maxDocs) => {
+          const snap = await firestore.collection(col).limit(maxDocs).get();
+          return snap.docs.map((d) => ({ ...(d.data() || {}), id: d.id }));
+        },
+      },
+      createDeltas,
+      new Date().toISOString()
+    ).catch(() => {});
+
     if (isVisitor) {
       const appUrl =
         process.env.APP_URL ||
@@ -1332,3 +1365,161 @@ export async function handleComplaintSubmitRequest(
     );
   }
 }
+
+export async function handleGroupDetailRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "GET") {
+    sendJson(res, { success: false, error: "Method not allowed. Use GET." }, 405, req);
+    return;
+  }
+
+  let groupId = "";
+  try {
+    const parsed = new URL(req.url || "/", "http://localhost");
+    groupId = (parsed.searchParams.get("id") || "").trim();
+  } catch {
+    sendJson(res, { success: false, error: "Invalid request URL." }, 400, req);
+    return;
+  }
+  if (!/^[A-Za-z0-9_-]{2,128}$/.test(groupId)) {
+    sendJson(res, { success: false, error: "Invalid group identifier." }, 400, req);
+    return;
+  }
+
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(res, { success: false, code: "SERVICE_UNAVAILABLE", error: "Group detail service unavailable." }, 503, req);
+    return;
+  }
+
+  const authHeader = typeof req.headers.authorization === "string" ? req.headers.authorization : "";
+  let callerUid = "";
+  if (authHeader) {
+    if (!authHeader.startsWith("Bearer ")) {
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(res, { success: false, error: "Invalid authentication token." }, 401, req);
+      return;
+    }
+    const idToken = authHeader.slice(7).trim();
+    if (!idToken || idToken.split(".").length !== 3) {
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(res, { success: false, error: "Invalid authentication token." }, 401, req);
+      return;
+    }
+    try {
+      const decoded = await getAuth(app).verifyIdToken(idToken);
+      callerUid = decoded.uid;
+    } catch {
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401, req);
+      return;
+    }
+  }
+
+  try {
+    const firestore = getFirestore(app);
+    const [groupSnap, ownSnap, siteSnap, userSnap, wmSnap] = await Promise.all([
+      firestore.collection("groups").doc(groupId).get(),
+      callerUid ? firestore.collection("groupOwnership").doc(groupId).get().catch(() => null) : Promise.resolve(null),
+      firestore.collection("settings").doc("site").get().catch(() => null),
+      callerUid ? firestore.collection("users").doc(callerUid).get().catch(() => null) : Promise.resolve(null),
+      callerUid ? firestore.collection("webmaster").doc(callerUid).get().catch(() => null) : Promise.resolve(null),
+    ]);
+
+    if (!groupSnap.exists) {
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(res, { success: false, error: "Community not found." }, 404, req);
+      return;
+    }
+
+    const groupDoc = (groupSnap.data() || {}) as Record<string, any>;
+    const ownDoc = ownSnap && ownSnap.exists ? ((ownSnap.data() || {}) as Record<string, any>) : null;
+    const siteSettings = siteSnap && siteSnap.exists ? ((siteSnap.data() || {}) as Record<string, any>) : null;
+    const userDoc = userSnap && userSnap.exists ? ((userSnap.data() || {}) as Record<string, any>) : null;
+    const wmDoc = wmSnap && wmSnap.exists ? ((wmSnap.data() || {}) as Record<string, any>) : null;
+
+    const isWebmaster = Boolean(
+      callerUid &&
+        (isConfiguredServerWebmasterUid(callerUid, process.env as any) ||
+          userDoc?.role === "webmaster" ||
+          (wmDoc && wmDoc.active !== false))
+    );
+
+    const legacyUid = String(
+      groupDoc.submittedBy ||
+        groupDoc.submitterUid ||
+        groupDoc.ownerUid ||
+        groupDoc.ownerId ||
+        groupDoc.userId ||
+        ""
+    ).trim();
+    const resolvedOwnerUid = String(ownDoc?.submittedBy || ownDoc?.ownerUid || legacyUid || "").trim();
+    const isOwner = Boolean(callerUid && resolvedOwnerUid && resolvedOwnerUid !== "deleted" && resolvedOwnerUid === callerUid);
+
+    const isApprovedPublic = groupDoc.status === "approved" && groupDoc.hidden !== true;
+    const directoryPaused = siteSettings?.publicDirectoryEnabled === false;
+
+    if ((!isApprovedPublic || directoryPaused) && !isOwner && !isWebmaster) {
+      res.setHeader("Cache-Control", "no-store");
+      sendJson(res, { success: false, restricted: true, error: "Access restricted." }, 403, req);
+      return;
+    }
+
+    const normalizedRaw = {
+      ...groupDoc,
+      id: groupDoc.id || groupId,
+      tags: normalizeLegacyTagsArray(groupDoc.tags),
+      linkStatus:
+        typeof groupDoc.linkStatus === "string" && groupDoc.linkStatus.trim().toLowerCase() === "inactive"
+          ? "inactive"
+          : "active",
+    };
+
+    const viewerRole: "public" | "owner" | "webmaster" = isWebmaster
+      ? "webmaster"
+      : isOwner
+        ? "owner"
+        : "public";
+
+    const dto = toPublicGroupDto(normalizedRaw, {
+      includeOwnerStatus: viewerRole === "owner" || viewerRole === "webmaster",
+    });
+
+    const payload: Record<string, any> = {
+      success: true,
+      viewerRole,
+      isOwner,
+      group: dto,
+    };
+
+    if (isWebmaster) {
+      payload.ownership = {
+        groupId,
+        submittedBy: resolvedOwnerUid === "deleted" ? "" : resolvedOwnerUid,
+        submittedByName: String(ownDoc?.submittedByName || groupDoc.submittedByName || "").trim(),
+        submittedByEmail: String(ownDoc?.submittedByEmail || groupDoc.submittedByEmail || "").trim(),
+        submitterType:
+          ownDoc?.submitterType === "visitor" || groupDoc.submitterType === "visitor" || !resolvedOwnerUid
+            ? "visitor"
+            : "user",
+      };
+    }
+
+    res.setHeader("Cache-Control", callerUid ? "private, no-store" : "public, max-age=30, stale-while-revalidate=120");
+    res.setHeader("Vary", "Authorization");
+    sendJson(res, payload, 200, req);
+  } catch (err: any) {
+    console.error("[Node Groups] Detail error:", err?.name || "Error");
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(res, { success: false, error: "Failed to load community details." }, 500, req);
+  }
+}
+

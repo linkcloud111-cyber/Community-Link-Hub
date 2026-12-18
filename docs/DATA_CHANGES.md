@@ -55,6 +55,9 @@ Every server endpoint that mutates an existing document emits an `audit_logs` re
 | `POST /api/admin/users/reject-deletion` | `deletionRequests/*` | `audit_logs` entry |
 | `POST /api/admin/users/unlock-throttle` | `authThrottle/*` | `audit_logs` entry |
 | `POST /api/admin/cleanup-unverified` | expired unverified `users/*`, `usernameRegistry/*`, expired suspensions, `email_queue/*` | `audit_logs` entry (uses existing `CRON_SECRET`) |
+| `POST /api/admin/groups/migrate-ownership` | `groupOwnership/{id}`, strips legacy ownership keys from `groups/{id}` | via `runGroupOwnershipMigrationCore` (`GROUP_OWNERSHIP_MIGRATION_APPLIED`) -> `audit_logs` |
+| `POST /api/admin/groups/mutate` | `groups/{id}`, `groupOwnership/{id}` (on delete), `counters/groups_summary`, taxonomy/location/user `groupCount` | via `runAdminGroupMutateCore` (`ADMIN_GROUP_MUTATION`) -> `audit_logs` |
+| `POST /api/admin/counters/recount` | `counters/groups_summary`, drifted `categories`/`platforms`/`states`/`districts`/`cities`/`users` `groupCount` | via `runAdminCountersRecountCore` (`COUNTER_RECOUNT_APPLIED`) -> `audit_logs` |
 | `POST/PUT/DELETE /api/admin/email-templates` | `emailTemplates/*` | via `saveManagedEmailTemplate` / `resetManagedEmailTemplate` in `mail-core.ts` -> `audit_logs` |
 | `POST /api/profile/sync-display-name` *(added in G3)* | Firebase Auth + `users/{uid}` | `USER_DISPLAY_NAME_UPDATED` -> `audit_logs` + `auth_event_logs` |
 | `POST /api/profile/sync-phone` | `users/{uid}`, `mobileIndex/*` | `audit_logs` entry |
@@ -93,6 +96,26 @@ Currently `groups` `allow get` blocks hidden groups (`hidden != true`), all new 
 
 - No standalone script required. On the next Webmaster save (or initial read normalization), `computeMissingSettingsDefaults` fills missing keys — including nested `emailQuotaSettings` — without overwriting existing saved values.
 - **Rollback:** Restore prior values from the `audit_logs` diff or re-save the previous configuration in **Settings & SEO**.
+
+### 4.5 Legacy Group Ownership Field Migration (`groups/{id}` -> `groupOwnership/{id}`)
+
+Firestore Security Rules cannot hide individual fields inside a readable document. New submissions no longer write `submittedBy` or any other ownership key onto publicly readable `groups/{id}` documents (and public APIs/client DTOs strip them via `toPublicGroupDto`). However, **any pre-existing legacy `groups/{id}` document still containing the 11 fields below remains readable via direct Firestore client reads until the owner executes this migration**:
+
+`submittedBy`, `submittedByName`, `submittedByEmail`, `submittedByPhone`, `submitterUid`, `userId`, `ownerId`, `ownerUid`, `authorName`, `authorAccountUid`, `authorFirebaseUid`.
+
+- **Where:** **Webmaster Console -> Groups -> Ownership Migration** (calls `POST /api/admin/groups/migrate-ownership`, backed by `src/server/group-ownership-migration-core.ts`).
+- **Dry-run:** Click **Run Dry Run** first. Review `scannedCount`, `groupsNeedingMigration`, `missingOwnershipDocsToBackfill`, per-field counts, and sample group IDs (zero raw emails or UIDs are returned, and **zero documents are written**).
+- **Apply:** Type the exact confirmation phrase `MIGRATE GROUP OWNERSHIP` and click **Apply Migration**. For each candidate group, the server **first** backfills `groupOwnership/{id}` (preserving existing ownership values if already present), **then** deletes the 11 legacy keys from `groups/{id}` (using Firestore REST `updateMask` field removal on Cloudflare or `FieldValue.delete()` on Node), records `GROUP_OWNERSHIP_MIGRATION_APPLIED` in `audit_logs`, and invalidates directory caches. If `truncated: true`, run again until `groupsNeedingMigration === 0`.
+- **Rollback:** Because `groupOwnership/{id}` is written before any field is removed, the owner can restore `submittedBy` (and any needed fields) from `groupOwnership/{id}` or a pre-migration Firestore export. (Do not re-add PII fields back onto public `groups/{id}` unless reverting to an older release.)
+
+### 4.6 Directory Counter Recount & Reconciliation (`counters/groups_summary` & `groupCount`)
+
+All lifecycle counter transitions use `src/lib/counting.ts` (`GROUP_STATE_TRANSITION_TABLE`, `computeGroupCounterDeltas`) and non-negative clamping (`clampNonNegative`). Existing pre-Fixpack documents may have drifted or `0` stored `groupCount` values until reconciled.
+
+- **Where:** **Webmaster Console -> Overview -> Recount Counters** (calls `POST /api/admin/counters/recount`, backed by `src/server/group-counters-core.ts`).
+- **Dry-run:** Click **Run Dry Run** first. Inspect `scannedGroups`, `totalDrifted`, and `countsByCollection` (`categories`, `platforms`, `states`, `districts`, `cities`, `users`). **Zero documents are written during dry-run**, and raw user emails are never included in the response.
+- **Apply:** Type the exact confirmation phrase `APPLY COUNTER RECOUNT` and click **Apply Recount**. Only drifted documents (including negative or non-finite stored counters) are updated to their exact recomputed non-negative counts (`>= 0`), `COUNTER_RECOUNT_APPLIED` is recorded in `audit_logs`, directory edge caches are invalidated, and Overview stats refresh immediately.
+- **Rollback:** Counter values are strictly derived from live `groups` + `groupOwnership` documents and can be re-derived safely at any time by re-running the recount (or restored from a pre-apply Firestore export if needed).
 
 ---
 

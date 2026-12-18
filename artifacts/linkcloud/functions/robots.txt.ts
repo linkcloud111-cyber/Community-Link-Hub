@@ -3,14 +3,9 @@ import {
   buildStaticRobotsResult,
   type SeoStorageAdapter,
 } from "../src/lib/seo-builder";
+import { CACHE_CONTROL_HEADERS } from "../src/lib/cache-policy";
 
-export function invalidateCfRobotsCache(): void {
-  // No-op: /robots.txt is static and stateless with zero Firestore/edge-cache state
-}
-
-export function resetCfRobotsCacheForTests(): void {
-  // No-op: preserved for backwards test compatibility
-}
+export { invalidateCfRobotsCache, resetCfRobotsCacheForTests } from "./_cache";
 
 /**
  * Cloudflare Pages Function handler for /robots.txt (routed via _routes.json).
@@ -42,7 +37,7 @@ export async function handleCfRobotsRequest(
     status: 200,
     headers: {
       "Content-Type": "text/plain; charset=utf-8",
-      "Cache-Control": "public, max-age=3600, stale-while-revalidate=86400",
+      "Cache-Control": CACHE_CONTROL_HEADERS.ROBOTS,
     },
   });
 }

@@ -83,10 +83,16 @@ import {
   AdminField,
   AdminLoadingBox,
   AdminModal,
+  AdminPagination,
   AdminRow,
   AdminStatCard,
   AdminSubTabs,
 } from "@/components/admin/AdminConsoleUI";
+import {
+  DEFAULT_ADMIN_PAGE_SIZE,
+  formatSerialNumber,
+  paginateItems,
+} from "@/lib/counting";
 import { AdminShell } from "@/components/admin/AdminShell";
 
 export default function AdminUsers() {
@@ -102,7 +108,12 @@ export default function AdminUsers() {
   const [statusFilter, setStatusFilter] = useState<string>("all");
   const [stateFilter, setStateFilter] = useState<string>("all");
   const [districtFilter, setDistrictFilter] = useState<string>("all");
+  const [page, setPage] = useState(1);
   const [updating, setUpdating] = useState<string | null>(null);
+
+  useEffect(() => {
+    setPage(1);
+  }, [search, statusFilter, stateFilter, districtFilter]);
 
   // User detail drawer modal
   const [viewUser, setViewUser] = useState<UserProfile | null>(null);
@@ -878,6 +889,8 @@ export default function AdminUsers() {
     return true;
   });
 
+  const pagedUsers = paginateItems(filteredUsers, page, DEFAULT_ADMIN_PAGE_SIZE);
+
   const pendingDeletions = deletions.filter((d) => d.status === "pending");
   const activeCount = users.filter(
     (u) => !u.status || u.status === "active"
@@ -1073,15 +1086,22 @@ export default function AdminUsers() {
             />
           ) : (
             <div className="space-y-3">
-              {filteredUsers.map((u) => {
+              {pagedUsers.items.map((u, idx) => {
                 const self = isSelf(u.uid);
                 const isSuspended = u.status === "suspended";
                 const isBanned = u.status === "banned";
                 const isDeleted = u.status === "deleted";
+                const serialNo = formatSerialNumber(pagedUsers.page, pagedUsers.pageSize, idx);
 
                 return (
                   <AdminRow key={u.uid} highlighted={self}>
                     <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <span
+                        title="Sr. No."
+                        className="min-w-[2rem] text-xs font-mono text-muted-foreground tabular-nums shrink-0"
+                      >
+                        #{serialNo}
+                      </span>
                       <div className="w-10 h-10 rounded-full bg-muted border border-border flex items-center justify-center font-semibold text-xs uppercase overflow-hidden shrink-0">
                         {u.photoURL ? (
                           <img
@@ -1333,6 +1353,15 @@ export default function AdminUsers() {
               })}
             </div>
           )}
+          <AdminPagination
+            page={pagedUsers.page}
+            totalPages={pagedUsers.totalPages}
+            totalItems={pagedUsers.totalItems}
+            startItem={pagedUsers.startItem}
+            endItem={pagedUsers.endItem}
+            onPageChange={setPage}
+            itemLabel="users"
+          />
         </AdminCard>
       )}
 

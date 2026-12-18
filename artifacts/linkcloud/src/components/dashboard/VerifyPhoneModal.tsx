@@ -8,6 +8,7 @@ import { validateNewMobile, cleanMobileInput, formatIndianMobileDisplay } from "
 import { sendPhoneLinkOTP, linkMobileWithOTP } from "@/lib/auth";
 import { syncUserPhoneBackend } from "@/lib/firestore";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { useScrollLock } from "@/lib/scroll-lock";
 import {
   MS_PER_SECOND,
   OTP_LENGTH,
@@ -33,6 +34,7 @@ export function VerifyPhoneModal({
   profile,
   onSuccess,
 }: VerifyPhoneModalProps) {
+  useScrollLock(isOpen);
   const currentPhone = profile?.phone || user?.phoneNumber || "";
   const activeAuthUser = user || auth.currentUser;
   const isPasswordUser = Boolean(
@@ -291,7 +293,7 @@ export function VerifyPhoneModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4">
+    <div className="fixed inset-0 z-[60] flex items-center justify-center p-3 sm:p-4 overflow-hidden overscroll-contain">
       {/* Invisible reCAPTCHA container for Phone Auth */}
       <div id="phone-modal-recaptcha"></div>
 
@@ -306,7 +308,7 @@ export function VerifyPhoneModal({
         role="dialog"
         aria-modal="true"
         aria-labelledby="lc_verify_phone_title"
-        className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl overflow-hidden z-10 p-5 sm:p-6 space-y-4 max-h-[92vh] overflow-y-auto animate-in fade-in zoom-in-95 duration-150"
+        className="relative w-full max-w-md bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl shadow-xl z-10 p-5 sm:p-6 space-y-4 lc-modal-panel-h overflow-y-auto overscroll-contain animate-in fade-in zoom-in-95 duration-150"
       >
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-slate-100 dark:border-slate-800">

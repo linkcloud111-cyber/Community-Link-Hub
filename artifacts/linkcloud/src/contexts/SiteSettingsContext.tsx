@@ -8,7 +8,11 @@ import {
   normalizeSiteSettings,
   resolveSubmissionMode,
 } from "@/lib/default-site-settings";
-import { readPublicBootstrapSnapshot } from "@/lib/public-bootstrap";
+import {
+  normalizeSettingsVersion,
+  readPublicBootstrapSnapshot,
+  shouldAcceptIncomingSettings,
+} from "@/lib/public-bootstrap";
 import {
   DEFAULT_THEME_POLICY,
   SITE_SETTINGS_CACHE_KEY,
@@ -113,7 +117,9 @@ function persistSettingsSilently(full: SiteSettings): void {
   if (typeof window === "undefined") return;
   writeCachedThemePolicy(full.themePolicy);
   try {
-    window.localStorage.setItem(SITE_SETTINGS_CACHE_KEY, JSON.stringify(full));
+    const version = normalizeSettingsVersion(full.updatedAt);
+    const serializable = version ? { ...full, updatedAt: version } : full;
+    window.localStorage.setItem(SITE_SETTINGS_CACHE_KEY, JSON.stringify(serializable));
   } catch {
     // Ignore storage quota / privacy mode errors
   }
@@ -143,7 +149,11 @@ function resolveInitialSettingsState(): {
   const bootstrap = readPublicBootstrapSnapshot();
   const cachedSettings = readCachedSettingsObject();
 
-  if (bootstrap?.hasSettings && bootstrap.settings) {
+  if (
+    bootstrap?.hasSettings &&
+    bootstrap.settings &&
+    (!cachedSettings || shouldAcceptIncomingSettings(cachedSettings, bootstrap.settings))
+  ) {
     const merged = normalizeSiteSettings({
       ...(cachedSettings || {}),
       ...bootstrap.settings,
@@ -259,8 +269,12 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
             const incomingPolicy = normalizeThemePolicy(data.themePolicy ?? data.settings);
             setSettings((prev) => {
               const cached = readCachedSettingsObject();
+              const base = cached || prev;
+              if (!shouldAcceptIncomingSettings(base, data.settings)) {
+                return prev;
+              }
               const merged = normalizeSiteSettings({
-                ...(cached || prev),
+                ...base,
                 ...data.settings,
                 themePolicy: incomingPolicy,
               });
@@ -314,7 +328,11 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
       if (e.key === SITE_SETTINGS_CACHE_KEY && e.newValue) {
         try {
           const parsed = JSON.parse(e.newValue);
-          setSettings((prev) => normalizeSiteSettings({ ...prev, ...parsed }));
+          setSettings((prev) =>
+            shouldAcceptIncomingSettings(prev, parsed)
+              ? normalizeSiteSettings({ ...prev, ...parsed })
+              : prev
+          );
         } catch {
           // Ignore malformed storage entry
         }

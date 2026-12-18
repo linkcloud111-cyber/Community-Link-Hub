@@ -46,9 +46,9 @@ async function bundle(relPath, tag, withCfMocks) {
               build.onResolve({ filter: /email-change\/_firestore$/ }, () => ({ path: "fs", namespace: "m" }));
               build.onResolve({ filter: /email-change\/_firebase-admin$/ }, () => ({ path: "fa", namespace: "m" }));
               build.onResolve({ filter: /admin\/_admin-common$/ }, () => ({ path: "ac", namespace: "m" }));
-              build.onResolve({ filter: /sitemap\.xml$/ }, () => ({ path: "sm", namespace: "m" }));
+              build.onResolve({ filter: /_cache$/ }, () => ({ path: "sm", namespace: "m" }));
               build.onLoad({ filter: /.*/, namespace: "m" }, (args) => {
-                if (args.path === "sm") return { contents: "module.exports = { purgeCfSitemapEdgeCache: async () => {} };" };
+                if (args.path === "sm") return { contents: "module.exports = { purgeCfSitemapEdgeCache: async () => {}, invalidateCfDirectoryCaches: async () => {} };" };
                 return { contents: `module.exports = globalThis.__G2_MOCK__.${args.path};` };
               });
             },

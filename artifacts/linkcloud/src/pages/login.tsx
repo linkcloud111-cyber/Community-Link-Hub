@@ -28,6 +28,7 @@ import {
 } from "@/lib/utils";
 import { SmartIdentifierInput } from "@/components/auth/SmartIdentifierInput";
 import { PhoneInput } from "@/components/ui/phone-input";
+import { ModalShell } from "@/components/ui/modal-shell";
 import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
 import {
@@ -1141,25 +1142,18 @@ export default function Login() {
       </div>
 
       {/* FORGOT PASSWORD MODAL */}
-      {forgotModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="forgot-password-title"
-        >
-          <div className="bg-card border border-border rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative animate-in fade-in zoom-in-95">
-            <button
-              type="button"
-              aria-label="Close Reset Password modal"
-              onClick={() => {
-                setForgotModalOpen(false);
-                setForgotSuccess(false);
-              }}
-              className="absolute top-3 right-3 min-h-[44px] min-w-[44px] inline-flex items-center justify-center text-muted-foreground hover:text-foreground rounded-full"
-            >
-              ✕
-            </button>
+      <ModalShell
+        open={forgotModalOpen}
+        onClose={() => {
+          setForgotModalOpen(false);
+          setForgotSuccess(false);
+        }}
+        maxWidthClass="max-w-md"
+        ariaLabelledBy="forgot-password-title"
+        closeLabel="Close Reset Password modal"
+        headerClassName="border-b-0 pb-0 pt-3 px-3 justify-end"
+        bodyClassName="px-6 pb-6 sm:px-8 sm:pb-8 pt-1"
+      >
 
             <div className="text-center mb-6">
               <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-primary/10 text-primary mb-3">
@@ -1251,30 +1245,21 @@ export default function Login() {
                 </button>
               </form>
             )}
-          </div>
-        </div>
-      )}
+      </ModalShell>
 
       {/* FORGOT USERNAME MODAL */}
-      {forgotUidModalOpen && (
-        <div
-          className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="forgot-username-title"
-        >
-          <div className="bg-card border border-border rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative animate-in fade-in zoom-in-95">
-            <button
-              type="button"
-              onClick={() => {
-                setForgotUidModalOpen(false);
-                setForgotUidSuccess(false);
-              }}
-              aria-label="Close Forgot Username modal"
-              className="absolute top-3 right-3 min-w-[44px] min-h-[44px] inline-flex items-center justify-center text-muted-foreground hover:text-foreground rounded-full"
-            >
-              ✕
-            </button>
+      <ModalShell
+        open={forgotUidModalOpen}
+        onClose={() => {
+          setForgotUidModalOpen(false);
+          setForgotUidSuccess(false);
+        }}
+        maxWidthClass="max-w-md"
+        ariaLabelledBy="forgot-username-title"
+        closeLabel="Close Forgot Username modal"
+        headerClassName="border-b-0 pb-0 pt-3 px-3 justify-end"
+        bodyClassName="px-6 pb-6 sm:px-8 sm:pb-8 pt-1"
+      >
 
             <div className="text-center mb-6">
               <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-primary/10 text-primary mb-3">
@@ -1353,21 +1338,18 @@ export default function Login() {
                 </button>
               </form>
             )}
-          </div>
-        </div>
-      )}
+      </ModalShell>
 
       {/* OAUTH DOMAIN NOTICE MODAL */}
-      {oauthModalOpen && (
-        <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4">
-          <div className="bg-card border border-border rounded-3xl p-6 sm:p-8 max-w-md w-full shadow-2xl relative animate-in fade-in zoom-in-95">
-            <button
-              type="button"
-              onClick={() => setOauthModalOpen(false)}
-              className="absolute top-4 right-4 p-2 text-muted-foreground hover:text-foreground rounded-full"
-            >
-              ✕
-            </button>
+      <ModalShell
+        open={oauthModalOpen}
+        onClose={() => setOauthModalOpen(false)}
+        maxWidthClass="max-w-md"
+        ariaLabel="Google Sign-In Domain Notice"
+        closeLabel="Close Google Sign-In Domain Notice modal"
+        headerClassName="border-b-0 pb-0 pt-3 px-3 justify-end"
+        bodyClassName="px-6 pb-6 sm:px-8 sm:pb-8 pt-1"
+      >
 
             <div className="text-center mb-6">
               <div className="inline-flex items-center justify-center w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-600 dark:text-amber-400 mb-3">
@@ -1417,9 +1399,7 @@ export default function Login() {
                 </button>
               </div>
             </div>
-          </div>
-        </div>
-      )}
+      </ModalShell>
     </div>
   );
 }

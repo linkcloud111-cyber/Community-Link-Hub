@@ -3,7 +3,7 @@ import { handleAdminFirestoreError, requireWebmasterAuth } from "../_admin-commo
 import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "../_cms-cf";
 import { handleAdminUnpublishCmsPage } from "../../../../src/server/cms-core";
 import { resolveWebmasterActorEmail } from "../../../../src/lib/webmaster-config";
-import { purgeCfSitemapEdgeCache } from "../../../sitemap.xml";
+import { invalidateCfCmsCaches } from "../../../_cache";
 
 export async function onRequestOptions(context: {
   request: Request;
@@ -32,7 +32,7 @@ export async function onRequestPost(context: {
       body
     );
     if (res.status >= 200 && res.status < 300) {
-      await purgeCfSitemapEdgeCache(context.request.url);
+      await invalidateCfCmsCaches(context.request.url, body?.slug).catch(() => {});
     }
     return cfResultResponse(res, context.request, context.env);
   } catch (err: any) {

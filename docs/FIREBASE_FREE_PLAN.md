@@ -62,7 +62,7 @@ To ensure `%DISPLAY_NAME%` renders reliably in Firebase-native verification and 
   - Bounded `getUserGroups`, `checkDuplicateGroup`, `resolveUserDocRef` (`limit(1)`), `getUserProfileByEmail` (`limit(1)`), `getUserProfileByPhone` (`limit(1)`), duplicate email/phone checks (`limit(5)`), `deletionRequests` (`limit(5)`/`20`), `favorites` (`limit(1)`/`20`/`500`), `getUserContactMessages` (`limit(100)`), `getUserComplaints` (`limit(100)`), `getUserNotifications` (`limit(100)`), unread notifications batch (`limit(200)`), `announcements` `onSnapshot` (`limit(50)`), `getUserEmailHistory` (`limit(50)`), `updateEmailHistoryStatus` (`limit(20)`), district/city fetches & rename cascades (`limit(500)`/`1000`/`1500`), and user phone sync on groups (`limit(500)`).
 - **Edge & API caching:**
   - `/sitemap.xml`: 10-minute isolate + Cloudflare Cache API TTL, plus 24-hour `stale-if-error` fallback.
-  - `/robots.txt`: static `Cache-Control: public, max-age=3600, stale-while-revalidate=86400` (zero Firestore reads).
+  - `/robots.txt`: static `Cache-Control: public, max-age=300, stale-while-revalidate=900` (zero Firestore reads; synced with `src/lib/cache-policy.ts` — see `docs/UPDATE_PROPAGATION.md`).
   - `/api/announcements`: `Cache-Control: public, max-age=60` (`30s` when disabled).
 
 ### Indicative Daily Firestore Usage Estimate (at ~100 daily active visitors)
@@ -77,6 +77,46 @@ Typical Spark daily reference baseline (50,000 reads / 20,000 writes / 20,000 de
 | Group/contact/report submissions (~15/day) | ~200–400 | ~60–120 | Rate-limit buckets + `mail_logs` + `audit_logs` |
 | Cleanup cron (`*/15 * * * *` = 96 runs/day) | ~300–600 | ~0–20 | Mostly no-op when queues are empty |
 | **Estimated total** | **~5,400–11,800** | **~220–390** | Well below typical Spark daily allowance at launch traffic |
+
+### Per-Page-View Firestore Read Estimates (Indicative)
+
+Actual reads depend on active collection sizes (`C` categories, `P` platforms, `S` states, `G` approved groups) and cache hits.
+
+| Route | Cold Edge + Cold Browser | Warm Edge Cache (`<= 60s/300s`) | Warm Browser Session (In-SPA Nav) |
+| :--- | :--- | :--- | :--- |
+| `/` (Home) | Edge: `1` (`settings/site`) + `C + P + S + G` (cap `500`) + disabled locations + FAQs (cap `100`); Client `onSnapshot` listeners attach to bounded collections (`settings/site`, `states` cap `100`, `locations_meta`, 4 taxonomies cap `500`, `announcements` cap `50`) | Edge: `0` Firestore reads (served from POP `caches.default` / isolate); Client: `settings` & home feed hydrated immediately from `#lc-initial-state` bootstrap | `0` new listener reads (reuses mounted context snapshots & session caches) |
+| `/groups` (Directory) | Same edge snapshot (`dir:snapshot:v4:<ver>`, includes `districts` cap `1500`); client loads `districts` (30-min TTL) on demand | Edge: `0`; Client: `0` extra if taxonomy/districts cached | `0`–`1` (`districts` only if 30-min cache expired) |
+| `/groups/:id` (Detail) | Edge: `1` (`groups/{id}`) + `settings` + disabled locations (cached); Client: `1` via role-scoped `GET /api/groups/detail` | Edge: `1` (`groups/{id}` direct read); Client: `1` | `1` (`GET /api/groups/detail`) |
+| `/contact`, `/complaint` | Edge: `settings` + `1` (`cms_pages/{slug}`); Client: `1` (`GET /api/cms/pages`) | Edge: `0` (`cms:page:{slug}` cached 300s); Client: `0`–`1` | `1` (cached in client CMS helper) |
+| `/about`, `/faq`, `/help`, legal CMS | Edge: `1` (`cms_pages/{slug}`) (+ `faqs` on `/faq`); Client: `1` | Edge: `0` (cached 300s); Client: `0`–`1` | `1` |
+| `/dashboard` (Signed-in Member) | `1` (`users/{uid}` `onSnapshot`) + user's groups, saved favorites, notifications, messages, activity (all bounded) | N/A (private, `noindex`, uncached) | `0`–`2` on tab switch |
+| `/webmaster` (Admin Console) | Aggregation counts (`getCountFromServer`) + bounded list queries (`<= 1000`); recount & ownership migration run only on explicit Webmaster action | N/A (private, `noindex`, uncached) | Refreshes on explicit mutation (`lc-admin-stats-invalidated`) or manual Refresh |
+
+### Local Build Bundle Sizes — Before vs After P7 (Uncompressed, `artifacts/linkcloud/dist/assets`)
+
+Measured locally from Vite production builds (`compile_applet`). No live PageSpeed, Lighthouse, or Core Web Vitals scores were measured in this offline environment — after deploying to Cloudflare Pages, run **`https://pagespeed.web.dev`** on the live URL (`https://community-link-hub.pages.dev`) to capture real-world metrics.
+
+| Chunk | Before P7 | After P7 | Delta / Note |
+| :--- | ---: | ---: | :--- |
+| `admin-settings-*.js` (async admin route) | `178.8 KB` | `149.4 KB` | **`-29.4 KB` (`-16.4%`)** — `CmsPageEditorModal` split out |
+| `admin-notifications-*.js` (async admin route) | `24.7 KB` | `15.2 KB` | **`-9.5 KB` (`-38.5%`)** — `EmailTemplatesStudio` split out |
+| `CmsPageEditorModal-*.js` (new async modal chunk) | *(inlined)* | `31.3 KB` | Loaded only when opening the CMS editor (`editingCmsPage && <Suspense>`) |
+| `EmailTemplatesStudio-*.js` (new async tab chunk) | *(inlined)* | `10.8 KB` | Loaded only when opening the Email Templates tab |
+| `index-*.js` (entry preload) | `399.8 KB` | `404.1 KB` | `+4.3 KB` (reflects P4–P6 shared counting/bootstrap helpers) |
+| `index-*.css` (entry preload) | `165.2 KB` | `165.2 KB` | Unchanged |
+| `vendor-react-*.js` (preload) | `239.8 KB` | `240.3 KB` | `+0.5 KB` |
+| `vendor-core-*.js` (preload) | `90.5 KB` | `90.5 KB` | Unchanged |
+| `vendor-firebase-core-*.js` (preload) | `28.0 KB` | `28.0 KB` | Unchanged |
+| `vendor-firebase-firestore-*.js` (preload) | `436.4 KB` | `436.4 KB` | Unchanged |
+| `vendor-firebase-auth-*.js` (preload) | `91.6 KB` | `91.6 KB` | Unchanged |
+| `vendor-framer-*.js` (preload) | `123.7 KB` | `123.7 KB` | Unchanged |
+| `app-static-data-*.js` (preload) | `37.1 KB` | `37.1 KB` | Unchanged |
+| `vendor-recharts-*.js` / `vendor-ui-*.js` / `admin-*.js` | Not preloaded | Not preloaded | Remain strictly async (`365.3 KB` / `47.6 KB` / route chunks) |
+
+### Stability & Cleanup Audit (P7)
+- Verified all **9** `onSnapshot` listeners (`SiteSettingsContext` ×1, `TaxonomyContext` ×4, `AuthContext` ×1, `LocationContext` ×2, `firestore.ts` announcements ×1) attach error callbacks and invoke `unsubscribe` on cleanup.
+- Verified every `setInterval` across `src/` has a matching `clearInterval` on cleanup (and `src/server/telemetry-api.ts` calls `.unref?.()` so the process can exit cleanly).
+- Confirmed `RouteErrorBoundary` resets on route navigation via `key={normalizedLocation}` (`src/App.tsx`) with a non-reload **Try Again** button, `group-detail.tsx` uses an `AbortController` + `cancelled` guard with retry, `group-card.tsx` specifies `width={56} height={56} loading="lazy" decoding="async"`, and `index.html` uses `preconnect` + `display=swap`.
 
 ---
 

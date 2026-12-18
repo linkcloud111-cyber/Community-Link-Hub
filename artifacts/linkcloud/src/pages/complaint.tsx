@@ -20,6 +20,8 @@ import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import { CharacterCounter } from "@/components/character-counter";
 import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
+import { usePublishedCmsPage } from "@/lib/cms-client";
+import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import {
   normalizeIndianPhoneOnRead,
@@ -33,23 +35,40 @@ import { FullNameInput } from "@/components/ui/full-name-input";
 export default function ComplaintPage() {
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  const { page: cmsPage, published: cmsPublished } = usePublishedCmsPage("complaint");
+  const hasPublishedCms = Boolean(cmsPublished && cmsPage);
   const canonicalBase = resolveActiveCanonicalOrigin({
     configuredCanonicalUrl: settings?.canonicalUrl,
     envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
     runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
   });
-  const isNoIndex = settings?.complaintSystemEnabled === false;
+  const pageTitle = hasPublishedCms && cmsPage?.title ? cmsPage.title : "Submit a Grievance";
+  const pageSubtitle = hasPublishedCms && cmsPage?.subtitle ? cmsPage.subtitle : "Official Grievance Desk";
+  const pageDescription =
+    hasPublishedCms && cmsPage?.description
+      ? cmsPage.description
+      : "Report copyright infringement, unlawful content, unauthorized listings, or community violations under our Public Listing Policies.";
+  const isNoIndex = settings?.complaintSystemEnabled === false || Boolean(hasPublishedCms && cmsPage?.seo?.noIndex);
   usePageSEO({
-    title: "Submit a Grievance",
-    subtitle: "Public Grievance Desk",
+    title: hasPublishedCms && cmsPage?.seo?.seoTitle ? cmsPage.seo.seoTitle : pageTitle,
+    subtitle: hasPublishedCms && cmsPage?.subtitle ? cmsPage.subtitle : "Public Grievance Desk",
     description:
-      "Submit a public grievance, broken invite alert, or policy complaint to the LinkCloud review team.",
+      hasPublishedCms && cmsPage?.seo?.seoDescription
+        ? cmsPage.seo.seoDescription
+        : hasPublishedCms && cmsPage?.description
+        ? cmsPage.description
+        : "Submit a public grievance, broken invite alert, or policy complaint to the LinkCloud review team.",
+    keywords: hasPublishedCms ? cmsPage?.seo?.seoKeywords : undefined,
     canonicalPath: "/complaint",
+    canonicalUrl: hasPublishedCms ? cmsPage?.seo?.canonicalUrl : undefined,
+    ogTitle: hasPublishedCms ? cmsPage?.seo?.ogTitle : undefined,
+    ogDescription: hasPublishedCms ? cmsPage?.seo?.ogDescription : undefined,
+    ogImage: hasPublishedCms ? cmsPage?.seo?.ogImage : undefined,
     noIndex: isNoIndex,
     jsonLd: !isNoIndex
       ? buildBreadcrumbJsonLd(canonicalBase, [
           { name: "Home", path: "/" },
-          { name: "Submit a Grievance", path: "/complaint" },
+          { name: pageTitle, path: "/complaint" },
         ])
       : undefined,
   });
@@ -179,13 +198,19 @@ export default function ComplaintPage() {
 
       <div className="text-center space-y-3">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-destructive/10 text-destructive text-xs font-semibold uppercase tracking-wider">
-          <ShieldAlert className="w-3.5 h-3.5" /> Official Grievance Desk
+          <ShieldAlert className="w-3.5 h-3.5" /> {pageSubtitle}
         </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">Submit a Grievance</h1>
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">{pageTitle}</h1>
         <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
-          Report copyright infringement, unlawful content, unauthorized listings, or community violations under our Public Listing Policies.
+          {pageDescription}
         </p>
       </div>
+
+      {hasPublishedCms && Array.isArray(cmsPage?.blocks) && cmsPage.blocks.length > 0 && (
+        <div className="bg-card border border-border/80 rounded-3xl p-6 shadow-sm">
+          <CmsBlockRenderer blocks={cmsPage.blocks} compact />
+        </div>
+      )}
 
       <motion.div
         initial={{ opacity: 0, y: 20 }}

@@ -21,10 +21,16 @@ import {
   AdminEmptyState,
   AdminBadge,
   AdminLoadingBox,
+  AdminPagination,
   ADMIN_INPUT_CLASS,
   ADMIN_TEXTAREA_CLASS,
   adminButtonClasses,
 } from "@/components/admin/AdminConsoleUI";
+import {
+  DEFAULT_ADMIN_PAGE_SIZE,
+  formatSerialNumber,
+  paginateItems,
+} from "@/lib/counting";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import {
@@ -55,7 +61,17 @@ export default function AdminReports() {
   const [loading, setLoading] = useState(true);
   const [reportFilter, setReportFilter] = useState<ReportFilter>("pending");
   const [linkSearch, setLinkSearch] = useState("");
+  const [reportsPage, setReportsPage] = useState(1);
+  const [brokenPage, setBrokenPage] = useState(1);
   const [updatingId, setUpdatingId] = useState<string | null>(null);
+
+  useEffect(() => {
+    setReportsPage(1);
+  }, [reportFilter, tab]);
+
+  useEffect(() => {
+    setBrokenPage(1);
+  }, [linkSearch, tab]);
   const [deleteConfirmId, setDeleteConfirmId] = useState<string | null>(null);
   const [hideGroupTarget, setHideGroupTarget] = useState<Group | null>(null);
   const [hideReasonInput, setHideReasonInput] = useState("");
@@ -216,6 +232,9 @@ export default function AdminReports() {
     return true;
   });
 
+  const pagedReports = paginateItems(filteredReports, reportsPage, DEFAULT_ADMIN_PAGE_SIZE);
+  const pagedBroken = paginateItems(brokenGroups, brokenPage, DEFAULT_ADMIN_PAGE_SIZE);
+
   return (
     <AdminShell
       title="Reports & Link Health"
@@ -282,10 +301,16 @@ export default function AdminReports() {
             />
           ) : (
             <div className="space-y-3">
-              {filteredReports.map((report) => (
+              {pagedReports.items.map((report, idx) => (
                 <AdminRow key={report.id}>
                   <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        title="Sr. No."
+                        className="text-xs font-mono text-muted-foreground tabular-nums"
+                      >
+                        #{formatSerialNumber(pagedReports.page, pagedReports.pageSize, idx)}
+                      </span>
                       <AdminBadge
                         variant={
                           report.status === "pending"
@@ -362,6 +387,15 @@ export default function AdminReports() {
               ))}
             </div>
           )}
+          <AdminPagination
+            page={pagedReports.page}
+            totalPages={pagedReports.totalPages}
+            totalItems={pagedReports.totalItems}
+            startItem={pagedReports.startItem}
+            endItem={pagedReports.endItem}
+            onPageChange={setReportsPage}
+            itemLabel="reports"
+          />
         </AdminCard>
       ) : (
         <AdminCard className="space-y-4">
@@ -381,10 +415,16 @@ export default function AdminReports() {
             <AdminEmptyState icon={LinkIcon} message="No broken links found." />
           ) : (
             <div className="space-y-3">
-              {brokenGroups.map((g) => (
+              {pagedBroken.items.map((g, idx) => (
                 <AdminRow key={g.id}>
                   <div className="min-w-0 flex-1 space-y-1">
                     <div className="flex items-center gap-2 flex-wrap">
+                      <span
+                        title="Sr. No."
+                        className="text-xs font-mono text-muted-foreground tabular-nums"
+                      >
+                        #{formatSerialNumber(pagedBroken.page, pagedBroken.pageSize, idx)}
+                      </span>
                       <p className="text-sm font-semibold text-foreground truncate">{g.name}</p>
                       <AdminBadge variant="danger">Inactive Link</AdminBadge>
                     </div>
@@ -428,6 +468,15 @@ export default function AdminReports() {
               ))}
             </div>
           )}
+          <AdminPagination
+            page={pagedBroken.page}
+            totalPages={pagedBroken.totalPages}
+            totalItems={pagedBroken.totalItems}
+            startItem={pagedBroken.startItem}
+            endItem={pagedBroken.endItem}
+            onPageChange={setBrokenPage}
+            itemLabel="groups"
+          />
         </AdminCard>
       )}
 

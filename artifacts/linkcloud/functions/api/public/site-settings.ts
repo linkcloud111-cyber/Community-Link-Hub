@@ -2,6 +2,7 @@ import { corsPreflightResponse, jsonResponse, type Env } from "../email-change/_
 import { firestoreGetDoc } from "../email-change/_firestore";
 import { pickPublicSiteSettings } from "../../../src/lib/public-bootstrap";
 import { DEFAULT_THEME_POLICY, normalizeThemePolicy } from "../../../src/lib/theme-policy";
+import { CACHE_CONTROL_HEADERS } from "../../../src/lib/cache-policy";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -38,7 +39,7 @@ export async function onRequestGet(context: {
         timestamp: new Date().toISOString(),
       },
       200,
-      { "Cache-Control": "public, max-age=60, stale-while-revalidate=300" },
+      { "Cache-Control": CACHE_CONTROL_HEADERS.PUBLIC_SETTINGS },
       request,
       env
     );

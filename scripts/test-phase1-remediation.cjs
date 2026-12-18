@@ -573,7 +573,7 @@ async function main() {
       setup(build) {
         build.onResolve({ filter: /_firebase-admin$/ }, () => ({ path: "mock-cf-auth", namespace: "mock" }));
         build.onResolve({ filter: /_firestore$/ }, () => ({ path: "mock-cf-fs", namespace: "mock" }));
-        build.onResolve({ filter: /sitemap\.xml$/ }, () => ({ path: "mock-cf-sm", namespace: "mock" }));
+        build.onResolve({ filter: /_cache$/ }, () => ({ path: "mock-cf-sm", namespace: "mock" }));
         build.onLoad({ filter: /^mock-cf-auth$/, namespace: "mock" }, () => ({
           contents: `
             exports.getServiceAccount = () => ({ project_id: "linkcloud-5bb2f" });
@@ -594,7 +594,7 @@ async function main() {
           loader: "js",
         }));
         build.onLoad({ filter: /^mock-cf-sm$/, namespace: "mock" }, () => ({
-          contents: `exports.purgeCfSitemapEdgeCache = async () => {};`,
+          contents: `exports.purgeCfSitemapEdgeCache = async () => {}; exports.invalidateCfDirectoryCaches = async () => {};`,
           loader: "js",
         }));
       },
@@ -696,8 +696,9 @@ async function main() {
         cleanSavedGroup &&
           cleanSavedGroup.status === "pending" &&
           cleanSavedGroup.submitterType === "visitor" &&
-          cleanSavedGroup.submittedBy === "",
-        "(b) Visitor submission must persist as pending under submitterType='visitor' with empty submittedBy"
+          cleanSavedGroup.submittedBy === undefined &&
+          cleanSavedOwner?.submittedBy === "",
+        "(b) Visitor submission must persist as pending under submitterType='visitor' with submittedBy isolated to groupOwnership"
       );
       assert(
         cleanSavedGroup.submittedByEmail === undefined &&
@@ -730,7 +731,7 @@ async function main() {
       assert.strictEqual(strippedGroup.joinCount, 0, "(b) Privileged joinCount must be zeroed");
       assert.strictEqual(strippedGroup.reportCount, 0, "(b) Privileged reportCount must be zeroed");
       assert.strictEqual(strippedGroup.submitterType, "visitor", "(b) submitterType must remain 'visitor'");
-      assert.strictEqual(strippedGroup.submittedBy, "", "(b) Spoofed submittedBy must be stripped to '' for visitor");
+      assert.strictEqual(strippedGroup.submittedBy, undefined, "(b) Spoofed submittedBy must be omitted from public group doc");
 
       // (c) settings unreachable -> fails closed with 503
       settingsUnreachable = true;

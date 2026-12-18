@@ -15,6 +15,7 @@ import { deleteMediaFromCloudinary, uploadMediaToCloudinary } from "@/lib/cloudi
 import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "@/lib/utils";
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import { CityRequestInline } from "@/components/CityRequestInline";
+import { GroupSubmissionPreviewModal } from "@/components/GroupSubmissionPreviewModal";
 import { toast } from "sonner";
 import {
   Loader2,
@@ -1167,131 +1168,28 @@ export default function DashboardSubmit() {
         </div>
       </form>
 
-      {/* PREVIEW MODAL */}
-      {previewOpen && (
-        <div className="fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4 overflow-y-auto animate-in fade-in">
-          <div className="bg-card border border-border rounded-3xl max-w-xl w-full p-6 sm:p-8 space-y-6 shadow-2xl relative my-8">
-            <button
-              type="button"
-              onClick={() => setPreviewOpen(false)}
-              className="absolute top-5 right-5 p-2 text-muted-foreground hover:text-foreground rounded-full bg-muted/50"
-            >
-              <X className="w-5 h-5" />
-            </button>
-
-            <div className="space-y-1">
-              <h2 className="text-2xl font-extrabold flex items-center gap-2">
-                <Eye className="w-6 h-6 text-primary" /> Review Submission
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                Please verify your community information before sending to Webmaster.
-              </p>
-            </div>
-
-            {/* PREVIEW CARD */}
-            <div className="p-5 bg-background border border-border rounded-2xl space-y-4 shadow-sm">
-              <div className="flex items-center gap-4">
-                <div className="w-16 h-16 rounded-2xl bg-muted border border-border overflow-hidden flex-shrink-0 flex items-center justify-center font-bold text-xl uppercase text-muted-foreground">
-                  {logoPreview ? (
-                    <img src={logoPreview} alt="" className="w-full h-full object-cover" />
-                  ) : (
-                    <PlatformIcon platform={platform} className="w-8 h-8" />
-                  )}
-                </div>
-
-                <div className="space-y-1 min-w-0 flex-1">
-                  <h3 className="font-extrabold text-lg text-foreground truncate">{name}</h3>
-                  {tagline && (
-                    <p className="text-xs text-muted-foreground truncate">{tagline}</p>
-                  )}
-                  <div className="flex items-center gap-2 text-xs flex-wrap">
-                    <span className="font-bold flex items-center gap-1 text-primary">
-                      <PlatformIcon platform={platform} className="w-3.5 h-3.5" /> {platform}
-                    </span>
-                    <span>•</span>
-                    <span className="text-muted-foreground">
-                      {categories.find((c) => c.id === categoryId)?.name}
-                    </span>
-                    <span>•</span>
-                    <span className="text-muted-foreground">{contentType}</span>
-                  </div>
-                </div>
-              </div>
-
-              <div className="p-3 bg-muted/40 rounded-xl space-y-2 text-xs">
-                <p className="text-muted-foreground leading-relaxed whitespace-pre-line">{description}</p>
-                {rules && (
-                  <p className="text-muted-foreground pt-1 border-t border-border/40">
-                    <strong>Rules:</strong> {rules}
-                  </p>
-                )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-2 text-xs">
-                <div className="p-2.5 bg-muted/20 rounded-xl">
-                  <span className="text-muted-foreground block text-[10px] uppercase font-bold">Location</span>
-                  <span className="font-bold text-foreground">
-                    {formatLocation({ city, district, state }, { fallback: "All India" })}
-                  </span>
-                </div>
-
-                <div className="p-2.5 bg-muted/20 rounded-xl">
-                  <span className="text-muted-foreground block text-[10px] uppercase font-bold">Language & Age</span>
-                  <span className="font-bold text-foreground">{language} • {minimumAge}</span>
-                </div>
-              </div>
-
-              <div className="p-2.5 bg-muted/20 rounded-xl text-xs break-all">
-                <span className="text-muted-foreground block text-[10px] uppercase font-bold">Invite Link</span>
-                <span className="font-mono text-primary font-bold">{joinUrl}</span>
-              </div>
-            </div>
-
-            {/* REQUIRED TERMS CHECKBOX */}
-            <div className="p-4 bg-muted/30 border border-border rounded-2xl space-y-3">
-              <label className="flex items-start gap-3 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={termsAccepted}
-                  onChange={(e) => setTermsAccepted(e.target.checked)}
-                  className="w-4 h-4 rounded text-primary focus:ring-primary mt-0.5 cursor-pointer"
-                />
-                <span className="text-xs text-foreground font-medium leading-normal">
-                  I confirm that I own this community <strong>OR</strong> I have permission to submit this invite link to LinkCloud.
-                </span>
-              </label>
-            </div>
-
-            {/* ACTION BUTTONS */}
-            <div className="flex items-center justify-end gap-3 pt-2">
-              <button
-                type="button"
-                onClick={() => setPreviewOpen(false)}
-                className="px-5 py-2.5 bg-muted hover:bg-muted/80 text-foreground font-bold text-xs rounded-xl transition"
-              >
-                Back to Edit
-              </button>
-
-              <button
-                type="button"
-                disabled={!termsAccepted || isSubmitting}
-                onClick={handleFinalSubmit}
-                className="px-6 py-2.5 bg-primary text-primary-foreground font-extrabold text-xs rounded-xl hover:bg-primary/90 transition shadow-lg shadow-primary/20 flex items-center gap-2 disabled:opacity-50"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" /> Submitting...
-                  </>
-                ) : (
-                  <>
-                    <CheckCircle2 className="w-4 h-4" /> Confirm & Submit Group
-                  </>
-                )}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
+      <GroupSubmissionPreviewModal
+        open={previewOpen}
+        onClose={() => setPreviewOpen(false)}
+        onConfirmSubmit={handleFinalSubmit}
+        submitting={isSubmitting}
+        termsAccepted={termsAccepted}
+        onTermsChange={setTermsAccepted}
+        name={name}
+        tagline={tagline}
+        platform={platform}
+        categoryName={categories.find((c) => c.id === categoryId)?.name}
+        contentType={contentType}
+        description={description}
+        rules={rules}
+        locationLabel={formatLocation({ city, district, state }, { fallback: "All India" })}
+        language={language}
+        minimumAge={minimumAge}
+        joinUrl={joinUrl}
+        logoSrc={logoPreview || undefined}
+        subtitle="Please verify your community information before sending to Webmaster."
+        submitLabel="Confirm & Submit Group"
+      />
     </div>
   );
 }

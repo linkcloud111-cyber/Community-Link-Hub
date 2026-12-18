@@ -14,10 +14,15 @@ import {
   Loader2,
   X,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
 } from "lucide-react";
 import { getAdminNavBadgeCounts } from "@/lib/firestore";
 import { formatIndianNumber } from "@/lib/format";
+import { ADMIN_STATS_INVALIDATED_EVENT } from "@/lib/counting";
 import { cn } from "@/lib/utils";
+import { useScrollLock } from "@/lib/scroll-lock";
+import { ModalShell } from "@/components/ui/modal-shell";
 
 // ─── Shared Token Class Constants ─────────────────────────────────────────────
 
@@ -198,15 +203,18 @@ export function AdminTabBar({
   const [stats, setStats] = useState<AdminNavStats | undefined>(initialStats);
   const [showMobileStrip, setShowMobileStrip] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
+  useScrollLock(sheetOpen);
 
   const tabBarRef = useRef<HTMLDivElement>(null);
   const stripTriggerRef = useRef<HTMLButtonElement>(null);
   const sheetPanelRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    if (!initialStats) {
-      getAdminNavBadgeCounts()
+    let active = true;
+    const refreshBadges = (forceRefresh: boolean) => {
+      getAdminNavBadgeCounts(forceRefresh)
         .then((s) => {
+          if (!active) return;
           setStats({
             pendingGroups: s.pendingGroups,
             pendingReports: s.pendingReports,
@@ -215,9 +223,24 @@ export function AdminTabBar({
           });
         })
         .catch(() => {});
+    };
+
+    if (!initialStats) {
+      refreshBadges(false);
     } else {
       setStats(initialStats);
     }
+
+    const onInvalidated = () => refreshBadges(true);
+    if (typeof window !== "undefined") {
+      window.addEventListener(ADMIN_STATS_INVALIDATED_EVENT, onInvalidated);
+    }
+    return () => {
+      active = false;
+      if (typeof window !== "undefined") {
+        window.removeEventListener(ADMIN_STATS_INVALIDATED_EVENT, onInvalidated);
+      }
+    };
   }, [initialStats]);
 
   // Measure tab bar height on md+ for sticky AdminTable offset
@@ -525,7 +548,7 @@ export function AdminTabBar({
       {/* Mobile Bottom Sheet for quick tab switching */}
       {sheetOpen && (
         <div
-          className="fixed inset-0 z-50 md:hidden flex items-end justify-center bg-background/80 backdrop-blur-sm"
+          className="fixed inset-0 z-[60] md:hidden flex items-end justify-center bg-background/80 backdrop-blur-sm overflow-hidden overscroll-contain"
           onClick={() => setSheetOpen(false)}
         >
           <div
@@ -534,7 +557,7 @@ export function AdminTabBar({
             aria-modal="true"
             aria-label="Webmaster Console Sections"
             onClick={(e) => e.stopPropagation()}
-            className="w-full rounded-t-2xl border-t border-border bg-card p-4 pb-6 shadow-xl space-y-4 max-h-[80vh] overflow-y-auto"
+            className="w-full rounded-t-2xl border-t border-border bg-card p-4 pb-[calc(1.5rem+env(safe-area-inset-bottom,0px))] shadow-xl space-y-4 lc-modal-sheet-h overflow-y-auto overscroll-contain"
           >
             <div className="flex items-center justify-between pb-2 border-b border-border">
               <h2 className="text-sm font-semibold text-foreground">
@@ -960,35 +983,26 @@ export function AdminModal({
   headerRight?: React.ReactNode;
   children: React.ReactNode;
 }) {
-  if (!open) return null;
   return (
-    <div className="admin-console fixed inset-0 z-50 bg-background/80 backdrop-blur-sm flex items-center justify-center p-4">
-      <div
-        className={cn(
-          "bg-card border border-border rounded-xl p-5 sm:p-6 w-full space-y-4 shadow-sm max-h-[90vh] overflow-y-auto",
-          maxWidthClass
-        )}
-      >
-        <div className="flex items-center justify-between gap-3 pb-4 border-b border-border">
-          <h2 className="text-base font-semibold text-foreground flex items-center gap-2">
-            {Icon ? <Icon className="w-5 h-5 text-primary shrink-0" /> : null}
-            <span>{title}</span>
-          </h2>
-          <div className="flex items-center gap-2 shrink-0">
-            {headerRight}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close modal"
-              className="h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <X className="w-4 h-4" />
-            </button>
-          </div>
-        </div>
-        {children}
-      </div>
-    </div>
+    <ModalShell
+      open={open}
+      onClose={onClose}
+      rootClassName="admin-console"
+      maxWidthClass={maxWidthClass}
+      panelClassName="rounded-xl sm:rounded-xl shadow-sm"
+      headerClassName="px-5 py-4 sm:px-6"
+      bodyClassName="p-5 sm:p-6 space-y-4"
+      closeLabel="Close modal"
+      headerRight={headerRight}
+      title={
+        <span className="text-base font-semibold text-foreground inline-flex items-center gap-2">
+          {Icon ? <Icon className="w-5 h-5 text-primary shrink-0" /> : null}
+          <span>{title}</span>
+        </span>
+      }
+    >
+      {children}
+    </ModalShell>
   );
 }
 
@@ -1119,5 +1133,67 @@ export function AdminTable<T>({
         </table>
       </div>
     </div>
+  );
+}
+
+// ─── 11. AdminPagination (Accessible Table/List Pagination Bar) ───────────────
+
+export function AdminPagination({
+  page,
+  totalPages,
+  totalItems,
+  startItem,
+  endItem,
+  onPageChange,
+  itemLabel = "records",
+}: {
+  page: number;
+  totalPages: number;
+  totalItems: number;
+  startItem: number;
+  endItem: number;
+  onPageChange: (nextPage: number) => void;
+  itemLabel?: string;
+}) {
+  if (totalItems <= 0) return null;
+  return (
+    <nav
+      aria-label="Pagination"
+      className="flex flex-wrap items-center justify-between gap-3 pt-3 border-t border-border text-xs text-muted-foreground"
+    >
+      <span className="tabular-nums">
+        Showing <span className="font-semibold text-foreground">{formatIndianNumber(startItem)}</span>–
+        <span className="font-semibold text-foreground">{formatIndianNumber(endItem)}</span> of{" "}
+        <span className="font-semibold text-foreground">{formatIndianNumber(totalItems)}</span>{" "}
+        {itemLabel}
+      </span>
+      {totalPages > 1 && (
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => onPageChange(Math.max(1, page - 1))}
+            disabled={page <= 1}
+            aria-label="Previous page"
+            className="inline-flex items-center gap-1 h-9 px-3 rounded-lg border border-border bg-background text-foreground font-medium hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>Prev</span>
+          </button>
+          <span className="px-1.5 font-medium text-foreground tabular-nums">
+            Page {formatIndianNumber(page)} of {formatIndianNumber(totalPages)}
+          </span>
+          <button
+            type="button"
+            onClick={() => onPageChange(Math.min(totalPages, page + 1))}
+            disabled={page >= totalPages}
+            aria-label="Next page"
+            className="inline-flex items-center gap-1 h-9 px-3 rounded-lg border border-border bg-background text-foreground font-medium hover:bg-muted disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer transition-colors"
+          >
+            <span>Next</span>
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+    </nav>
   );
 }

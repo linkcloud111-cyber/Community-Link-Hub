@@ -61,7 +61,7 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
   - **Email address verification:** remove any fixed minute/hour lifetime for the link itself; state that the link is **`valid for a limited time and works once`**, and include **`Please verify within 4 hours. Unverified accounts are removed automatically after 4 hours.`**
   - **Password reset:** state that the link is **`valid for a limited time and works once`**.
 - [ ] **3.4 Deploy `firestore.rules` (separate owner step):**
-  - *Note (W0–W6):* `firestore.rules` was **not modified** during the webhook phase (`30,903` bytes unchanged). `mail_events` and `mail_suppressions` are already denied to all client SDKs by the default-deny `match /{document=**} { allow read, write: if false; }` rule. If this exact revision is already live, no re-deploy is required; otherwise run:
+  - *Note (W0–W6, P0–P9):* `firestore.rules` was **not modified** during the webhook or Fixpack phases (`30,903` bytes unchanged). `mail_events` and `mail_suppressions` are already denied to all client SDKs by the default-deny `match /{document=**} { allow read, write: if false; }` rule, and `isGroupOwner(groupId)` already checks `groupOwnership/{groupId}`. If this exact revision is already live, no re-deploy is required; otherwise run:
   ```bash
   firebase deploy --only firestore:rules --project linkcloud-5bb2f
   ```
@@ -136,7 +136,12 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
 - [ ] **6.2 Promote Preview to Production** (or merge to production branch) and purge Cloudflare edge cache if needed.
 - [ ] **6.3 Backfill `@username` (if existing users lack one):**
   Open **Webmaster Console -> Users -> Username Backfill** -> click **Dry Run** -> verify counts -> click **Apply**. *(Rollback instructions in `docs/DATA_CHANGES.md` §4.1.)*
+- [ ] **6.3b Migrate legacy group ownership fields (Dry Run -> Apply):**
+  Open **Webmaster Console -> Groups -> Ownership Migration** -> click **Dry Run** -> inspect the counts of `groups/{id}` documents still carrying legacy ownership fields -> enter the confirmation phrase and click **Apply**. *(Backfills `groupOwnership/{id}` before stripping legacy fields and records `GROUP_OWNERSHIP_MIGRATION_APPLIED` in `audit_logs`; details in `docs/DATA_CHANGES.md` §4.5.)*
+- [ ] **6.3c Recount maintained counters (Dry Run -> Apply):**
+  Open **Webmaster Console -> Overview -> Recount Counters** -> click **Dry Run** -> inspect proposed deltas for taxonomy, location, user, and overview counters -> enter the confirmation phrase (`APPLY COUNTER RECOUNT`) and click **Apply**. *(Details in `docs/DATA_CHANGES.md` §4.6.)*
 - [ ] **6.4 Re-verify live production URLs:** `/`, `/groups`, `/robots.txt`, `/sitemap.xml`, `/submit`, `/acctmgmt`, `/nonexistent-test-url-404`.
+- [ ] **6.4b Post-deploy PageSpeed Insights check:** Run `https://pagespeed.web.dev/` against `https://community-link-hub.pages.dev` (mobile and desktop) and record the actual live numbers; real performance scores and Core Web Vitals are not measured offline.
 - [ ] **6.5 Google Search Console:** Follow `docs/SEARCH_CONSOLE_CHECKLIST.md` to submit `https://community-link-hub.pages.dev/sitemap.xml` and inspect key URLs.
 - [ ] **6.6 Run live-boundary test suites from your workstation (against test credentials):**
   ```bash

@@ -24,6 +24,7 @@ import {
   LayoutGrid,
 } from "lucide-react";
 import { useState, useEffect } from "react";
+import { useScrollLock } from "@/lib/scroll-lock";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
@@ -39,6 +40,7 @@ export default function Navbar() {
   const [location, setLocation] = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
+  useScrollLock(mobileMenuOpen);
 
   useEffect(() => {
     setMobileMenuOpen(false);
@@ -217,7 +219,7 @@ export default function Navbar() {
                         className="fixed inset-0 z-40"
                         onClick={() => setUserMenuOpen(false)}
                       />
-                      <div className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-2rem)] rounded-2xl border border-border bg-card/95 backdrop-blur-xl shadow-2xl z-50 overflow-hidden">
+                      <div className="absolute right-0 mt-2 w-64 max-w-[calc(100vw-2rem)] lc-popover-h overflow-y-auto overscroll-contain rounded-2xl border border-border bg-card/95 backdrop-blur-xl shadow-2xl z-50">
                         {/* Profile Header Snippet */}
                         <div className="p-3 border-b border-border bg-muted/30">
                           <div className="flex items-center justify-between gap-1">
@@ -478,7 +480,7 @@ export default function Navbar() {
 
       {/* Mobile Menu */}
       {mobileMenuOpen && (
-        <div className="md:hidden border-t border-border bg-background absolute top-full left-0 w-full shadow-xl max-h-[calc(100vh-var(--chrome-h,56px))] overflow-y-auto z-50">
+        <div className="md:hidden border-t border-border bg-background absolute top-full left-0 w-full shadow-xl lc-mobile-menu-h overflow-y-auto overscroll-contain z-50">
           <div className="p-4 space-y-1">
             {navLinks.map((link) => (
               <Link

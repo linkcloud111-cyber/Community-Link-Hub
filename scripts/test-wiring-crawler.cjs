@@ -610,18 +610,33 @@ async function runBrowserCrawler() {
       `H5-B6: /complaint and /submit block empty submits with 0 POST requests (submitBtnDisabled=${subDisabled})`
     );
 
-    // Interactive 5: /login view switches (Forgot Password & Forgot Username)
+    // Interactive 5: /login view switches (Forgot Password portaled ModalShell)
     await page.goto(`${baseUrl}/login`, { waitUntil: "domcontentloaded" });
     await page.waitForSelector("main form", { timeout: 6000 });
     await page.waitForTimeout(200);
     const fpBtn = page.locator("main button", { hasText: /forgot password/i }).first();
     let fpOpened = false;
+    let fpClosed = false;
     if (await fpBtn.count()) {
       await fpBtn.click();
-      await page.waitForTimeout(180);
-      fpOpened = await page.evaluate(() => /reset password|send reset|password reset|recover/i.test(document.querySelector("main")?.innerText || ""));
+      await page.waitForSelector('[role="dialog"][aria-modal="true"]', { timeout: 3000 }).catch(() => {});
+      fpOpened = await page.evaluate(() => {
+        const dlg = document.querySelector('[role="dialog"][aria-modal="true"]');
+        if (!dlg) return false;
+        const rect = dlg.getBoundingClientRect();
+        return rect.width > 0 && rect.height > 0 && /reset password|send reset|password reset/i.test(dlg.innerText || "");
+      });
+      if (fpOpened) {
+        await page.keyboard.press("Escape");
+        await page.waitForTimeout(150);
+        fpClosed = (await page.locator('[role="dialog"][aria-modal="true"]').count()) === 0;
+      }
     }
-    check(fpOpened, "H5-B7: /login Forgot Password button opens reset-password view");
+    check(
+      fpOpened && fpClosed,
+      "H5-B7: /login Forgot Password button opens portaled reset-password dialog and Escape closes it",
+      `opened=${fpOpened} closed=${fpClosed}`
+    );
 
     // Interactive 6: Protected routes redirect when unauthenticated
     await page.goto(`${baseUrl}/dashboard`, { waitUntil: "domcontentloaded" });

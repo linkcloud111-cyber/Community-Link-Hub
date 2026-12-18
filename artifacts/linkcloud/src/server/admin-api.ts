@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "http";
 import { initializeApp, getApps, cert, type App } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { getFirestore } from "firebase-admin/firestore";
+import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { validateAdminSettingsPayload } from "../lib/settings-validation";
 import {
   buildResetExecutionPlan,
@@ -22,7 +22,11 @@ import {
 } from "../lib/auth-policy";
 import { clearLoginLockout, createNodeThrottleStore } from "../lib/auth-throttle";
 import { maskEmailAddress } from "../lib/email-templates";
-import { normalizeIndianMobileNumber, validateFullName } from "../lib/group-validation";
+import {
+  GROUP_OWNERSHIP_FIELD_KEYS,
+  normalizeIndianMobileNumber,
+  validateFullName,
+} from "../lib/group-validation";
 import { dispatchManagedTemplateEmail } from "../lib/managed-email-dispatch";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
 import { buildCorsHeaders } from "../lib/cors-config";
@@ -33,7 +37,14 @@ import { createNodeMailStore } from "./mail-store-node";
 import { constantTimeEqualStrings, processEmailRetryQueue } from "../lib/mail-core";
 import { backfillUsernames, reissueUsername } from "./username-core";
 import { createNodeUsernameStore } from "./username-store-node";
+import { runGroupOwnershipMigrationCore } from "./group-ownership-migration-core";
+import {
+  runAdminCountersRecountCore,
+  runAdminGroupMutateCore,
+  type GroupCountersStore,
+} from "./group-counters-core";
 import { pickPublicSiteSettings } from "../lib/public-bootstrap";
+import { CACHE_CONTROL_HEADERS } from "../lib/cache-policy";
 import { DEFAULT_THEME_POLICY, normalizeThemePolicy } from "../lib/theme-policy";
 
 let adminApp: App | null = null;
@@ -983,23 +994,35 @@ export async function handleAdminUserDeleteRequest(
 
     const batch = firestore.batch();
 
-    // 2. Anonymize groups & delete groupOwnership
-    const groupsSnap = await firestore.collection("groups").where("submittedBy", "==", targetUid).get();
+    // 2. Anonymize groups & delete groupOwnership (consult both collections for legacy + new docs)
+    const [groupsSnap, ownershipSnap] = await Promise.all([
+      firestore.collection("groups").where("submittedBy", "==", targetUid).get(),
+      firestore.collection("groupOwnership").where("submittedBy", "==", targetUid).get(),
+    ]);
+    const affectedGroupIds = new Set<string>();
+    const existingGroupDocs = new Map<string, FirebaseFirestore.DocumentReference>();
     for (const gDoc of groupsSnap.docs) {
-      batch.update(gDoc.ref, {
-        submittedBy: "deleted",
-        submitterDeleted: true,
-        submittedByName: "Deleted User",
-        submittedByEmail: "",
-        submittedByPhone: "",
-        publicContactPhone: "",
-        authorName: "Deleted User",
-        authorAccountUid: null,
-        authorFirebaseUid: null,
-        ownerId: null,
-        updatedAt: nowIso,
-      });
-      batch.delete(firestore.collection("groupOwnership").doc(gDoc.id));
+      affectedGroupIds.add(gDoc.id);
+      existingGroupDocs.set(gDoc.id, gDoc.ref);
+    }
+    for (const oDoc of ownershipSnap.docs) {
+      affectedGroupIds.add(oDoc.id);
+    }
+    for (const gId of affectedGroupIds) {
+      const gRef = existingGroupDocs.get(gId) || firestore.collection("groups").doc(gId);
+      const exists = existingGroupDocs.has(gId) || (await gRef.get().then((s) => s.exists).catch(() => false));
+      if (exists) {
+        const updatePayload: Record<string, any> = {
+          submitterDeleted: true,
+          publicContactPhone: "",
+          updatedAt: nowIso,
+        };
+        for (const key of GROUP_OWNERSHIP_FIELD_KEYS) {
+          updatePayload[key] = FieldValue.delete();
+        }
+        batch.update(gRef, updatePayload);
+      }
+      batch.delete(firestore.collection("groupOwnership").doc(gId));
     }
 
     // 3. Purge favorites, notifications, deletionRequests, complaints, contacts, subcollections
@@ -2571,7 +2594,7 @@ export async function handlePublicSiteSettingsGetRequest(
     const themePolicy = hasSettings
       ? normalizeThemePolicy(raw)
       : { ...DEFAULT_THEME_POLICY };
-    res.setHeader("Cache-Control", "public, max-age=60, stale-while-revalidate=300");
+    res.setHeader("Cache-Control", CACHE_CONTROL_HEADERS.PUBLIC_SETTINGS);
     sendJson(res, {
       success: true,
       hasSettings,
@@ -3081,5 +3104,174 @@ export async function handleAdminUnlockThrottleRequest(
     sendAdminError(res, err, "Failed to unlock login throttle.");
   }
 }
+
+export async function handleAdminMigrateGroupOwnershipRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore unavailable." }, 503, req);
+    return;
+  }
+  const body = await parseBody(req);
+  try {
+    const firestore = getFirestore(app);
+    const result = await runGroupOwnershipMigrationCore(
+      {
+        listGroups: async (maxDocs) => {
+          const snap = await firestore.collection("groups").limit(maxDocs).get();
+          return snap.docs.map((d) => ({ ...(d.data() || {}), id: d.id }));
+        },
+        getOwnership: async (groupId) => {
+          const snap = await firestore.collection("groupOwnership").doc(groupId).get();
+          return snap.exists ? ((snap.data() || {}) as Record<string, any>) : null;
+        },
+        upsertOwnership: async (groupId, data) => {
+          await firestore.collection("groupOwnership").doc(groupId).set(data, { merge: true });
+        },
+        stripOwnershipFields: async (groupId, setData, deleteFields) => {
+          const patch: Record<string, any> = { ...setData };
+          for (const key of deleteFields) {
+            patch[key] = FieldValue.delete();
+          }
+          await firestore.collection("groups").doc(groupId).update(patch);
+        },
+        writeAuditLog: async (docId, data) => {
+          await firestore.collection("audit_logs").doc(docId).set(data);
+        },
+        invalidateCaches: async () => {
+          invalidateNodeSeoCaches();
+        },
+      },
+      {
+        uid: authResult.uid || "webmaster",
+        email: resolveWebmasterActorEmail(authResult.email),
+      },
+      body
+    );
+    sendJson(res, result.body, result.status, req);
+  } catch (err: any) {
+    console.error("[Admin API] Group ownership migration error:", err?.name || "Error");
+    sendAdminError(res, err, "Failed to run group ownership migration.");
+  }
+}
+
+function createNodeGroupCountersStore(firestore: ReturnType<typeof getFirestore>): GroupCountersStore {
+  return {
+    getDoc: async (docPath) => {
+      const snap = await firestore.doc(docPath).get();
+      return snap.exists ? ((snap.data() || {}) as Record<string, any>) : null;
+    },
+    setDocMerge: async (docPath, data) => {
+      await firestore.doc(docPath).set(data, { merge: true });
+    },
+    deleteDoc: async (docPath) => {
+      await firestore.doc(docPath).delete();
+    },
+    listCollection: async (col, maxDocs) => {
+      const snap = await firestore.collection(col).limit(maxDocs).get();
+      return snap.docs.map((d) => ({ ...(d.data() || {}), id: d.id }));
+    },
+    writeAuditLog: async (docId, data) => {
+      await firestore.collection("audit_logs").doc(docId).set(data);
+    },
+    invalidateCaches: async () => {
+      invalidateNodeSeoCaches();
+    },
+  };
+}
+
+export async function handleAdminCountersRecountRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore unavailable." }, 503, req);
+    return;
+  }
+  const body = await parseBody(req);
+  try {
+    const result = await runAdminCountersRecountCore(
+      createNodeGroupCountersStore(getFirestore(app)),
+      {
+        uid: authResult.uid || "webmaster",
+        email: resolveWebmasterActorEmail(authResult.email),
+      },
+      body
+    );
+    sendJson(res, result.body, result.status, req);
+  } catch (err: any) {
+    console.error("[Admin API] Counter recount error:", err?.name || "Error");
+    sendAdminError(res, err, "Failed to recount directory counters.");
+  }
+}
+
+export async function handleAdminGroupMutateRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore unavailable." }, 503, req);
+    return;
+  }
+  const body = await parseBody(req);
+  try {
+    const result = await runAdminGroupMutateCore(
+      createNodeGroupCountersStore(getFirestore(app)),
+      {
+        uid: authResult.uid || "webmaster",
+        email: resolveWebmasterActorEmail(authResult.email),
+      },
+      body
+    );
+    sendJson(res, result.body, result.status, req);
+  } catch (err: any) {
+    console.error("[Admin API] Group mutate error:", err?.name || "Error");
+    sendAdminError(res, err, "Failed to update group state.");
+  }
+}
+
 
 

@@ -852,16 +852,16 @@ async function runTests() {
       const seededHelpCount = await cmsStorage.listCollection("help_articles");
       check(
         seedRes1.status === 200 &&
-          seedRes1.json.createdCount === 7 &&
+          seedRes1.json.createdCount === 9 &&
           seedRes2.json.createdCount === 0 &&
-          seedRes2.json.skippedCount === 7 &&
+          seedRes2.json.skippedCount === 9 &&
           seededFaqsCount.length === 6 &&
           seededHelpCount.length === 5 &&
           seededFaqsCount.every((f) => f.status === "draft") &&
           seededHelpCount.every((h) => h.status === "draft") &&
           pubFaqsAfterSeed.json.faqs.length === 0 &&
           pubHelpAfterSeed.json.articles.length === 0,
-        "CMS Auto-Seed Knowledgebase: Seeds 7 pages + 6 draft FAQs + 5 draft Help articles on empty DB, 0 duplicates on rerun, public API isolates drafts"
+        "CMS Auto-Seed Knowledgebase: Seeds 9 pages + 6 draft FAQs + 5 draft Help articles on empty DB, 0 duplicates on rerun, public API isolates drafts"
       );
 
       // Warm Node sitemap cache, then publish & unpublish a CMS page and verify immediate cache invalidation
