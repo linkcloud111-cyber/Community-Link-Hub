@@ -64,7 +64,9 @@ export interface EdgeRouteClassification {
 }
 
 const STATIC_ASSET_EXT_RE =
-  /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|otf|json|xml|txt|pdf|webm|mp4)$/i;
+  /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|otf|json|xml|txt|html?|pdf|webm|mp4)$/i;
+
+export const GOOGLE_VERIFICATION_FILE_RE = /^\/google[0-9a-f]{16}\.html$/i;
 
 const PRIVATE_EXACT_PATHS = new Set<string>([
   "/webmaster",
@@ -165,6 +167,9 @@ export function shouldBypassEdgeMiddleware(pathname: string): boolean {
     clean === "/_health" ||
     clean === "/__health"
   ) {
+    return true;
+  }
+  if (GOOGLE_VERIFICATION_FILE_RE.test(clean)) {
     return true;
   }
   return STATIC_ASSET_EXT_RE.test(clean);

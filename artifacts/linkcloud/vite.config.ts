@@ -1,3 +1,4 @@
+import fs from 'fs';
 import path from 'path';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
@@ -42,6 +43,55 @@ function firebaseEnvGuardPlugin(): Plugin {
         throw new Error(msg);
       }
       console.warn(msg + ' (Proceeding in local sandbox mode; app renders configuration screen unless a localhost test config is injected.)');
+    },
+  };
+}
+
+const GOOGLE_VERIFICATION_FILENAME_RE = /^google[0-9a-f]{16}\.html$/i;
+
+function gscVerificationGuardPlugin(): Plugin {
+  return {
+    name: 'gsc-verification-guard',
+    apply: 'build',
+    closeBundle() {
+      const publicDir = path.resolve(import.meta.dirname, 'public');
+      const distDir = path.resolve(import.meta.dirname, 'dist');
+      if (!fs.existsSync(publicDir)) return;
+      const gscFiles = fs
+        .readdirSync(publicDir)
+        .filter((name) => /^google.*\.html$/i.test(name))
+        .sort();
+      for (const name of gscFiles) {
+        if (!GOOGLE_VERIFICATION_FILENAME_RE.test(name)) {
+          throw new Error(
+            `[GSC Guard] Unexpected Google verification filename format: ${name}`
+          );
+        }
+        const srcPath = path.join(publicDir, name);
+        const dstPath = path.join(distDir, name);
+        const expected = `google-site-verification: ${name}`;
+        const srcContent = fs.readFileSync(srcPath, 'utf8');
+        if (
+          srcContent !== expected &&
+          srcContent !== `${expected}\n` &&
+          srcContent !== `${expected}\r\n`
+        ) {
+          throw new Error(
+            `[GSC Guard] Invalid content in ${srcPath}. Expected exact single line: "${expected}"`
+          );
+        }
+        if (!fs.existsSync(dstPath)) {
+          throw new Error(
+            `[GSC Guard] Missing verification file in build output: ${dstPath}`
+          );
+        }
+        const dstContent = fs.readFileSync(dstPath, 'utf8');
+        if (dstContent !== srcContent) {
+          throw new Error(
+            `[GSC Guard] Verification file mismatch between ${srcPath} and ${dstPath}`
+          );
+        }
+      }
     },
   };
 }
@@ -422,7 +472,9 @@ export default defineConfig(async ({ command }) => ({
   plugins: [
     react(),
     tailwindcss(),
-    ...(command === 'build' ? [firebaseEnvGuardPlugin()] : [adminApiPlugin()]),
+    ...(command === 'build'
+      ? [firebaseEnvGuardPlugin(), gscVerificationGuardPlugin()]
+      : [adminApiPlugin()]),
     ...(process.env.NODE_ENV !== 'production'
       ? [runtimeErrorOverlay()]
       : []),
