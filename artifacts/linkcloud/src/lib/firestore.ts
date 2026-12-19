@@ -88,6 +88,7 @@ import {
   MS_PER_DAY,
   MS_PER_HOUR,
 } from "./auth-policy";
+import { slugify } from "./slugify";
 
 export {
   DEFAULT_CATEGORIES,
@@ -466,17 +467,26 @@ export async function getAllGroupsAdmin(): Promise<Group[]> {
   }
 }
 
+/**
+ * SEC-05 / SEC-01 transition flag: keep true while pre-P2 group documents still
+ * carry legacy `submittedBy` on public `groups/{id}`. Set to false once the
+ * Webmaster Ownership Migration reports 0 remaining legacy documents.
+ */
+export const LEGACY_SUBMITTED_BY_FALLBACK_ENABLED = true;
+
 export async function getUserGroups(uid: string): Promise<Group[]> {
   try {
     if (!db || typeof db !== "object" || !("app" in db) || !uid) return [];
     const map = new Map<string, Group>();
     
-    // 1. Direct query by submittedBy
-    const q1 = query(collection(db, "groups"), where("submittedBy", "==", uid), limit(200));
-    const snap1 = await getDocs(q1);
-    snap1.docs.forEach((d) => {
-      map.set(d.id, groupFromDoc(d));
-    });
+    // 1. Legacy fallback query by submittedBy (gated until ownership migration completes)
+    if (LEGACY_SUBMITTED_BY_FALLBACK_ENABLED) {
+      const q1 = query(collection(db, "groups"), where("submittedBy", "==", uid), limit(200));
+      const snap1 = await getDocs(q1);
+      snap1.docs.forEach((d) => {
+        map.set(d.id, groupFromDoc(d));
+      });
+    }
 
     // 2. Query protected groupOwnership by submittedBy
     try {
@@ -809,6 +819,31 @@ async function resolveGroupSubmitterInfo(
       }
     } catch {
       // Ignore permission or network fallback for non-webmaster callers
+    }
+  }
+
+  if (submitterType === "user" && submittedBy && db && typeof db === "object" && "app" in db) {
+    try {
+      const userSnap = await getDoc(doc(db, "users", submittedBy));
+      if (!userSnap.exists()) {
+        submittedByName = "Deleted user";
+      } else {
+        const u = userSnap.data() || {};
+        if (String(u.status || "").toLowerCase() === "deleted") {
+          submittedByName = "Deleted user";
+        } else {
+          const liveName =
+            (typeof u.displayName === "string" && u.displayName.trim()) ||
+            (typeof u.username === "string" && u.username.trim()) ||
+            "";
+          if (liveName) submittedByName = liveName;
+          if (typeof u.email === "string" && u.email.trim()) {
+            submittedByEmail = u.email.trim();
+          }
+        }
+      }
+    } catch {
+      // Keep resolved ownership metadata on network/permission error
     }
   }
 
@@ -1936,13 +1971,7 @@ export async function rejectDeletionRequest(
 
 // ─── Slugify Helper ─────────────────────────────────────────────────────────────
 
-export function slugify(text: string): string {
-  return (text || "")
-    .toLowerCase()
-    .trim()
-    .replace(/[^a-z0-9]+/g, "-")
-    .replace(/^-+|-+$/g, "");
-}
+export { slugify };
 
 // ─── Categories ───────────────────────────────────────────────────────────────
 
@@ -2395,6 +2424,18 @@ export async function markAllNotificationsRead(userId: string): Promise<void> {
 
 export async function deleteNotification(id: string): Promise<void> {
   await deleteDoc(doc(db, "notifications", id));
+}
+
+export async function clearReadNotifications(userId: string): Promise<number> {
+  const q = query(
+    collection(db, "notifications"),
+    where("userId", "==", userId),
+    where("read", "==", true),
+    limit(200)
+  );
+  const snap = await getDocs(q);
+  await Promise.all(snap.docs.map((d) => deleteDoc(d.ref)));
+  return snap.docs.length;
 }
 
 // ─── Bulk Group Actions ─────────────────────────────────────────────────────────
@@ -5006,7 +5047,9 @@ export async function syncUserPublicPhoneOnGroups(
   if (!uid) return 0;
   const canonical = showPhonePublicly && verifiedPhone ? formatIndianMobileE164(verifiedPhone) || verifiedPhone.trim() : "";
   const [snap, ownSnap] = await Promise.all([
-    getDocs(query(collection(db, "groups"), where("submittedBy", "==", uid), limit(500))).catch(() => null),
+    LEGACY_SUBMITTED_BY_FALLBACK_ENABLED
+      ? getDocs(query(collection(db, "groups"), where("submittedBy", "==", uid), limit(500))).catch(() => null)
+      : Promise.resolve(null),
     getDocs(query(collection(db, "groupOwnership"), where("submittedBy", "==", uid), limit(500))).catch(() => null),
   ]);
   const groupIds = new Set<string>();

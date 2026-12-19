@@ -17,6 +17,7 @@ import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import { formatPublicGroupLocation } from "@/lib/location-utils";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
+import { resolvePersonFromMaps } from "@/lib/person-resolver";
 import {
   Loader2,
   ShieldAlert,
@@ -527,10 +528,18 @@ export default function GroupDetail() {
                 </span>
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
-                {ownershipDetails?.submittedByName && (
+                {(ownershipDetails?.submittedByName || ownershipDetails?.submittedBy) && (
                   <div className="p-3 bg-background/80 rounded-2xl space-y-1 border border-border/50">
                     <p className="text-muted-foreground font-medium">Submitted By Name</p>
-                    <p className="font-bold text-foreground">{ownershipDetails.submittedByName}</p>
+                    <p className="font-bold text-foreground">
+                      {resolvePersonFromMaps({
+                        uid: ownershipDetails.submittedBy,
+                        isVisitor: ownershipDetails.submitterType === "visitor" || !ownershipDetails.submittedBy,
+                        fallbackName: ownershipDetails.submittedByName,
+                        fallbackEmail: ownershipDetails.submittedByEmail,
+                        viewerIsWebmaster: true,
+                      }).label}
+                    </p>
                   </div>
                 )}
                 {ownershipDetails?.submittedByEmail && (

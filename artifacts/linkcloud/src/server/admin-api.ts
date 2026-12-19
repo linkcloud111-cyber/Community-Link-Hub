@@ -43,9 +43,15 @@ import {
   runAdminGroupMutateCore,
   type GroupCountersStore,
 } from "./group-counters-core";
+import {
+  DEDUP_CONFIRMATION_PHRASE,
+  computeNotificationDedupPlan,
+  type NotificationDedupRecord,
+} from "../lib/notifications-core";
 import { pickPublicSiteSettings } from "../lib/public-bootstrap";
 import { CACHE_CONTROL_HEADERS } from "../lib/cache-policy";
 import { DEFAULT_THEME_POLICY, normalizeThemePolicy } from "../lib/theme-policy";
+import { runDataRetentionCore } from "./retention-core";
 
 let adminApp: App | null = null;
 
@@ -3270,6 +3276,169 @@ export async function handleAdminGroupMutateRequest(
   } catch (err: any) {
     console.error("[Admin API] Group mutate error:", err?.name || "Error");
     sendAdminError(res, err, "Failed to update group state.");
+  }
+}
+
+export async function handleAdminNotificationsDedupRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore unavailable." }, 503, req);
+    return;
+  }
+  const body = await parseBody(req);
+  const dryRun = body?.dryRun !== false;
+  const maxScan = Math.min(Math.max(Number(body?.maxScan || 1000), 10), 2000);
+  const maxDeletes = Math.min(Math.max(Number(body?.maxDeletes || 500), 1), 1000);
+
+  if (!dryRun && String(body?.confirmationPhrase || "").trim() !== DEDUP_CONFIRMATION_PHRASE) {
+    sendJson(
+      res,
+      { error: `Confirmation phrase required. Enter "${DEDUP_CONFIRMATION_PHRASE}" to apply deduplication.` },
+      400,
+      req
+    );
+    return;
+  }
+
+  try {
+    const db = getFirestore(app);
+    const snap = await db.collection("notifications").limit(maxScan).get();
+    const docs: NotificationDedupRecord[] = snap.docs.map((d) => ({
+      id: d.id,
+      ...(d.data() as Record<string, any>),
+    }));
+    const plan = computeNotificationDedupPlan(docs);
+
+    if (dryRun) {
+      sendJson(
+        res,
+        {
+          success: true,
+          dryRun: true,
+          confirmationPhrase: DEDUP_CONFIRMATION_PHRASE,
+          ...plan,
+          deletedCount: 0,
+        },
+        200,
+        req
+      );
+      return;
+    }
+
+    const targets = plan.toDeleteIds.slice(0, maxDeletes);
+    let deletedCount = 0;
+    for (const id of targets) {
+      await db.collection("notifications").doc(id).delete();
+      deletedCount += 1;
+    }
+
+    const nowIso = new Date().toISOString();
+    await db
+      .collection("audit_logs")
+      .doc(`notif_dedup_${Date.now().toString(36)}`)
+      .set({
+        action: "NOTIFICATIONS_DEDUP_APPLIED",
+        category: "maintenance",
+        actorUid: authResult.uid || "webmaster",
+        actorEmail: resolveWebmasterActorEmail(authResult.email),
+        targetType: "notifications",
+        summary: `Removed ${deletedCount} duplicate notification(s) across ${plan.groupsWithDuplicates} group(s) (kept oldest).`,
+        details: `Scanned ${plan.scanned}, kept ${plan.keptCount}, deleted ${deletedCount}.`,
+        createdAt: nowIso,
+        timestamp: nowIso,
+      })
+      .catch(() => {});
+
+    sendJson(
+      res,
+      {
+        success: true,
+        dryRun: false,
+        scanned: plan.scanned,
+        groupsWithDuplicates: plan.groupsWithDuplicates,
+        keptCount: plan.keptCount,
+        deletedCount,
+        remainingDuplicates: Math.max(0, plan.toDeleteIds.length - deletedCount),
+      },
+      200,
+      req
+    );
+  } catch (err: any) {
+    console.error("[Admin API] Notification dedup error:", err?.name || "Error");
+    sendAdminError(res, err, "Failed to deduplicate notifications.");
+  }
+}
+
+export async function handleAdminRetentionRunRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+  const app = getFirebaseAdminApp();
+  if (!app) {
+    sendJson(res, { error: "Firestore unavailable." }, 503, req);
+    return;
+  }
+  const body = await parseBody(req);
+  try {
+    const db = getFirestore(app);
+    const siteSnap = await db.collection("settings").doc("site").get().catch(() => null);
+    const siteData = siteSnap?.exists ? siteSnap.data() : null;
+    const mergedBody = {
+      ...body,
+      policy: body?.policy || siteData?.dataRetentionPolicy,
+    };
+    const result = await runDataRetentionCore(
+      {
+        listCollection: async (col, maxDocs) => {
+          const snap = await db.collection(col).limit(maxDocs).get();
+          return snap.docs.map((d) => ({ id: d.id, ...(d.data() as Record<string, any>) }));
+        },
+        deleteDoc: async (col, id) => {
+          await db.collection(col).doc(id).delete();
+        },
+        writeAuditLog: async (docId, data) => {
+          await db.collection("audit_logs").doc(docId).set(data);
+        },
+      },
+      {
+        uid: authResult.uid || "webmaster",
+        email: resolveWebmasterActorEmail(authResult.email),
+      },
+      mergedBody
+    );
+    sendJson(res, result.body, result.status, req);
+  } catch (err: any) {
+    console.error("[Admin API] Data retention error:", err?.name || "Error");
+    sendAdminError(res, err, "Failed to run data retention cleanup.");
   }
 }
 

@@ -25,11 +25,12 @@ import {
 } from "@/lib/contact-utils";
 import { formatIndianMobileDisplay, normalizeIndianPhoneOnRead } from "@/lib/utils";
 import { slugifySeoSegment } from "@/lib/seo-builder";
+import { shouldShowPublicSubmitCta } from "@/lib/submission-availability";
 
 export default function Footer() {
   const [location] = useLocation();
   const { settings, settingsReady } = useSiteSettings();
-  const { mode: submissionMode } = useSubmissionMode();
+  const { availability: submissionAvailability } = useSubmissionMode();
   const { user, isWebmaster } = useAuth();
   const { activePlatforms: enabledPlatforms } = useTaxonomy();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
@@ -69,7 +70,7 @@ export default function Footer() {
 
   const footerDesc =
     settings?.footerDescription ||
-    "India's verified community directory. Discover and share the best WhatsApp, Telegram, Discord, and more groups across India.";
+    "Discover and share moderated WhatsApp, Telegram, Discord, and other public community groups across India.";
   const copyright =
     settings?.copyrightText || `© ${year} ${siteName}. All rights reserved.`;
 
@@ -247,7 +248,11 @@ export default function Footer() {
                   Browse Communities
                 </Link>
               </li>
-              {(submissionMode !== "closed" || isWebmaster) && (
+              {shouldShowPublicSubmitCta(
+                submissionAvailability,
+                Boolean(user),
+                Boolean(isWebmaster)
+              ) && (
                 <li>
                   <Link href="/submit" rel="nofollow" className="hover:text-primary transition-colors">
                     Submit a Community

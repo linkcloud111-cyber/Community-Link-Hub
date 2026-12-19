@@ -21,6 +21,12 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
   - Resend: `RESEND_API_KEY` *(Secret)*, `RESEND_FROM_EMAIL`, `RESEND_WEBHOOK_SECRET` *(Secret)*
   - Mailjet: `MAILJET_API_KEY` *(Secret)*, `MAILJET_API_SECRET` *(Secret)*, `MAILJET_FROM_EMAIL`, `MAILJET_FROM_NAME` *(opt.)*, `MAILJET_WEBHOOK_SECRET` *(Secret)*
   - Optional: `MAIL_FROM`
+- [ ] **Optional / Runtime Env Vars (no action required unless needed):**
+  - `VITE_CLOUDINARY_CLOUD_NAME` *(optional client display hint; uploads stay server-signed)*
+  - `CLEANUP_CRON_SECRET` *(legacy alias of `CRON_SECRET` — reuse `CRON_SECRET`)*
+  - `GOOGLE_APPLICATION_CREDENTIALS`, `K_SERVICE`, `NODE_ENV` *(standard Node/local-dev runtime variables)*
+  - `BASE_URL`, `ASSETS` *(provided automatically by Vite / Cloudflare Pages runtime)*
+  - *(Retired client-side UID and transitional fallback flags were removed in Q8 — do not set.)*
 
 ## 2. Firebase Console & Rules (Separate Deploy Step)
 

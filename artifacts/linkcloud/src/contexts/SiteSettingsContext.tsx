@@ -9,6 +9,12 @@ import {
   resolveSubmissionMode,
 } from "@/lib/default-site-settings";
 import {
+  SUBMISSION_AVAILABILITY_COPY,
+  resolveSubmissionAvailability,
+  type SubmissionAvailabilityCopyEntry,
+  type SubmissionAvailabilityState,
+} from "@/lib/submission-availability";
+import {
   normalizeSettingsVersion,
   readPublicBootstrapSnapshot,
   shouldAcceptIncomingSettings,
@@ -454,13 +460,25 @@ export function useSiteSettings() {
 
 export function useSubmissionMode(): {
   mode: SubmissionMode;
+  availability: SubmissionAvailabilityState;
+  copy: SubmissionAvailabilityCopyEntry;
+  turnstileReady: boolean;
   closedMessage: string;
   loading: boolean;
   error: string | null;
 } {
   const { settings, loading, error } = useSiteSettings();
+  const mode = resolveSubmissionMode(settings);
+  const turnstileReady = Boolean(
+    (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY) ||
+      (typeof window !== "undefined" && (window as any).__LINKCLOUD_TURNSTILE_READY__ === true)
+  );
+  const availability = resolveSubmissionAvailability(mode, turnstileReady);
   return {
-    mode: resolveSubmissionMode(settings),
+    mode,
+    availability,
+    copy: SUBMISSION_AVAILABILITY_COPY[availability],
+    turnstileReady,
     closedMessage: (settings?.submissionsClosedMessage || "").trim(),
     loading,
     error,

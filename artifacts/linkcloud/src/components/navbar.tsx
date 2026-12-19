@@ -30,10 +30,11 @@ import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
 import { formatIndianMobileDisplay } from "@/lib/utils";
 import { ThemeToggleButton } from "@/components/ThemeToggleButton";
+import { shouldShowPublicSubmitCta } from "@/lib/submission-availability";
 
 export default function Navbar() {
   const { settings } = useSiteSettings();
-  const { mode: submissionMode } = useSubmissionMode();
+  const { availability: submissionAvailability } = useSubmissionMode();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
   const { user, isWebmaster, profile } = useAuth();
@@ -78,7 +79,11 @@ export default function Navbar() {
     setMobileMenuOpen(false);
   };
 
-  const canSubmitGroup = Boolean(isWebmaster || submissionMode !== "closed");
+  const canSubmitGroup = shouldShowPublicSubmitCta(
+    submissionAvailability,
+    Boolean(user),
+    Boolean(isWebmaster)
+  );
 
   const cmsNavLinks =
     exploreLoading || exploreError

@@ -10,6 +10,7 @@ import {
 } from "@/lib/firestore";
 import type { Report, Group } from "@/lib/types";
 import { AdminShell } from "@/components/admin/AdminShell";
+import { AdminRowActions } from "@/components/admin/AdminRowActions";
 import {
   AdminActionButton,
   AdminCard,
@@ -31,11 +32,13 @@ import {
   formatSerialNumber,
   paginateItems,
 } from "@/lib/counting";
+import { escapeCsvCell } from "@/lib/csv";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { toast } from "sonner";
 import {
   ShieldAlert,
   CheckCircle2,
+  XCircle,
   Trash2,
   Eye,
   EyeOff,
@@ -183,13 +186,13 @@ export default function AdminReports() {
 
     const headers = ["Report ID", "Group ID", "Group Title", "Reason", "Reporter Email", "Status", "Created At"];
     const rows = reports.map((r) => [
-      `"${r.id}"`,
-      `"${r.groupId}"`,
-      `"${((r as any).groupTitle || (r as any).groupName || "").replace(/"/g, '""')}"`,
-      `"${(r.reason || "").replace(/"/g, '""')}"`,
-      `"${(r as any).reporterEmail || (r as any).userEmail || ""}"`,
-      `"${r.status}"`,
-      `"${
+      escapeCsvCell(r.id),
+      escapeCsvCell(r.groupId),
+      escapeCsvCell((r as any).groupTitle || (r as any).groupName || ""),
+      escapeCsvCell(r.reason || ""),
+      escapeCsvCell((r as any).reporterEmail || (r as any).userEmail || ""),
+      escapeCsvCell(r.status),
+      escapeCsvCell(
         r.createdAt
           ? new Date(
               (r.createdAt as any)?.toDate
@@ -199,10 +202,10 @@ export default function AdminReports() {
                 : (r.createdAt as any)
             ).toISOString()
           : ""
-      }"`,
+      ),
     ]);
 
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const csvContent = [headers.map(escapeCsvCell).join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -349,38 +352,50 @@ export default function AdminReports() {
                       href={`/groups/${report.groupId}`}
                       className={adminButtonClasses("secondary", "icon")}
                       title="View Group Page"
+                      aria-label="View Group Page"
                     >
                       <Eye className="w-4 h-4" />
                     </Link>
 
-                    {report.status !== "reviewed" ? (
-                      <AdminActionButton
-                        variant="success-ghost"
-                        size="icon"
-                        icon={CheckCircle2}
-                        onClick={() => handleStatus(report.id, "reviewed")}
-                        title="Mark Reviewed"
-                        aria-label="Mark Reviewed"
-                      />
-                    ) : null}
-
-                    {report.status !== "dismissed" ? (
-                      <AdminActionButton
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => handleStatus(report.id, "dismissed")}
-                      >
-                        Dismiss
-                      </AdminActionButton>
-                    ) : null}
-
-                    <AdminActionButton
-                      variant="danger-ghost"
-                      size="icon"
-                      icon={Trash2}
-                      onClick={() => handleDelete(report.id)}
-                      title="Delete Report"
-                      aria-label="Delete Report"
+                    <AdminRowActions
+                      rowLabel={`report ${report.id}`}
+                      primary={[
+                        ...(report.status !== "reviewed"
+                          ? [
+                              {
+                                id: "review",
+                                label: "Mark Reviewed",
+                                icon: CheckCircle2,
+                                variant: "success-ghost" as const,
+                                onClick: () => handleStatus(report.id, "reviewed"),
+                              },
+                            ]
+                          : []),
+                        ...(report.status !== "dismissed"
+                          ? [
+                              {
+                                id: "dismiss",
+                                label: "Dismiss",
+                                icon: XCircle,
+                                variant: "secondary" as const,
+                                showLabelOnPrimary: true,
+                                onClick: () => handleStatus(report.id, "dismissed"),
+                              },
+                            ]
+                          : []),
+                      ]}
+                      more={[
+                        {
+                          id: "delete",
+                          label: "Delete Report",
+                          icon: Trash2,
+                          variant: "danger-ghost",
+                          destructive: true,
+                          confirmTitle: "Delete Report?",
+                          confirmDescription: "This permanently removes this report record.",
+                          onClick: () => handleDelete(report.id),
+                        },
+                      ]}
                     />
                   </div>
                 </AdminRow>
@@ -439,7 +454,7 @@ export default function AdminReports() {
                     <a
                       href={g.joinUrl}
                       target="_blank"
-                      rel="noreferrer"
+                      rel="noopener noreferrer"
                       className={adminButtonClasses("secondary", "sm")}
                     >
                       <ExternalLink className="w-4 h-4 shrink-0" />

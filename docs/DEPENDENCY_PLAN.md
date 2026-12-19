@@ -47,3 +47,16 @@
 2. Run `bun update firebase firebase-admin eslint` and add package overrides/resolutions for `cross-spawn >=7.1.1`, `brace-expansion >=5.0.12`, `fast-uri >=3.1.9`, `minimatch >=11.0.8`, `glob >=13.0.7`, `websocket-driver >=0.8.4`, `source-map-js >=1.2.2`, and `proxy-addr >=2.0.8`.
 3. Schedule breaking-change validation for `vite` + `zod v4` + `@hookform/resolvers`.
 4. Re-run `bun audit`, `npm run typecheck`, `npm run build`, and full Playwright + offline security test suites before shipping lockfile updates.
+
+---
+
+## 5. Deferred Unused Dependencies in `artifacts/linkcloud/package.json` (`37` packages — NOT Modified)
+
+Per the strict **no dependency changes** hard limit, `package.json` and `bun.lock` remain untouched. Full proof is recorded in `docs/REMOVALS.md` §4.
+
+- **Zero references anywhere (`23`):** `@radix-ui/react-accordion`, `@radix-ui/react-aspect-ratio`, `@radix-ui/react-avatar`, `@radix-ui/react-checkbox`, `@radix-ui/react-collapsible`, `@radix-ui/react-context-menu`, `@radix-ui/react-dropdown-menu`, `@radix-ui/react-hover-card`, `@radix-ui/react-menubar`, `@radix-ui/react-navigation-menu`, `@radix-ui/react-progress`, `@radix-ui/react-radio-group`, `@radix-ui/react-scroll-area`, `@radix-ui/react-select`, `@radix-ui/react-slider`, `@radix-ui/react-switch`, `@radix-ui/react-tabs`, `@radix-ui/react-toggle-group`, `@tailwindcss/typography`, `date-fns`, `react-day-picker`, `react-resizable-panels`, `tw-animate-css`.
+- **`vite.config.ts` `manualChunks` string patterns only (`8`):** `@hookform/resolvers`, `cmdk`, `embla-carousel-react`, `input-otp`, `next-themes`, `react-hook-form`, `vaul`, `zod`.
+- **Previously used only by deleted `components/ui/*.tsx` files (`6`):** `@radix-ui/react-dialog`, `@radix-ui/react-label`, `@radix-ui/react-separator`, `@radix-ui/react-toast`, `@radix-ui/react-toggle`, `@radix-ui/react-tooltip`.
+
+*(Keep `@radix-ui/react-alert-dialog`, `@radix-ui/react-popover`, `@radix-ui/react-slot`, and all Vite/TypeScript toolchain packages listed in `docs/REMOVALS.md` §4.4.)*
+

@@ -2,7 +2,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { collection, limit, onSnapshot, query } from "firebase/firestore";
 import { db } from "@/lib/firebase";
 import { Category, PlatformItem, ContentTypeItem, LanguageItem } from "@/lib/types";
-import { slugify } from "@/lib/firestore";
+import { slugify } from "@/lib/slugify";
 import {
   TAXONOMY_CACHE_STORAGE_KEY,
   readPublicBootstrapSnapshot,

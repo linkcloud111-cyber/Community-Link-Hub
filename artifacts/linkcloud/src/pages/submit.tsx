@@ -26,6 +26,10 @@ import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import { CityRequestInline } from "@/components/CityRequestInline";
 import { GroupSubmissionPreviewModal } from "@/components/GroupSubmissionPreviewModal";
 import { FullNameInput } from "@/components/ui/full-name-input";
+import {
+  SUBMISSION_AVAILABILITY_COPY,
+  resolveSubmissionAvailability,
+} from "@/lib/submission-availability";
 import { usePageSEO } from "@/lib/page-meta";
 import { toast } from "sonner";
 import {
@@ -367,7 +371,7 @@ export default function Submit() {
     if (!termsAccepted) return "15. Please confirm the Terms & Conditions checkbox";
     if (!user && submissionMode === "public") {
       if (!turnstileConfig.enabled || turnstileStatus === "unavailable" || turnstileStatus === "error") {
-        return "Visitor quick-submit is temporarily paused right now. Please sign in to submit your community.";
+        return SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].serverErrorMessage;
       }
       if (!turnstileToken) {
         return "Please complete the verification check before submitting.";
@@ -512,7 +516,7 @@ export default function Submit() {
         setTurnstileStatus("unavailable");
         setPreviewOpen(false);
         toast.error(
-          "Visitor quick-submit is temporarily unavailable right now. Please sign in to submit your community."
+          SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].serverErrorMessage
         );
       } else {
         toast.error(err.message || "Failed to submit. Please try again.");
@@ -627,14 +631,55 @@ export default function Submit() {
 
   // Sign-In Required Mode: signed-out visitors redirect to /login?redirect=/submit
   if (submissionMode === "signin" && !user) {
+    const signInCopy = SUBMISSION_AVAILABILITY_COPY.signin;
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
         <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto border border-primary/20 shadow-lg">
           <Shield className="w-8 h-8" />
         </div>
-        <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">Sign In Required</h1>
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">{signInCopy.heading}</h1>
         <p className="text-sm text-muted-foreground leading-relaxed">
-          Redirecting you to sign in so you can submit your community listing and track it from your dashboard.
+          {signInCopy.message}
+        </p>
+        <div className="pt-2 flex items-center justify-center gap-3">
+          <Link
+            href="/login?redirect=%2Fsubmit"
+            className="px-6 py-2.5 bg-primary text-primary-foreground font-semibold text-sm rounded-xl hover:bg-primary/90 transition inline-block shadow-sm"
+          >
+            {signInCopy.ctaLabel}
+          </Link>
+          <Link
+            href="/register?redirect=%2Fsubmit"
+            className="px-6 py-2.5 bg-muted text-foreground font-semibold text-sm rounded-xl hover:bg-muted/80 transition inline-block border border-border"
+          >
+            {signInCopy.secondaryCtaLabel}
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  // Public-Unconfigured: never render the visitor quick-submit form or CTA; show normal sign-in/register path
+  const currentAvailability = resolveSubmissionAvailability(
+    submissionMode,
+    turnstileStatus === "ready"
+  );
+  if (
+    isVisitorFlow &&
+    (currentAvailability === "public-unconfigured" ||
+      turnstileStatus === "unavailable" ||
+      turnstileStatus === "error") &&
+    turnstileStatus !== "loading"
+  ) {
+    const unconfCopy = SUBMISSION_AVAILABILITY_COPY["public-unconfigured"];
+    return (
+      <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
+        <div className="w-16 h-16 rounded-2xl bg-primary/10 text-primary flex items-center justify-center mx-auto border border-primary/20 shadow-lg">
+          <Shield className="w-8 h-8" />
+        </div>
+        <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">{unconfCopy.heading}</h1>
+        <p className="text-sm text-muted-foreground leading-relaxed">
+          {unconfCopy.message}
         </p>
         <div className="pt-2 flex items-center justify-center gap-3">
           <Link
@@ -647,7 +692,7 @@ export default function Submit() {
             href="/register?redirect=%2Fsubmit"
             className="px-6 py-2.5 bg-muted text-foreground font-semibold text-sm rounded-xl hover:bg-muted/80 transition inline-block border border-border"
           >
-            Create Account
+            {unconfCopy.secondaryCtaLabel}
           </Link>
         </div>
       </div>
@@ -693,41 +738,6 @@ export default function Submit() {
           </ul>
         </div>
       </div>
-
-      {isVisitorFlow && (turnstileStatus === "unavailable" || turnstileStatus === "error") && (
-        <div
-          role="alert"
-          className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 p-4 sm:p-5 bg-amber-500/10 border border-amber-500/30 rounded-2xl text-sm"
-        >
-          <div className="flex items-start gap-3">
-            <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-            <div className="space-y-1">
-              <p className="font-semibold text-foreground">
-                Visitor quick-submit is temporarily paused
-              </p>
-              <p className="text-xs text-muted-foreground leading-relaxed">
-                {turnstileStatus === "error"
-                  ? "We could not load the verification check on this connection. You can still submit right away by signing in."
-                  : "Guest verification is currently unavailable. Please sign in to your account to submit your community."}
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 shrink-0">
-            <Link
-              href="/login?redirect=%2Fsubmit"
-              className="inline-flex items-center justify-center px-4 py-2.5 bg-primary text-primary-foreground text-xs font-semibold rounded-xl hover:bg-primary/90 transition whitespace-nowrap"
-            >
-              Sign in to submit
-            </Link>
-            <Link
-              href="/register?redirect=%2Fsubmit"
-              className="inline-flex items-center justify-center px-3.5 py-2.5 bg-background border border-border text-foreground text-xs font-semibold rounded-xl hover:bg-muted transition whitespace-nowrap"
-            >
-              Create Account
-            </Link>
-          </div>
-        </div>
-      )}
 
       <form onSubmit={handleOpenPreview} className="space-y-8">
         {/* Invisible honeypot field against automated spam bots */}

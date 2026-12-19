@@ -58,6 +58,9 @@ import { PhoneInput } from "@/components/ui/phone-input";
 import CmsPagesManager from "@/components/cms/CmsPagesManager";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { SUBMISSION_AVAILABILITY_COPY } from "@/lib/submission-availability";
+import { DataRetentionPanel } from "@/components/admin/DataRetentionPanel";
+import { buildCsvDocument } from "@/lib/csv";
 import AnnouncementBanner, {
   isSafeActionUrl,
   ANNOUNCEMENT_THEMES,
@@ -107,6 +110,7 @@ import {
   RotateCcw,
   CheckCircle2,
   XCircle,
+  Download,
 } from "lucide-react";
 import type { AdminReadinessReport } from "@/lib/readiness";
 import {
@@ -414,6 +418,9 @@ export default function AdminSettings() {
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
   const [helpArticles, setHelpArticles] = useState<HelpArticle[]>([]);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
+  const [auditActionFilter, setAuditActionFilter] = useState<string>("");
+  const [auditActorFilter, setAuditActorFilter] = useState<string>("");
+  const [auditDateFilter, setAuditDateFilter] = useState<string>("");
   const [authEventLogs, setAuthEventLogs] = useState<AuthEventLogRecord[]>([]);
   const [searchAnalytics, setSearchAnalytics] = useState<SearchAnalytics[]>([]);
   const [analyticsLoading, setAnalyticsLoading] = useState<boolean>(true);
@@ -2745,10 +2752,10 @@ export default function AdminSettings() {
                                   <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
                                   <div className="space-y-0.5">
                                     <p className="font-semibold">
-                                      Action needed: Public mode is saved while Turnstile CAPTCHA is unconfigured
+                                      {SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].webmasterBannerTitle}
                                     </p>
                                     <p className="text-rose-800 dark:text-rose-300 leading-relaxed">
-                                      Public visitor submissions fail closed cleanly and prompt visitors to sign in until Turnstile Site Key &amp; Secret Key are added, or you switch mode to Sign-in required.
+                                      {SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].webmasterBannerMessage}
                                     </p>
                                   </div>
                                 </div>
@@ -5225,79 +5232,209 @@ export default function AdminSettings() {
                   </AdminCard>
 
                   <AdminCard className="space-y-4">
-                    <AdminCardTitle
-                      icon={History}
-                      title="Webmaster System Audit Log"
-                      helper="Chronological record of critical administrative actions performed in the console."
-                    />
+                    {(() => {
+                      const parseAuditMs = (log: AuditLog): number => {
+                        const raw = (log as any).createdAt || (log as any).timestamp;
+                        if (!raw) return 0;
+                        if (typeof raw?.toDate === "function") return raw.toDate().getTime();
+                        if (typeof raw?.seconds === "number") return raw.seconds * 1000;
+                        const ms = Date.parse(String(raw));
+                        return Number.isFinite(ms) ? ms : 0;
+                      };
+                      const formatAuditDetails = (rawDetails: unknown): string => {
+                        if (rawDetails === null || rawDetails === undefined) return "";
+                        if (typeof rawDetails === "string") return rawDetails;
+                        if (typeof rawDetails === "object") {
+                          const d = rawDetails as Record<string, any>;
+                          if (typeof d.summary === "string" && d.summary) return d.summary;
+                          if (typeof d.reason === "string" && d.reason) return d.reason;
+                          try {
+                            return JSON.stringify(d);
+                          } catch {
+                            return String(rawDetails);
+                          }
+                        }
+                        return String(rawDetails);
+                      };
+                      const filteredAuditLogs = auditLogs.filter((log) => {
+                        const actionStr = String(log.action || "").toLowerCase();
+                        const actorStr = String(
+                          (log as any).adminEmail ||
+                            (log as any).actorEmail ||
+                            (log as any).actorUid ||
+                            "webmaster"
+                        ).toLowerCase();
+                        if (auditActionFilter.trim() && !actionStr.includes(auditActionFilter.trim().toLowerCase())) {
+                          return false;
+                        }
+                        if (auditActorFilter.trim() && !actorStr.includes(auditActorFilter.trim().toLowerCase())) {
+                          return false;
+                        }
+                        if (auditDateFilter) {
+                          const ms = parseAuditMs(log);
+                          if (!ms) return false;
+                          const isoDay = new Date(ms).toISOString().slice(0, 10);
+                          if (isoDay !== auditDateFilter) return false;
+                        }
+                        return true;
+                      });
+                      const handleExportAuditCsv = () => {
+                        if (filteredAuditLogs.length === 0) {
+                          toast.info("No matching audit log entries to export.");
+                          return;
+                        }
+                        const headers = ["Timestamp", "Action", "Actor", "Target", "Before", "After", "Details"];
+                        const rows = filteredAuditLogs.map((log) => {
+                          const ms = parseAuditMs(log);
+                          const actor = String((log as any).adminEmail || (log as any).actorEmail || (log as any).actorUid || "webmaster");
+                          const target = String((log as any).targetUid || (log as any).targetId || (log as any).targetType || "");
+                          const beforeVal = (log as any).before ?? (log as any).previousValue ?? "";
+                          const afterVal = (log as any).after ?? (log as any).newValue ?? "";
+                          return [
+                            ms ? new Date(ms).toISOString() : "",
+                            String(log.action || ""),
+                            actor,
+                            target,
+                            typeof beforeVal === "object" ? JSON.stringify(beforeVal) : String(beforeVal),
+                            typeof afterVal === "object" ? JSON.stringify(afterVal) : String(afterVal),
+                            formatAuditDetails(log.details),
+                          ];
+                        });
+                        const csv = buildCsvDocument(headers, rows);
+                        const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                        const url = URL.createObjectURL(blob);
+                        const link = document.createElement("a");
+                        link.href = url;
+                        link.setAttribute("download", `linkcloud-audit-log-${new Date().toISOString().slice(0, 10)}.csv`);
+                        document.body.appendChild(link);
+                        link.click();
+                        document.body.removeChild(link);
+                        URL.revokeObjectURL(url);
+                        toast.success(`Exported ${filteredAuditLogs.length} audit log entries to CSV.`);
+                      };
 
-                    {auditLogs.length === 0 ? (
-                      <AdminEmptyState
-                        icon={History}
-                        message="No system audit logs recorded yet."
-                      />
-                    ) : (
-                      <div className="space-y-2">
-                        {auditLogs.map((log) => {
-                          const formattedDate =
-                            typeof log.createdAt?.toDate === "function"
-                              ? log.createdAt.toDate().toLocaleString()
-                              : log.createdAt || log.timestamp
-                              ? new Date(
-                                  log.createdAt || log.timestamp
-                                ).toLocaleString()
-                              : "Recently";
-                          return (
-                            <AdminRow key={log.id}>
-                              <div className="space-y-1 min-w-0 flex-1">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <AdminBadge
-                                    variant={
-                                      log.action === "Settings Restored"
-                                        ? "success"
-                                        : log.action === "Settings Reset Failed"
-                                        ? "danger"
-                                        : "primary"
-                                    }
-                                  >
-                                    {log.action}
-                                  </AdminBadge>
-                                  <span className="text-xs text-muted-foreground">
-                                    by{" "}
-                                    {log.adminEmail ||
-                                      log.actorEmail ||
-                                      "webmaster"}
-                                  </span>
-                                  {log.operationId && (
-                                    <AdminBadge variant="neutral" className="font-mono">
-                                      {log.operationId}
-                                    </AdminBadge>
-                                  )}
-                                  {Array.isArray(log.restoredKeys) && (
-                                    <AdminBadge variant="neutral" className="font-mono">
-                                      {log.restoredKeys.length} restored
-                                    </AdminBadge>
-                                  )}
-                                  {Array.isArray(log.failedKeys) &&
-                                    log.failedKeys.length > 0 && (
-                                      <AdminBadge variant="danger" className="font-mono">
-                                        {log.failedKeys.length} failed
-                                      </AdminBadge>
-                                    )}
-                                </div>
-                                <p className="text-xs text-muted-foreground">
-                                  {log.details}
-                                </p>
-                              </div>
-                              <span className="text-xs text-muted-foreground font-mono shrink-0">
-                                {formattedDate}
-                              </span>
-                            </AdminRow>
-                          );
-                        })}
-                      </div>
-                    )}
+                      return (
+                        <>
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <AdminCardTitle
+                              icon={History}
+                              title="Webmaster System Audit Log"
+                              helper="Plain-language record of who changed what, when, target, and before/after values."
+                            />
+                            <AdminActionButton
+                              variant="secondary"
+                              size="sm"
+                              icon={Download}
+                              onClick={handleExportAuditCsv}
+                            >
+                              Export CSV
+                            </AdminActionButton>
+                          </div>
+
+                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                            <input
+                              type="text"
+                              aria-label="Filter audit log by action"
+                              placeholder="Filter by action..."
+                              value={auditActionFilter}
+                              onChange={(e) => setAuditActionFilter(e.target.value)}
+                              className={ADMIN_INPUT_CLASS}
+                            />
+                            <input
+                              type="text"
+                              aria-label="Filter audit log by actor"
+                              placeholder="Filter by actor..."
+                              value={auditActorFilter}
+                              onChange={(e) => setAuditActorFilter(e.target.value)}
+                              className={ADMIN_INPUT_CLASS}
+                            />
+                            <input
+                              type="date"
+                              aria-label="Filter audit log by date"
+                              value={auditDateFilter}
+                              onChange={(e) => setAuditDateFilter(e.target.value)}
+                              className={ADMIN_INPUT_CLASS}
+                            />
+                          </div>
+
+                          {filteredAuditLogs.length === 0 ? (
+                            <AdminEmptyState
+                              icon={History}
+                              message={auditLogs.length === 0 ? "No system audit logs recorded yet." : "No audit logs match the current filters."}
+                            />
+                          ) : (
+                            <div className="space-y-2">
+                              {filteredAuditLogs.map((log) => {
+                                const ms = parseAuditMs(log);
+                                const formattedDate = ms ? new Date(ms).toLocaleString() : "Recently";
+                                const actor = (log as any).adminEmail || (log as any).actorEmail || "webmaster";
+                                const target = (log as any).targetUid || (log as any).targetId || (log as any).targetType;
+                                const beforeVal = (log as any).before ?? (log as any).previousValue;
+                                const afterVal = (log as any).after ?? (log as any).newValue;
+                                const hasDiff = beforeVal !== undefined || afterVal !== undefined;
+                                return (
+                                  <AdminRow key={log.id}>
+                                    <div className="space-y-1 min-w-0 flex-1">
+                                      <div className="flex flex-wrap items-center gap-2">
+                                        <AdminBadge
+                                          variant={
+                                            log.action === "Settings Restored"
+                                              ? "success"
+                                              : log.action === "Settings Reset Failed"
+                                              ? "danger"
+                                              : "primary"
+                                          }
+                                        >
+                                          {String(log.action || "").replace(/_/g, " ")}
+                                        </AdminBadge>
+                                        <span className="text-xs text-muted-foreground">
+                                          by {actor}
+                                        </span>
+                                        {target && (
+                                          <AdminBadge variant="neutral" className="font-mono">
+                                            target: {String(target)}
+                                          </AdminBadge>
+                                        )}
+                                        {log.operationId && (
+                                          <AdminBadge variant="neutral" className="font-mono">
+                                            {log.operationId}
+                                          </AdminBadge>
+                                        )}
+                                        {Array.isArray(log.restoredKeys) && (
+                                          <AdminBadge variant="neutral" className="font-mono">
+                                            {log.restoredKeys.length} restored
+                                          </AdminBadge>
+                                        )}
+                                        {Array.isArray(log.failedKeys) &&
+                                          log.failedKeys.length > 0 && (
+                                            <AdminBadge variant="danger" className="font-mono">
+                                              {log.failedKeys.length} failed
+                                            </AdminBadge>
+                                          )}
+                                      </div>
+                                      <p className="text-xs text-muted-foreground">
+                                        {(log as any).summary || formatAuditDetails(log.details)}
+                                      </p>
+                                      {hasDiff && (
+                                        <p className="text-[11px] font-mono text-muted-foreground">
+                                          before: {beforeVal !== undefined ? String(typeof beforeVal === "object" ? JSON.stringify(beforeVal) : beforeVal) : "—"} → after: {afterVal !== undefined ? String(typeof afterVal === "object" ? JSON.stringify(afterVal) : afterVal) : "—"}
+                                        </p>
+                                      )}
+                                    </div>
+                                    <span className="text-xs text-muted-foreground font-mono shrink-0">
+                                      {formattedDate}
+                                    </span>
+                                  </AdminRow>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      );
+                    })()}
                   </AdminCard>
+
+                  <DataRetentionPanel />
                 </div>
               )}
             </div>

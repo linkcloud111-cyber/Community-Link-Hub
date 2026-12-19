@@ -16,6 +16,7 @@ import {
   getUserNotifications,
   markNotificationRead,
   markAllNotificationsRead,
+  clearReadNotifications,
   deleteNotification,
   createContactMessage,
   getUserContactMessages,
@@ -216,6 +217,17 @@ export default function Dashboard() {
       toast.success("Notification removed.");
     } catch {
       toast.error("Failed to delete notification.");
+    }
+  };
+
+  const handleClearReadNotifs = async () => {
+    if (!user) return;
+    try {
+      const removed = await clearReadNotifications(user.uid);
+      setNotifications((prev) => prev.filter((n) => !n.read));
+      toast.success(removed > 0 ? `Cleared ${removed} read notification${removed === 1 ? "" : "s"}.` : "No read notifications to clear.");
+    } catch {
+      toast.error("Failed to clear read notifications.");
     }
   };
 
@@ -495,6 +507,7 @@ export default function Dashboard() {
               notifications={notifications}
               onMarkRead={handleMarkNotifRead}
               onMarkAllRead={handleMarkAllNotifsRead}
+              onClearRead={handleClearReadNotifs}
               onDeleteNotification={handleDeleteNotif}
             />
           )}

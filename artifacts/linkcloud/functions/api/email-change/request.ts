@@ -19,7 +19,8 @@ import {
   type Env,
 } from "./_common";
 import { verifyFirebaseIdToken } from "./_firebase-admin";
-import { firestoreGetDoc, firestoreSetDoc } from "./_firestore";
+import { firestoreCreateDocIfAbsent, firestoreGetDoc, firestoreSetDoc } from "./_firestore";
+import { buildDeterministicNotificationId } from "../../../src/lib/notifications-core";
 
 
 export async function onRequestOptions(context?: {
@@ -237,13 +238,21 @@ export async function onRequestPost(context: {
       );
     }
 
-    await firestoreSetDoc(
-      `notifications/notif_${uid}_${now}`,
+    const notifId = buildDeterministicNotificationId({
+      userId: uid,
+      type: "email_change_requested",
+      entityId: requestId,
+      transition: "requested",
+    });
+    await firestoreCreateDocIfAbsent(
+      `notifications/${notifId}`,
       {
         userId: uid,
         title: "Email Change Requested",
         message: `A verification link has been sent to ${newEmail}. Please verify within ${TOKEN_TTL_MINUTES} minutes to finalize your email change.`,
         type: "system",
+        entityId: requestId,
+        transition: "requested",
         read: false,
         createdAt: new Date(now).toISOString(),
       },

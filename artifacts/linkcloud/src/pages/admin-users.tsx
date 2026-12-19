@@ -31,6 +31,7 @@ import {
   validateFullName,
   validateIndianMobile,
 } from "@/lib/utils";
+import { escapeCsvCell } from "@/lib/csv";
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import {
   DELETION_REJECT_COOLDOWN_DAYS,
@@ -88,6 +89,7 @@ import {
   AdminStatCard,
   AdminSubTabs,
 } from "@/components/admin/AdminConsoleUI";
+import { AdminRowActions } from "@/components/admin/AdminRowActions";
 import {
   DEFAULT_ADMIN_PAGE_SIZE,
   formatSerialNumber,
@@ -804,24 +806,24 @@ export default function AdminUsers() {
     ];
 
     const rows = filteredUsers.map((u) => [
-      `"${u.accountUid || ""}"`,
-      `"${u.username ? `@${u.username}` : ""}"`,
-      `"${u.uid || ""}"`,
-      `"${(u.displayName || "").replace(/"/g, '""')}"`,
-      `"${u.email || ""}"`,
-      u.emailVerified ? "TRUE" : "FALSE",
-      `"${u.phone ? formatIndianMobileDisplay(u.phone) : ""}"`,
-      u.phoneVerified ? "TRUE" : "FALSE",
-      u.role || "user",
-      u.status || "active",
-      `"${(u.state || "").replace(/"/g, '""')}"`,
-      `"${(u.district || "").replace(/"/g, '""')}"`,
-      `"${(u.city || "").replace(/"/g, '""')}"`,
-      `"${(u.bio || "").replace(/"/g, '""')}"`,
+      escapeCsvCell(u.accountUid || ""),
+      escapeCsvCell(u.username ? `@${u.username}` : ""),
+      escapeCsvCell(u.uid || ""),
+      escapeCsvCell(u.displayName || ""),
+      escapeCsvCell(u.email || ""),
+      escapeCsvCell(u.emailVerified ? "TRUE" : "FALSE"),
+      escapeCsvCell(u.phone ? formatIndianMobileDisplay(u.phone) : ""),
+      escapeCsvCell(u.phoneVerified ? "TRUE" : "FALSE"),
+      escapeCsvCell(u.role || "user"),
+      escapeCsvCell(u.status || "active"),
+      escapeCsvCell(u.state || ""),
+      escapeCsvCell(u.district || ""),
+      escapeCsvCell(u.city || ""),
+      escapeCsvCell(u.bio || ""),
     ]);
 
     const csvContent = [
-      headers.join(","),
+      headers.map(escapeCsvCell).join(","),
       ...rows.map((r) => r.join(",")),
     ].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
@@ -1316,37 +1318,41 @@ export default function AdminUsers() {
                         )
                       )}
 
-                      <AdminActionButton
-                        variant="secondary"
-                        size="sm"
-                        icon={Eye}
-                        onClick={() => handleInspectUser(u)}
-                        title="View Full User Details & Activity"
-                      >
-                        View
-                      </AdminActionButton>
-
-                      <AdminActionButton
-                        variant="secondary"
-                        size="sm"
-                        icon={Edit3}
-                        onClick={() => setEditUser(u)}
-                        title="Edit User Profile"
-                      >
-                        Edit
-                      </AdminActionButton>
-
-                      {!self && (
-                        <AdminActionButton
-                          variant="danger-ghost"
-                          size="icon"
-                          icon={Trash2}
-                          disabled={updating === u.uid}
-                          onClick={() => setDeleteTargetUser(u)}
-                          title="Delete User Permanently"
-                          aria-label={`Delete ${u.displayName || "user"}`}
-                        />
-                      )}
+                      <AdminRowActions
+                        rowLabel={u.displayName || u.email || u.uid}
+                        primary={[
+                          {
+                            id: "view",
+                            label: "View",
+                            icon: Eye,
+                            variant: "secondary",
+                            showLabelOnPrimary: true,
+                            onClick: () => handleInspectUser(u),
+                          },
+                          {
+                            id: "edit",
+                            label: "Edit",
+                            icon: Edit3,
+                            variant: "secondary",
+                            onClick: () => setEditUser(u),
+                          },
+                        ]}
+                        more={
+                          !self
+                            ? [
+                                {
+                                  id: "delete",
+                                  label: "Delete User Permanently",
+                                  icon: Trash2,
+                                  variant: "danger-ghost",
+                                  destructive: true,
+                                  disabled: updating === u.uid,
+                                  onClick: () => setDeleteTargetUser(u),
+                                },
+                              ]
+                            : []
+                        }
+                      />
                     </div>
                   </AdminRow>
                 );

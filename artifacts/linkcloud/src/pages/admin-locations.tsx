@@ -16,6 +16,7 @@ import {
   XCircle,
   Clock,
 } from "lucide-react";
+import { AdminRowActions } from "@/components/admin/AdminRowActions";
 import {
   getAllLocationStates,
   getDistrictsForStateFirestore,
@@ -659,48 +660,45 @@ export default function AdminLocations() {
                     </button>
 
                     <div className="flex items-center gap-2 shrink-0 ml-auto">
-                      <AdminActionButton
-                        variant={!st.enabled ? "success-ghost" : "warning-ghost"}
-                        size="sm"
-                        icon={Power}
-                        onClick={() => handleToggleState(st)}
-                        title={
-                          st.enabled
-                            ? "Disable State from Public View"
-                            : "Enable State for Public View"
-                        }
-                      >
-                        {st.enabled ? "Disable" : "Enable"}
-                      </AdminActionButton>
-
-                      <AdminActionButton
-                        variant="secondary"
-                        size="icon"
-                        icon={Edit2}
-                        onClick={() => {
-                          setEditStateItem(st);
-                          setEditStateName(st.name);
-                        }}
-                        title="Edit State Name"
-                        aria-label="Edit State Name"
-                      />
-
-                      <AdminActionButton
-                        variant="danger-ghost"
-                        size="icon"
-                        icon={Trash2}
-                        onClick={() => promptDeleteState(st)}
-                        title="Delete State"
-                        aria-label="Delete State"
-                      />
-
-                      <AdminActionButton
-                        variant="subtle"
-                        size="icon"
-                        icon={isOpen ? ChevronUp : ChevronDown}
-                        onClick={() => handleToggleExpand(st.name)}
-                        title={isOpen ? "Collapse State" : "Expand State"}
-                        aria-label={isOpen ? "Collapse State" : "Expand State"}
+                      <AdminRowActions
+                        rowLabel={st.name}
+                        primary={[
+                          {
+                            id: "toggle",
+                            label: st.enabled ? "Disable" : "Enable",
+                            icon: Power,
+                            variant: st.enabled ? "warning-ghost" : "success-ghost",
+                            showLabelOnPrimary: true,
+                            onClick: () => handleToggleState(st),
+                          },
+                          {
+                            id: "expand",
+                            label: isOpen ? "Collapse State" : "Expand State",
+                            icon: isOpen ? ChevronUp : ChevronDown,
+                            variant: "subtle",
+                            onClick: () => handleToggleExpand(st.name),
+                          },
+                        ]}
+                        more={[
+                          {
+                            id: "edit",
+                            label: "Edit State Name",
+                            icon: Edit2,
+                            variant: "secondary",
+                            onClick: () => {
+                              setEditStateItem(st);
+                              setEditStateName(st.name);
+                            },
+                          },
+                          {
+                            id: "delete",
+                            label: "Delete State",
+                            icon: Trash2,
+                            variant: "danger-ghost",
+                            destructive: true,
+                            onClick: () => promptDeleteState(st),
+                          },
+                        ]}
                       />
                     </div>
                   </div>

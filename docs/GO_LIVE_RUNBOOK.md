@@ -162,3 +162,13 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
 2. **Rules regression:** Firebase Console -> Firestore -> Rules -> Version history -> restore previous release.
 3. **Email/upload incident:** Set `emailProvider` to `off` (in **Settings & SEO -> Email & Quotas**) and/or `uploadsPaused` to `ON` (in **Settings & SEO -> Cloudinary**) — no redeploy required.
 4. **Submission spam incident:** Switch `submissionMode` to `signin` or `closed` (in **Settings & SEO -> System & Features**) and/or add domains to `blockedSubmissionEmails`.
+
+---
+
+## Fixpack 2 (`Q0–Q9`) Post-Deploy Owner Steps
+1. **Optional composite indexes:** Run `firebase deploy --only firestore:indexes --project linkcloud-5bb2f` (`docs/FIRESTORE_INDEXES.md`).
+2. **Submission readiness:** If `submissionMode` is `public`, confirm `TURNSTILE_SITE_KEY`, `VITE_TURNSTILE_SITE_KEY`, and `TURNSTILE_SECRET_KEY` are set so the red readiness banner clears in **Settings & SEO -> System & Features**.
+3. **Notification deduplication (dry-run -> apply):** Call `POST /api/admin/notifications/dedup` with `{ dryRun: true }`, verify counts, then `{ dryRun: false, confirmationPhrase: "APPLY NOTIFICATION DEDUP" }`.
+4. **Data retention hygiene:** Open **Webmaster Console -> Settings & SEO -> Audit Log / System -> Data Retention & Storage Hygiene**, click **Dry-Run Preview**, review counts, and click **Apply Cleanup** (`500` deletes/run cap, `legalHold` skipped).
+5. **Retire legacy `submittedBy` query:** After **Groups -> Ownership Migration** reports `0` legacy documents remaining, flip `LEGACY_SUBMITTED_BY_FALLBACK_ENABLED` to `false` in `artifacts/linkcloud/src/lib/firestore.ts`.
+

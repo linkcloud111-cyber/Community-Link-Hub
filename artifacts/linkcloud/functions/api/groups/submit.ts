@@ -48,6 +48,10 @@ import { invalidateCfDirectoryCaches } from "../../_cache";
 import { consumeVisitorTurnstileGrant } from "../../../src/server/media-core";
 import { computeGroupCounterDeltas } from "../../../src/lib/counting";
 import { applyCounterDeltasNonNegative } from "../../../src/server/group-counters-core";
+import {
+  SUBMISSION_AVAILABILITY_COPY,
+  buildTurnstileUnconfiguredAlertId,
+} from "../../../src/lib/submission-availability";
 
 const cfIpBurstMap = new Map<string, number[]>();
 
@@ -117,7 +121,7 @@ function generateDocId(prefix: string): string {
 
 const TURNSTILE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FRIENDLY_VISITOR_UNAVAILABLE_MSG =
-  "Visitor quick-submit is temporarily unavailable right now. Please sign in to your account to submit your community.";
+  SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].serverErrorMessage;
 
 async function notifyWebmasterTurnstileUnavailableOnce24h(
   reason: string,
@@ -167,18 +171,21 @@ async function notifyWebmasterTurnstileUnavailableOnce24h(
     const configuredUid = resolveServerWebmasterUid(env as any);
     if (configuredUid) targetUids.add(configuredUid);
     for (const wmUid of targetUids) {
-      await firestoreAddDoc(
-        "notifications",
+      const alertDocId = buildTurnstileUnconfiguredAlertId(nowMs, wmUid);
+      await firestoreSetDoc(
+        `notifications/${alertDocId}`,
         {
           userId: wmUid,
           type: "system_alert",
-          title: "Visitor verification unavailable",
+          title: SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].webmasterBannerTitle || "Visitor verification is not configured",
           message:
-            "Public group submission blocked a visitor because Turnstile CAPTCHA verification is unavailable. Check Settings > System Toggles & Submissions.",
+            SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].webmasterBannerMessage ||
+            "Public submission mode is selected, but Cloudflare Turnstile keys are missing.",
           read: false,
           createdAt: nowIso,
         },
-        env
+        env,
+        true
       ).catch(() => {});
     }
 

@@ -16,7 +16,6 @@ import {
   Eye,
   ShieldAlert,
 } from "lucide-react";
-import { motion } from "framer-motion";
 import type { Group } from "@/lib/types";
 import { incrementJoinCount } from "@/lib/firestore";
 import { PlatformIcon } from "@/components/platform-icon";
@@ -34,7 +33,7 @@ interface GroupCardProps {
   delay?: number;
 }
 
-export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
+export default function GroupCard({ group, delay: _delay = 0 }: GroupCardProps) {
   const [, setLocation] = useLocation();
   const { settings } = useSiteSettings();
   const [imageError, setImageError] = useState(false);
@@ -97,12 +96,7 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
 
   return (
     <>
-      <motion.div
-        initial={{ opacity: 0, y: 12 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.25, delay }}
-        className="h-full"
-      >
+      <div className="h-full transition-transform duration-200 hover:-translate-y-0.5">
         <div
           onClick={() => setLocation(`/groups/${group.id}`)}
           className="group relative h-full flex flex-col rounded-2xl border border-border bg-card overflow-hidden hover:border-primary/50 transition-colors shadow-sm hover:shadow-md cursor-pointer"
@@ -305,7 +299,7 @@ export default function GroupCard({ group, delay = 0 }: GroupCardProps) {
             )}
           </div>
         </div>
-      </motion.div>
+      </div>
 
       {/* Report Modal */}
       {reportEnabled && (

@@ -48,10 +48,10 @@ import {
   ShieldAlert,
   RefreshCw,
 } from "lucide-react";
-import { motion, AnimatePresence } from "framer-motion";
 import { buildHomePageJsonLd, usePageSEO } from "@/lib/page-meta";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { slugifySeoSegment } from "@/lib/seo-builder";
+import { getSubmissionNavTarget } from "@/lib/submission-availability";
 
 
 interface StoredHomeFeed {
@@ -183,7 +183,7 @@ function resolveInitialHomeFeed() {
 }
 
 export default function Home() {
-  const { isWebmaster } = useAuth();
+  const { user, isWebmaster } = useAuth();
   const [, setLocation] = useLocation();
   const { activeCategories: categories, categoriesReady, platformsReady } = useTaxonomy();
   const siteStats = useSiteStats();
@@ -204,7 +204,7 @@ export default function Home() {
 
   // Settings from live context & FAQs from edge bootstrap / Firestore
   const { settings, settingsReady } = useSiteSettings();
-  const { mode: submissionMode } = useSubmissionMode();
+  const { availability: submissionAvailability } = useSubmissionMode();
   const [faqs, setFaqs] = useState<FAQItem[]>(() => initialFeedRef.current!.faqs);
 
   const canonicalBase = resolveActiveCanonicalOrigin({
@@ -441,11 +441,8 @@ export default function Home() {
       {/* Hero Section */}
       {settings?.heroSectionEnabled !== false && (
         <section className="relative pt-10 sm:pt-12 pb-4 flex flex-col items-center text-center">
-          <motion.div
-            initial={settingsReady ? false : { opacity: 0, y: 12 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ duration: 0.25 }}
-            className="w-full max-w-3xl space-y-5 z-10 px-1 sm:px-4"
+          <div
+            className="w-full max-w-3xl space-y-5 z-10 px-1 sm:px-4 transition-opacity duration-200"
           >
             {settingsReady ? (
               <span className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-lg bg-primary/10 text-primary text-xs sm:text-sm font-semibold tracking-wide border border-primary/20">
@@ -521,55 +518,50 @@ export default function Home() {
                     )}
 
                     {/* Instant Suggestions Dropdown */}
-                    <AnimatePresence>
-                      {showSuggestions && suggestions.length > 0 && (
-                        <motion.div
-                          initial={{ opacity: 0, y: -6 }}
-                          animate={{ opacity: 1, y: 0 }}
-                          exit={{ opacity: 0, y: -6 }}
-                          className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-lg overflow-hidden text-left z-50 divide-y divide-border"
-                        >
-                          <div className="px-4 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider bg-muted/40">
-                            Top Live Matches
-                          </div>
-                          {suggestions.map((g) => (
-                            <Link
-                              key={g.id}
-                              href={`/groups/${g.id}`}
-                              onClick={() => setShowSuggestions(false)}
-                              className="flex items-center gap-3 p-3.5 hover:bg-muted/60 transition-colors group"
-                            >
-                              {g.logoUrl ? (
-                                <img
-                                  src={g.logoUrl}
-                                  alt={g.name}
-                                  width={36}
-                                  height={36}
-                                  loading="lazy"
-                                  decoding="async"
-                                  className="w-9 h-9 rounded-xl object-cover border border-border flex-shrink-0"
-                                />
-                              ) : (
-                                <div className="w-9 h-9 rounded-xl bg-muted border border-border flex items-center justify-center flex-shrink-0">
-                                  <PlatformIcon platform={g.platform} className="w-4 h-4" />
-                                </div>
-                              )}
-                              <div className="flex-1 min-w-0">
-                                <p className="font-semibold text-sm text-foreground group-hover:text-primary truncate">
-                                  {g.name}
-                                </p>
-                                <p className="text-xs text-muted-foreground truncate">
-                                  {g.platform} • {g.categoryName}
-                                </p>
+                    {showSuggestions && suggestions.length > 0 && (
+                      <div
+                        className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-lg overflow-hidden text-left z-50 divide-y divide-border transition-opacity duration-150"
+                      >
+                        <div className="px-4 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider bg-muted/40">
+                          Top Live Matches
+                        </div>
+                        {suggestions.map((g) => (
+                          <Link
+                            key={g.id}
+                            href={`/groups/${g.id}`}
+                            onClick={() => setShowSuggestions(false)}
+                            className="flex items-center gap-3 p-3.5 hover:bg-muted/60 transition-colors group"
+                          >
+                            {g.logoUrl ? (
+                              <img
+                                src={g.logoUrl}
+                                alt={g.name}
+                                width={36}
+                                height={36}
+                                loading="lazy"
+                                decoding="async"
+                                className="w-9 h-9 rounded-xl object-cover border border-border flex-shrink-0"
+                              />
+                            ) : (
+                              <div className="w-9 h-9 rounded-xl bg-muted border border-border flex items-center justify-center flex-shrink-0">
+                                <PlatformIcon platform={g.platform} className="w-4 h-4" />
                               </div>
-                              <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary shrink-0">
-                                Join
-                              </span>
-                            </Link>
-                          ))}
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
+                            )}
+                            <div className="flex-1 min-w-0">
+                              <p className="font-semibold text-sm text-foreground group-hover:text-primary truncate">
+                                {g.name}
+                              </p>
+                              <p className="text-xs text-muted-foreground truncate">
+                                {g.platform} • {g.categoryName}
+                              </p>
+                            </div>
+                            <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary shrink-0">
+                              Join
+                            </span>
+                          </Link>
+                        ))}
+                      </div>
+                    )}
                   </div>
 
                   <button
@@ -587,10 +579,12 @@ export default function Home() {
               <div className="max-w-xl mx-auto w-full pt-2">
                 <Link
                   href={
-                    !isWebmaster &&
-                    submissionMode === "closed" &&
                     settings?.heroButtonLink?.trim() === "/submit"
-                      ? "/groups"
+                      ? getSubmissionNavTarget(
+                          submissionAvailability,
+                          Boolean(user),
+                          Boolean(isWebmaster)
+                        )
                       : settings?.heroButtonLink?.trim() || "/groups"
                   }
                   className="w-full h-12 px-6 bg-primary text-primary-foreground font-semibold rounded-xl text-sm shadow-sm hover:bg-primary/90 transition-colors inline-flex items-center justify-center gap-2 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -600,7 +594,7 @@ export default function Home() {
                 </Link>
               </div>
             )}
-          </motion.div>
+          </div>
         </section>
       )}
 

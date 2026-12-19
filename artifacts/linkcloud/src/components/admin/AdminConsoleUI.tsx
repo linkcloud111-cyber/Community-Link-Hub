@@ -102,7 +102,7 @@ const BUTTON_SIZE_MAP: Record<AdminButtonSize, string> = {
   card: "h-10 px-4",
   submit: "w-full h-11 px-4",
   sm: "h-10 px-3",
-  icon: "h-9 w-9 p-0",
+  icon: "h-11 w-11 p-0",
 };
 
 export function adminButtonClasses(

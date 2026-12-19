@@ -72,6 +72,7 @@ import {
   AdminSubTabs,
 } from "@/components/admin/AdminConsoleUI";
 import { AdminShell } from "@/components/admin/AdminShell";
+import { AdminRowActions } from "@/components/admin/AdminRowActions";
 
 type TaxonomyTab = "categories" | "platforms" | "contentTypes" | "languages";
 
@@ -1813,42 +1814,35 @@ export default function AdminCategories() {
                             </div>
                           </div>
 
-                          <div className="flex items-center gap-2 shrink-0">
-                            <AdminActionButton
-                              variant={
-                                isDisabled ? "success-ghost" : "warning-ghost"
-                              }
-                              size="icon"
-                              icon={Power}
-                              onClick={() => toggleCategoryStatus(c)}
-                              title={
-                                isDisabled
-                                  ? "Enable Category"
-                                  : "Disable Category"
-                              }
-                              aria-label={
-                                isDisabled
-                                  ? `Enable ${c.name}`
-                                  : `Disable ${c.name}`
-                              }
-                            />
-                            <AdminActionButton
-                              variant="secondary"
-                              size="icon"
-                              icon={Edit2}
-                              onClick={() => startEditCategory(c)}
-                              title="Edit Category"
-                              aria-label={`Edit ${c.name}`}
-                            />
-                            <AdminActionButton
-                              variant="danger-ghost"
-                              size="icon"
-                              icon={Trash2}
-                              onClick={() => openDeleteModal("category", c)}
-                              title="Delete Category"
-                              aria-label={`Delete ${c.name}`}
-                            />
-                          </div>
+                          <AdminRowActions
+                            rowLabel={c.name}
+                            primary={[
+                              {
+                                id: "toggle",
+                                label: isDisabled ? `Enable ${c.name}` : `Disable ${c.name}`,
+                                icon: Power,
+                                variant: isDisabled ? "success-ghost" : "warning-ghost",
+                                onClick: () => toggleCategoryStatus(c),
+                              },
+                              {
+                                id: "edit",
+                                label: `Edit ${c.name}`,
+                                icon: Edit2,
+                                variant: "secondary",
+                                onClick: () => startEditCategory(c),
+                              },
+                            ]}
+                            more={[
+                              {
+                                id: "delete",
+                                label: `Delete ${c.name}`,
+                                icon: Trash2,
+                                variant: "danger-ghost",
+                                destructive: true,
+                                onClick: () => openDeleteModal("category", c),
+                              },
+                            ]}
+                          />
                         </AdminRow>
                       );
                     })}

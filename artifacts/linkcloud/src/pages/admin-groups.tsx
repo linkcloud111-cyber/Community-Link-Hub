@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { Link } from "wouter";
 import {
   getAllGroupsAdmin,
+  getAllUsers,
   approveGroup,
   rejectGroup,
   requestGroupChanges,
@@ -40,6 +41,8 @@ import {
   paginateItems,
 } from "@/lib/counting";
 import { validateInviteLink, formatIndianMobileDisplay } from "@/lib/utils";
+import { escapeCsvCell } from "@/lib/csv";
+import { resolvePersonFromMaps, type PersonRecordLike } from "@/lib/person-resolver";
 import {
   deleteMediaFromCloudinary,
   uploadMediaToCloudinary,
@@ -51,6 +54,7 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import { AdminShell } from "@/components/admin/AdminShell";
+import { AdminRowActions } from "@/components/admin/AdminRowActions";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import {
   AdminActionButton,
@@ -258,11 +262,22 @@ export default function AdminGroups() {
     }
   };
 
+  const [usersByUid, setUsersByUid] = useState<Map<string, PersonRecordLike>>(() => new Map());
+
   const loadGroups = async () => {
     setLoading(true);
     try {
-      const data = await getAllGroupsAdmin();
+      const [data, allUsers] = await Promise.all([
+        getAllGroupsAdmin(),
+        getAllUsers().catch(() => [] as UserProfile[]),
+      ]);
       setGroups(data);
+      const map = new Map<string, PersonRecordLike>();
+      for (const u of allUsers) {
+        const key = String(u.uid || (u as any).id || "").trim();
+        if (key) map.set(key, u);
+      }
+      setUsersByUid(map);
     } catch {
       toast.error("Failed to load groups for webmaster dashboard");
     } finally {
@@ -313,24 +328,34 @@ export default function AdminGroups() {
       "Created At",
     ];
 
-    const rows = filtered.map((g) => [
-      `"${g.id}"`,
-      `"${(g.name || "").replace(/"/g, '""')}"`,
-      `"${g.platform}"`,
-      `"${g.categoryName || g.categoryId || ""}"`,
-      `"${g.state || ""}"`,
-      `"${g.district || ""}"`,
-      `"${g.city || ""}"`,
-      `"${g.status}"`,
-      `"${g.featured ? "Yes" : "No"}"`,
-      `"${g.hidden ? "Yes" : "No"}"`,
-      `"${((g as any).submittedByName || (g as any).submitterName || "").replace(/"/g, '""')}"`,
-      `"${(g as any).submittedByEmail || (g as any).submitterEmail || ""}"`,
-      `"${g.joinUrl}"`,
-      `"${g.createdAt ? new Date((g.createdAt as any)?.toDate ? (g.createdAt as any).toDate() : (g.createdAt as any)?.seconds ? (g.createdAt as any).seconds * 1000 : (g.createdAt as any)).toISOString() : ""}"`,
-    ]);
+    const rows = filtered.map((g) => {
+      const resolvedSubmitter = resolvePersonFromMaps({
+        uid: g.submittedBy,
+        isVisitor: isVisitorSubmission(g),
+        fallbackName: (g as any).submittedByName || (g as any).submitterName,
+        fallbackEmail: (g as any).submittedByEmail || (g as any).submitterEmail,
+        usersByUid,
+        viewerIsWebmaster: true,
+      });
+      return [
+        escapeCsvCell(g.id),
+        escapeCsvCell(g.name || ""),
+        escapeCsvCell(g.platform),
+        escapeCsvCell(g.categoryName || g.categoryId || ""),
+        escapeCsvCell(g.state || ""),
+        escapeCsvCell(g.district || ""),
+        escapeCsvCell(g.city || ""),
+        escapeCsvCell(g.status),
+        escapeCsvCell(g.featured ? "Yes" : "No"),
+        escapeCsvCell(g.hidden ? "Yes" : "No"),
+        escapeCsvCell(resolvedSubmitter.label),
+        escapeCsvCell((g as any).submittedByEmail || (g as any).submitterEmail || ""),
+        escapeCsvCell(g.joinUrl),
+        escapeCsvCell(g.createdAt ? new Date((g.createdAt as any)?.toDate ? (g.createdAt as any).toDate() : (g.createdAt as any)?.seconds ? (g.createdAt as any).seconds * 1000 : (g.createdAt as any)).toISOString() : ""),
+      ];
+    });
 
-    const csvContent = [headers.join(","), ...rows.map((r) => r.join(","))].join("\n");
+    const csvContent = [headers.map(escapeCsvCell).join(","), ...rows.map((r) => r.join(","))].join("\n");
     const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
     const url = URL.createObjectURL(blob);
     const link = document.createElement("a");
@@ -1023,7 +1048,14 @@ export default function AdminGroups() {
                           >
                             <User className="w-3.5 h-3.5 shrink-0" />
                             <span className="truncate max-w-[180px]">
-                              {group.submittedByName || group.submittedByEmail || "User"}
+                              {resolvePersonFromMaps({
+                                uid: group.submittedBy,
+                                isVisitor: false,
+                                fallbackName: group.submittedByName,
+                                fallbackEmail: group.submittedByEmail,
+                                usersByUid,
+                                viewerIsWebmaster: true,
+                              }).label}
                             </span>
                           </button>
                         )}
@@ -1031,107 +1063,109 @@ export default function AdminGroups() {
                     </div>
                   </div>
 
-                  {/* Right Action Cluster */}
-                  <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
-                    <AdminActionButton
-                      variant="secondary"
-                      size="icon"
-                      icon={Eye}
-                      onClick={() => setViewGroup(group)}
-                      title="Quick View"
-                      aria-label="Quick View"
-                    />
-                    <AdminActionButton
-                      variant="secondary"
-                      size="icon"
-                      icon={Edit3}
-                      onClick={() => {
-                        const normalized = normalizeLegacyTagsArray(group.tags);
-                        setEditGroup({
-                          ...group,
-                          linkStatus:
-                            (group.linkStatus || "active").toLowerCase() === "inactive"
-                              ? "inactive"
-                              : "active",
-                        });
-                        setEditOriginalLogo(group.logoPublicId || group.logoUrl || "");
-                        if (editLogoPreview) URL.revokeObjectURL(editLogoPreview);
-                        setEditLogoFile(null);
-                        setEditLogoPreview("");
-                        setEditInitialTagCount(normalized.length);
-                        setEditTagsInput(normalized.join(", "));
-                      }}
-                      title="Edit Group"
-                      aria-label="Edit Group"
-                    />
-                    {group.status !== "approved" && (
-                      <AdminActionButton
-                        variant="success-ghost"
-                        size="icon"
-                        icon={CheckCircle2}
-                        disabled={isBusy}
-                        onClick={() => handleApprove(group.id)}
-                        title="Approve"
-                        aria-label="Approve"
-                      />
-                    )}
-                    {group.status !== "rejected" && (
-                      <AdminActionButton
-                        variant="danger-ghost"
-                        size="icon"
-                        icon={XCircle}
-                        disabled={isBusy}
-                        onClick={() => handleReject(group.id)}
-                        title="Reject"
-                        aria-label="Reject"
-                      />
-                    )}
-                    <AdminActionButton
-                      variant="subtle"
-                      size="icon"
-                      icon={MessageSquare}
-                      onClick={() => {
-                        setChangesGroup(group);
-                        setChangesMsg(group.changesRequestedMessage || "");
-                      }}
-                      title="Request Changes"
-                      aria-label="Request Changes"
-                    />
-                    <AdminActionButton
-                      variant={group.featured ? "warning-ghost" : "secondary"}
-                      size="icon"
-                      icon={Star}
-                      onClick={() => handleToggleFeature(group.id, group.featured)}
-                      title="Toggle Featured"
-                      aria-label="Toggle Featured"
-                    />
-                    <AdminActionButton
-                      variant={group.pinned ? "primary" : "secondary"}
-                      size="icon"
-                      icon={Pin}
-                      disabled={isBusy}
-                      onClick={() => handleTogglePin(group.id, group.pinned)}
-                      title={group.pinned ? "Unpin Group" : "Pin to Top"}
-                      aria-label={group.pinned ? "Unpin Group" : "Pin to Top"}
-                    />
-                    <AdminActionButton
-                      variant={group.hidden ? "warning-ghost" : "secondary"}
-                      size="icon"
-                      icon={EyeOff}
-                      onClick={() => handleToggleHide(group.id, group.hidden)}
-                      title="Toggle Visibility (Hide/Unhide)"
-                      aria-label="Toggle Visibility"
-                    />
-                    <AdminActionButton
-                      variant="danger-ghost"
-                      size="icon"
-                      icon={Trash2}
-                      disabled={isBusy}
-                      onClick={() => handleDelete(group.id)}
-                      title="Permanently Delete"
-                      aria-label="Permanently Delete"
-                    />
-                  </div>
+                  {/* Right Action Cluster (shared AdminRowActions: <=3 primaries + labeled More menu) */}
+                  <AdminRowActions
+                    rowLabel={group.name}
+                    primary={[
+                      {
+                        id: "view",
+                        label: "Quick View",
+                        icon: Eye,
+                        variant: "secondary",
+                        onClick: () => setViewGroup(group),
+                      },
+                      ...(group.status !== "approved"
+                        ? [
+                            {
+                              id: "approve",
+                              label: "Approve",
+                              icon: CheckCircle2,
+                              variant: "success-ghost" as const,
+                              disabled: isBusy,
+                              onClick: () => handleApprove(group.id),
+                            },
+                          ]
+                        : []),
+                      {
+                        id: "edit",
+                        label: "Edit Group",
+                        icon: Edit3,
+                        variant: "secondary",
+                        onClick: () => {
+                          const normalized = normalizeLegacyTagsArray(group.tags);
+                          setEditGroup({
+                            ...group,
+                            linkStatus:
+                              (group.linkStatus || "active").toLowerCase() === "inactive"
+                                ? "inactive"
+                                : "active",
+                          });
+                          setEditOriginalLogo(group.logoPublicId || group.logoUrl || "");
+                          if (editLogoPreview) URL.revokeObjectURL(editLogoPreview);
+                          setEditLogoFile(null);
+                          setEditLogoPreview("");
+                          setEditInitialTagCount(normalized.length);
+                          setEditTagsInput(normalized.join(", "));
+                        },
+                      },
+                    ]}
+                    more={[
+                      ...(group.status !== "rejected"
+                        ? [
+                            {
+                              id: "reject",
+                              label: group.status === "approved" ? "Revoke Approval" : "Reject",
+                              icon: XCircle,
+                              variant: "danger-ghost" as const,
+                              destructive: true,
+                              disabled: isBusy,
+                              onClick: () => handleReject(group.id),
+                            },
+                          ]
+                        : []),
+                      {
+                        id: "changes",
+                        label: "Request Changes",
+                        icon: MessageSquare,
+                        variant: "subtle",
+                        onClick: () => {
+                          setChangesGroup(group);
+                          setChangesMsg(group.changesRequestedMessage || "");
+                        },
+                      },
+                      {
+                        id: "feature",
+                        label: group.featured ? "Remove Featured" : "Mark Featured",
+                        icon: Star,
+                        variant: group.featured ? "warning-ghost" : "secondary",
+                        onClick: () => handleToggleFeature(group.id, group.featured),
+                      },
+                      {
+                        id: "pin",
+                        label: group.pinned ? "Unpin Group" : "Pin to Top",
+                        icon: Pin,
+                        variant: group.pinned ? "primary" : "secondary",
+                        disabled: isBusy,
+                        onClick: () => handleTogglePin(group.id, group.pinned),
+                      },
+                      {
+                        id: "hide",
+                        label: group.hidden ? "Unhide Group" : "Hide Group",
+                        icon: EyeOff,
+                        variant: group.hidden ? "warning-ghost" : "secondary",
+                        onClick: () => handleToggleHide(group.id, group.hidden),
+                      },
+                      {
+                        id: "delete",
+                        label: "Permanently Delete",
+                        icon: Trash2,
+                        variant: "danger-ghost",
+                        destructive: true,
+                        disabled: isBusy,
+                        onClick: () => handleDelete(group.id),
+                      },
+                    ]}
+                  />
                 </AdminRow>
               );
             })}
@@ -1247,7 +1281,7 @@ export default function AdminGroups() {
                   <a
                     href={viewGroup.joinUrl}
                     target="_blank"
-                    rel="noreferrer"
+                    rel="noopener noreferrer"
                     className="text-primary font-mono underline break-all"
                   >
                     {viewGroup.joinUrl}

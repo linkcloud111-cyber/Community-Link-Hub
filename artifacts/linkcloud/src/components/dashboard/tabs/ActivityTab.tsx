@@ -1,11 +1,9 @@
 import { useCallback, useEffect, useState } from "react";
 import {
   Activity,
-  Clock,
   ShieldCheck,
   CheckCircle2,
   User,
-  Layers,
   Loader2,
   AlertCircle,
   Monitor,
@@ -68,7 +66,7 @@ interface ActivityTabProps {
   notifications: Notification[];
 }
 
-export function ActivityTab({ profile, groups, notifications }: ActivityTabProps) {
+export function ActivityTab({ profile }: ActivityTabProps) {
   const [securityItems, setSecurityItems] = useState<SecurityActivityItem[]>([]);
   const [securityLoading, setSecurityLoading] = useState<boolean>(true);
   const [securityError, setSecurityError] = useState<string | null>(null);
@@ -173,28 +171,6 @@ export function ActivityTab({ profile, groups, notifications }: ActivityTabProps
     });
   }
 
-  groups.slice(0, 5).forEach((grp) => {
-    events.push({
-      id: `group-${grp.id}`,
-      title: `Submitted Group "${grp.name}"`,
-      desc: `Platform: ${grp.platform} • Status: ${grp.status.toUpperCase()}`,
-      time: grp.createdAt,
-      icon: Layers,
-      color: "text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/60",
-    });
-  });
-
-  notifications.slice(0, 5).forEach((notif) => {
-    events.push({
-      id: `notif-${notif.id}`,
-      title: notif.title || "Account Notification",
-      desc: notif.message || "Recent system or moderation update",
-      time: notif.createdAt,
-      icon: Clock,
-      color: "text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/60",
-    });
-  });
-
   const toMillis = (ts: any) => {
     if (!ts) return 0;
     if (typeof ts?.toMillis === "function") return ts.toMillis();
@@ -213,9 +189,9 @@ export function ActivityTab({ profile, groups, notifications }: ActivityTabProps
             <Activity className="w-5 h-5" />
           </div>
           <div>
-            <h2 className="text-lg font-bold text-slate-900 dark:text-white">My Account Activity</h2>
+            <h2 className="text-lg font-bold text-slate-900 dark:text-white">Account Security Activity</h2>
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Audit log of logins, profile modifications, group submissions, and security milestones
+              Sign-ins, credential updates, verification milestones, and account security events. View group submissions and updates in their dedicated tabs.
             </p>
           </div>
         </div>
@@ -321,7 +297,7 @@ export function ActivityTab({ profile, groups, notifications }: ActivityTabProps
       {/* Timeline Card */}
       <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-5 sm:p-6 shadow-sm space-y-4">
         <h3 className="text-sm font-bold text-slate-900 dark:text-white pb-2 border-b border-slate-100 dark:border-slate-800">
-          Account Milestones &amp; Notifications
+          Security &amp; Verification Milestones
         </h3>
         {events.length === 0 ? (
           <div className="text-center py-8 text-xs text-slate-500 dark:text-slate-400">

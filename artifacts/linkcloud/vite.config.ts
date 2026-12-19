@@ -328,6 +328,12 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/groups/mutate') {
               return h.handleAdminGroupMutateRequest(req, res);
             }
+            if (url === '/api/admin/notifications/dedup') {
+              return h.handleAdminNotificationsDedupRequest(req, res);
+            }
+            if (url === '/api/admin/retention/run') {
+              return h.handleAdminRetentionRunRequest(req, res);
+            }
             if (url === '/api/auth/check-registration') {
               return h.handleAuthCheckRegistration(req, res);
             }

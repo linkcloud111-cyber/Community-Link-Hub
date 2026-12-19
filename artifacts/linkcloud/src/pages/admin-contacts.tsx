@@ -11,6 +11,7 @@ import {
 import { formatIndianMobileDisplay } from "@/lib/utils";
 import type { ContactMessage, Complaint } from "@/lib/types";
 import { AdminShell } from "@/components/admin/AdminShell";
+import { AdminRowActions } from "@/components/admin/AdminRowActions";
 import {
   AdminActionButton,
   AdminCard,
@@ -356,56 +357,62 @@ export default function AdminContacts() {
                     </p>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
-                    {msg.status === "unread" ? (
-                      <AdminActionButton
-                        variant="secondary"
-                        size="sm"
-                        onClick={() => handleStatusMsg(msg.id, "read")}
-                      >
-                        Mark Read
-                      </AdminActionButton>
-                    ) : null}
-
-                    {msg.status !== "replied" ? (
-                      <AdminActionButton
-                        variant="success-ghost"
-                        size="icon"
-                        icon={CheckCircle2}
-                        onClick={() => handleStatusMsg(msg.id, "replied")}
-                        title="Mark replied"
-                        aria-label="Mark replied"
-                      />
-                    ) : null}
-
-                    <AdminActionButton
-                      variant="primary"
-                      size="sm"
-                      icon={Send}
-                      onClick={() =>
-                        openReplyModal({
-                          recordType: "contact",
-                          id: msg.id,
-                          email: msg.email,
-                          name: msg.name,
-                          subject: msg.subject,
-                          originalMessage: msg.message,
-                          currentStatus: msg.status,
-                        })
-                      }
-                    >
-                      Reply
-                    </AdminActionButton>
-
-                    <AdminActionButton
-                      variant="danger-ghost"
-                      size="icon"
-                      icon={Trash2}
-                      onClick={() => handleDeleteMsg(msg.id)}
-                      title="Delete message"
-                      aria-label="Delete message"
-                    />
-                  </div>
+                  <AdminRowActions
+                    rowLabel={msg.name || msg.email}
+                    primary={[
+                      {
+                        id: "reply",
+                        label: "Reply",
+                        icon: Send,
+                        variant: "primary",
+                        showLabelOnPrimary: true,
+                        onClick: () =>
+                          openReplyModal({
+                            recordType: "contact",
+                            id: msg.id,
+                            email: msg.email,
+                            name: msg.name,
+                            subject: msg.subject,
+                            originalMessage: msg.message,
+                            currentStatus: msg.status,
+                          }),
+                      },
+                      ...(msg.status === "unread"
+                        ? [
+                            {
+                              id: "mark-read",
+                              label: "Mark Read",
+                              icon: CheckCircle2,
+                              variant: "secondary" as const,
+                              onClick: () => handleStatusMsg(msg.id, "read"),
+                            },
+                          ]
+                        : []),
+                    ]}
+                    more={[
+                      ...(msg.status !== "replied"
+                        ? [
+                            {
+                              id: "mark-replied",
+                              label: "Mark Replied",
+                              icon: CheckCircle2,
+                              variant: "success-ghost" as const,
+                              onClick: () => handleStatusMsg(msg.id, "replied"),
+                            },
+                          ]
+                        : []),
+                      {
+                        id: "delete",
+                        label: "Delete Message",
+                        icon: Trash2,
+                        variant: "danger-ghost",
+                        destructive: true,
+                        confirmTitle: "Delete Contact Message?",
+                        confirmDescription: "This permanently deletes this message from the inbox.",
+                        onClick: () => handleDeleteMsg(msg.id),
+                      },
+                    ]}
+                  />
                 </AdminRow>
               ))}
             </div>
@@ -520,32 +527,39 @@ export default function AdminContacts() {
                       <option value="dismissed">Dismissed</option>
                     </select>
 
-                    <AdminActionButton
-                      variant="primary"
-                      size="sm"
-                      icon={Send}
-                      onClick={() =>
-                        openReplyModal({
-                          recordType: "complaint",
-                          id: comp.id,
-                          email: comp.email,
-                          name: comp.name,
-                          subject: comp.subject,
-                          originalMessage: comp.message,
-                          currentStatus: comp.status,
-                        })
-                      }
-                    >
-                      Respond
-                    </AdminActionButton>
-
-                    <AdminActionButton
-                      variant="danger-ghost"
-                      size="icon"
-                      icon={Trash2}
-                      onClick={() => handleDeleteComp(comp.id)}
-                      title="Delete complaint"
-                      aria-label="Delete complaint"
+                    <AdminRowActions
+                      rowLabel={comp.name || comp.email}
+                      primary={[
+                        {
+                          id: "respond",
+                          label: "Respond",
+                          icon: Send,
+                          variant: "primary",
+                          showLabelOnPrimary: true,
+                          onClick: () =>
+                            openReplyModal({
+                              recordType: "complaint",
+                              id: comp.id,
+                              email: comp.email,
+                              name: comp.name,
+                              subject: comp.subject,
+                              originalMessage: comp.message,
+                              currentStatus: comp.status,
+                            }),
+                        },
+                      ]}
+                      more={[
+                        {
+                          id: "delete",
+                          label: "Delete Complaint",
+                          icon: Trash2,
+                          variant: "danger-ghost",
+                          destructive: true,
+                          confirmTitle: "Delete Complaint?",
+                          confirmDescription: "This permanently removes this grievance record.",
+                          onClick: () => handleDeleteComp(comp.id),
+                        },
+                      ]}
                     />
                   </div>
                 </AdminRow>

@@ -10,7 +10,8 @@ import {
   type Env,
 } from "./_common";
 import { adminCreateCustomToken, adminUpdateUserEmail } from "./_firebase-admin";
-import { firestoreDeleteDoc, firestoreGetDoc, firestoreSetDoc } from "./_firestore";
+import { firestoreCreateDocIfAbsent, firestoreDeleteDoc, firestoreGetDoc, firestoreSetDoc } from "./_firestore";
+import { buildDeterministicNotificationId } from "../../../src/lib/notifications-core";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -185,7 +186,7 @@ async function processVerification({
 
     try {
       await adminUpdateUserEmail(effectiveUid, newEmail, env);
-      console.log(`[VERIFY SUCCESS] Auth email updated for UID ${effectiveUid} -> ${maskEmailAddress(newEmail)}`);
+      console.log(`[VERIFY SUCCESS] Auth email updated -> ${maskEmailAddress(newEmail)}`);
     } catch (adminAuthErr: any) {
       const msg = String(adminAuthErr?.message || "");
       console.error("[VERIFY ADMIN AUTH UPDATE ERROR]", msg || "unexpected");
@@ -311,13 +312,21 @@ async function processVerification({
       customToken = await adminCreateCustomToken(env, effectiveUid);
     } catch {}
 
-    await firestoreSetDoc(
-      `notifications/notif_${effectiveUid}_${now}`,
+    const notifId = buildDeterministicNotificationId({
+      userId: effectiveUid,
+      type: "email_change_verified",
+      entityId: reqId || effectiveUid,
+      transition: "verified",
+    });
+    await firestoreCreateDocIfAbsent(
+      `notifications/${notifId}`,
       {
         userId: effectiveUid,
         title: "Email Address Verified & Updated",
         message: `Your account email has been verified and permanently changed to ${newEmail}.`,
         type: "system",
+        entityId: reqId || effectiveUid,
+        transition: "verified",
         read: false,
         createdAt: new Date(now).toISOString(),
       },

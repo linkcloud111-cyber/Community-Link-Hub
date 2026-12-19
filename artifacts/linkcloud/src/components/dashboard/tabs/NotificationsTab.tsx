@@ -5,6 +5,7 @@ interface NotificationsTabProps {
   notifications: Notification[];
   onMarkRead: (id: string) => void;
   onMarkAllRead: () => void;
+  onClearRead?: () => void;
   onDeleteNotification: (id: string) => void;
 }
 
@@ -12,9 +13,11 @@ export function NotificationsTab({
   notifications,
   onMarkRead,
   onMarkAllRead,
+  onClearRead,
   onDeleteNotification,
 }: NotificationsTabProps) {
   const unreadCount = notifications.filter((n) => !n.read).length;
+  const readCount = notifications.filter((n) => Boolean(n.read)).length;
 
   const formatDate = (timestamp: any) => {
     if (!timestamp) return "N/A";
@@ -64,16 +67,28 @@ export function NotificationsTab({
           </div>
         </div>
 
-        {unreadCount > 0 && (
-          <button
-            type="button"
-            onClick={onMarkAllRead}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/50 border border-purple-200 dark:border-purple-800 transition self-start sm:self-auto"
-          >
-            <CheckCheck className="w-3.5 h-3.5" />
-            <span>Mark All as Read</span>
-          </button>
-        )}
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          {unreadCount > 0 && (
+            <button
+              type="button"
+              onClick={onMarkAllRead}
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold text-purple-700 dark:text-purple-300 bg-purple-50 dark:bg-purple-950/50 hover:bg-purple-100 dark:hover:bg-purple-900/50 border border-purple-200 dark:border-purple-800 transition"
+            >
+              <CheckCheck className="w-3.5 h-3.5" />
+              <span>Mark All as Read</span>
+            </button>
+          )}
+          {onClearRead && readCount > 0 && (
+            <button
+              type="button"
+              onClick={onClearRead}
+              className="min-h-[44px] inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-50 dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 border border-slate-200 dark:border-slate-700 transition"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear Read</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* List */}

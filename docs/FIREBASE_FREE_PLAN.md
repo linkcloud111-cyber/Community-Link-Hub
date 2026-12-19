@@ -139,3 +139,41 @@ No `firestore.indexes.json` file currently exists in the repository; if Firestor
 ## 6. Verification
 
 Run offline via `node scripts/test-firebase-free-plan-g3.cjs` (verified against a clean Vite build with unset `VITE_FIREBASE_*`, strict `REQUIRE_FIREBASE_ENV=1`, and headless Chromium with zero external requests).
+
+---
+
+## 7. Data Retention & Storage Hygiene (Q5)
+
+To keep Firestore well within the **Spark 1 GiB storage** and **daily delete** allowances without risking business or user data, retention runs **only on explicit Webmaster action** (Preview Dry-Run -> Apply Cleanup) via `POST /api/admin/retention/run` (single source of truth: `src/lib/retention-policy.ts` + `src/server/retention-core.ts`, UI: **Webmaster Console -> Settings & SEO -> Audit Log / System -> Data Retention & Storage Hygiene**).
+
+### Safety Guarantees
+- **Dry-run by default:** Calling the endpoint without `dryRun: false` performs zero deletes.
+- **Per-run delete cap:** Hard-capped at **`500` deletes per run** (`DEFAULT_RETENTION_MAX_DELETES_PER_RUN`).
+- **Oldest-first ordering:** Candidates are sorted ascending by timestamp (`createdAt` / `timestampIso` / `timestamp` / `updatedAt`).
+- **Legal-hold protection:** Any document with `legalHold: true` is always skipped and counted under `skippedLegalHold`.
+- **Counts-only audit log:** Every apply run writes one `audit_logs` record (`action: "DATA_RETENTION_RUN"`) containing **counts only** (no PII, no document payloads).
+- **Never-auto-delete collections:** `groups`, `groupOwnership`, `users`, `categories`, `platforms`, `contentTypes`, `languages`, `locations`, `states`, `districts`, `cities`, `settings`, `cms_pages`, `faqs`, `help_articles`, `accountUidRegistry`, `deletedAccounts`, `webmaster`.
+
+### Conservative Default Retention Windows
+
+| Collection / Rule | Default State | Days | Filter |
+| :--- | :--- | ---: | :--- |
+| `submissionRateLimits` (rate-limit & throttle buckets) | **ON** | `2` | All expired |
+| `telemetry_raw` (raw telemetry events) | **ON** | `30` | All expired |
+| `auth_event_logs` (auth & sign-in activity logs) | **ON** | `30` | All expired |
+| `mail_events` (webhook mail events) | **ON** | `30` | All expired |
+| `mail_logs` (transactional mail logs) | **ON** | `90` | All expired |
+| `notifications` (read) | **ON** | `30` | `read === true` |
+| `notifications` (unread) | **ON** | `90` | `read !== true` |
+| `customCityRequests` (resolved) | **ON** | `90` | Resolved statuses only |
+| `audit_logs` (admin audit logs) | **ON** | `180` | All expired |
+| `contactMessages` (resolved) | **OFF** | `180` | Resolved statuses only |
+| `complaints` (resolved) | **OFF** | `180` | Resolved statuses only |
+| `reports` (resolved) | **OFF** | `180` | Resolved statuses only |
+
+### Legacy Collection Consolidation Aliases
+When scanning canonical collections, retention also scans legacy alias collections (read-only during dry-run) so historical duplicate collection names do not leak storage:
+- `audit_logs` -> `auditLogs`
+- `auth_event_logs` -> `auth_logs`
+- `emailChangeRequests` -> `emailChanges`, `email_history`
+

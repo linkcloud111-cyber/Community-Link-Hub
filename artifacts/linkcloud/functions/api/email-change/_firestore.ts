@@ -246,6 +246,44 @@ export async function firestoreAddDoc(
   return docData.name ? String(docData.name).split("/").pop() || "" : "";
 }
 
+/**
+ * Atomic create-if-absent write using Firestore REST `currentDocument.exists=false`.
+ * Returns `true` if created, `false` if a document already existed (409 ALREADY_EXISTS).
+ */
+export async function firestoreCreateDocIfAbsent(
+  path: string,
+  data: Record<string, any>,
+  env: Env
+): Promise<boolean> {
+  const projectId = getProjectId(env);
+  const serviceAccount = getServiceAccount(env);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+
+  if (serviceAccount) {
+    const token = await getGoogleAccessToken(serviceAccount);
+    headers["Authorization"] = `Bearer ${token}`;
+  }
+
+  const url = `https://firestore.googleapis.com/v1/projects/${projectId}/databases/(default)/documents/${path}?currentDocument.exists=false`;
+  const res = await fetchWithTimeout(url, {
+    method: "PATCH",
+    headers,
+    body: JSON.stringify({ fields: toFirestoreFields(data) }),
+  });
+
+  if (res.status === 409) {
+    return false;
+  }
+  if (!res.ok) {
+    const text = await res.text();
+    if (text.includes("ALREADY_EXISTS")) return false;
+    throw makeFirestoreHttpError(`Firestore CREATE ${path}`, res.status, text);
+  }
+  return true;
+}
+
 export async function firestoreDeleteDoc(path: string, env: Env): Promise<void> {
   const projectId = getProjectId(env);
   const serviceAccount = getServiceAccount(env);

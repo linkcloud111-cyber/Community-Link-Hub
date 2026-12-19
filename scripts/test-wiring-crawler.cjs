@@ -596,18 +596,28 @@ async function runBrowserCrawler() {
     const pAfterCmp = apiPosts.length;
 
     await page.goto(`${baseUrl}/submit`, { waitUntil: "domcontentloaded" });
-    await page.waitForSelector("main form", { timeout: 6000 });
+    await page.waitForSelector("main", { timeout: 6000 });
+    await page.waitForTimeout(200);
     const pBeforeSub = apiPosts.length;
     const subBtn = page.locator('main form button[type="submit"]').first();
-    const subDisabled = await subBtn.isDisabled();
-    if (!subDisabled) {
-      await subBtn.click();
-      await page.waitForTimeout(150);
+    let subState = "hidden-unconfigured";
+    if ((await subBtn.count()) > 0) {
+      const subDisabled = await subBtn.isDisabled();
+      subState = `submitBtnDisabled=${subDisabled}`;
+      if (!subDisabled) {
+        await subBtn.click();
+        await page.waitForTimeout(150);
+      }
+    } else {
+      const mainText = await page.locator("main").innerText();
+      if (/temporarily unavailable/i.test(mainText)) {
+        throw new Error("/submit still displays legacy 'temporarily unavailable' copy");
+      }
     }
     const pAfterSub = apiPosts.length;
     check(
       pAfterCmp === pBeforeCmp && pAfterSub === pBeforeSub,
-      `H5-B6: /complaint and /submit block empty submits with 0 POST requests (submitBtnDisabled=${subDisabled})`
+      `H5-B6: /complaint and /submit block empty submits with 0 POST requests (${subState})`
     );
 
     // Interactive 5: /login view switches (Forgot Password portaled ModalShell)

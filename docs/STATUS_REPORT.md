@@ -173,3 +173,20 @@
 ---
 
 REPORT COMPLETE, NO SOURCE CHANGED
+
+---
+
+## 4. Fixpack 2 (`Q0–Q9`) Addendum — Completed Locally
+
+- **Q1–Q8:** All implemented test-first (`44/44` checks passing across `8` new `Q1–Q8` test suites):
+  - **Q1:** Unified 4-state submission availability (`src/lib/submission-availability.ts`), hidden unconfigured visitor form/CTAs, red webmaster banner + 1/day alert ID.
+  - **Q2:** Deterministic notification IDs + create-if-absent across email-change CF/Node writers, cancel transition guard, member **Clear Read**, webmaster dry-run -> apply dedup endpoint.
+  - **Q3:** Batched 5-min TTL (`5 * MS_PER_MINUTE`) `src/lib/person-resolver.ts` (`"Deleted user"` + webmaster-only reason) and formula-safe `src/lib/csv.ts`.
+  - **Q4:** Shared `AdminRowActions` (`<=3` primaries, labeled `"More"` menu, `44px` touch targets, `ConfirmDialog`) across all 7 admin lists.
+  - **Q5:** Data retention policy & Spark-safe engine (`500` deletes/run cap, oldest-first, `legalHold` skip, counts-only audit log), UI panel in `admin-settings.tsx`, documented in `docs/FIREBASE_FREE_PLAN.md` §7.
+  - **Q6:** Filterable plain-language Webmaster audit log (`action`, `actor`, `date`, `before → after`, formula-safe CSV export), security-only `ActivityTab.tsx`, `docs/UX_FEEDBACK.md`.
+  - **Q7:** Extracted pure `src/lib/slugify.ts`, decoupled `framer-motion` from `/` (production `dist/index.html` preload **`1,667,814 B -> 1,543,238 B`**, **`-124,576 B` / `-7.5%`**), synced `37` deferred unused packages in `docs/DEPENDENCY_PLAN.md` §5.
+  - **Q8:** Fixed `SEC-03`, `SEC-04`, `SEC-05`, `CFG-01` (`firestore.indexes.json` + `docs/FIRESTORE_INDEXES.md`), `CFG-02` (`docs/OWNER_SETUP.md`), `CMS-01`/`02`, `A11Y-01`, `LOG-01`.
+- **Q9 Verification:** `compile_applet` + `lint_applet` PASS, root & workspace `typecheck` PASS, `sync-rules.cjs --check` PASS (`30,903` B unchanged), `dist` UID scan clean, `64/64` offline & mocked-browser suites PASS (`50/50` Node + `14/14` Playwright).
+- **Remaining Owner-Only (BLOCKED offline):** Live deploy, optional `firestore.indexes.json` deploy, migrations/recount/dedup/retention dry-run -> apply runs, `5` live/port-3000 suites, `pagespeed.web.dev`, Search Console, and `git commit` (no `.git` directory).
+

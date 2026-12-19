@@ -43,14 +43,14 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   siteName: "LinkCloud",
   siteTagline: DEFAULT_HERO_BADGE,
   siteDescription:
-    "Discover, join, and share verified WhatsApp, Telegram, Discord, Signal, Facebook, Instagram, YouTube, X, LinkedIn, and Reddit communities across India.",
+    "Discover, join, and share moderated WhatsApp, Telegram, Discord, Signal, Facebook, Instagram, YouTube, X, LinkedIn, and Reddit communities across India.",
   headerTitle: "",
   logoUrl: "",
   faviconUrl: "",
   primaryColor: "#3b82f6",
   heroTitle: DEFAULT_HERO_HEADLINE,
   heroSubtitle:
-    "Verified group links across {states} states & UTs, {categories} categories and {platforms} platforms.",
+    "Moderated group links across {states} states & UTs, {categories} categories and {platforms} platforms.",
   searchPlaceholder:
     "Search communities by keyword, category, state, district, or city...",
   heroButtonText: "Explore Groups",
@@ -112,9 +112,9 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   footerEnabled: true,
 
   // Global SEO & Open Graph Defaults
-  metaTitle: "LinkCloud — India's Verified Community Link Directory",
+  metaTitle: "LinkCloud — Indian Community Link Directory",
   metaDescription:
-    "Discover and join verified WhatsApp groups, Telegram channels, Discord servers, and online communities across India.",
+    "Discover and join moderated WhatsApp groups, Telegram channels, Discord servers, and online communities across India.",
   metaKeywords:
     "whatsapp groups india, telegram channels india, discord servers india, linkcloud, indian communities",
   canonicalUrl: "",

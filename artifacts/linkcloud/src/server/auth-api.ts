@@ -449,7 +449,6 @@ export async function handleAuthProvisionUser(
     });
 
     console.log("[Auth API] Successfully provisioned canonical user:", {
-      uid: canonicalUid,
       emailMasked: maskEmailAddress(cleanEmail),
     });
 

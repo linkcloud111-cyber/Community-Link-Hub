@@ -6,7 +6,8 @@ import {
   type Env,
 } from "./_common";
 import { verifyFirebaseIdToken } from "./_firebase-admin";
-import { firestoreGetDoc, firestoreSetDoc } from "./_firestore";
+import { firestoreCreateDocIfAbsent, firestoreGetDoc, firestoreSetDoc } from "./_firestore";
+import { buildDeterministicNotificationId } from "../../../src/lib/notifications-core";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -57,6 +58,10 @@ export async function onRequestPost(context: {
     const activeDoc = await firestoreGetDoc(`users/${uid}/emailChanges/active`, env);
     const targetReqId = reqId || activeDoc?.requestId || "";
 
+    let alreadyCancelled =
+      String(activeDoc?.status || "").toUpperCase() === "CANCELLED" ||
+      String(activeDoc?.status || "").toLowerCase() === "cancelled";
+
     if (targetReqId) {
       const reqDoc = await firestoreGetDoc(`emailChangeRequests/${targetReqId}`, env);
       if (reqDoc) {
@@ -67,11 +72,15 @@ export async function onRequestPost(context: {
         if (st === "verified" || st === "completed") {
           return errorResponse("Email change has already been verified and cannot be cancelled.", 400, undefined, {}, request, env);
         }
-        await firestoreSetDoc(
-          `emailChangeRequests/${targetReqId}`,
-          { status: "cancelled", updatedAt: now, cancelledAt: new Date().toISOString() },
-          env
-        );
+        if (st === "cancelled" || st === "canceled") {
+          alreadyCancelled = true;
+        } else {
+          await firestoreSetDoc(
+            `emailChangeRequests/${targetReqId}`,
+            { status: "cancelled", updatedAt: now, cancelledAt: new Date().toISOString() },
+            env
+          );
+        }
       } else if (activeDoc) {
         const activeStatus = String(activeDoc.status || "").toLowerCase();
         if (activeStatus === "verified" || activeStatus === "completed") {
@@ -96,18 +105,28 @@ export async function onRequestPost(context: {
       env
     ).catch(() => {});
 
-    await firestoreSetDoc(
-      `notifications/notif_${uid}_${now}`,
-      {
+    if (!alreadyCancelled) {
+      const notifId = buildDeterministicNotificationId({
         userId: uid,
-        title: "Email Change Cancelled",
-        message: "Your pending email address change request has been cancelled.",
-        type: "system",
-        read: false,
-        createdAt: new Date(now).toISOString(),
-      },
-      env
-    ).catch(() => {});
+        type: "email_change_cancelled",
+        entityId: targetReqId || "active",
+        transition: "cancelled",
+      });
+      await firestoreCreateDocIfAbsent(
+        `notifications/${notifId}`,
+        {
+          userId: uid,
+          title: "Email Change Cancelled",
+          message: "Your pending email address change request has been cancelled.",
+          type: "system",
+          entityId: targetReqId || "active",
+          transition: "cancelled",
+          read: false,
+          createdAt: new Date(now).toISOString(),
+        },
+        env
+      ).catch(() => {});
+    }
 
     return jsonResponse(
       {

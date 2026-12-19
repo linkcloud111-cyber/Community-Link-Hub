@@ -23,6 +23,7 @@ import { buildCorsHeaders } from "../lib/cors-config.ts";
 import { buildEmailChangeVerificationEmail, maskEmailAddress } from "../lib/email-templates.ts";
 import { dispatchManagedTemplateEmail } from "../lib/managed-email-dispatch.ts";
 import { createNodeMailStore } from "./mail-store-node.ts";
+import { buildDeterministicNotificationId } from "../lib/notifications-core.ts";
 import { sendMail } from "../lib/mail-core.ts";
 
 export { TOKEN_TTL_MS, RESEND_COOLDOWN_MS };
@@ -288,12 +289,20 @@ export async function handleDevEmailChangeRequest(
         updatedAt: now,
       });
 
-      const notifRef = firestore.collection("notifications").doc();
+      const reqNotifId = buildDeterministicNotificationId({
+        userId: uid,
+        type: "email_change_requested",
+        entityId: requestId,
+        transition: "requested",
+      });
+      const notifRef = firestore.collection("notifications").doc(reqNotifId);
       batch.set(notifRef, {
         userId: uid,
         title: "Email Change Requested",
         message: `A verification link has been sent to ${newEmail}. Please verify within ${TOKEN_TTL_MINUTES} minutes to finalize your email change.`,
         type: "system",
+        entityId: requestId,
+        transition: "requested",
         read: false,
         createdAt: FieldValue.serverTimestamp(),
       });
@@ -616,19 +625,27 @@ export async function handleDevEmailChangeVerify(
       verifiedVia: "server_dev_verify",
     });
 
-    const notifRef = firestore.collection("notifications").doc();
+    const verNotifId = buildDeterministicNotificationId({
+      userId: targetUid,
+      type: "email_change_verified",
+      entityId: reqId || targetUid,
+      transition: "verified",
+    });
+    const notifRef = firestore.collection("notifications").doc(verNotifId);
     batch.set(notifRef, {
       userId: targetUid,
       title: "Email Address Verified & Updated",
       message: `Your account email has been verified and permanently changed to ${newEmail}.`,
       type: "system",
+      entityId: reqId || targetUid,
+      transition: "verified",
       read: false,
       createdAt: FieldValue.serverTimestamp(),
     });
 
     await batch.commit();
 
-    console.log(`[Dev Server] Verified and updated email for ${targetUid} -> ${maskEmailAddress(newEmail)}`);
+    console.log(`[Dev Server] Verified and updated email -> ${maskEmailAddress(newEmail)}`);
 
     // Dispatch "email" managed confirmation template to BOTH newEmail and oldEmail
     const mailStore = createNodeMailStore(firestore);
@@ -863,6 +880,10 @@ export async function handleDevEmailChangeCancel(
     const activeSnap = await activeRef.get();
     const targetReqId = reqId || activeSnap.data()?.requestId || "";
 
+    let alreadyCancelled =
+      String(activeSnap.data()?.status || "").toUpperCase() === "CANCELLED" ||
+      String(activeSnap.data()?.status || "").toLowerCase() === "cancelled";
+
     if (targetReqId) {
       const reqRef = firestore.collection("emailChangeRequests").doc(targetReqId);
       const reqSnap = await reqRef.get();
@@ -877,7 +898,11 @@ export async function handleDevEmailChangeCancel(
           sendJson(res, { error: "Email change has already been verified and cannot be cancelled." }, 400);
           return;
         }
-        await reqRef.update({ status: "cancelled", updatedAt: now, cancelledAt: new Date().toISOString() });
+        if (st === "cancelled" || st === "canceled") {
+          alreadyCancelled = true;
+        } else {
+          await reqRef.update({ status: "cancelled", updatedAt: now, cancelledAt: new Date().toISOString() });
+        }
       }
     }
 
@@ -891,14 +916,30 @@ export async function handleDevEmailChangeCancel(
       { merge: true }
     );
 
-    await firestore.collection("notifications").add({
-      userId: uid,
-      title: "Email Change Cancelled",
-      message: "Your pending email address change request has been cancelled.",
-      type: "system",
-      read: false,
-      createdAt: FieldValue.serverTimestamp(),
-    }).catch(() => {});
+    if (!alreadyCancelled) {
+      const cancelNotifId = buildDeterministicNotificationId({
+        userId: uid,
+        type: "email_change_cancelled",
+        entityId: targetReqId || "active",
+        transition: "cancelled",
+      });
+      const cancelNotifRef = firestore.collection("notifications").doc(cancelNotifId);
+      const payload = {
+        userId: uid,
+        title: "Email Change Cancelled",
+        message: "Your pending email address change request has been cancelled.",
+        type: "system",
+        entityId: targetReqId || "active",
+        transition: "cancelled",
+        read: false,
+        createdAt: FieldValue.serverTimestamp(),
+      };
+      if (typeof cancelNotifRef.create === "function") {
+        await cancelNotifRef.create(payload).catch(() => {});
+      } else {
+        await cancelNotifRef.set(payload, { merge: false }).catch(() => {});
+      }
+    }
 
     sendJson(res, {
       success: true,

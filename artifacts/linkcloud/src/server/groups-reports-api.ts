@@ -54,10 +54,14 @@ import { buildCorsHeaders } from "../lib/cors-config.ts";
 import { consumeVisitorTurnstileGrant } from "./media-core.ts";
 import { computeGroupCounterDeltas } from "../lib/counting.ts";
 import { applyCounterDeltasNonNegative } from "./group-counters-core.ts";
+import {
+  SUBMISSION_AVAILABILITY_COPY,
+  buildTurnstileUnconfiguredAlertId,
+} from "../lib/submission-availability.ts";
 
 const TURNSTILE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 const FRIENDLY_VISITOR_UNAVAILABLE_MSG =
-  "Visitor quick-submit is temporarily unavailable right now. Please sign in to your account to submit your community.";
+  SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].serverErrorMessage;
 
 async function notifyNodeWebmasterTurnstileUnavailableOnce24h(
   firestore: ReturnType<typeof getFirestore>,
@@ -106,18 +110,25 @@ async function notifyNodeWebmasterTurnstileUnavailableOnce24h(
     const configuredUid = resolveServerWebmasterUid(process.env as any);
     if (configuredUid) targetUids.add(configuredUid);
     for (const wmUid of targetUids) {
-      await firestore
-        .collection("notifications")
-        .add({
-          userId: wmUid,
-          type: "system_alert",
-          title: "Visitor verification unavailable",
-          message:
-            "Public group submission blocked a visitor because Turnstile CAPTCHA verification is unavailable. Check Settings > System Toggles & Submissions.",
-          read: false,
-          createdAt: nowIso,
-        })
-        .catch(() => {});
+      const alertDocId = buildTurnstileUnconfiguredAlertId(nowMs, wmUid);
+      const notifRef = firestore.collection("notifications").doc(alertDocId);
+      const payload = {
+        userId: wmUid,
+        type: "system_alert",
+        title:
+          SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].webmasterBannerTitle ||
+          "Visitor verification is not configured",
+        message:
+          SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].webmasterBannerMessage ||
+          "Public submission mode is selected, but Cloudflare Turnstile keys are missing.",
+        read: false,
+        createdAt: nowIso,
+      };
+      if (typeof notifRef.create === "function") {
+        await notifRef.create(payload).catch(() => {});
+      } else {
+        await notifRef.set(payload, { merge: true }).catch(() => {});
+      }
     }
 
     await dispatchTurnstileAlertEmailsToWebmasters(
