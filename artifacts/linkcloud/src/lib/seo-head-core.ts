@@ -1,4 +1,4 @@
-import { cleanPublicUrl } from "./contact-utils";
+import { resolveOfficialChannels } from "./social-channels";
 import {
   isUnverifiedLegacyDomain,
   OFFICIAL_CANONICAL_ORIGIN,
@@ -439,18 +439,7 @@ export function resolveDocumentHeadMetadata(params: {
     : resolvedOgImage;
 
   // 6. Global Schema.org JSON-LD: always preserve Organization + WebSite (with SearchAction when search enabled)
-  const orgSameAs = [
-    cleanPublicUrl(settings?.whatsappUrl),
-    cleanPublicUrl(settings?.telegramUrl),
-    cleanPublicUrl((settings as { discordUrl?: string } | undefined)?.discordUrl),
-    cleanPublicUrl(settings?.youtubeUrl),
-    cleanPublicUrl(settings?.instagramUrl),
-    cleanPublicUrl(settings?.facebookUrl),
-    cleanPublicUrl(settings?.linkedinUrl),
-    cleanPublicUrl(settings?.twitterUrl),
-    cleanPublicUrl(settings?.redditUrl),
-    cleanPublicUrl(settings?.githubUrl),
-  ].filter(Boolean);
+  const orgSameAs = resolveOfficialChannels(settings).map((ch) => ch.url);
 
   const orgLogoUrl = resolveSeoImageUrl(settings?.logoUrl, canonicalBase);
   const organizationNode: Record<string, any> = {

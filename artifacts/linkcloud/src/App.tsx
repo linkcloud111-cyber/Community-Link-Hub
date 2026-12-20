@@ -1,6 +1,7 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Route, Switch, Router as WouterRouter, useLocation } from 'wouter';
 import { Toaster } from '@/components/ui/sonner';
+import { UpdateAvailableBanner } from '@/components/UpdateAvailableBanner';
 import { toast } from 'sonner';
 import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { TaxonomyProvider } from '@/contexts/TaxonomyContext';
@@ -576,6 +577,7 @@ function ThemedApp() {
             <Router />
           </WouterRouter>
           <Toaster theme={effectiveTheme} />
+          <UpdateAvailableBanner />
         </LocationProvider>
       </TaxonomyProvider>
     </AuthProvider>

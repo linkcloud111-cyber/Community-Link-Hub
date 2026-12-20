@@ -1,5 +1,7 @@
-import { useState, useEffect } from "react";
+import { lazy, Suspense, useState, useEffect } from "react";
 import { Link } from "wouter";
+import { useFreshList } from "@/hooks/useFreshList";
+import { ListFreshnessBar } from "@/components/ListFreshnessBar";
 import {
   getAllGroupsAdmin,
   getAllUsers,
@@ -12,11 +14,6 @@ import {
   toggleGroupFeature,
   updateGroupInviteLink,
   updateGroup,
-  bulkApproveGroups,
-  bulkRejectGroups,
-  bulkDeleteGroups,
-  bulkHideGroups,
-  bulkFeatureGroups,
   getUserProfile,
   getUserGroups,
   checkIsAccountDeleted,
@@ -24,6 +21,14 @@ import {
   runAdminGroupOwnershipMigration,
   type GroupOwnershipMigrationResponse,
 } from "@/lib/firestore";
+import {
+  fetchImportHistory,
+  runBulkGroupsActionChunked,
+  triggerCsvDownload,
+  type BulkImportConfigSummary,
+  type ImportBatchSummary,
+} from "@/lib/bulk-import-client";
+import { buildCsvDocument } from "@/lib/csv";
 import {
   parseAndValidateTags,
   getLiveTagStats,
@@ -107,7 +112,12 @@ import {
   Copy,
   Check,
   UploadCloud,
+  History,
 } from "lucide-react";
+
+const BulkImportWizard = lazy(() => import("@/components/admin/BulkImportWizard"));
+const BulkEditModal = lazy(() => import("@/components/admin/BulkEditModal"));
+const ImportHistoryModal = lazy(() => import("@/components/admin/ImportHistoryModal"));
 
 type FilterTab =
   | "all"
@@ -115,6 +125,7 @@ type FilterTab =
   | "approved"
   | "rejected"
   | "visitor"
+  | "imported"
   | "featured"
   | "hidden"
   | "inactive";
@@ -159,17 +170,34 @@ export default function AdminGroups() {
   const [loading, setLoading] = useState(true);
 
   const [filter, setFilter] = useState<FilterTab>("all");
+  const [batchFilter, setBatchFilter] = useState("");
   const [search, setSearch] = useState("");
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
 
+  const [importBatches, setImportBatches] = useState<ImportBatchSummary[]>([]);
+  const [groupToBatch, setGroupToBatch] = useState<Record<string, string>>({});
+  const [importConfig, setImportConfig] = useState<BulkImportConfigSummary | null>(null);
+  const [importWizardOpen, setImportWizardOpen] = useState(false);
+  const [importHistoryOpen, setImportHistoryOpen] = useState(false);
+  const [bulkEditOpen, setBulkEditOpen] = useState(false);
+
   useEffect(() => {
     setPage(1);
-  }, [filter, search]);
+  }, [filter, batchFilter, search]);
 
   // Bulk confirmation modal state
-  type BulkActionType = "approve" | "reject" | "delete" | "hide" | "unhide" | "feature" | "unfeature" | null;
+  type BulkActionType =
+    | "approve"
+    | "reject"
+    | "suspend"
+    | "delete"
+    | "hide"
+    | "unhide"
+    | "feature"
+    | "unfeature"
+    | null;
   const [bulkModalAction, setBulkModalAction] = useState<BulkActionType>(null);
   const [bulkReasonInput, setBulkReasonInput] = useState("");
   const [isProcessingBulk, setIsProcessingBulk] = useState(false);
@@ -331,9 +359,10 @@ export default function AdminGroups() {
   const loadGroups = async () => {
     setLoading(true);
     try {
-      const [data, allUsers] = await Promise.all([
+      const [data, allUsers, historyData] = await Promise.all([
         getAllGroupsAdmin(),
         getAllUsers().catch(() => [] as UserProfile[]),
+        fetchImportHistory().catch(() => null),
       ]);
       setGroups(data);
       const map = new Map<string, PersonRecordLike>();
@@ -342,12 +371,20 @@ export default function AdminGroups() {
         if (key) map.set(key, u);
       }
       setUsersByUid(map);
+      if (historyData) {
+        setImportBatches(historyData.batches);
+        setGroupToBatch(historyData.groupToBatch);
+        setImportConfig(historyData.config);
+      }
+      freshList.markUpdated();
     } catch {
       toast.error("Failed to load groups for webmaster dashboard");
     } finally {
       setLoading(false);
     }
   };
+
+  const freshList = useFreshList(loadGroups);
 
   useEffect(() => {
     loadGroups();
@@ -597,7 +634,60 @@ export default function AdminGroups() {
   };
 
   const requiresBulkReason =
-    bulkModalAction === "reject" || bulkModalAction === "hide" || bulkModalAction === "delete";
+    bulkModalAction === "reject" ||
+    bulkModalAction === "suspend" ||
+    bulkModalAction === "hide" ||
+    bulkModalAction === "delete";
+
+  // PII-free & formula-safe CSV export of selected groups
+  const handleExportSelectedCSV = () => {
+    const picked = groups.filter((g) => selectedIds.includes(g.id));
+    if (picked.length === 0) {
+      toast.info("Select at least one group to export.");
+      return;
+    }
+    const headers = [
+      "Group ID",
+      "Title",
+      "Platform",
+      "Category",
+      "Content Type",
+      "Language",
+      "State",
+      "District",
+      "City",
+      "Minimum Age",
+      "Status",
+      "Featured",
+      "Pinned",
+      "Hidden",
+      "Link Status",
+      "Join URL",
+    ];
+    const rows = picked.map((g) => [
+      g.id,
+      g.name || "",
+      g.platform || "",
+      g.categoryName || g.categoryId || "",
+      g.contentType || "",
+      g.language || "",
+      g.state || "",
+      g.district || "",
+      g.city || "",
+      g.minimumAge || "All Ages",
+      g.status || "pending",
+      g.featured ? "Yes" : "No",
+      g.pinned ? "Yes" : "No",
+      g.hidden ? "Yes" : "No",
+      g.linkStatus || "active",
+      g.joinUrl || "",
+    ]);
+    triggerCsvDownload(
+      `LinkCloud_Selected_Groups_${new Date().toISOString().split("T")[0]}.csv`,
+      buildCsvDocument(headers, rows)
+    );
+    toast.success(`Exported ${picked.length} selected group(s) (no submitter PII).`);
+  };
 
   const executeBulkAction = async () => {
     if (!bulkModalAction || !selectedIds.length) return;
@@ -608,30 +698,27 @@ export default function AdminGroups() {
     }
 
     setIsProcessingBulk(true);
-    const count = selectedIds.length;
     try {
-      if (bulkModalAction === "approve") {
-        await bulkApproveGroups(selectedIds);
-        toast.success(`Successfully approved ${count} group${count > 1 ? "s" : ""}`);
-      } else if (bulkModalAction === "reject") {
-        await bulkRejectGroups(selectedIds, cleanReason);
-        toast.success(`Successfully rejected ${count} group${count > 1 ? "s" : ""}`);
-      } else if (bulkModalAction === "delete") {
-        await bulkDeleteGroups(selectedIds, cleanReason);
-        toast.success(`Permanently deleted ${count} group${count > 1 ? "s" : ""}`);
-      } else if (bulkModalAction === "hide") {
-        await bulkHideGroups(selectedIds, true, cleanReason);
-        toast.success(`Hidden ${count} group${count > 1 ? "s" : ""} from directory`);
-      } else if (bulkModalAction === "unhide") {
-        await bulkHideGroups(selectedIds, false);
-        toast.success(`Unhidden ${count} group${count > 1 ? "s" : ""}`);
-      } else if (bulkModalAction === "feature") {
-        await bulkFeatureGroups(selectedIds, true);
-        toast.success(`Marked ${count} group${count > 1 ? "s" : ""} as featured`);
-      } else if (bulkModalAction === "unfeature") {
-        await bulkFeatureGroups(selectedIds, false);
-        toast.success(`Removed ${count} group${count > 1 ? "s" : ""} from featured`);
+      let result: { updatedIds: string[]; notFoundIds: string[]; failedIds: string[] };
+      if (bulkModalAction === "feature" || bulkModalAction === "unfeature") {
+        result = await runBulkGroupsActionChunked({
+          action: "edit",
+          mode: "apply",
+          groupIds: selectedIds,
+          updates: { featured: bulkModalAction === "feature" },
+        });
+      } else {
+        result = await runBulkGroupsActionChunked({
+          action: bulkModalAction,
+          groupIds: selectedIds,
+          ...(requiresBulkReason ? { reason: cleanReason } : {}),
+        });
       }
+      const okCount = result.updatedIds.length;
+      const failCount = result.failedIds.length + result.notFoundIds.length;
+      toast.success(
+        `Bulk ${bulkModalAction}: ${okCount} updated${failCount > 0 ? `, ${failCount} skipped/failed` : ""}.`
+      );
       setSelectedIds([]);
       setBulkModalAction(null);
       setBulkReasonInput("");
@@ -767,6 +854,8 @@ export default function AdminGroups() {
     if (filter === "approved" && g.status !== "approved") return false;
     if (filter === "rejected" && g.status !== "rejected") return false;
     if (filter === "visitor" && !isVisitorSubmission(g)) return false;
+    if (filter === "imported" && !groupToBatch[g.id]) return false;
+    if (batchFilter && groupToBatch[g.id] !== batchFilter) return false;
     if (filter === "featured" && !g.featured) return false;
     if (filter === "hidden" && !g.hidden) return false;
     if (filter === "inactive" && (g.linkStatus || "active").toLowerCase() !== "inactive") return false;
@@ -838,6 +927,7 @@ export default function AdminGroups() {
     approved: groups.filter((g) => g.status === "approved").length,
     rejected: groups.filter((g) => g.status === "rejected").length,
     visitor: groups.filter(isVisitorSubmission).length,
+    imported: groups.filter((g) => Boolean(groupToBatch[g.id])).length,
     featured: groups.filter((g) => g.featured).length,
     hidden: groups.filter((g) => g.hidden).length,
     inactive: groups.filter((g) => (g.linkStatus || "active").toLowerCase() === "inactive").length,
@@ -851,6 +941,27 @@ export default function AdminGroups() {
       activeTab="groups"
       actions={
         <div className="flex flex-wrap items-center gap-2">
+          <ListFreshnessBar
+            lastUpdatedAt={freshList.lastUpdatedAt}
+            refreshing={loading || freshList.refreshing}
+            onRefresh={() => void freshList.triggerRefresh(true)}
+          />
+          <AdminActionButton
+            variant="primary"
+            icon={UploadCloud}
+            onClick={() => setImportWizardOpen(true)}
+            title="Import groups in bulk from CSV, Excel paste, or manual entry"
+          >
+            Bulk Import
+          </AdminActionButton>
+          <AdminActionButton
+            variant="secondary"
+            icon={History}
+            onClick={() => setImportHistoryOpen(true)}
+            title="View import batches, safeguards, and rollback previews"
+          >
+            Import History
+          </AdminActionButton>
           <AdminActionButton
             variant="secondary"
             icon={Shield}
@@ -876,23 +987,44 @@ export default function AdminGroups() {
       navStats={{ pendingGroups: counts.pending }}
     >
       <AdminCard className="space-y-4">
-        <AdminFilterPills
-          activeKey={filter}
-          onSelect={(next) => {
-            setFilter(next);
-            setSelectedIds([]);
-          }}
-          items={[
-            { key: "all", label: "All", count: counts.all },
-            { key: "pending", label: "Pending", count: counts.pending },
-            { key: "approved", label: "Approved", count: counts.approved },
-            { key: "rejected", label: "Rejected", count: counts.rejected },
-            { key: "visitor", label: "Visitor submissions", count: counts.visitor },
-            { key: "featured", label: "Featured", count: counts.featured },
-            { key: "hidden", label: "Hidden", count: counts.hidden },
-            { key: "inactive", label: "Inactive", count: counts.inactive },
-          ]}
-        />
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <AdminFilterPills
+            activeKey={filter}
+            onSelect={(next) => {
+              setFilter(next);
+              setSelectedIds([]);
+            }}
+            items={[
+              { key: "all", label: "All", count: counts.all },
+              { key: "pending", label: "Pending", count: counts.pending },
+              { key: "approved", label: "Approved", count: counts.approved },
+              { key: "rejected", label: "Rejected", count: counts.rejected },
+              { key: "visitor", label: "Visitor submissions", count: counts.visitor },
+              { key: "imported", label: "Imported", count: counts.imported },
+              { key: "featured", label: "Featured", count: counts.featured },
+              { key: "hidden", label: "Hidden", count: counts.hidden },
+              { key: "inactive", label: "Inactive", count: counts.inactive },
+            ]}
+          />
+          {importBatches.length > 0 && (
+            <select
+              aria-label="Filter by import batch"
+              value={batchFilter}
+              onChange={(e) => {
+                setBatchFilter(e.target.value);
+                setSelectedIds([]);
+              }}
+              className={`${ADMIN_SELECT_CLASS} w-full sm:w-56`}
+            >
+              <option value="">All batches</option>
+              {importBatches.map((b) => (
+                <option key={b.id} value={b.id}>
+                  {b.fileName} ({b.counts?.created || 0})
+                </option>
+              ))}
+            </select>
+          )}
+        </div>
 
         {/* Full-Width Search Input */}
         <div className="relative w-full">
@@ -926,7 +1058,7 @@ export default function AdminGroups() {
             </button>
 
             {selectedIds.length > 0 && (
-              <div className="flex flex-wrap items-center gap-2 bg-primary/5 border border-primary/20 p-2 rounded-xl w-full sm:w-auto">
+              <div className="sticky top-16 z-20 flex flex-wrap items-center gap-2 bg-background/95 backdrop-blur border border-primary/25 p-2 rounded-xl w-full shadow-sm">
                 <AdminBadge variant="primary">
                   {selectedIds.length} group{selectedIds.length > 1 ? "s" : ""} selected
                 </AdminBadge>
@@ -947,6 +1079,14 @@ export default function AdminGroups() {
                   Reject
                 </AdminActionButton>
                 <AdminActionButton
+                  variant="warning-ghost"
+                  size="sm"
+                  icon={Ban}
+                  onClick={() => openBulkModal("suspend")}
+                >
+                  Suspend
+                </AdminActionButton>
+                <AdminActionButton
                   variant="secondary"
                   size="sm"
                   icon={EyeOff}
@@ -963,6 +1103,14 @@ export default function AdminGroups() {
                   Unhide
                 </AdminActionButton>
                 <AdminActionButton
+                  variant="secondary"
+                  size="sm"
+                  icon={Edit3}
+                  onClick={() => setBulkEditOpen(true)}
+                >
+                  Bulk Edit
+                </AdminActionButton>
+                <AdminActionButton
                   variant="primary"
                   size="sm"
                   icon={Star}
@@ -977,6 +1125,14 @@ export default function AdminGroups() {
                   onClick={() => openBulkModal("unfeature")}
                 >
                   Unfeature
+                </AdminActionButton>
+                <AdminActionButton
+                  variant="secondary"
+                  size="sm"
+                  icon={Download}
+                  onClick={handleExportSelectedCSV}
+                >
+                  Export Selected
                 </AdminActionButton>
                 <AdminActionButton
                   variant="danger-ghost"
@@ -1049,8 +1205,11 @@ export default function AdminGroups() {
                           status={group.status}
                           changesRequested={group.changesRequested}
                         />
-                        {isVisitorSubmission(group) && (
+                        {isVisitorSubmission(group) && !groupToBatch[group.id] && (
                           <AdminBadge variant="neutral">Visitor</AdminBadge>
+                        )}
+                        {groupToBatch[group.id] && (
+                          <AdminBadge variant="primary">Imported</AdminBadge>
                         )}
                         {group.featured && <AdminBadge variant="warning">Featured</AdminBadge>}
                         {group.pinned && <AdminBadge variant="primary">Pinned</AdminBadge>}
@@ -2127,6 +2286,13 @@ export default function AdminGroups() {
                     rejected.
                   </>
                 )}
+                {bulkModalAction === "suspend" && (
+                  <>
+                    Suspend <strong>{selectedIds.length}</strong> selected group
+                    {selectedIds.length > 1 ? "s" : ""}? They will be removed from public listings
+                    until restored.
+                  </>
+                )}
                 {bulkModalAction === "hide" && (
                   <>
                     Hide <strong>{selectedIds.length}</strong> selected group
@@ -2615,6 +2781,38 @@ export default function AdminGroups() {
           </div>
         </div>
       </AdminModal>
+
+      <Suspense fallback={null}>
+        {importWizardOpen && (
+          <BulkImportWizard
+            open={importWizardOpen}
+            onClose={() => setImportWizardOpen(false)}
+            existingGroups={groups}
+            config={importConfig}
+            onCompleted={() => void loadGroups()}
+          />
+        )}
+        {importHistoryOpen && (
+          <ImportHistoryModal
+            open={importHistoryOpen}
+            onClose={() => setImportHistoryOpen(false)}
+            batches={importBatches}
+            config={importConfig}
+            onUpdated={() => void loadGroups()}
+          />
+        )}
+        {bulkEditOpen && (
+          <BulkEditModal
+            open={bulkEditOpen}
+            onClose={() => setBulkEditOpen(false)}
+            selectedIds={selectedIds}
+            onApplied={() => {
+              setSelectedIds([]);
+              void loadGroups();
+            }}
+          />
+        )}
+      </Suspense>
     </AdminShell>
   );
 }

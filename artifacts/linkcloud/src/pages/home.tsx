@@ -223,7 +223,7 @@ export default function Home() {
   }, [canonicalBase, settings?.faqSectionEnabled, faqs]);
 
   usePageSEO({
-    title: "Discover & Join Verified Communities",
+    title: "Discover & Join Public Communities",
     subtitle: "India's Public Community Directory",
     canonicalPath: "/",
     jsonLd: homeJsonLd,
@@ -369,7 +369,7 @@ export default function Home() {
       items.push({
         key: "verified",
         value: formatIndianNumber(approved),
-        label: "Verified Communities",
+        label: "Approved Communities",
       });
     }
     return items;
@@ -620,7 +620,7 @@ export default function Home() {
               </div>
               <div className="min-w-0">
                 <h2 className="text-xl font-bold tracking-tight text-foreground">Featured Communities</h2>
-                <p className="text-xs text-muted-foreground">Handpicked high-engagement verified groups</p>
+                <p className="text-xs text-muted-foreground">Featured community listings reviewed by our team</p>
               </div>
             </div>
             <Link
@@ -817,7 +817,7 @@ export default function Home() {
               </div>
               <div className="min-w-0">
                 <h2 className="text-xl font-bold tracking-tight text-foreground">Recently Added Communities</h2>
-                <p className="text-xs text-muted-foreground">Freshly verified links added to the directory</p>
+                <p className="text-xs text-muted-foreground">Recently approved links added to the directory</p>
               </div>
             </div>
             <Link

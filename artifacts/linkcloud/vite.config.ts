@@ -49,6 +49,21 @@ function firebaseEnvGuardPlugin(): Plugin {
 
 const GOOGLE_VERIFICATION_FILENAME_RE = /^google[0-9a-f]{16}\.html$/i;
 
+function buildVersionJsonPlugin(): Plugin {
+  return {
+    name: 'build-version-json',
+    apply: 'build',
+    closeBundle() {
+      const distDir = path.resolve(import.meta.dirname, 'dist');
+      if (!fs.existsSync(distDir)) return;
+      const nowIso = new Date().toISOString();
+      const version = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      const payload = JSON.stringify({ version, builtAt: nowIso }, null, 2) + '\n';
+      fs.writeFileSync(path.join(distDir, 'version.json'), payload, 'utf8');
+    },
+  };
+}
+
 function gscVerificationGuardPlugin(): Plugin {
   return {
     name: 'gsc-verification-guard',
@@ -116,7 +131,8 @@ function adminApiPlugin(): Plugin {
             server.ssrLoadModule('/src/server/mail-api.ts'),
             server.ssrLoadModule('/src/server/media-api.ts'),
             server.ssrLoadModule('/src/server/locations-api.ts'),
-          ]).then(([adminMod, emailMod, authMod, groupsMod, telemetryMod, cmsMod, seoMod, notifyMod, mailMod, mediaMod, locationsMod]) => ({
+            server.ssrLoadModule('/src/server/bulk-import-api.ts'),
+          ]).then(([adminMod, emailMod, authMod, groupsMod, telemetryMod, cmsMod, seoMod, notifyMod, mailMod, mediaMod, locationsMod, bulkImportMod]) => ({
             handleAdminUserStatusRequest: adminMod.handleAdminUserStatusRequest,
             handleAdminUserUpdateRequest: adminMod.handleAdminUserUpdateRequest,
             handleAdminUserDeleteRequest: adminMod.handleAdminUserDeleteRequest,
@@ -196,6 +212,10 @@ function adminApiPlugin(): Plugin {
             handleMediaDeleteRequest: mediaMod.handleMediaDeleteRequest,
             handleMediaUsageRequest: mediaMod.handleMediaUsageRequest,
             handleLocationRequestCity: locationsMod.handleLocationRequestCity,
+            handleAdminGroupsImportRequest: bulkImportMod.handleAdminGroupsImportRequest,
+            handleAdminGroupsBulkActionRequest: bulkImportMod.handleAdminGroupsBulkActionRequest,
+            handleAdminGroupsImportBatchesRequest: bulkImportMod.handleAdminGroupsImportBatchesRequest,
+            handleAdminGroupsImportRollbackRequest: bulkImportMod.handleAdminGroupsImportRollbackRequest,
           })).catch((err) => {
             handlersPromise = null;
             throw err;
@@ -378,6 +398,18 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/groups/mutate') {
               return h.handleAdminGroupMutateRequest(req, res);
             }
+            if (url === '/api/admin/groups/import') {
+              return h.handleAdminGroupsImportRequest(req, res);
+            }
+            if (url === '/api/admin/groups/bulk') {
+              return h.handleAdminGroupsBulkActionRequest(req, res);
+            }
+            if (url === '/api/admin/groups/import-batches') {
+              return h.handleAdminGroupsImportBatchesRequest(req, res);
+            }
+            if (url === '/api/admin/groups/import-rollback') {
+              return h.handleAdminGroupsImportRollbackRequest(req, res);
+            }
             if (url === '/api/admin/notifications/dedup') {
               return h.handleAdminNotificationsDedupRequest(req, res);
             }
@@ -473,7 +505,7 @@ export default defineConfig(async ({ command }) => ({
     react(),
     tailwindcss(),
     ...(command === 'build'
-      ? [firebaseEnvGuardPlugin(), gscVerificationGuardPlugin()]
+      ? [firebaseEnvGuardPlugin(), gscVerificationGuardPlugin(), buildVersionJsonPlugin()]
       : [adminApiPlugin()]),
     ...(process.env.NODE_ENV !== 'production'
       ? [runtimeErrorOverlay()]

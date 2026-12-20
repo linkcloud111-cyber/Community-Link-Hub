@@ -59,3 +59,16 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
 - [ ] Run **PageSpeed Insights** (`https://pagespeed.web.dev/`) on `https://community-link-hub.pages.dev` after deploy (real scores cannot be measured offline).
 - [ ] *(Optional later maintenance)* Review the `37` deferred unused npm dependencies in `docs/REMOVALS.md` §4 when dependency edits are approved.
 - [ ] Run the live-boundary suites from your workstation (`test-3-identity-authorization.cjs`, `test-firestore-security-behavior.cjs`, `test-webmaster-panel-behavior.cjs`, plus optional `test-phase1-remediation.cjs` and `test-telemetry-behavior.cjs`).
+- [ ] **K1 Official Channels:** In **Settings & SEO -> Contact & Social**, confirm the **Show Official Channels Block** master switch, per-channel toggles, and real `https://` URLs (leave unused channels blank so they stay hidden).
+- [ ] **K2 Live `footerDescription`:** Check **Settings & SEO -> General & Branding -> Footer Description** in live Firestore; replace any saved phrase like `"India's leading verified..."` with neutral factual copy and save.
+- [ ] **K4 Freshness & Headers:** After deploy, confirm `/version.json` returns `Cache-Control: no-store`, `/` returns `no-cache, must-revalidate`, and `/assets/*` returns `immutable`.
+- [ ] **K5 Email Self-Check & QA Run:** Use **Settings & SEO -> Email & Quotas -> Email self-check** to send 1 test email to your own webmaster inbox, then execute **`docs/LIVE_TEST_SCRIPT.md`** across Visitor / Member / Webmaster on mobile and desktop.
+
+
+---
+
+## Bulk Group Import (Optional Owner Controls)
+- [ ] **Optional emergency kill switch:** Set `BULK_IMPORT_DISABLED=true` in Cloudflare Pages Environment Variables only if you ever need to force-disable `/api/admin/groups/import` at the edge (otherwise toggle it live in **Webmaster Console -> Groups -> Import History**).
+- [ ] **Verify Spark write budget:** In **Webmaster Console -> Groups -> Import History**, confirm **Daily Write Budget** stays conservative (default `8,000` writes/day; Spark shares `20,000` writes/day across the entire site).
+- [ ] **Live smoke check:** Import 1–2 test pending listings via **Groups -> Bulk Import** (CSV upload or paste), confirm they appear under the **Imported** filter as `pending` with no owner email, test **Rollback Preview** -> **Apply Rollback**, and confirm they disappear cleanly.
+- [ ] **`.xlsx` uploads:** Currently rejected cleanly with `".xlsx pending owner dependency approval"`. Export spreadsheets as UTF-8 `.csv` or paste directly from Excel/Google Sheets.

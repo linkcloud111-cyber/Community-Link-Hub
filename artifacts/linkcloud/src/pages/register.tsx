@@ -117,7 +117,7 @@ function getSafeRedirectTarget(): string {
 export default function Register() {
   usePageSEO({
     title: "Create Account",
-    description: "Create a free LinkCloud account to submit and manage verified community group listings.",
+    description: "Create a free LinkCloud account to submit and manage public community group listings.",
     canonicalPath: "/register",
     noIndex: true,
     noFollow: true,

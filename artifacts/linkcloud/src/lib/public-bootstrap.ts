@@ -85,6 +85,8 @@ export const PUBLIC_SETTINGS_ALLOWLIST_KEYS = [
   "showAddress",
   "showOfficialWebsite",
   "showOfficeHours",
+  "officialChannelsEnabled",
+  "officialChannelsVisibility",
   "whatsappUrl",
   "telegramUrl",
   "youtubeUrl",

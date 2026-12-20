@@ -33,6 +33,12 @@ import {
   validateVisitorEmail,
   verifyTurnstileToken,
 } from "../../../src/lib/group-validation";
+import {
+  BLOCKED_LINKS_COLLECTION,
+  GROUP_LINKS_COLLECTION,
+  computeInviteLinkHash,
+  normalizeInviteLink,
+} from "../../../src/lib/link-index";
 import { isConfiguredServerWebmasterUid, resolveServerWebmasterUid } from "../../../src/lib/webmaster-config";
 import { jsonResponse, errorResponse, corsPreflightResponse, type Env } from "../email-change/_common";
 import { getServiceAccount, verifyFirebaseIdToken } from "../email-change/_firebase-admin";
@@ -454,6 +460,11 @@ export async function onRequestPost(context: {
       joinUrl,
     } = validated.data;
 
+    const normalizedSubmitLink = normalizeInviteLink(joinUrl);
+    const submitLinkHash = normalizedSubmitLink
+      ? await computeInviteLinkHash(normalizedSubmitLink)
+      : "";
+
     // Validate active taxonomy & location & platform invitePattern against Firestore
     const [
       categoryDoc,
@@ -464,6 +475,8 @@ export async function onRequestPost(context: {
       districtDocs,
       cityDocs,
       existingByUrl,
+      existingLinkIndexDoc,
+      blockedLinkDoc,
     ] = await Promise.all([
       firestoreGetDoc(`categories/${categoryId}`, env).catch(() => null),
       firestoreRunQueryField("platforms", "name", "EQUAL", platform, env, 5).catch(() => []),
@@ -473,6 +486,12 @@ export async function onRequestPost(context: {
       firestoreRunQueryField("districts", "name", "EQUAL", district, env, 20).catch(() => []),
       firestoreRunQueryField("cities", "name", "EQUAL", city, env, 20).catch(() => []),
       firestoreRunQueryField("groups", "joinUrl", "EQUAL", joinUrl, env, 1),
+      submitLinkHash
+        ? firestoreGetDoc(`${GROUP_LINKS_COLLECTION}/${submitLinkHash}`, env).catch(() => null)
+        : Promise.resolve(null),
+      submitLinkHash
+        ? firestoreGetDoc(`${BLOCKED_LINKS_COLLECTION}/${submitLinkHash}`, env).catch(() => null)
+        : Promise.resolve(null),
     ]);
 
     if (categoryDoc && isRecordDisabled(categoryDoc)) {
@@ -545,7 +564,11 @@ export async function onRequestPost(context: {
       return fail("Selected city is currently disabled.", 400);
     }
 
-    if (existingByUrl.length > 0) {
+    if (blockedLinkDoc) {
+      return fail("This Invite Link is not allowed on LinkCloud.", 409);
+    }
+
+    if (existingByUrl.length > 0 || existingLinkIndexDoc) {
       return fail("This Invite Link has already been submitted to LinkCloud.", 409);
     }
 

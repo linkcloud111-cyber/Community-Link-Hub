@@ -13,10 +13,13 @@ const Toaster = ({ ...props }: ToasterProps) => {
       theme={(props.theme ?? effectiveTheme) as ToasterProps['theme']}
       className="toaster group"
       position="top-right"
+      offset={16}
+      mobileOffset={{ top: "max(12px, env(safe-area-inset-top))", left: 12, right: 12 }}
+      style={{ zIndex: 9999 }}
       richColors
       closeButton
       expand={false}
-      duration={4000}
+      duration={4500}
       visibleToasts={4}
       icons={{
         success: <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 flex-shrink-0" />,

@@ -95,7 +95,7 @@ export function RecentGroups({ groups, onViewAll }: RecentGroupsProps) {
               No groups submitted yet
             </p>
             <p className="text-xs text-slate-500 dark:text-slate-400 max-w-sm mx-auto">
-              Share your Telegram channels, WhatsApp groups, or Discord servers with thousands of verified community seekers.
+              Share your Telegram channels, WhatsApp groups, or Discord servers with community seekers across India.
             </p>
           </div>
           {canSubmit ? (

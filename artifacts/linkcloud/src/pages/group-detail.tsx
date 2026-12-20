@@ -124,7 +124,7 @@ export default function GroupDetail() {
     subtitle: group
       ? visibleSeoState
         ? `${group.categoryName || "Community"} in ${visibleSeoState}`
-        : group.categoryName || "Verified Community"
+        : group.categoryName || "Community Listing"
       : undefined,
     description: group?.description
       ? normalizeMetaDescription(group.description, 155)

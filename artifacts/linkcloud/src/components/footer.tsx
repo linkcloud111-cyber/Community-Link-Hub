@@ -1,27 +1,17 @@
-import { Cloud, Mail, ExternalLink, Phone, MapPin, Clock, Linkedin } from "lucide-react";
+import { Cloud, Mail, ExternalLink, Phone, MapPin, Clock } from "lucide-react";
 import { Link, useLocation } from "wouter";
-import {
-  SiWhatsapp,
-  SiTelegram,
-  SiDiscord,
-  SiFacebook,
-  SiInstagram,
-  SiX,
-  SiYoutube,
-  SiReddit,
-  SiGithub,
-} from "react-icons/si";
+import { SiWhatsapp } from "react-icons/si";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { PlatformIcon } from "@/components/platform-icon";
+import { OfficialChannelsBlock } from "@/components/OfficialChannelsBlock";
 import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
 import {
   buildFormattedAddress,
   cleanContactValue,
   cleanPublicUrl,
-  getBalancedSocialGridClass,
 } from "@/lib/contact-utils";
 import { formatIndianMobileDisplay, normalizeIndianPhoneOnRead } from "@/lib/utils";
 import { slugifySeoSegment } from "@/lib/seo-builder";
@@ -73,22 +63,6 @@ export default function Footer() {
     "Discover and share moderated WhatsApp, Telegram, Discord, and other public community groups across India.";
   const copyright =
     settings?.copyrightText || `© ${year} ${siteName}. All rights reserved.`;
-
-  // Dynamic official social links from Webmaster configuration (configured & valid only)
-  const socialLinks = [
-    { name: "WhatsApp", url: cleanPublicUrl(settings?.whatsappUrl), icon: SiWhatsapp, hover: "hover:text-green-600 dark:hover:text-green-400" },
-    { name: "Telegram", url: cleanPublicUrl(settings?.telegramUrl), icon: SiTelegram, hover: "hover:text-sky-600 dark:hover:text-sky-400" },
-    { name: "Discord", url: cleanPublicUrl((settings as { discordUrl?: string } | undefined)?.discordUrl), icon: SiDiscord, hover: "hover:text-indigo-600 dark:hover:text-indigo-400" },
-    { name: "YouTube", url: cleanPublicUrl(settings?.youtubeUrl), icon: SiYoutube, hover: "hover:text-red-600 dark:hover:text-red-400" },
-    { name: "Instagram", url: cleanPublicUrl(settings?.instagramUrl), icon: SiInstagram, hover: "hover:text-pink-600 dark:hover:text-pink-400" },
-    { name: "Facebook", url: cleanPublicUrl(settings?.facebookUrl), icon: SiFacebook, hover: "hover:text-blue-600 dark:hover:text-blue-400" },
-    { name: "LinkedIn", url: cleanPublicUrl(settings?.linkedinUrl), icon: Linkedin, hover: "hover:text-blue-600 dark:hover:text-blue-400" },
-    { name: "X", url: cleanPublicUrl(settings?.twitterUrl), icon: SiX, hover: "hover:text-foreground" },
-    { name: "Reddit", url: cleanPublicUrl(settings?.redditUrl), icon: SiReddit, hover: "hover:text-orange-600 dark:hover:text-orange-400" },
-    { name: "GitHub", url: cleanPublicUrl(settings?.githubUrl), icon: SiGithub, hover: "hover:text-foreground" },
-  ].filter((s) => Boolean(s.url));
-
-  const socialGridColsClass = getBalancedSocialGridClass(socialLinks.length);
 
   return (
     <footer className="border-t border-border bg-card mt-auto">
@@ -209,32 +183,13 @@ export default function Footer() {
               </div>
             )}
 
-            {/* Official Social Channels configured by Webmaster */}
-            {socialLinks.length > 0 && (
-              <div className="pt-2">
-                <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground mb-2">
-                  Official Channels
-                </p>
-                <div className={`inline-grid ${socialGridColsClass} gap-2 w-fit`}>
-                  {socialLinks.map((s) => {
-                    const Icon = s.icon;
-                    return (
-                      <a
-                        key={s.name}
-                        href={s.url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className={`w-9 h-9 rounded-lg bg-background border border-border flex items-center justify-center text-muted-foreground ${s.hover} hover:border-primary/40 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring`}
-                        title={s.name}
-                        aria-label={s.name}
-                      >
-                        <Icon className="w-4 h-4" />
-                      </a>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+            {/* Official Social Channels configured by Webmaster (renders nothing when disabled or empty) */}
+            <OfficialChannelsBlock
+              settings={settings}
+              heading="Official Channels"
+              variant="footer"
+              className="pt-2"
+            />
           </div>
 
           {/* Explore */}

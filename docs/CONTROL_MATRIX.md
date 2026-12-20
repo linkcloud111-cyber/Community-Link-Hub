@@ -1,6 +1,6 @@
 # LinkCloud Control Matrix (G1)
 
-Single-source-of-truth inventory of every route, navigation entry, member dashboard tab, Webmaster console tab, Settings & SEO sub-tab, and all **97** `DEFAULT_SITE_SETTINGS` keys + **11** `DEFAULT_FILTER_SETTINGS` keys (`settings/site`).
+Single-source-of-truth inventory of every route, navigation entry, member dashboard tab, Webmaster console tab, Settings & SEO sub-tab, and all **99** `DEFAULT_SITE_SETTINGS` keys + **11** `DEFAULT_FILTER_SETTINGS` keys (`settings/site`).
 
 **Canonical origin:** `https://community-link-hub.pages.dev`  
 **Single settings provider:** `SiteSettingsProvider` (`artifacts/linkcloud/src/contexts/SiteSettingsContext.tsx`)  
@@ -86,7 +86,7 @@ Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
 
 ---
 
-## 5. All 97 `DEFAULT_SITE_SETTINGS` Keys (`settings/site`)
+## 5. All 99 `DEFAULT_SITE_SETTINGS` Keys (`settings/site`)
 
 **Restore-default tier legend** (from `src/lib/reset-manifest.ts`):
 - `Tier 2` — Resettable via `POST /api/admin/settings/reset` when its group is checked.
@@ -142,9 +142,11 @@ Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
 | `showContactInFooter` | `contactSocial` | `true` | Toggles contact info in global footer |
 | `showContactOnContactPage` | `contactSocial` | `true` | Toggles contact details block on `/contact` |
 
-### 5.3 Official Social Links (9 keys — all Tier 3 Protected, default `""`)
+### 5.3 Official Social Links & Channel Switches (11 keys — all Tier 3 Protected)
 
-`whatsappUrl`, `telegramUrl`, `youtubeUrl`, `instagramUrl`, `facebookUrl`, `linkedinUrl`, `twitterUrl`, `redditUrl`, `githubUrl` — blank by default (hidden until owner enters verified URLs); edited in `contactSocial`; rendered in footer/contact and JSON-LD `sameAs` when populated.
+- `officialChannelsEnabled` (default `true`): Master toggle for the Official Channels block across Footer, Contact, About, JSON-LD `sameAs`, and Settings live preview (`social-channels.ts` / `OfficialChannelsBlock.tsx`).
+- `officialChannelsVisibility` (default all 9 keys `true`): Per-channel visibility map (`whatsapp`, `telegram`, `youtube`, `instagram`, `facebook`, `linkedin`, `twitter`, `reddit`, `github`).
+- `whatsappUrl`, `telegramUrl`, `youtubeUrl`, `instagramUrl`, `facebookUrl`, `linkedinUrl`, `twitterUrl`, `redditUrl`, `githubUrl` (default `""`): Blank by default (hidden until owner enters a valid `https://` URL matching that platform host); edited via `OFFICIAL_CHANNELS` iteration in `contactSocial`; rendered through `OfficialChannelsBlock` and JSON-LD `sameAs` only when master switch AND per-channel toggle are ON and URL validation passes.
 
 ### 5.4 Homepage Section Toggles (9 keys — all Tier 2, default `true`)
 
@@ -232,3 +234,25 @@ All default to `true`, edited in `Settings & SEO -> Directory Filters` (`filters
 3. **Single SEO title/description source:** Defaulted `ogTitle`, `ogDescription`, `twitterCardTitle`, and `twitterCardDescription` to `""` so `metaTitle` and `metaDescription` feed `<title>`, Open Graph, and Twitter Card tags uniformly unless explicitly overridden.
 4. **Unverifiable superlatives removed:** Updated `DEFAULT_HERO_HEADLINE` (`src/lib/format.ts`) to `"Discover & Join Indian Communities"` and `DEFAULT_SITE_SETTINGS.footerDescription` to `"Discover and join public online communities across India on WhatsApp, Telegram, Discord, and more."`.
 5. **Cookie-free storage audit:** Verified zero `document.cookie` calls and zero third-party analytics or ad scripts (`gtag`, `googletagmanager`, `adsbygoogle`, `fbq`) in `src/`, `functions/`, and `index.html`. Only strictly essential browser storage is used (Firebase Auth persistence, user theme preference, cached public settings/bootstrap, and dismissed announcements), so no cookie-consent banner or standalone cookies policy page is required.
+
+---
+
+## 9. Gaps Closed in K1–K5 (Official Channels, Copy, Submit Flow, Freshness & Email Self-Check)
+
+1. **K1 (`officialChannelsEnabled`, `officialChannelsVisibility`):** Consolidated all 9 social channels into `src/lib/social-channels.ts` with strict `https://` + per-platform host validation and shared `OfficialChannelsBlock.tsx` across `footer.tsx`, `contact.tsx`, `about.tsx`, `seo-head-core.ts` (`sameAs`), and `admin-settings.tsx` live preview. Empty or disabled blocks return `null`.
+2. **K2 (Truthful copy):** Removed unverifiable marketing claims across defaults, fallbacks, templates, and edge SSR (`footerDescription` remains editable in `Settings & SEO -> General & Branding`).
+3. **K3 (Visitor submit flow):** Added `sessionStorage` draft persistence (`src/lib/submit-draft.ts`, 24h TTL, allowlisted fields only), session-expired sign-in dialog returning via safe `redirect`, auth (`getIdToken(true)`) + validation before Cloudinary upload, progress steps in `GroupSubmissionPreviewModal`, `"Submit for review"` button copy, and top-layer `sonner` toast `zIndex: 9999`.
+4. **K4 (Freshness & update banner):** Emitted `dist/version.json` on build, added `public/_headers` revalidation rules (`no-cache, must-revalidate` for `/`, `/index.html`, GSC files; `no-store` for `/version.json`; `immutable` for `/assets/*`), mounted `UpdateAvailableBanner` in `App.tsx`, and wired `useFreshList` + `ListFreshnessBar` on `admin-groups`, `admin-users`, `admin-reports`, and `dashboard`.
+5. **K5 (`EmailSelfCheckTable`):** Added `EmailSelfCheckTable` inside `Settings & SEO -> Email & Quotas` showing provider, last sent/status, error reason, `"Send test"` to own webmaster email, and Firebase-native rows marked `"sent by Firebase, status not visible here"`. Added `docs/LIVE_TEST_SCRIPT.md`.
+
+---
+
+## Bulk Group Import Controls (`settings/bulkImport` — Dedicated Server-Only Doc)
+
+Public `DEFAULT_SITE_SETTINGS` remains unchanged at **99 keys**. Bulk import safeguards live in dedicated server-only document `settings/bulkImport` (blocked to all client SDKs by `firestore.rules` default-deny):
+
+| Control Key | Storage | Default | Range / Values | Purpose | Wired Endpoint & UI |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| `enabled` | `settings/bulkImport` | `true` | `boolean` | Pause/resume bulk group import immediately without redeploy | `GET/POST /api/admin/groups/import-batches` -> `Webmaster > Groups > Import History` |
+| `dailyWriteBudget` | `settings/bulkImport` | `8000` | `100` – `20000` | Daily UTC write cap protecting shared Firebase Spark `20,000` writes/day limit | `GET/POST /api/admin/groups/import-batches` -> `Import History` + `Bulk Import Wizard` notice |
+| `BULK_IMPORT_DISABLED` | Cloudflare / Node env | unset | `"true"` / `"1"` | Emergency environment-level kill switch overriding Firestore setting | `functions/api/admin/groups/import.ts` & `src/server/bulk-import-api.ts` (`503 BULK_IMPORT_DISABLED`) |

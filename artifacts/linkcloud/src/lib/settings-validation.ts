@@ -4,6 +4,11 @@
  */
 
 import { isValidThemeMode, normalizeThemePolicy } from "./theme-policy";
+import {
+  OFFICIAL_CHANNELS,
+  normalizeOfficialChannelsVisibility,
+  validateOfficialChannelUrl,
+} from "./social-channels";
 
 export const FORBIDDEN_SETTINGS_KEYS = [
   "role",
@@ -463,9 +468,27 @@ export function validateAdminSettingsPayload(rawBody: any): SettingsValidationRe
     "showCompleteContactSection",
     "showContactInFooter",
     "showContactOnContactPage",
+    "officialChannelsEnabled",
   ]) {
     if (sanitized[visKey] !== undefined) {
       sanitized[visKey] = sanitized[visKey] !== false;
+    }
+  }
+
+  if (sanitized.officialChannelsVisibility !== undefined) {
+    sanitized.officialChannelsVisibility = normalizeOfficialChannelsVisibility(
+      sanitized.officialChannelsVisibility
+    );
+  }
+
+  for (const ch of OFFICIAL_CHANNELS) {
+    const rawVal = sanitized[ch.settingsKey];
+    if (typeof rawVal === "string" && rawVal.trim().length > 0) {
+      const check = validateOfficialChannelUrl(ch.key, rawVal);
+      if (!check.valid) {
+        return { valid: false, error: check.error || `Invalid ${ch.label} URL.` };
+      }
+      sanitized[ch.settingsKey] = check.cleanUrl;
     }
   }
 

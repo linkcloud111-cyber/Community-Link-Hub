@@ -24,6 +24,8 @@ export interface GroupSubmissionPreviewModalProps {
   logoSrc?: string;
   subtitle?: string;
   submitLabel?: string;
+  submitStage?: "idle" | "checking" | "uploading" | "saving";
+  progressLabel?: string;
 }
 
 export function GroupSubmissionPreviewModal({
@@ -46,7 +48,9 @@ export function GroupSubmissionPreviewModal({
   joinUrl,
   logoSrc,
   subtitle = "Please verify your community information before final submission.",
-  submitLabel = "Confirm & Submit Group",
+  submitLabel = "Submit for review",
+  submitStage = "idle",
+  progressLabel,
 }: GroupSubmissionPreviewModalProps) {
   return (
     <ModalShell
@@ -83,7 +87,15 @@ export function GroupSubmissionPreviewModal({
           >
             {submitting ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" /> Submitting...
+                <Loader2 className="w-4 h-4 animate-spin" />{" "}
+                {progressLabel ||
+                  (submitStage === "checking"
+                    ? "Checking account & details..."
+                    : submitStage === "uploading"
+                    ? "Uploading logo..."
+                    : submitStage === "saving"
+                    ? "Saving for review..."
+                    : "Submitting...")}
               </>
             ) : (
               <>
@@ -186,6 +198,48 @@ export function GroupSubmissionPreviewModal({
           </span>
         </label>
       </div>
+      {/* SUBMISSION PROGRESS STEPS (visible while submitting) */}
+      {submitting && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="p-3.5 bg-primary/5 border border-primary/20 rounded-2xl text-xs space-y-2"
+        >
+          {[
+            { id: "checking", label: "Checking account & details" },
+            { id: "uploading", label: "Uploading logo (if selected)" },
+            { id: "saving", label: "Saving community for review" },
+          ].map((step) => {
+            const order = ["checking", "uploading", "saving"];
+            const currentIdx = order.indexOf(submitStage);
+            const stepIdx = order.indexOf(step.id);
+            const isDone = currentIdx > stepIdx;
+            const isActive = currentIdx === stepIdx || (currentIdx === -1 && stepIdx === 0);
+            return (
+              <div key={step.id} className="flex items-center gap-2">
+                {isDone ? (
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : isActive ? (
+                  <Loader2 className="w-3.5 h-3.5 text-primary animate-spin shrink-0" />
+                ) : (
+                  <span className="w-3.5 h-3.5 rounded-full border border-border shrink-0" />
+                )}
+                <span
+                  className={
+                    isDone
+                      ? "text-emerald-700 dark:text-emerald-400 font-semibold"
+                      : isActive
+                      ? "text-foreground font-semibold"
+                      : "text-muted-foreground"
+                  }
+                >
+                  {step.label}
+                </span>
+              </div>
+            );
+          })}
+        </div>
+      )}
     </ModalShell>
   );
 }

@@ -60,6 +60,14 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { SUBMISSION_AVAILABILITY_COPY } from "@/lib/submission-availability";
 import { DataRetentionPanel } from "@/components/admin/DataRetentionPanel";
+import { EmailSelfCheckTable } from "@/components/admin/EmailSelfCheckTable";
+import { OfficialChannelsBlock } from "@/components/OfficialChannelsBlock";
+import {
+  OFFICIAL_CHANNELS,
+  DEFAULT_OFFICIAL_CHANNELS_VISIBILITY,
+  normalizeOfficialChannelsVisibility,
+  validateOfficialChannelUrl,
+} from "@/lib/social-channels";
 import { buildCsvDocument } from "@/lib/csv";
 import AnnouncementBanner, {
   isSafeActionUrl,
@@ -1838,75 +1846,118 @@ export default function AdminSettings() {
                     </AdminCard>
 
                     {/* Social Media Channels */}
-                    <AdminCard className="space-y-3">
+                    <AdminCard className="space-y-4">
                       <AdminCardTitle
                         icon={Share2}
                         title="Official Social Handles & Channels"
+                        helper="Icons render across Footer, Contact, About, and JSON-LD sameAs only when the master switch AND channel toggle are ON and the URL is a valid https:// link for that platform."
                       />
 
-                      <SocialInput
-                        label="WhatsApp Channel URL"
-                        value={settings.whatsappUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, whatsappUrl: val }))
-                        }
+                      <ToggleCard
+                        title="Show Official Channels Block"
+                        description="Master switch for Official Channels across Footer, Contact, About, and SEO schema."
+                        enabled={settings.officialChannelsEnabled !== false}
+                        onToggle={() => {
+                          setHasUnsavedDraft(true);
+                          setSettings((s) => ({
+                            ...s,
+                            officialChannelsEnabled:
+                              s.officialChannelsEnabled === false,
+                          }));
+                        }}
                       />
-                      <SocialInput
-                        label="Telegram Channel URL"
-                        value={settings.telegramUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, telegramUrl: val }))
-                        }
-                      />
-                      <SocialInput
-                        label="YouTube Channel URL"
-                        value={settings.youtubeUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, youtubeUrl: val }))
-                        }
-                      />
-                      <SocialInput
-                        label="Instagram Page URL"
-                        value={settings.instagramUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, instagramUrl: val }))
-                        }
-                      />
-                      <SocialInput
-                        label="Facebook Page URL"
-                        value={settings.facebookUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, facebookUrl: val }))
-                        }
-                      />
-                      <SocialInput
-                        label="LinkedIn Page URL"
-                        value={settings.linkedinUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, linkedinUrl: val }))
-                        }
-                      />
-                      <SocialInput
-                        label="X (Twitter) Profile URL"
-                        value={settings.twitterUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, twitterUrl: val }))
-                        }
-                      />
-                      <SocialInput
-                        label="Reddit Subreddit URL"
-                        value={settings.redditUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, redditUrl: val }))
-                        }
-                      />
-                      <SocialInput
-                        label="GitHub Repository URL"
-                        value={settings.githubUrl}
-                        onChange={(val) =>
-                          setSettings((s) => ({ ...s, githubUrl: val }))
-                        }
-                      />
+
+                      <div className="space-y-3">
+                        {OFFICIAL_CHANNELS.map((ch) => {
+                          const visMap = normalizeOfficialChannelsVisibility(
+                            settings.officialChannelsVisibility
+                          );
+                          const isEnabled = visMap[ch.key] !== false;
+                          const rawVal = String(settings[ch.settingsKey] || "");
+                          const check = rawVal.trim()
+                            ? validateOfficialChannelUrl(ch.key, rawVal)
+                            : null;
+                          return (
+                            <div
+                              key={ch.key}
+                              className="rounded-xl border border-border/70 bg-background/40 p-3 space-y-2"
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-foreground">
+                                  {ch.label}
+                                </span>
+                                <button
+                                  type="button"
+                                  role="switch"
+                                  aria-checked={isEnabled}
+                                  aria-label={`Show ${ch.label} channel`}
+                                  onClick={() => {
+                                    setHasUnsavedDraft(true);
+                                    setSettings((s) => ({
+                                      ...s,
+                                      officialChannelsVisibility: {
+                                        ...DEFAULT_OFFICIAL_CHANNELS_VISIBILITY,
+                                        ...normalizeOfficialChannelsVisibility(
+                                          s.officialChannelsVisibility
+                                        ),
+                                        [ch.key]: !isEnabled,
+                                      },
+                                    }));
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                                    isEnabled
+                                      ? "bg-primary/10 text-primary border-primary/30"
+                                      : "bg-muted text-muted-foreground border-border"
+                                  }`}
+                                >
+                                  {isEnabled ? "Shown" : "Hidden"}
+                                </button>
+                              </div>
+                              <SocialInput
+                                label={ch.inputLabel}
+                                value={rawVal}
+                                onChange={(val) => {
+                                  setHasUnsavedDraft(true);
+                                  setSettings((s) => ({
+                                    ...s,
+                                    [ch.settingsKey]: val,
+                                  }));
+                                }}
+                              />
+                              {check && !check.valid && (
+                                <p className="text-[11px] text-destructive font-medium">
+                                  {check.error}
+                                </p>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-2">
+                        <p className="text-[11px] font-semibold uppercase tracking-wider text-muted-foreground">
+                          Live Public Preview
+                        </p>
+                        <OfficialChannelsBlock
+                          settings={settings}
+                          heading=""
+                          showLabels
+                          variant="preview"
+                        />
+                        {OFFICIAL_CHANNELS.every((ch) => {
+                          if (settings.officialChannelsEnabled === false) return true;
+                          const vis = normalizeOfficialChannelsVisibility(
+                            settings.officialChannelsVisibility
+                          );
+                          if (vis[ch.key] === false) return true;
+                          const raw = String(settings[ch.settingsKey] || "");
+                          return !validateOfficialChannelUrl(ch.key, raw).valid;
+                        }) && (
+                          <p className="text-xs text-muted-foreground">
+                            No channels currently visible — the Official Channels block is completely hidden publicly.
+                          </p>
+                        )}
+                      </div>
                     </AdminCard>
                   </div>
 
@@ -4100,6 +4151,8 @@ export default function AdminSettings() {
                       })}
                     </div>
                   </AdminCard>
+
+                  <EmailSelfCheckTable />
                 </div>
               )}
 

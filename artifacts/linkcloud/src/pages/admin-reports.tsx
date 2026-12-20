@@ -1,5 +1,7 @@
 import { useState, useEffect } from "react";
 import { Link } from "wouter";
+import { useFreshList } from "@/hooks/useFreshList";
+import { ListFreshnessBar } from "@/components/ListFreshnessBar";
 import {
   getReports,
   updateReport,
@@ -85,12 +87,15 @@ export default function AdminReports() {
       const [repData, grpData] = await Promise.all([getReports(), getAllGroupsAdmin()]);
       setReports(repData);
       setGroups(grpData);
+      freshList.markUpdated();
     } catch {
       toast.error("Failed to load reports and link health data");
     } finally {
       setLoading(false);
     }
   };
+
+  const freshList = useFreshList(loadData);
 
   useEffect(() => {
     loadData();
@@ -245,13 +250,20 @@ export default function AdminReports() {
       icon={ShieldAlert}
       activeTab="reports"
       actions={
-        <AdminActionButton
-          variant="secondary"
-          icon={Download}
-          onClick={handleExportReportsCSV}
-        >
-          Export Reports CSV
-        </AdminActionButton>
+        <div className="flex flex-wrap items-center gap-2">
+          <ListFreshnessBar
+            lastUpdatedAt={freshList.lastUpdatedAt}
+            refreshing={loading || freshList.refreshing}
+            onRefresh={() => void freshList.triggerRefresh(true)}
+          />
+          <AdminActionButton
+            variant="secondary"
+            icon={Download}
+            onClick={handleExportReportsCSV}
+          >
+            Export Reports CSV
+          </AdminActionButton>
+        </div>
       }
       navStats={{ pendingReports: pendingReports.length }}
     >

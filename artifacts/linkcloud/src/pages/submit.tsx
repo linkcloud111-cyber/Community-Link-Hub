@@ -25,7 +25,13 @@ import { getPlatformLinkHints, normalizePlatformKey, validateInviteLink } from "
 import { formatLocation, isLocationOptionDisabled } from "@/lib/location-utils";
 import { CityRequestInline } from "@/components/CityRequestInline";
 import { GroupSubmissionPreviewModal } from "@/components/GroupSubmissionPreviewModal";
+import { ModalShell } from "@/components/ui/modal-shell";
 import { FullNameInput } from "@/components/ui/full-name-input";
+import {
+  clearSubmitDraft,
+  loadSubmitDraft,
+  saveSubmitDraft,
+} from "@/lib/submit-draft";
 import {
   SUBMISSION_AVAILABILITY_COPY,
   resolveSubmissionAvailability,
@@ -72,7 +78,7 @@ interface FormData {
 export default function Submit() {
   usePageSEO({
     title: "Submit a Community",
-    description: "Submit a verified community invite link for moderation in the LinkCloud directory.",
+    description: "Submit a public community invite link for moderation in the LinkCloud directory.",
     canonicalPath: "/submit",
     noIndex: true,
     noFollow: true,
@@ -93,11 +99,14 @@ export default function Submit() {
   const { states, getDistrictsForState, getCitiesForDistrict } = useLocation();
 
   const [submitting, setSubmitting] = useState(false);
+  const [submitStage, setSubmitStage] = useState<"idle" | "checking" | "uploading" | "saving">("idle");
   const [logoUploading, setLogoUploading] = useState(false);
   const [checkingDuplicates, setCheckingDuplicates] = useState(false);
   const [submitted, setSubmitted] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
+  const [sessionExpiredOpen, setSessionExpiredOpen] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
+  const draftRestoredRef = useRef(false);
 
   // Visitor submission identity & anti-spam state (only active when mode === "public" & signed out)
   const [submitterName, setSubmitterName] = useState("");
@@ -172,16 +181,47 @@ export default function Submit() {
     }
   }, [categories, platforms, contentTypes, languages]);
 
+  // Restore any saved draft from sessionStorage (24h TTL, form content only)
+  useEffect(() => {
+    if (draftRestoredRef.current || submitted) return;
+    draftRestoredRef.current = true;
+    const saved = loadSubmitDraft();
+    if (!saved) return;
+    setForm((prev) => ({ ...prev, ...saved.form }));
+    if (saved.submitterName) setSubmitterName(saved.submitterName);
+    if (saved.submitterEmail) setSubmitterEmail(saved.submitterEmail);
+    if (saved.termsAccepted) setTermsAccepted(true);
+    toast.info("Your saved submission draft has been restored.");
+  }, [submitted]);
+
   useEffect(() => {
     if (
       !authLoading &&
       !modeLoading &&
       submissionMode === "signin" &&
-      !user
+      !user &&
+      !sessionExpiredOpen
     ) {
+      const hasDraftContent = Boolean(
+        form.name.trim() || form.description.trim() || form.joinUrl.trim()
+      );
+      if (hasDraftContent) {
+        saveSubmitDraft({ form, submitterName, submitterEmail, termsAccepted });
+      }
       setWouterLocation("/login?redirect=%2Fsubmit");
     }
-  }, [authLoading, modeLoading, submissionMode, user, setWouterLocation]);
+  }, [
+    authLoading,
+    modeLoading,
+    submissionMode,
+    user,
+    sessionExpiredOpen,
+    form,
+    submitterName,
+    submitterEmail,
+    termsAccepted,
+    setWouterLocation,
+  ]);
 
   const isVisitorFlow = submissionMode === "public" && !user;
 
@@ -404,9 +444,33 @@ export default function Submit() {
     }
   };
 
+  const isAuthExpiryError = (err: any): boolean => {
+    const code = String(err?.code || "").toLowerCase();
+    const msg = String(err?.message || "").toLowerCase();
+    const status = Number(err?.status || 0);
+    return (
+      status === 401 ||
+      code.includes("unauthenticated") ||
+      code.includes("auth/user-token-expired") ||
+      code.includes("auth/id-token-expired") ||
+      code.includes("auth/invalid-user-token") ||
+      msg.includes("session expired") ||
+      msg.includes("token expired") ||
+      msg.includes("unauthenticated")
+    );
+  };
+
+  const handleSessionExpired = () => {
+    saveSubmitDraft({ form, submitterName, submitterEmail, termsAccepted });
+    setPreviewOpen(false);
+    setSessionExpiredOpen(true);
+    setSubmitting(false);
+    setSubmitStage("idle");
+  };
+
   const handleFinalSubmit = async () => {
     if (!user && submissionMode !== "public") {
-      toast.error("Please sign in to submit a community listing.");
+      handleSessionExpired();
       return;
     }
     const error = validate();
@@ -424,12 +488,24 @@ export default function Submit() {
     }
 
     setSubmitting(true);
+    setSubmitStage("checking");
     let uploadedPublicId = "";
     try {
+      // Check active auth session BEFORE any logo upload or slow network work
+      if (user && typeof user.getIdToken === "function") {
+        try {
+          await user.getIdToken(true);
+        } catch (tokenErr: any) {
+          handleSessionExpired();
+          return;
+        }
+      }
+
       let finalLogoUrl = form.logoUrl.trim();
       let visitorTurnstileGrant: string | undefined;
 
       if (pendingLogoFile) {
+        setSubmitStage("uploading");
         setLogoUploading(true);
         try {
           const uploaded = await uploadMediaToCloudinary(pendingLogoFile, {
@@ -445,6 +521,7 @@ export default function Submit() {
         }
       }
 
+      setSubmitStage("saving");
       const categoryName = categories.find((c) => c.id === form.categoryId)?.name || "";
 
       if (user) {
@@ -504,12 +581,17 @@ export default function Submit() {
         });
       }
 
+      clearSubmitDraft();
       clearPendingLogo();
       setPreviewOpen(false);
       setSubmitted(true);
     } catch (err: any) {
       if (uploadedPublicId && user) {
         void deleteMediaFromCloudinary(uploadedPublicId);
+      }
+      if (isAuthExpiryError(err)) {
+        handleSessionExpired();
+        return;
       }
       console.error(err);
       if (err?.code === "VISITOR_VERIFICATION_UNAVAILABLE" || err?.status === 503) {
@@ -529,6 +611,7 @@ export default function Submit() {
       }
     } finally {
       setSubmitting(false);
+      setSubmitStage("idle");
     }
   };
 
@@ -1430,7 +1513,7 @@ export default function Submit() {
               ) : (
                 <Eye className="w-4 h-4" />
               )}
-              {" "}16. Preview & Confirm Submission
+              {" "}Preview &amp; Confirm Submission
             </button>
           </div>
         </div>
@@ -1446,6 +1529,7 @@ export default function Submit() {
         onClose={() => setPreviewOpen(false)}
         onConfirmSubmit={handleFinalSubmit}
         submitting={submitting}
+        submitStage={submitStage}
         termsAccepted={termsAccepted}
         onTermsChange={setTermsAccepted}
         name={form.name}
@@ -1464,8 +1548,39 @@ export default function Submit() {
         joinUrl={form.joinUrl}
         logoSrc={pendingLogoPreview || form.logoUrl}
         subtitle="Please verify your community information before final submission."
-        submitLabel="17. Final Submit"
+        submitLabel="Submit for review"
       />
+
+      <ModalShell
+        open={sessionExpiredOpen}
+        onClose={() => setSessionExpiredOpen(false)}
+        closeLabel="Close session expired dialog"
+        maxWidthClass="max-w-md"
+        title="Sign in to finish submitting"
+        description="Your session expired, so we saved your form draft in this browser tab. Sign back in to restore your details and submit for review."
+        bodyClassName="p-5 text-xs text-muted-foreground leading-relaxed"
+        footer={
+          <div className="flex flex-wrap items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setSessionExpiredOpen(false)}
+              className="min-h-[40px] px-4 py-2 rounded-xl bg-muted text-foreground text-xs font-semibold hover:bg-muted/80 transition"
+            >
+              Keep Editing Draft
+            </button>
+            <Link
+              href="/login?redirect=%2Fsubmit"
+              className="min-h-[40px] px-5 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 transition inline-flex items-center"
+            >
+              Sign In &amp; Resume
+            </Link>
+          </div>
+        }
+      >
+        <p>
+          Draft content is kept safely in temporary tab storage for up to 24 hours and is automatically cleared after your community is submitted for review.
+        </p>
+      </ModalShell>
     </div>
   );
 }

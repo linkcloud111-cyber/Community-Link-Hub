@@ -122,3 +122,14 @@ All lifecycle counter transitions use `src/lib/counting.ts` (`GROUP_STATE_TRANSI
 ## 5. Verification
 
 Run `node scripts/test-data-safety-g6.cjs` and `node scripts/sync-rules.cjs --check`.
+
+---
+
+## 6. Bulk Group Import Additive Server-Only Model (`B1–B6`, 2026-12-20)
+
+Zero changes to `firestore.rules` (`30,903` B byte-identical; covered by default-deny `match /{document=**}`). Zero new fields added to public `groups/{id}` documents.
+
+- **New server-only collections/docs:** `importBatches/{batchId}`, `groupImportMeta/{groupId}`, `groupLinks/{linkHash}`, `blockedLinks/{linkHash}`, `settings/bulkImport`, `counters/bulk_import_daily`.
+- **Audit logs emitted:** `BULK_GROUP_IMPORT_COMPLETED`, `BULK_GROUP_ACTION`, `BULK_GROUP_IMPORT_ROLLBACK` -> `audit_logs`.
+- **Rollback safety:** **Webmaster Console -> Groups -> Import History -> Rollback Preview** (dry-run CSV preview first, then type `ROLLBACK IMPORT BATCH`). Eligible ONLY if `status` is `pending`/`rejected`/`hidden` (never `approved`), `updatedAt === importedAt`, matching `rowHash`, and zero reports attached.
+- **Verification:** `node scripts/test-bulk-import-b8.cjs` (`51/51`) and `node scripts/sync-rules.cjs --check`.

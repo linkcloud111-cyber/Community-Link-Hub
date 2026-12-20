@@ -66,3 +66,16 @@ Cloudflare Pages Functions expose `caches.default` and per-worker isolate `Map` 
 - Clears the current isolate and current POP's `caches.default` immediately.
 - Does **not** broadcast a global purge to other Cloudflare POPs (which requires a zone-level Cloudflare API token and paid/custom DNS zone configuration).
 - Remote POPs converge automatically via the bounded TTLs in §1 and `settings.updatedAt` cache-key versioning in §3.
+
+---
+
+## 5. Deploy Version Check, `_headers` & List Freshness (K4)
+
+1. **`/version.json` deploy check:**
+   - Every Vite production build generates `dist/version.json` (`{ version, builtAt }`).
+   - `public/_headers` serves `/version.json` with `Cache-Control: no-store`, and `/`, `/index.html`, `/google5e0c132c682138aa.html`, and `/google5e0c132c682138aa` with `Cache-Control: no-cache, must-revalidate`. Hashed `/assets/*` bundles remain `public, max-age=31536000, immutable`.
+   - `UpdateAvailableBanner` polls `/version.json` (`cache: "no-store"`) on window `focus`, `visibilitychange`, and every 3 minutes, displaying a non-blocking `"Update available. Refresh"` banner (never auto-reloads while a form is open).
+2. **Webmaster & Member List Freshness (`useFreshList` + `ListFreshnessBar`):**
+   - `admin-groups`, `admin-users`, `admin-reports`, and member `dashboard` display a `"Last updated"` timestamp plus a manual **Refresh** button.
+   - Lists refresh automatically after every mutation, on window `focus`/`visibilitychange`, and on browser `online` reconnect (with a 5-second throttle for focus refreshes).
+

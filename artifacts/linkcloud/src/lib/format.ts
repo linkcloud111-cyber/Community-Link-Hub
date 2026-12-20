@@ -94,7 +94,7 @@ export function formatHeroSubtitleText(
   const categoriesStr = formatIndianNumber(stats.categories);
   const platformsStr = formatIndianNumber(stats.platforms);
 
-  const liveSentence = `Verified group links across ${statesStr} states & UTs, ${categoriesStr} categories and ${platformsStr} platforms.`;
+  const liveSentence = `Moderated group links across ${statesStr} states & UTs, ${categoriesStr} categories and ${platformsStr} platforms.`;
 
   if (!trimmed || isLegacyHardcodedSubtitle(trimmed)) {
     return liveSentence;

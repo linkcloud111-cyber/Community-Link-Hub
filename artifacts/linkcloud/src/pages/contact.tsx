@@ -36,6 +36,7 @@ import {
   cleanContactValue,
   cleanPublicUrl,
 } from "@/lib/contact-utils";
+import { OfficialChannelsBlock } from "@/components/OfficialChannelsBlock";
 
 export default function ContactPage() {
   const { user, profile } = useAuth();
@@ -488,6 +489,12 @@ export default function ContactPage() {
           )}
         </motion.div>
       )}
+
+      <OfficialChannelsBlock
+        settings={settings}
+        heading="Official Channels"
+        variant="card"
+      />
     </div>
   );
 }

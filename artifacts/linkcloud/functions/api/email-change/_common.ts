@@ -30,6 +30,7 @@ export interface Env {
   WEBMASTER_UID?: string;
   BOOTSTRAP_ACCOUNT_UID?: string;
   ALLOW_TRANSITIONAL_WEBMASTER_FALLBACK?: string;
+  BULK_IMPORT_DISABLED?: string;
 }
 
 export function corsPreflightResponse(

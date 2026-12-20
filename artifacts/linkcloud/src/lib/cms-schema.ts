@@ -618,7 +618,7 @@ export function buildDefaultCmsSeedTemplate(
                   heading: "Official Support Contact",
                   contactEmail: safeSupportEmail,
                   contactNote:
-                    "For listing help or general directory questions, use /contact or write to our verified support address.",
+                    "For listing help or general directory questions, use /contact or write to our official support address.",
                 },
               ]
             : [
@@ -663,7 +663,7 @@ export function buildDefaultCmsSeedTemplate(
             items: [
               "Account Registration & Sign-In: Email + password verification, Google Sign-In, and mobile OTP options controlled by Webmaster settings.",
               "Finding Groups: Browse /groups using keyword search, platform, category, language, and location filters.",
-              "Submitting & Approval: Submit verified public invite URLs at /submit; new entries are reviewed in the Webmaster queue before public listing.",
+              "Submitting & Approval: Submit public invite URLs at /submit; new entries are reviewed in the Webmaster queue before public listing.",
               "Dashboard & Profile: Track submitted groups, manage favorites, verify email changes via confirmation link, or request account deletion.",
               "Complaints & Safety: Use the Report button on any listing or submit a grievance at /complaint.",
             ],

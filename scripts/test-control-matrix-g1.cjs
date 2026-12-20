@@ -1,7 +1,7 @@
 /**
  * LinkCloud — G1 Control Matrix & Switch Enforcement Suite
  * Verifies:
- *  - Every DEFAULT_SITE_SETTINGS (97) and DEFAULT_FILTER_SETTINGS (11) key is documented
+ *  - Every DEFAULT_SITE_SETTINGS (99) and DEFAULT_FILTER_SETTINGS (11) key is documented
  *    in docs/CONTROL_MATRIX.md, wired in admin-settings.tsx (incl. Email & Quotas tab),
  *    and referenced by at least one consumer outside default-site-settings.ts
  *  - Single SiteSettingsProvider (no duplicate context)
@@ -86,7 +86,7 @@ async function run() {
     const mFilter = defSrc.match(/export const DEFAULT_FILTER_SETTINGS[^=]*=\s*\{([\s\S]*?)\n\};/);
     const siteKeys = [...mSite[1].matchAll(/^\s{2}([a-zA-Z0-9_]+):/gm)].map((m) => m[1]);
     const filterKeys = [...mFilter[1].matchAll(/^\s{2}([a-zA-Z0-9_]+):/gm)].map((m) => m[1]);
-    check(siteKeys.length === 97, `DEFAULT_SITE_SETTINGS has 97 keys (got ${siteKeys.length})`);
+    check(siteKeys.length === 99, `DEFAULT_SITE_SETTINGS has 99 keys (got ${siteKeys.length})`);
     check(filterKeys.length === 11, `DEFAULT_FILTER_SETTINGS has 11 keys (got ${filterKeys.length})`);
 
     const matrixPath = path.join(repoRoot, "docs/CONTROL_MATRIX.md");
@@ -95,7 +95,7 @@ async function run() {
       const doc = fs.readFileSync(matrixPath, "utf8");
       const missingSite = siteKeys.filter((k) => !doc.includes(`\`${k}\``) && !doc.includes(k));
       const missingFilter = filterKeys.filter((k) => !doc.includes(`\`${k}\``) && !doc.includes(k));
-      check(missingSite.length === 0, "All 97 SiteSettings keys documented in docs/CONTROL_MATRIX.md", missingSite.join(", "));
+      check(missingSite.length === 0, "All 99 SiteSettings keys documented in docs/CONTROL_MATRIX.md", missingSite.join(", "));
       check(missingFilter.length === 0, "All 11 FilterSettings keys documented in docs/CONTROL_MATRIX.md", missingFilter.join(", "));
       check(
         doc.includes("Email & Quotas") && doc.includes("DashboardSidebar") && doc.includes("/webmaster/settings"),
@@ -103,10 +103,19 @@ async function run() {
       );
     }
 
-    // 2. Every site key referenced in admin-settings.tsx (or a settings editor/consumer)
+    // 2. Every site key referenced in admin-settings.tsx (directly or via OFFICIAL_CHANNELS registry iteration)
     const adminSettingsSrc = fs.readFileSync(path.join(appRoot, "src/pages/admin-settings.tsx"), "utf8");
-    const adminMissing = siteKeys.filter((k) => !adminSettingsSrc.includes(k));
-    check(adminMissing.length === 0, "All 97 SiteSettings keys are referenced inside admin-settings.tsx", adminMissing.join(", "));
+    const socialChannelsSrc = fs.readFileSync(path.join(appRoot, "src/lib/social-channels.ts"), "utf8");
+    const usesOfficialChannelsRegistry =
+      adminSettingsSrc.includes("OFFICIAL_CHANNELS.map") &&
+      adminSettingsSrc.includes("settings[ch.settingsKey]");
+    const registrySocialKeys = usesOfficialChannelsRegistry
+      ? [...socialChannelsSrc.matchAll(/settingsKey:\s*"([a-zA-Z0-9_]+)"/g)].map((m) => m[1])
+      : [];
+    const adminMissing = siteKeys.filter(
+      (k) => !adminSettingsSrc.includes(k) && !registrySocialKeys.includes(k)
+    );
+    check(adminMissing.length === 0, "All 99 SiteSettings keys are referenced inside admin-settings.tsx (incl. OFFICIAL_CHANNELS registry)", adminMissing.join(", "));
     const adminFilterMissing = filterKeys.filter((k) => !adminSettingsSrc.includes(k));
     check(adminFilterMissing.length === 0, "All 11 FilterSettings keys are referenced inside admin-settings.tsx", adminFilterMissing.join(", "));
 
@@ -124,7 +133,7 @@ async function run() {
     const corpus = codeFiles.map((f) => fs.readFileSync(f, "utf8")).join("\n");
     const orphanSite = siteKeys.filter((k) => !corpus.includes(k));
     const orphanFilter = filterKeys.filter((k) => !corpus.includes(k));
-    check(orphanSite.length === 0, "All 97 SiteSettings keys have at least one runtime consumer outside admin-settings/defaults", orphanSite.join(", "));
+    check(orphanSite.length === 0, "All 99 SiteSettings keys have at least one runtime consumer outside admin-settings/defaults", orphanSite.join(", "));
     check(orphanFilter.length === 0, "All 11 FilterSettings keys have at least one runtime consumer", orphanFilter.join(", "));
 
     // 4. Single SiteSettingsProvider & DashboardSidebar gating

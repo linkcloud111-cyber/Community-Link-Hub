@@ -441,7 +441,22 @@ export interface SiteSettings {
   showContactInFooter?: boolean;
   showContactOnContactPage?: boolean;
 
-  // Social Links
+  // Social Links & Official Channels Visibility
+  officialChannelsEnabled?: boolean;
+  officialChannelsVisibility?: Partial<
+    Record<
+      | "whatsapp"
+      | "telegram"
+      | "youtube"
+      | "instagram"
+      | "facebook"
+      | "linkedin"
+      | "twitter"
+      | "reddit"
+      | "github",
+      boolean
+    >
+  >;
   facebookUrl?: string;
   instagramUrl?: string;
   telegramUrl?: string;

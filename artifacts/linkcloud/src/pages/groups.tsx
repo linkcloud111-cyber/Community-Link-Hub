@@ -211,7 +211,7 @@ export default function GroupsPage() {
       ? `Search: "${effectiveSearch}"`
       : isPureCategoryPage
       ? `${selectedCategoryName} Directory`
-      : "Verified Directory",
+      : "Community Directory",
     description: seoDescription,
     canonicalPath: seoCanonicalPath,
     noIndex: shouldNoIndex,

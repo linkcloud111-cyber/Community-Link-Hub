@@ -1,5 +1,7 @@
-import { useState, useEffect, useMemo } from "react";
+import { useState, useEffect, useMemo, useCallback } from "react";
 import { Link, useLocation } from "wouter";
+import { useFreshList } from "@/hooks/useFreshList";
+import { ListFreshnessBar } from "@/components/ListFreshnessBar";
 import { useDashboardTabs, type DashboardTab } from "@/hooks/useDashboardTabs";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
@@ -100,31 +102,34 @@ export default function Dashboard() {
   const [loading, setLoading] = useState(true);
 
   // Load Data
-  useEffect(() => {
-    async function loadData() {
-      if (!user?.uid) return;
-      setLoading(true);
-      try {
-        const [grps, favs, notifs, msgs, comps] = await Promise.all([
-          getUserGroups(user.uid),
-          getFavoriteGroups(user.uid),
-          getUserNotifications(user.uid),
-          user.email ? getUserContactMessages(user.email) : Promise.resolve([]),
-          user.email ? getUserComplaints(user.email) : Promise.resolve([]),
-        ]);
-        setGroups(grps);
-        setFavorites(favs);
-        setNotifications(notifs);
-        setMessages(msgs);
-        setComplaints(comps);
-      } catch (err) {
-        console.error("Dashboard data load error:", err);
-      } finally {
-        setLoading(false);
-      }
+  const loadData = useCallback(async () => {
+    if (!user?.uid) return;
+    setLoading(true);
+    try {
+      const [grps, favs, notifs, msgs, comps] = await Promise.all([
+        getUserGroups(user.uid),
+        getFavoriteGroups(user.uid),
+        getUserNotifications(user.uid),
+        user.email ? getUserContactMessages(user.email) : Promise.resolve([]),
+        user.email ? getUserComplaints(user.email) : Promise.resolve([]),
+      ]);
+      setGroups(grps);
+      setFavorites(favs);
+      setNotifications(notifs);
+      setMessages(msgs);
+      setComplaints(comps);
+    } catch (err) {
+      console.error("Dashboard data load error:", err);
+    } finally {
+      setLoading(false);
     }
-    loadData();
   }, [user?.uid, user?.email]);
+
+  const freshList = useFreshList(loadData, { enabled: Boolean(user?.uid) });
+
+  useEffect(() => {
+    void loadData().then(() => freshList.markUpdated());
+  }, [loadData]);
 
   const unreadNotifsCount = useMemo(
     () => notifications.filter((n) => !n.read).length,
@@ -432,6 +437,14 @@ export default function Dashboard() {
             onEditProfile={openEditProfile}
             onLogout={handleLogout}
           />
+
+          <div className="flex justify-end">
+            <ListFreshnessBar
+              lastUpdatedAt={freshList.lastUpdatedAt}
+              refreshing={loading || freshList.refreshing}
+              onRefresh={() => void freshList.triggerRefresh(true)}
+            />
+          </div>
 
           {/* TAB ROUTING */}
           {activeTab === "overview" && (

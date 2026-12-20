@@ -172,3 +172,11 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
 4. **Data retention hygiene:** Open **Webmaster Console -> Settings & SEO -> Audit Log / System -> Data Retention & Storage Hygiene**, click **Dry-Run Preview**, review counts, and click **Apply Cleanup** (`500` deletes/run cap, `legalHold` skipped).
 5. **Retire legacy `submittedBy` query:** After **Groups -> Ownership Migration** reports `0` legacy documents remaining, flip `LEGACY_SUBMITTED_BY_FALLBACK_ENABLED` to `false` in `artifacts/linkcloud/src/lib/firestore.ts`.
 
+
+---
+
+## Bulk Group Import (`B0–B9`) Post-Deploy Owner Steps
+1. Open **Webmaster Console -> Groups -> Import History** and confirm **Enable Bulk Import** is ON and **Daily Write Budget** (`8,000` default) fits your remaining Firebase Spark `20,000` writes/day allowance.
+2. Run a tiny live smoke test using **Groups -> Bulk Import** (1–2 test rows as `pending`), verify they appear under **Imported** with no fabricated owner/email, verify **Export Selected** omits submitter PII, and roll back the test batch via **Import History -> Rollback Preview -> `ROLLBACK IMPORT BATCH`**.
+3. If an emergency halt is ever needed without editing Firestore, set `BULK_IMPORT_DISABLED=true` in Cloudflare Pages environment variables (causes `/api/admin/groups/import` to return `503 BULK_IMPORT_DISABLED`).
+4. Note: `.xlsx`/`.xlsm` uploads are intentionally rejected with `".xlsx pending owner dependency approval"` until an Excel parsing dependency is approved; use UTF-8 `.csv` or Excel/Sheets copy-paste.

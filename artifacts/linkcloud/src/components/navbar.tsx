@@ -241,7 +241,7 @@ export default function Navbar() {
                             {profile?.email ||
                               user.email ||
                               (profile?.phone ? formatIndianMobileDisplay(profile.phone) : "") ||
-                              "Verified Member"}
+                              "Member"}
                           </p>
                           {profile?.accountUid && (
                             <p className="text-[10px] text-muted-foreground/80 font-mono mt-0.5 truncate">

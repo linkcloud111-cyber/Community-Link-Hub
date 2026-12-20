@@ -1,4 +1,6 @@
 import { useState, useEffect } from "react";
+import { useFreshList } from "@/hooks/useFreshList";
+import { ListFreshnessBar } from "@/components/ListFreshnessBar";
 import {
   getAllUsers,
   updateUserStatus,
@@ -190,6 +192,7 @@ export default function AdminUsers() {
       ]);
       setUsers(uData);
       setDeletions(dData);
+      freshList.markUpdated();
     } catch (err) {
       console.error("Error loading user administration data:", err);
       toast.error("Failed to load user administration data");
@@ -197,6 +200,8 @@ export default function AdminUsers() {
       setLoading(false);
     }
   };
+
+  const freshList = useFreshList(loadData);
 
   useEffect(() => {
     loadData();
@@ -915,6 +920,11 @@ export default function AdminUsers() {
       navStats={{ pendingDeletions: pendingDeletions.length }}
       actions={
         <>
+          <ListFreshnessBar
+            lastUpdatedAt={freshList.lastUpdatedAt}
+            refreshing={loading || freshList.refreshing}
+            onRefresh={() => void freshList.triggerRefresh(true)}
+          />
           <AdminActionButton
             variant="secondary"
             icon={Wrench}

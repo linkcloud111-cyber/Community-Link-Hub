@@ -763,7 +763,7 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
 
     pageSeo = {
       title,
-      subtitle: isPureCategoryPage ? `${categoryDisplayName} Directory` : "Verified Directory",
+      subtitle: isPureCategoryPage ? `${categoryDisplayName} Directory` : "Community Directory",
       description,
       canonicalPath,
       noIndex: shouldNoIndex,
@@ -979,7 +979,7 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
       );
       pageSeo = {
         title: `${group.name} - Join ${group.platform || "Community"}`,
-        subtitle: group.categoryName || "Verified Community",
+        subtitle: group.categoryName || "Community Listing",
         description: normalizeMetaDescription(cleanDesc, 155),
         canonicalPath: `/groups/${encodeURIComponent(group.id)}`,
         ogImage: typeof group.logoUrl === "string" ? group.logoUrl : undefined,

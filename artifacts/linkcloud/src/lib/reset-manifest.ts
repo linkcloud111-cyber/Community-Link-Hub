@@ -720,7 +720,9 @@ export const TIER3_PROTECTED_SITE_SETTINGS_KEYS: ReadonlyArray<keyof SiteSetting
   "showCompleteContactSection",
   "showContactInFooter",
   "showContactOnContactPage",
-  // Official Social Links
+  // Official Social Links & Visibility Switches
+  "officialChannelsEnabled",
+  "officialChannelsVisibility",
   "whatsappUrl",
   "telegramUrl",
   "youtubeUrl",

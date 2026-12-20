@@ -1,4 +1,8 @@
 import { DEFAULT_HERO_BADGE, DEFAULT_HERO_HEADLINE } from "./format";
+import {
+  DEFAULT_OFFICIAL_CHANNELS_VISIBILITY,
+  normalizeOfficialChannelsVisibility,
+} from "./social-channels";
 import { DEFAULT_THEME_POLICY, normalizeThemePolicy } from "./theme-policy";
 import type {
   EmailProviderMode,
@@ -89,7 +93,9 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   showContactInFooter: true,
   showContactOnContactPage: true,
 
-  // Official Social Links (blank by default until Owner configures verified handles)
+  // Official Social Links & Visibility Switches (blank by default until Owner configures https:// URLs)
+  officialChannelsEnabled: true,
+  officialChannelsVisibility: { ...DEFAULT_OFFICIAL_CHANNELS_VISIBILITY },
   whatsappUrl: "",
   telegramUrl: "",
   youtubeUrl: "",
@@ -388,6 +394,10 @@ export function normalizeSiteSettings(raw?: Partial<SiteSettings> | null): SiteS
     showCompleteContactSection: input.showCompleteContactSection !== false,
     showContactInFooter: input.showContactInFooter !== false,
     showContactOnContactPage: input.showContactOnContactPage !== false,
+    officialChannelsEnabled: input.officialChannelsEnabled !== false,
+    officialChannelsVisibility: normalizeOfficialChannelsVisibility(
+      input.officialChannelsVisibility
+    ),
     siteName: cleanText(input.siteName, DEFAULT_SITE_SETTINGS.siteName),
     siteTagline: cleanText(input.siteTagline, DEFAULT_SITE_SETTINGS.siteTagline),
     siteDescription: cleanText(input.siteDescription, DEFAULT_SITE_SETTINGS.siteDescription),
