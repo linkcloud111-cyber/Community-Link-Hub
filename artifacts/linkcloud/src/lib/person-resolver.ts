@@ -30,6 +30,8 @@ export interface DeletedPersonRecordLike {
 export interface ResolvedPerson {
   label: string;
   status: "active" | "deleted" | "visitor";
+  email?: string;
+  accountStatus?: string;
   deletedReason?: string;
 }
 
@@ -47,9 +49,12 @@ export function resolvePersonFromMaps(opts: {
 
   if (isVisitor) {
     const cleanName = typeof opts.fallbackName === "string" ? opts.fallbackName.trim() : "";
+    const cleanEmail = typeof opts.fallbackEmail === "string" ? opts.fallbackEmail.trim() : "";
     return {
       label: cleanName || "Public Visitor",
       status: "visitor",
+      email: cleanEmail || undefined,
+      accountStatus: "visitor",
     };
   }
 
@@ -74,6 +79,7 @@ export function resolvePersonFromMaps(opts: {
     return {
       label: DELETED_USER_LABEL,
       status: "deleted",
+      accountStatus: "deleted",
       deletedReason: opts.viewerIsWebmaster && cleanReason ? cleanReason : undefined,
     };
   }
@@ -84,10 +90,20 @@ export function resolvePersonFromMaps(opts: {
       (typeof liveUser.username === "string" && liveUser.username.trim()) ||
       (typeof liveUser.email === "string" && liveUser.email.trim()) ||
       "";
+    const liveEmail =
+      typeof liveUser.email === "string" && liveUser.email.trim()
+        ? liveUser.email.trim()
+        : undefined;
+    const liveStatus =
+      typeof liveUser.status === "string" && liveUser.status.trim()
+        ? liveUser.status.trim().toLowerCase()
+        : "active";
     if (liveName) {
       return {
         label: liveName,
         status: "active",
+        email: liveEmail,
+        accountStatus: liveStatus,
       };
     }
   }
@@ -97,6 +113,7 @@ export function resolvePersonFromMaps(opts: {
     return {
       label: DELETED_USER_LABEL,
       status: "deleted",
+      accountStatus: "deleted",
     };
   }
 
@@ -104,9 +121,15 @@ export function resolvePersonFromMaps(opts: {
     (typeof opts.fallbackName === "string" && opts.fallbackName.trim()) ||
     (typeof opts.fallbackEmail === "string" && opts.fallbackEmail.trim()) ||
     "Member";
+  const fallbackEmail =
+    typeof opts.fallbackEmail === "string" && opts.fallbackEmail.trim()
+      ? opts.fallbackEmail.trim()
+      : undefined;
   return {
     label: fallback,
     status: "active",
+    email: fallbackEmail,
+    accountStatus: "active",
   };
 }
 

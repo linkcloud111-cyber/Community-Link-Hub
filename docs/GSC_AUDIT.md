@@ -104,8 +104,19 @@ Executed via `node scripts/test-gsc-verification-v7.cjs` (**9/9 PASS, 0 FAIL**),
 ## 6. Owner-Only Live Verification Steps (BLOCKED Offline)
 
 No live network or production calls were made in this audit. After deploying to Cloudflare Pages, the owner should run in order:
-1. Open `https://community-link-hub.pages.dev/google5e0c132c682138aa.html` and confirm HTTP `200` with exact single-line text `google-site-verification: google5e0c132c682138aa.html` (no HTML wrapper / no SPA shell).
+1. Open `https://community-link-hub.pages.dev/google5e0c132c682138aa.html` and expect a `308` redirect to `/google5e0c132c682138aa`, followed by HTTP `200` with exact single-line text `google-site-verification: google5e0c132c682138aa.html` (no HTML wrapper / no SPA shell).
 2. Click **Verify** in Google Search Console for `https://community-link-hub.pages.dev/`.
 3. Submit `sitemap.xml` under **Indexing → Sitemaps** and confirm status **Success**.
 4. Run **URL Inspection** → **Test Live URL** on `https://community-link-hub.pages.dev/` (confirm *Page fetch: Successful*, *Indexing allowed: Yes*, *User-declared canonical: `https://community-link-hub.pages.dev/`*).
 5. Optionally add the **HTML meta tag** backup token from Search Console into **Webmaster Console → Settings & SEO → Google Site Verification**.
+
+---
+
+## 7. Follow-Up Fix (`X0–X3`): Cloudflare Pages `308` `.html` → Extensionless Redirect
+
+- **Additional root cause discovered (`X0`):** Cloudflare Pages automatically redirects static `.html` files to their extensionless path (`308` from `/google5e0c132c682138aa.html` → `/google5e0c132c682138aa`). Previously, `_routes.json` excluded only `/google5e0c132c682138aa.html` and `GOOGLE_VERIFICATION_FILE_RE` only matched `\.html$`, so hop 2 (`/google5e0c132c682138aa`) entered `functions/_middleware.ts` and returned the HTTP `404` app shell (`X-Robots-Tag: noindex, nofollow`).
+- **Fixes applied:**
+  - `artifacts/linkcloud/src/lib/edge-seo.ts`: `GOOGLE_VERIFICATION_FILE_RE = /^\/google[0-9a-f]{16}(?:\.html)?$/i` (keeps real `404`s for every other unknown extensionless path).
+  - `artifacts/linkcloud/public/_routes.json` & `public/_routes.json` (mirrored to both `dist/` folders): added `"/google5e0c132c682138aa"` alongside `"/google5e0c132c682138aa.html"`.
+  - `scripts/verify-gsc-files.cjs`: extended guard to validate both `_routes.json` exclusions, `GOOGLE_VERIFICATION_FILE_RE` pass-through for both forms, exact single-line content in `dist/`, and the `308`/extensionless explanation in `docs/SEARCH_CONSOLE_CHECKLIST.md`.
+  - `docs/SEARCH_CONSOLE_CHECKLIST.md`: documented the `308` redirect behavior and updated owner live verification check #1.

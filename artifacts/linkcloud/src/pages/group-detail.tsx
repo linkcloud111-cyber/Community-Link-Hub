@@ -8,6 +8,8 @@ import {
   addFavorite,
   removeFavorite,
   isFavorited,
+  getUserProfile,
+  checkIsAccountDeleted,
   type GroupOwnershipMetadata,
 } from "@/lib/firestore";
 import type { Group } from "@/lib/types";
@@ -17,7 +19,11 @@ import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import { formatPublicGroupLocation } from "@/lib/location-utils";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
-import { resolvePersonFromMaps } from "@/lib/person-resolver";
+import {
+  resolvePersonFromMaps,
+  type DeletedPersonRecordLike,
+  type PersonRecordLike,
+} from "@/lib/person-resolver";
 import {
   Loader2,
   ShieldAlert,
@@ -76,6 +82,8 @@ export default function GroupDetail() {
   const [retryTick, setRetryTick] = useState(0);
   const [viewerRole, setViewerRole] = useState<"public" | "owner" | "webmaster">("public");
   const [ownershipDetails, setOwnershipDetails] = useState<GroupOwnershipMetadata | null>(null);
+  const [usersByUid, setUsersByUid] = useState<Map<string, PersonRecordLike>>(() => new Map());
+  const [deletedByUid, setDeletedByUid] = useState<Map<string, DeletedPersonRecordLike>>(() => new Map());
 
   const canonicalBase = resolveActiveCanonicalOrigin({
     configuredCanonicalUrl: settings?.canonicalUrl,
@@ -194,7 +202,32 @@ export default function GroupDetail() {
 
         setGroup(data);
         setViewerRole(result.viewerRole);
-        setOwnershipDetails(result.viewerRole === "webmaster" ? result.ownership || null : null);
+        const nextOwnership = result.viewerRole === "webmaster" ? result.ownership || null : null;
+        setOwnershipDetails(nextOwnership);
+        if (
+          result.viewerRole === "webmaster" &&
+          nextOwnership?.submittedBy &&
+          nextOwnership.submitterType !== "visitor"
+        ) {
+          const targetUid = nextOwnership.submittedBy.trim();
+          getUserProfile(targetUid)
+            .then(async (liveProf) => {
+              if (cancelled) return;
+              const nextUsers = new Map<string, PersonRecordLike>();
+              if (liveProf) {
+                nextUsers.set(targetUid, liveProf);
+                setUsersByUid(nextUsers);
+              }
+              if (!liveProf || String(liveProf.status || "").toLowerCase() === "deleted") {
+                const delInfo = await checkIsAccountDeleted(undefined, undefined, targetUid).catch(() => null);
+                if (cancelled) return;
+                const nextDel = new Map<string, DeletedPersonRecordLike>();
+                nextDel.set(targetUid, { reason: delInfo?.reason || (liveProf as any)?.deletionReason || "" });
+                setDeletedByUid(nextDel);
+              }
+            })
+            .catch(() => {});
+        }
 
         // Increment view count in Firestore (preventing fake view inflation via session storage)
         if (isApprovedPublic) {
@@ -527,25 +560,35 @@ export default function GroupDetail() {
                   Webmaster Access
                 </span>
               </h2>
+              {(() => {
+                const resolvedOwner = resolvePersonFromMaps({
+                  uid: ownershipDetails?.submittedBy,
+                  isVisitor: ownershipDetails?.submitterType === "visitor" || !ownershipDetails?.submittedBy,
+                  fallbackName: ownershipDetails?.submittedByName,
+                  fallbackEmail: ownershipDetails?.submittedByEmail,
+                  usersByUid,
+                  deletedByUid,
+                  viewerIsWebmaster: true,
+                });
+                return (
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
                 {(ownershipDetails?.submittedByName || ownershipDetails?.submittedBy) && (
                   <div className="p-3 bg-background/80 rounded-2xl space-y-1 border border-border/50">
                     <p className="text-muted-foreground font-medium">Submitted By Name</p>
                     <p className="font-bold text-foreground">
-                      {resolvePersonFromMaps({
-                        uid: ownershipDetails.submittedBy,
-                        isVisitor: ownershipDetails.submitterType === "visitor" || !ownershipDetails.submittedBy,
-                        fallbackName: ownershipDetails.submittedByName,
-                        fallbackEmail: ownershipDetails.submittedByEmail,
-                        viewerIsWebmaster: true,
-                      }).label}
+                      {resolvedOwner.label}
+                      {resolvedOwner.status === "deleted" && resolvedOwner.deletedReason && (
+                        <span className="block text-[11px] font-normal text-muted-foreground mt-0.5">
+                          Reason: {resolvedOwner.deletedReason}
+                        </span>
+                      )}
                     </p>
                   </div>
                 )}
-                {ownershipDetails?.submittedByEmail && (
+                {resolvedOwner.email && (
                   <div className="p-3 bg-background/80 rounded-2xl space-y-1 border border-border/50">
                     <p className="text-muted-foreground font-medium">Submitter Email</p>
-                    <p className="font-bold text-foreground">{ownershipDetails.submittedByEmail}</p>
+                    <p className="font-bold text-foreground">{resolvedOwner.email}</p>
                   </div>
                 )}
                 {ownershipDetails?.submittedBy && (
@@ -561,6 +604,8 @@ export default function GroupDetail() {
                   </div>
                 )}
               </div>
+                );
+              })()}
             </div>
           )}
 

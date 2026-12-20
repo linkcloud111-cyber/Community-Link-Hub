@@ -147,9 +147,12 @@ async function run() {
     const rawRoutes = routesPaths.map((p) => (fs.existsSync(p) ? fs.readFileSync(p, "utf8") : null));
     const routesIdentical = rawRoutes.every((r) => typeof r === "string" && r === rawRoutes[0]);
     const parsedRoutes = rawRoutes[0] ? JSON.parse(rawRoutes[0]) : null;
+    const extlessPath = `/${TOKEN_FILE.replace(/\.html$/i, "")}`;
     check(
-      routesIdentical && validateCfRoutesExclude(parsedRoutes, `/${TOKEN_FILE}`),
-      `V2a: All 4 _routes.json copies match identically and exclude /${TOKEN_FILE}`,
+      routesIdentical &&
+        validateCfRoutesExclude(parsedRoutes, `/${TOKEN_FILE}`) &&
+        validateCfRoutesExclude(parsedRoutes, extlessPath),
+      `V2a: All 4 _routes.json copies match identically and exclude both /${TOKEN_FILE} and ${extlessPath}`,
       parsedRoutes ? `exclude=${JSON.stringify(parsedRoutes.exclude)}` : "missing"
     );
 

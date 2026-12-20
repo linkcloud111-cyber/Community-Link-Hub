@@ -19,6 +19,7 @@ import {
   bulkFeatureGroups,
   getUserProfile,
   getUserGroups,
+  checkIsAccountDeleted,
   blockSubmissionEmailAdmin,
   runAdminGroupOwnershipMigration,
   type GroupOwnershipMigrationResponse,
@@ -42,7 +43,11 @@ import {
 } from "@/lib/counting";
 import { validateInviteLink, formatIndianMobileDisplay } from "@/lib/utils";
 import { escapeCsvCell } from "@/lib/csv";
-import { resolvePersonFromMaps, type PersonRecordLike } from "@/lib/person-resolver";
+import {
+  resolvePersonFromMaps,
+  type DeletedPersonRecordLike,
+  type PersonRecordLike,
+} from "@/lib/person-resolver";
 import {
   deleteMediaFromCloudinary,
   uploadMediaToCloudinary,
@@ -116,6 +121,28 @@ type FilterTab =
 
 function isVisitorSubmission(g: Group): boolean {
   return g.submitterType === "visitor" || !g.submittedBy;
+}
+
+function formatAdminTimestamp(value: unknown): string {
+  if (!value) return "Not available";
+  let date: Date | null = null;
+  if (value instanceof Date) {
+    date = value;
+  } else if (typeof value === "object" && value !== null) {
+    const rec = value as { toDate?: () => Date; seconds?: number };
+    if (typeof rec.toDate === "function") {
+      date = rec.toDate();
+    } else if (typeof rec.seconds === "number") {
+      date = new Date(rec.seconds * 1000);
+    }
+  } else if (typeof value === "string" || typeof value === "number") {
+    date = new Date(value);
+  }
+  if (!date || Number.isNaN(date.getTime())) return "Not available";
+  return date.toLocaleString(undefined, {
+    dateStyle: "medium",
+    timeStyle: "short",
+  });
 }
 
 export default function AdminGroups() {
@@ -210,21 +237,25 @@ export default function AdminGroups() {
   const [blockEmailTarget, setBlockEmailTarget] = useState<string | null>(null);
   const [blockingEmail, setBlockingEmail] = useState(false);
   const [copiedEmailKey, setCopiedEmailKey] = useState<string | null>(null);
+  const [deletedByUid, setDeletedByUid] = useState<Map<string, DeletedPersonRecordLike>>(() => new Map());
 
-  const handleCopyEmail = async (email: string, key: string) => {
-    const clean = (email || "").trim();
+  const handleCopyText = async (value: string, key: string, label: string) => {
+    const clean = (value || "").trim();
     if (!clean) return;
     try {
       await navigator.clipboard.writeText(clean);
       setCopiedEmailKey(key);
-      toast.success(`Copied ${clean}`);
+      toast.success(`Copied ${label}`);
       setTimeout(() => {
         setCopiedEmailKey((prev) => (prev === key ? null : prev));
       }, 1800);
     } catch {
-      toast.error("Could not copy email to clipboard");
+      toast.error(`Could not copy ${label.toLowerCase()} to clipboard`);
     }
   };
+
+  const handleCopyEmail = (email: string, key: string) =>
+    handleCopyText(email, key, email);
 
   const handleConfirmBlockEmail = async () => {
     if (!blockEmailTarget) return;
@@ -244,13 +275,46 @@ export default function AdminGroups() {
     }
   };
 
+  const refreshLiveSubmitterRecord = async (uid: string) => {
+    const cleanUid = (uid || "").trim();
+    if (!cleanUid || cleanUid === "visitor" || cleanUid === "public-visitor") return null;
+    const liveProf = await getUserProfile(cleanUid).catch(() => null);
+    setUsersByUid((prev) => {
+      const next = new Map(prev);
+      if (liveProf) {
+        next.set(cleanUid, liveProf);
+      } else {
+        next.delete(cleanUid);
+      }
+      return next;
+    });
+    if (!liveProf || String(liveProf.status || "").toLowerCase() === "deleted") {
+      const delInfo = await checkIsAccountDeleted(undefined, undefined, cleanUid).catch(() => null);
+      setDeletedByUid((prev) => {
+        const next = new Map(prev);
+        next.set(cleanUid, {
+          reason: delInfo?.reason || (liveProf as any)?.deletionReason || "",
+        });
+        return next;
+      });
+    } else {
+      setDeletedByUid((prev) => {
+        if (!prev.has(cleanUid)) return prev;
+        const next = new Map(prev);
+        next.delete(cleanUid);
+        return next;
+      });
+    }
+    return liveProf;
+  };
+
   const handleInspectSubmitter = async (uid: string) => {
     if (!uid) return;
     setInspectSubmitterUid(uid);
     setSubmitterLoading(true);
     try {
       const [prof, history] = await Promise.all([
-        getUserProfile(uid),
+        refreshLiveSubmitterRecord(uid),
         getUserGroups(uid),
       ]);
       setSubmitterProfile(prof);
@@ -288,6 +352,11 @@ export default function AdminGroups() {
   useEffect(() => {
     loadGroups();
   }, []);
+
+  useEffect(() => {
+    if (!viewGroup || isVisitorSubmission(viewGroup)) return;
+    void refreshLiveSubmitterRecord(viewGroup.submittedBy);
+  }, [viewGroup?.id, viewGroup?.submittedBy]);
 
   // Selection handlers
   const toggleSelectAll = () => {
@@ -335,6 +404,7 @@ export default function AdminGroups() {
         fallbackName: (g as any).submittedByName || (g as any).submitterName,
         fallbackEmail: (g as any).submittedByEmail || (g as any).submitterEmail,
         usersByUid,
+        deletedByUid,
         viewerIsWebmaster: true,
       });
       return [
@@ -349,7 +419,7 @@ export default function AdminGroups() {
         escapeCsvCell(g.featured ? "Yes" : "No"),
         escapeCsvCell(g.hidden ? "Yes" : "No"),
         escapeCsvCell(resolvedSubmitter.label),
-        escapeCsvCell((g as any).submittedByEmail || (g as any).submitterEmail || ""),
+        escapeCsvCell(resolvedSubmitter.email || ""),
         escapeCsvCell(g.joinUrl),
         escapeCsvCell(g.createdAt ? new Date((g.createdAt as any)?.toDate ? (g.createdAt as any).toDate() : (g.createdAt as any)?.seconds ? (g.createdAt as any).seconds * 1000 : (g.createdAt as any)).toISOString() : ""),
       ];
@@ -714,8 +784,17 @@ export default function AdminGroups() {
         const distText = (g.district || "").toLowerCase();
         const cityText = (g.city || "").toLowerCase();
         const minAgeStr = g.minimumAge !== undefined && g.minimumAge !== null ? String(g.minimumAge).toLowerCase() : "";
-        const submitterNameText = (g.submittedByName || "").toLowerCase();
-        const submitterEmailText = (g.submittedByEmail || "").toLowerCase();
+        const resolvedForSearch = resolvePersonFromMaps({
+          uid: g.submittedBy,
+          isVisitor: isVisitorSubmission(g),
+          fallbackName: g.submittedByName,
+          fallbackEmail: g.submittedByEmail,
+          usersByUid,
+          deletedByUid,
+          viewerIsWebmaster: true,
+        });
+        const submitterNameText = (resolvedForSearch.label || "").toLowerCase();
+        const submitterEmailText = (resolvedForSearch.email || "").toLowerCase();
         const docIdText = (g.id || "").toLowerCase();
         const joinUrlText = (g.joinUrl || "").toLowerCase();
         const statusText = (g.status || "").toLowerCase();
@@ -1054,6 +1133,7 @@ export default function AdminGroups() {
                                 fallbackName: group.submittedByName,
                                 fallbackEmail: group.submittedByEmail,
                                 usersByUid,
+                                deletedByUid,
                                 viewerIsWebmaster: true,
                               }).label}
                             </span>
@@ -1190,57 +1270,100 @@ export default function AdminGroups() {
         icon={Eye}
         maxWidthClass="max-w-xl"
       >
-        {viewGroup && (
+        {viewGroup && (() => {
+          const liveViewGroup = groups.find((g) => g.id === viewGroup.id) || viewGroup;
+          const isVisitor = isVisitorSubmission(liveViewGroup);
+          const modalResolvedSubmitter = resolvePersonFromMaps({
+            uid: liveViewGroup.submittedBy,
+            isVisitor,
+            fallbackName: liveViewGroup.submittedByName,
+            fallbackEmail: liveViewGroup.submittedByEmail,
+            usersByUid,
+            deletedByUid,
+            viewerIsWebmaster: true,
+          });
+          const statusVariant =
+            liveViewGroup.status === "approved"
+              ? "success"
+              : liveViewGroup.status === "rejected"
+              ? "danger"
+              : "warning";
+          const accountStatusVariant =
+            modalResolvedSubmitter.status === "deleted"
+              ? "danger"
+              : modalResolvedSubmitter.status === "visitor"
+              ? "neutral"
+              : modalResolvedSubmitter.accountStatus && modalResolvedSubmitter.accountStatus !== "active"
+              ? "warning"
+              : "success";
+          const normalizedTags = normalizeLegacyTagsArray(liveViewGroup.tags);
+          return (
           <>
             <div className="space-y-4 text-sm">
-              <div className="flex items-center gap-3">
-                {viewGroup.logoUrl ? (
+              <div className="flex items-start gap-3">
+                {liveViewGroup.logoUrl ? (
                   <img
-                    src={viewGroup.logoUrl}
+                    src={liveViewGroup.logoUrl}
                     alt=""
                     className="w-12 h-12 rounded-xl object-cover border border-border shrink-0"
                   />
                 ) : (
                   <div className="w-12 h-12 rounded-xl bg-muted border border-border flex items-center justify-center shrink-0">
-                    <PlatformIcon platform={viewGroup.platform} className="w-6 h-6" />
+                    <PlatformIcon platform={liveViewGroup.platform} className="w-6 h-6" />
                   </div>
                 )}
-                <div className="min-w-0">
-                  <h3 className="text-base font-semibold text-foreground">{viewGroup.name}</h3>
+                <div className="min-w-0 flex-1 space-y-1">
+                  <h3 className="text-base font-semibold text-foreground break-words">{liveViewGroup.name}</h3>
                   <p className="text-xs text-muted-foreground">
-                    {viewGroup.platform} • {viewGroup.categoryName}
+                    {liveViewGroup.platform} • {liveViewGroup.categoryName || "Uncategorized"}
                   </p>
+                  <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                    <AdminBadge variant={statusVariant}>
+                      {liveViewGroup.status || "pending"}
+                    </AdminBadge>
+                    {liveViewGroup.hidden && <AdminBadge variant="warning">Hidden</AdminBadge>}
+                    {liveViewGroup.featured && <AdminBadge variant="primary">Featured</AdminBadge>}
+                    {liveViewGroup.pinned && <AdminBadge variant="neutral">Pinned</AdminBadge>}
+                  </div>
                 </div>
               </div>
 
-              <div className="p-4 bg-muted/30 border border-border rounded-xl space-y-2 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p>
-                      <strong className="text-foreground">Submitter:</strong>{" "}
-                      {viewGroup.submittedByName || (isVisitorSubmission(viewGroup) ? "Public Visitor" : "User")}{" "}
-                      ({viewGroup.submittedByEmail || "No Email"})
-                    </p>
-                    {isVisitorSubmission(viewGroup) && (
-                      <AdminBadge variant="neutral">Visitor</AdminBadge>
+              <div className="p-4 bg-muted/30 border border-border rounded-xl space-y-2.5 text-xs">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <p className="break-words">
+                        <strong className="text-foreground">Submitter:</strong>{" "}
+                        {modalResolvedSubmitter.label}
+                        {modalResolvedSubmitter.email ? ` (${modalResolvedSubmitter.email})` : ""}
+                      </p>
+                      <AdminBadge variant={accountStatusVariant}>
+                        {modalResolvedSubmitter.accountStatus || modalResolvedSubmitter.status}
+                      </AdminBadge>
+                    </div>
+                    {modalResolvedSubmitter.status === "deleted" && modalResolvedSubmitter.deletedReason && (
+                      <p className="text-[11px] text-destructive break-words">
+                        <strong className="font-semibold">Deletion Reason:</strong>{" "}
+                        {modalResolvedSubmitter.deletedReason}
+                      </p>
                     )}
                   </div>
-                  {isVisitorSubmission(viewGroup) ? (
+                  {isVisitor ? (
                     <div className="flex flex-wrap items-center gap-1.5">
-                      {viewGroup.submittedByEmail && (
+                      {modalResolvedSubmitter.email && (
                         <>
                           <AdminActionButton
                             variant="secondary"
                             size="sm"
-                            icon={copiedEmailKey === `modal-${viewGroup.id}` ? Check : Copy}
+                            icon={copiedEmailKey === `modal-${liveViewGroup.id}` ? Check : Copy}
                             onClick={() =>
-                              handleCopyEmail(viewGroup.submittedByEmail!, `modal-${viewGroup.id}`)
+                              handleCopyEmail(modalResolvedSubmitter.email!, `modal-${liveViewGroup.id}`)
                             }
                           >
-                            {copiedEmailKey === `modal-${viewGroup.id}` ? "Copied" : "Copy Email"}
+                            {copiedEmailKey === `modal-${liveViewGroup.id}` ? "Copied" : "Copy Email"}
                           </AdminActionButton>
                           {isSubmissionEmailBlocked(
-                            viewGroup.submittedByEmail,
+                            modalResolvedSubmitter.email,
                             settings.blockedSubmissionEmails
                           ) ? (
                             <AdminBadge variant="danger">Email Blocked</AdminBadge>
@@ -1250,7 +1373,7 @@ export default function AdminGroups() {
                               size="sm"
                               icon={Ban}
                               onClick={() =>
-                                setBlockEmailTarget(viewGroup.submittedByEmail!.toLowerCase())
+                                setBlockEmailTarget(modalResolvedSubmitter.email!.toLowerCase())
                               }
                             >
                               Block Email
@@ -1264,62 +1387,150 @@ export default function AdminGroups() {
                       variant="secondary"
                       size="sm"
                       icon={User}
-                      onClick={() => handleInspectSubmitter(viewGroup.submittedBy)}
+                      onClick={() => handleInspectSubmitter(liveViewGroup.submittedBy)}
                     >
                       Inspect Submitter
                     </AdminActionButton>
                   )}
                 </div>
-                {!isVisitorSubmission(viewGroup) && (
-                  <p>
-                    <strong className="text-foreground">Submitter UID:</strong>{" "}
-                    <span className="font-mono text-muted-foreground">{viewGroup.submittedBy}</span>
-                  </p>
+
+                {!isVisitor && liveViewGroup.submittedBy && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="min-w-0 break-all">
+                      <strong className="text-foreground">Submitter UID:</strong>{" "}
+                      <span className="font-mono text-muted-foreground">{liveViewGroup.submittedBy}</span>
+                    </p>
+                    <AdminActionButton
+                      variant="secondary"
+                      size="sm"
+                      icon={copiedEmailKey === `copy-uid-${liveViewGroup.id}` ? Check : Copy}
+                      onClick={() =>
+                        handleCopyText(liveViewGroup.submittedBy, `copy-uid-${liveViewGroup.id}`, "Submitter UID")
+                      }
+                      aria-label="Copy Submitter UID"
+                    >
+                      {copiedEmailKey === `copy-uid-${liveViewGroup.id}` ? "Copied" : "Copy UID"}
+                    </AdminActionButton>
+                  </div>
                 )}
-                <p>
-                  <strong className="text-foreground">Join URL:</strong>{" "}
-                  <a
-                    href={viewGroup.joinUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="text-primary font-mono underline break-all"
-                  >
-                    {viewGroup.joinUrl}
-                  </a>
-                </p>
-                <p>
-                  <strong className="text-foreground">Location:</strong>{" "}
-                  {formatLocation(
-                    { city: viewGroup.city, district: viewGroup.district, state: viewGroup.state },
-                    { fallback: "All India" }
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="min-w-0 break-all flex-1">
+                    <strong className="text-foreground">Join URL:</strong>{" "}
+                    <a
+                      href={liveViewGroup.joinUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-primary font-mono underline break-all"
+                    >
+                      {liveViewGroup.joinUrl}
+                    </a>
+                  </p>
+                  {liveViewGroup.joinUrl && (
+                    <AdminActionButton
+                      variant="secondary"
+                      size="sm"
+                      icon={copiedEmailKey === `copy-join-url-${liveViewGroup.id}` ? Check : Copy}
+                      onClick={() =>
+                        handleCopyText(liveViewGroup.joinUrl, `copy-join-url-${liveViewGroup.id}`, "Join URL")
+                      }
+                      aria-label="Copy Join URL"
+                    >
+                      {copiedEmailKey === `copy-join-url-${liveViewGroup.id}` ? "Copied" : "Copy URL"}
+                    </AdminActionButton>
                   )}
-                </p>
-                <p>
-                  <strong className="text-foreground">Language:</strong>{" "}
-                  {viewGroup.language || "Hindi"}
-                </p>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 pt-1 border-t border-border/60">
+                  <p>
+                    <strong className="text-foreground">Category:</strong>{" "}
+                    {liveViewGroup.categoryName || "Uncategorized"}
+                  </p>
+                  <p>
+                    <strong className="text-foreground">Group Status:</strong>{" "}
+                    <span className="capitalize">{liveViewGroup.status || "pending"}</span>
+                  </p>
+                  <p>
+                    <strong className="text-foreground">Location:</strong>{" "}
+                    {formatLocation(
+                      { city: liveViewGroup.city, district: liveViewGroup.district, state: liveViewGroup.state },
+                      { fallback: "All India" }
+                    )}
+                  </p>
+                  <p>
+                    <strong className="text-foreground">Language:</strong>{" "}
+                    {liveViewGroup.language || "Not specified"}
+                  </p>
+                  <p>
+                    <strong className="text-foreground">Minimum Age:</strong>{" "}
+                    {liveViewGroup.minimumAge !== undefined && liveViewGroup.minimumAge !== null && String(liveViewGroup.minimumAge).trim() !== ""
+                      ? String(liveViewGroup.minimumAge)
+                      : "Not specified"}
+                  </p>
+                  <p>
+                    <strong className="text-foreground">Reports:</strong>{" "}
+                    <span className={liveViewGroup.reportCount > 0 ? "text-destructive font-semibold" : ""}>
+                      {formatIndianNumber(liveViewGroup.reportCount || 0)}
+                    </span>
+                  </p>
+                  <p>
+                    <strong className="text-foreground">Created:</strong>{" "}
+                    {formatAdminTimestamp(liveViewGroup.createdAt)}
+                  </p>
+                  <p>
+                    <strong className="text-foreground">Updated:</strong>{" "}
+                    {formatAdminTimestamp(liveViewGroup.updatedAt)}
+                  </p>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-border/60">
                   <strong className="text-foreground">Link Status:</strong>
-                  <AdminBadge variant={(viewGroup.linkStatus || "active").toLowerCase() === "inactive" ? "danger" : "success"}>
-                    {(viewGroup.linkStatus || "active").toLowerCase()}
+                  <AdminBadge variant={(liveViewGroup.linkStatus || "active").toLowerCase() === "inactive" ? "danger" : "success"}>
+                    {(liveViewGroup.linkStatus || "active").toLowerCase()}
                   </AdminBadge>
                   <AdminActionButton
                     variant="secondary"
                     size="sm"
-                    disabled={actionLoading === viewGroup.id}
-                    onClick={() => handleToggleLinkStatus(viewGroup.id, viewGroup.linkStatus)}
+                    disabled={actionLoading === liveViewGroup.id}
+                    onClick={() => handleToggleLinkStatus(liveViewGroup.id, liveViewGroup.linkStatus)}
                   >
-                    {(viewGroup.linkStatus || "active").toLowerCase() === "inactive" ? "Mark Active" : "Mark Inactive"}
+                    {(liveViewGroup.linkStatus || "active").toLowerCase() === "inactive" ? "Mark Active" : "Mark Inactive"}
                   </AdminActionButton>
                 </div>
               </div>
 
               <div className="space-y-1.5">
                 <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Tags
+                </p>
+                {normalizedTags.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {normalizedTags.map((tag) => (
+                      <AdminBadge key={tag} variant="neutral">
+                        #{tag}
+                      </AdminBadge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-xs text-muted-foreground">No tags specified.</p>
+                )}
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
                   Description
                 </p>
-                <p className="p-3 bg-muted/20 border border-border rounded-lg text-sm text-foreground whitespace-pre-wrap leading-relaxed">
-                  {viewGroup.description || "No description."}
+                <p className="p-3 bg-muted/20 border border-border rounded-lg text-sm text-foreground whitespace-pre-wrap leading-relaxed break-words">
+                  {liveViewGroup.description || "No description."}
+                </p>
+              </div>
+
+              <div className="space-y-1.5">
+                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                  Rules
+                </p>
+                <p className="p-3 bg-muted/20 border border-border rounded-lg text-sm text-foreground whitespace-pre-wrap leading-relaxed break-words">
+                  {liveViewGroup.rules || "No rules specified."}
                 </p>
               </div>
             </div>
@@ -1330,7 +1541,8 @@ export default function AdminGroups() {
               </AdminActionButton>
             </div>
           </>
-        )}
+          );
+        })()}
       </AdminModal>
 
       {/* Modal: Request Changes */}
@@ -2031,7 +2243,17 @@ export default function AdminGroups() {
       >
         {submitterLoading ? (
           <AdminLoadingBox label="Loading submitter details..." />
-        ) : (
+        ) : (() => {
+          const resolvedInspected = resolvePersonFromMaps({
+            uid: inspectSubmitterUid,
+            isVisitor: false,
+            usersByUid: submitterProfile
+              ? new Map([[inspectSubmitterUid || "", submitterProfile]])
+              : usersByUid,
+            deletedByUid,
+            viewerIsWebmaster: true,
+          });
+          return (
           <div className="space-y-5 text-xs">
             <div className="flex items-start gap-4 p-4 bg-muted/30 border border-border rounded-xl">
               <div className="w-12 h-12 rounded-xl bg-primary/10 text-primary font-bold text-lg flex items-center justify-center overflow-hidden border border-border shrink-0">
@@ -2042,29 +2264,34 @@ export default function AdminGroups() {
                     className="w-full h-full object-cover"
                   />
                 ) : (
-                  (submitterProfile?.displayName || "U").substring(0, 2).toUpperCase()
+                  (resolvedInspected.label || "U").substring(0, 2).toUpperCase()
                 )}
               </div>
 
               <div className="flex-1 space-y-1.5 min-w-0">
                 <div className="flex items-center gap-2 flex-wrap">
                   <h3 className="text-base font-semibold text-foreground">
-                    {submitterProfile?.displayName || "User Profile"}
+                    {resolvedInspected.label}
                   </h3>
-                  <AdminBadge variant="primary">
-                    {submitterProfile?.role || "user"}
+                  <AdminBadge variant={resolvedInspected.status === "deleted" ? "danger" : "primary"}>
+                    {resolvedInspected.status === "deleted" ? "deleted" : submitterProfile?.role || "user"}
                   </AdminBadge>
-                  {submitterProfile?.emailVerified && (
+                  {resolvedInspected.status !== "deleted" && submitterProfile?.emailVerified && (
                     <AdminBadge variant="success">
                       <BadgeCheck className="w-3 h-3" /> Email Verified
                     </AdminBadge>
                   )}
                 </div>
+                {resolvedInspected.status === "deleted" && resolvedInspected.deletedReason && (
+                  <p className="text-[11px] text-destructive">
+                    Deletion Reason: {resolvedInspected.deletedReason}
+                  </p>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1.5 text-muted-foreground pt-1">
                   <p className="flex items-center gap-1.5 truncate">
                     <Mail className="w-4 h-4 text-primary shrink-0" />
-                    <span className="truncate">{submitterProfile?.email || "No email"}</span>
+                    <span className="truncate">{resolvedInspected.email || "No email"}</span>
                   </p>
                   <p className="flex items-center gap-1.5 truncate">
                     <Phone className="w-4 h-4 text-primary shrink-0" />
@@ -2154,7 +2381,8 @@ export default function AdminGroups() {
               </AdminActionButton>
             </div>
           </div>
-        )}
+          );
+        })()}
       </AdminModal>
 
       {/* Single Group Moderation Reason Modal (Reject, Hide, Delete) */}

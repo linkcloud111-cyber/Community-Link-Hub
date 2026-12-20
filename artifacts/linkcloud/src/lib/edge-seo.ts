@@ -66,7 +66,7 @@ export interface EdgeRouteClassification {
 const STATIC_ASSET_EXT_RE =
   /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|otf|json|xml|txt|html?|pdf|webm|mp4)$/i;
 
-export const GOOGLE_VERIFICATION_FILE_RE = /^\/google[0-9a-f]{16}\.html$/i;
+export const GOOGLE_VERIFICATION_FILE_RE = /^\/google[0-9a-f]{16}(?:\.html)?$/i;
 
 const PRIVATE_EXACT_PATHS = new Set<string>([
   "/webmaster",

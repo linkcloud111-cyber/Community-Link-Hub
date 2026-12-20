@@ -7,9 +7,9 @@
 
 ## Ownership Verification File & Backup Meta Tag (NEVER DELETE)
 
-- **Primary method (HTML file):** Keep `google5e0c132c682138aa.html` in `artifacts/linkcloud/public/` (mirrored to `public/`), excluded in `_routes.json`, and passed through by `functions/_middleware.ts`.
-  - Exact single-line content: `google-site-verification: google5e0c132c682138aa.html`
-  - **Do not delete or rename** this file; Search Console re-checks ownership periodically. The Vite build guard (`gscVerificationGuardPlugin` in `vite.config.ts` and `scripts/verify-gsc-files.cjs`) fails builds loudly if any `google*.html` file is missing from `dist/` or altered.
+- **Primary method (HTML file):** Keep `google5e0c132c682138aa.html` in `artifacts/linkcloud/public/` (mirrored to `public/`), exclude **both** `/google5e0c132c682138aa.html` and extensionless `/google5e0c132c682138aa` in `_routes.json`, and pass through `^/google[0-9a-f]{16}(?:\.html)?$` in `functions/_middleware.ts`.
+  - **Cloudflare Pages 308 redirect behavior:** Cloudflare Pages automatically strips `.html` extensions with an HTTP **`308`** redirect from `/google5e0c132c682138aa.html` to extensionless `/google5e0c132c682138aa`. Google's verifier follows the redirect and expects HTTP **`200`** with the exact single-line content `google-site-verification: google5e0c132c682138aa.html` on the extensionless URL (no SPA shell / no `404`). Both paths must stay excluded in `_routes.json` and bypassed by `_middleware.ts`.
+  - **Do not delete or rename** this file; Search Console re-checks ownership periodically. The Vite build guard (`gscVerificationGuardPlugin` in `vite.config.ts`) and `scripts/verify-gsc-files.cjs` fail builds loudly if any `google*.html` file is missing from `dist/`, altered, missing either `_routes.json` exclusion, missing middleware pass-through, or missing this redirect note.
 - **Backup method (HTML meta tag — optional):** Keep a second verification method active by copying the token **only** from Google Search Console → *Settings → Ownership verification → HTML tag* into **Webmaster Console → Settings & SEO → Google Site Verification** (`settings.googleSiteVerification`). Both edge SSR (`functions/_middleware.ts`) and client head management automatically inject `<meta name="google-site-verification" content="..." />`.
 
 ---
@@ -18,8 +18,8 @@
 
 Test against your Cloudflare Pages Preview URL (`https://<PREVIEW_HASH>.community-link-hub.pages.dev`) first so any missing env var (`FIREBASE_SERVICE_ACCOUNT_KEY`, `FIREBASE_PROJECT_ID`, `APP_URL`, `VITE_APP_URL`) or routing mismatch is caught before touching live traffic.
 
-0. **Google Search Console HTML Verification File:**
-   - `curl -i "https://<PREVIEW_HOST>/google5e0c132c682138aa.html"` returns `HTTP 200`, `Content-Type: text/html; charset=utf-8`, zero `X-Robots-Tag`, and exact single-line body:
+0. **Google Search Console HTML Verification File (2-hop check):**
+   - `curl -iL "https://<PREVIEW_HOST>/google5e0c132c682138aa.html"` returns an initial `HTTP 308` redirect to `/google5e0c132c682138aa`, followed by `HTTP 200`, `Content-Type: text/html; charset=utf-8`, zero `X-Robots-Tag`, and exact single-line body:
      `google-site-verification: google5e0c132c682138aa.html` (no `<!DOCTYPE html>` or app shell).
 
 1. **Dynamic `/sitemap.xml` (`SEO-01`, `SEO-03`):**
