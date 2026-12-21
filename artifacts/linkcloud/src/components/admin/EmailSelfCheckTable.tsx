@@ -82,6 +82,7 @@ function mapMailStatusBadge(rawStatus?: string): {
   if (s === "accepted" || s === "sent") return { label: "accepted", variant: "primary" };
   if (s === "bounced" || s === "blocked") return { label: "bounced", variant: "danger" };
   if (s === "failed") return { label: "failed", variant: "danger" };
+  if (s === "skipped_blocked") return { label: "provider_blocked", variant: "danger" };
   if (s.startsWith("skipped") || s === "disabled") return { label: "skipped", variant: "warning" };
   return { label: s, variant: "neutral" };
 }

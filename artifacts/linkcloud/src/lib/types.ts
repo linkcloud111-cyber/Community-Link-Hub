@@ -647,8 +647,17 @@ export type MailLogStatus =
   | "skipped"
   | "skipped_quota"
   | "skipped_suppressed"
+  | "skipped_blocked"
   | "disabled"
   | "sent";
+
+export interface ProviderHealthRecord {
+  state: "healthy" | "provider_blocked";
+  provider: EmailProviderMode;
+  reason: string;
+  since: string | null;
+  updatedAt: string;
+}
 
 export type MailWebhookProvider = "resend" | "mailjet";
 

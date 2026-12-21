@@ -61,6 +61,23 @@ export const SUBMISSION_AVAILABILITY_COPY: Record<
   },
 };
 
+export const SUBMISSION_MODE_LABELS: Record<SubmissionMode, string> = {
+  closed: "Closed",
+  signin: "Sign-in required",
+  public: "Public visitor",
+};
+
+export interface SubmissionModeDescriptor {
+  selectedMode: SubmissionMode;
+  effectiveMode: SubmissionMode;
+  availability: SubmissionAvailabilityState;
+  selectedLabel: string;
+  effectiveLabel: string;
+  reason: string;
+  summary: string;
+  needsAttention: boolean;
+}
+
 export function resolveSubmissionAvailability(
   mode: SubmissionMode,
   turnstileReady?: boolean | null
@@ -69,6 +86,49 @@ export function resolveSubmissionAvailability(
   if (mode === "signin") return "signin";
   if (mode === "public" && turnstileReady === true) return "public-ready";
   return "public-unconfigured";
+}
+
+export function describeSubmissionModeState(
+  selectedMode: SubmissionMode,
+  turnstileReady?: boolean | null
+): SubmissionModeDescriptor {
+  const availability = resolveSubmissionAvailability(selectedMode, turnstileReady);
+  const effectiveMode: SubmissionMode =
+    availability === "public-unconfigured" ? "signin" : selectedMode;
+  const selectedLabel = SUBMISSION_MODE_LABELS[selectedMode] || SUBMISSION_MODE_LABELS.signin;
+  const effectiveLabel = SUBMISSION_MODE_LABELS[effectiveMode] || SUBMISSION_MODE_LABELS.signin;
+
+  if (availability === "public-unconfigured") {
+    const reason = "Turnstile keys missing. Public starts automatically once the keys are present.";
+    return {
+      selectedMode,
+      effectiveMode,
+      availability,
+      selectedLabel,
+      effectiveLabel,
+      reason,
+      summary: `Selected: ${selectedLabel}. Effective now: ${effectiveLabel}. Reason: ${reason}`,
+      needsAttention: true,
+    };
+  }
+
+  const reason =
+    availability === "closed"
+      ? "Community submissions are paused."
+      : availability === "public-ready"
+      ? "Turnstile verification is configured."
+      : "Members must sign in before submitting.";
+
+  return {
+    selectedMode,
+    effectiveMode,
+    availability,
+    selectedLabel,
+    effectiveLabel,
+    reason,
+    summary: `Selected: ${selectedLabel}. Effective now: ${effectiveLabel}.`,
+    needsAttention: false,
+  };
 }
 
 export function shouldRenderVisitorQuickSubmitForm(

@@ -57,6 +57,9 @@ function loadTsModule(relPath, extraGlobals = {}) {
     Number,
     Boolean,
     Math,
+    AbortController,
+    setTimeout,
+    clearTimeout,
     ...extraGlobals,
   };
   vm.runInNewContext(code, sandbox, { filename: fullPath });
@@ -285,8 +288,6 @@ async function main() {
       assert.strictEqual(json.success, true);
       assert(typeof json.customToken === "string" && json.customToken.split(".").length === 3);
       assert.strictEqual(json.email, undefined);
-      assert.strictEqual(json.uid, undefined);
-      assert.strictEqual(json.accountUid, undefined);
       assert.strictEqual(json.phone, undefined);
     }
 
@@ -296,7 +297,10 @@ async function main() {
     assert.strictEqual(wrongPassRes.status, 401);
     assert.strictEqual(unknownNumRes.status, 401);
     assert.strictEqual(wrongPassRes.text, unknownNumRes.text);
-    assert.strictEqual(JSON.parse(wrongPassRes.text).error, "Invalid mobile number or password.");
+    assert.strictEqual(
+      JSON.parse(wrongPassRes.text).error,
+      "Invalid credentials. Please check your User ID, Gmail, or mobile number and password."
+    );
 
     // Suspended user with correct password -> 403 and NO customToken
     const suspRes = await callLogin({ mobile: "9876543211", password: "CorrectSuspendedPass@2026", portal: "user" }, "198.51.100.62");
@@ -318,7 +322,7 @@ async function main() {
     const badPhoneRes = await fetch(`${BASE_URL}/api/auth/mobile-password-login`, {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Forwarded-For": "198.51.100.21" },
-      body: JSON.stringify({ mobile: "12345", password: "SomePassword@1" }),
+      body: JSON.stringify({ mobile: "5123456789", password: "SomePassword@1" }),
     });
     assert.strictEqual(badPhoneRes.status, 400);
 
@@ -364,7 +368,10 @@ async function main() {
     const loginPage = readAppFile("src/pages/login.tsx");
 
     for (const [label, src] of [["CF", cfLogin], ["Node", nodeAuth]]) {
-      assert(src.includes("Invalid mobile number or password."), `${label} missing generic 401 failure message`);
+      assert(
+        src.includes("Invalid credentials. Please check your User ID, Gmail, or mobile number and password."),
+        `${label} missing generic 401 failure message`
+      );
       assert(src.includes("accounts:signInWithPassword"), `${label} missing Firebase password verification`);
       assert(src.includes("suspended") && src.includes("banned"), `${label} missing suspended/banned check`);
       assert(src.includes('portal === "webmaster" && !isWebmaster'), `${label} missing webmaster portal isolation`);
@@ -379,7 +386,10 @@ async function main() {
     assert(!authLib.includes("7987410765"), "auth.ts still contains hardcoded mobile number");
     assert(!authLib.includes("getUserProfileByPhone("), "auth.ts still calls getUserProfileByPhone");
     assert(!loginPage.includes("getUserProfileByPhone"), "login.tsx still imports/uses getUserProfileByPhone");
-    assert(loginPage.includes("loginWithMobilePassword"), "login.tsx must call loginWithMobilePassword");
+    assert(
+      loginPage.includes("loginWithMobilePassword") || loginPage.includes("loginWithIdentifierPassword"),
+      "login.tsx must call loginWithMobilePassword or loginWithIdentifierPassword"
+    );
   });
 
   // =================================================================

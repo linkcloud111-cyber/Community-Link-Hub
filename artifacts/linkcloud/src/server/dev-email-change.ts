@@ -367,7 +367,31 @@ export async function handleDevEmailChangeRequest(
   });
 
   if (!mailResult.sent && !allowDevLink) {
-    console.warn(`[Dev Server] Email-change delivery note (${mailResult.reason}):`, mailResult.errorSummary);
+    console.warn(`[Dev Server] Email-change delivery failed (${mailResult.reason}):`, mailResult.errorSummary);
+    await Promise.allSettled([
+      firestore.collection("emailChangeRequests").doc(requestId).set({ status: "cancelled", updatedAt: Date.now() }, { merge: true }),
+      firestore.collection("users").doc(uid).collection("emailChanges").doc("active").set({ status: "CANCELLED", updatedAt: Date.now() }, { merge: true }),
+    ]);
+    const isBlocked = mailResult.reason === "provider_blocked";
+    const isUnavail =
+      isBlocked ||
+      mailResult.reason === "not_configured" ||
+      mailResult.reason === "provider_off" ||
+      mailResult.status === "skipped_quota";
+    sendJson(
+      res,
+      {
+        error: isBlocked
+          ? "Email delivery is currently paused by the email provider. Please try again later."
+          : isUnavail
+          ? "Email delivery service is currently unavailable. Please try again later."
+          : `Failed to send verification email: ${mailResult.errorSummary || "Delivery error"}`,
+        reason: mailResult.reason,
+      },
+      503,
+      req
+    );
+    return;
   }
 
   sendJson(res, {

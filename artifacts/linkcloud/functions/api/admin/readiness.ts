@@ -1,6 +1,11 @@
 import { corsPreflightResponse, jsonResponse, type Env } from "../email-change/_common";
+import { firestoreGetDoc } from "../email-change/_firestore";
 import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common";
-import { evaluateServerReadiness } from "../../../src/lib/readiness";
+import {
+  evaluateServerReadiness,
+  evaluateVerificationReadiness,
+} from "../../../src/lib/readiness";
+import { PROVIDER_HEALTH_DOC_PATH } from "../../../src/lib/mail-core";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -21,10 +26,46 @@ export async function onRequestGet(context: {
   }
 
   try {
+    const [siteSettings, providerHealthDoc] = await Promise.all([
+      firestoreGetDoc("settings/site", env).catch(() => null),
+      firestoreGetDoc(PROVIDER_HEALTH_DOC_PATH, env).catch(() => null),
+    ]);
+    const readiness = evaluateServerReadiness(env);
+    readiness.verification = evaluateVerificationReadiness({
+      settingsToken: siteSettings?.googleSiteVerification,
+      envToken: env.GOOGLE_SITE_VERIFICATION,
+    });
+    readiness.providerHealth =
+      providerHealthDoc &&
+      (providerHealthDoc.state === "healthy" ||
+        providerHealthDoc.state === "provider_blocked")
+        ? {
+            state: providerHealthDoc.state,
+            provider:
+              providerHealthDoc.provider === "resend" ||
+              providerHealthDoc.provider === "mailjet" ||
+              providerHealthDoc.provider === "off"
+                ? providerHealthDoc.provider
+                : "resend",
+            reason:
+              typeof providerHealthDoc.reason === "string"
+                ? providerHealthDoc.reason
+                : "",
+            since:
+              typeof providerHealthDoc.since === "string"
+                ? providerHealthDoc.since
+                : null,
+            updatedAt:
+              typeof providerHealthDoc.updatedAt === "string"
+                ? providerHealthDoc.updatedAt
+                : "",
+          }
+        : null;
+
     return jsonResponse(
       {
         success: true,
-        readiness: evaluateServerReadiness(env),
+        readiness,
         timestamp: new Date().toISOString(),
       },
       200,

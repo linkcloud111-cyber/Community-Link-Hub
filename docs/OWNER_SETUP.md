@@ -72,3 +72,19 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
 - [ ] **Verify Spark write budget:** In **Webmaster Console -> Groups -> Import History**, confirm **Daily Write Budget** stays conservative (default `8,000` writes/day; Spark shares `20,000` writes/day across the entire site).
 - [ ] **Live smoke check:** Import 1–2 test pending listings via **Groups -> Bulk Import** (CSV upload or paste), confirm they appear under the **Imported** filter as `pending` with no owner email, test **Rollback Preview** -> **Apply Rollback**, and confirm they disappear cleanly.
 - [ ] **`.xlsx` uploads:** Currently rejected cleanly with `".xlsx pending owner dependency approval"`. Export spreadsheets as UTF-8 `.csv` or paste directly from Excel/Google Sheets.
+
+---
+
+## SEO, Performance & Security Headers (`Z0–Z9` — Optional Owner Controls)
+- [ ] **Optional `GOOGLE_SITE_VERIFICATION` env var:** If you want a backup HTML meta-tag verification fallback without editing Firestore settings, set `GOOGLE_SITE_VERIFICATION` in Cloudflare Pages Environment Variables (variable name only; paste your own token from Search Console — leave unset to rely solely on `google5e0c132c682138aa.html` or `settings.googleSiteVerification`).
+- [ ] **Report-Only CSP review before enforcement:** `Content-Security-Policy-Report-Only` is deployed in observe-only mode (`src/lib/security-headers.ts` -> `scripts/sync-headers.cjs`). After deploy, monitor browser console CSP reports across public routes, auth popups, Turnstile, and Cloudinary uploads before deciding whether to promote it to enforcing `Content-Security-Policy`.
+
+
+---
+
+## Pack T Additions (Submission Mode Clarity, `provider_blocked`, Truthful Copy & Verification Readiness)
+
+- **Selected vs Effective Submission Mode:** When **Public visitor** is selected without Turnstile keys configured (`TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY`), the server fails closed and effective mode is **Sign-in required**. `Settings > System & Submissions` now shows both values and links to `#environment-readiness-checklist`. Public submissions start automatically once both Turnstile keys are configured.
+- **Email Provider Blocked (`provider_blocked`):** HTTP `401`, `403`, or suspended/blocked provider responses are classified as terminal (never retried) and saved to the server-only document `mail_state/provider_health`. A red banner appears in **Settings > Email & Quotas** and the **Environment Readiness Checklist**. Contact the provider's support, or switch provider (requires confirmation and writes `EMAIL_PROVIDER_CHANGED` to `audit_logs`); **Firebase verify and reset emails are not affected.** A successful test email clears the blocked state.
+- **Google Site Verification Readiness:** `Settings > SEO` displays whether `googleSiteVerification` is saved (masked after the first 4 characters) and whether the edge currently emits the tag (`settings`, `env` via `GOOGLE_SITE_VERIFICATION`, or `none`). Never exposes raw tokens.
+- **Legacy `metaKeywords` & Content Check:** `metaKeywords` defaults to `""`, and `<meta name="keywords">` is omitted whenever empty. A non-blocking **Content check** banner in Settings flags unverifiable superlatives (`#1`, `leading`, `best`, `thousands`, `verified`, `guaranteed`, `top-rated`, `official`) and non-empty `metaKeywords` without auto-editing saved values.

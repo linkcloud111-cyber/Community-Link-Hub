@@ -43,6 +43,52 @@ export interface AdminReadinessReport {
     requiresBlazeForHigherVolume: boolean;
     notice: string;
   };
+  verification?: VerificationReadinessReport;
+  providerHealth?: {
+    state: "healthy" | "provider_blocked";
+    provider: "resend" | "mailjet" | "off";
+    reason: string;
+    since: string | null;
+    updatedAt: string;
+  } | null;
+}
+
+export interface VerificationReadinessReport {
+  settingsConfigured: boolean;
+  settingsMasked: string;
+  envConfigured: boolean;
+  edgeEmits: boolean;
+  source: "settings" | "env" | "none";
+}
+
+export function maskVerificationToken(raw: unknown): string {
+  if (typeof raw !== "string") return "";
+  const trimmed = raw.trim();
+  if (!trimmed) return "";
+  if (trimmed.length <= 4) return "••••";
+  return `${trimmed.slice(0, 4)}••••`;
+}
+
+export function evaluateVerificationReadiness(opts: {
+  settingsToken?: unknown;
+  envToken?: unknown;
+}): VerificationReadinessReport {
+  const settingsStr = typeof opts.settingsToken === "string" ? opts.settingsToken.trim() : "";
+  const envStr = typeof opts.envToken === "string" ? opts.envToken.trim() : "";
+  const settingsConfigured = settingsStr.length > 0;
+  const envConfigured = envStr.length > 0;
+  const source: VerificationReadinessReport["source"] = settingsConfigured
+    ? "settings"
+    : envConfigured
+    ? "env"
+    : "none";
+  return {
+    settingsConfigured,
+    settingsMasked: maskVerificationToken(settingsStr),
+    envConfigured,
+    edgeEmits: settingsConfigured || envConfigured,
+    source,
+  };
 }
 
 const FREE_MAIL_DOMAINS = new Set([
@@ -162,5 +208,9 @@ export function evaluateServerReadiness(env: Record<string, any> | undefined | n
       requiresBlazeForHigherVolume: true,
       notice: "Firebase Phone Auth allows up to 10 free SMS verifications per day on the Spark plan. Higher SMS volume requires the Blaze pay-as-you-go plan.",
     },
+    verification: evaluateVerificationReadiness({
+      settingsToken: e.SETTINGS_GOOGLE_SITE_VERIFICATION,
+      envToken: e.GOOGLE_SITE_VERIFICATION,
+    }),
   };
 }

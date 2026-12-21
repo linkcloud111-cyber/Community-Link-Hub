@@ -78,7 +78,12 @@ function matchesMailFilter(status: string, filter: MailLogFilter): boolean {
   if (filter === "failed") return status === "failed" || status === "bounced" || status === "blocked";
   if (filter === "disabled") return status === "disabled";
   if (filter === "skipped") {
-    return status === "skipped" || status === "skipped_quota" || status === "skipped_suppressed";
+    return (
+      status === "skipped" ||
+      status === "skipped_quota" ||
+      status === "skipped_suppressed" ||
+      status === "skipped_blocked"
+    );
   }
   return status === filter;
 }

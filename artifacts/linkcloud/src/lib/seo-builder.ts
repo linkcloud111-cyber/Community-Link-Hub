@@ -158,6 +158,7 @@ export function buildStaticRobotsResult(
     txt: [
       "User-agent: *",
       "Allow: /",
+      "Allow: /llms.txt",
       ...PRIVATE_DISALLOW_PATHS.map((p) => `Disallow: ${p}`),
       "",
       `Sitemap: ${origin}/sitemap.xml`,
@@ -221,6 +222,67 @@ export function groupMatchesCategory(group: Record<string, any>, cat: Record<str
     (Boolean(gCatSlug) && targets.has(gCatSlug)) ||
     (Boolean(gCategory) && targets.has(gCategory))
   );
+}
+
+export interface RankedCategoryEntry<T extends Record<string, any> = Record<string, any>> {
+  category: T;
+  groupCount: number;
+}
+
+/**
+ * Ranks active categories by real approved public active group counts descending,
+ * excluding any category with 0 approved groups. Ties break by displayOrder then name.
+ */
+export function rankActiveCategoriesByGroupCount<T extends Record<string, any>>(
+  categories: readonly T[],
+  approvedGroups: readonly Record<string, any>[],
+  options?: {
+    disabledStateSet?: Set<string>;
+    disabledDistrictSet?: Set<string>;
+    disabledCitySet?: Set<string>;
+    limit?: number;
+    useCategoryGroupCountFallback?: boolean;
+  }
+): Array<RankedCategoryEntry<T>> {
+  if (!Array.isArray(categories) || categories.length === 0) return [];
+  const disabledStateSet = options?.disabledStateSet || new Set<string>();
+  const disabledDistrictSet = options?.disabledDistrictSet || new Set<string>();
+  const disabledCitySet = options?.disabledCitySet || new Set<string>();
+  const validGroups = Array.isArray(approvedGroups)
+    ? approvedGroups.filter((g) =>
+        isApprovedPublicActiveGroup(g, disabledStateSet, disabledDistrictSet, disabledCitySet)
+      )
+    : [];
+
+  const ranked: Array<RankedCategoryEntry<T>> = [];
+  for (const cat of categories) {
+    if (!cat || cat.status === "disabled" || cat.status === "inactive" || cat.enabled === false) {
+      continue;
+    }
+    let groupCount = 0;
+    if (validGroups.length > 0) {
+      for (const g of validGroups) {
+        if (groupMatchesCategory(g, cat)) groupCount++;
+      }
+    } else if (options?.useCategoryGroupCountFallback) {
+      groupCount = Math.max(0, Number(cat.groupCount) || 0);
+    }
+    if (groupCount <= 0) continue;
+    ranked.push({ category: cat, groupCount });
+  }
+
+  ranked.sort((a, b) => {
+    const diff = b.groupCount - a.groupCount;
+    if (diff !== 0) return diff;
+    const orderDiff = (Number(a.category.displayOrder) || 0) - (Number(b.category.displayOrder) || 0);
+    if (orderDiff !== 0) return orderDiff;
+    return String(a.category.name || "").localeCompare(String(b.category.name || ""));
+  });
+
+  if (typeof options?.limit === "number" && options.limit >= 0) {
+    return ranked.slice(0, options.limit);
+  }
+  return ranked;
 }
 
 export function groupMatchesPlatform(group: Record<string, any>, platform: Record<string, any>): boolean {

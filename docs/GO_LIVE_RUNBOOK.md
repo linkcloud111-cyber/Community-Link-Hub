@@ -180,3 +180,19 @@ Open **Cloudflare Dashboard -> Workers & Pages -> `community-link-hub` -> Settin
 2. Run a tiny live smoke test using **Groups -> Bulk Import** (1–2 test rows as `pending`), verify they appear under **Imported** with no fabricated owner/email, verify **Export Selected** omits submitter PII, and roll back the test batch via **Import History -> Rollback Preview -> `ROLLBACK IMPORT BATCH`**.
 3. If an emergency halt is ever needed without editing Firestore, set `BULK_IMPORT_DISABLED=true` in Cloudflare Pages environment variables (causes `/api/admin/groups/import` to return `503 BULK_IMPORT_DISABLED`).
 4. Note: `.xlsx`/`.xlsm` uploads are intentionally rejected with `".xlsx pending owner dependency approval"` until an Excel parsing dependency is approved; use UTF-8 `.csv` or Excel/Sheets copy-paste.
+
+---
+
+## Technical SEO, Performance & Security Headers (`Z0–Z9`) Post-Deploy Owner Steps
+Execute in order after deploying to Production (`https://community-link-hub.pages.dev`):
+1. **Deploy** the rebuilt bundle and Cloudflare Pages Functions (verify `node scripts/sync-headers.cjs --check` and `node scripts/sync-rules.cjs --check` beforehand).
+2. **View-source meta tag check:** Confirm `<meta name="google-site-verification" ...>` appears in raw HTML if `settings.googleSiteVerification` or `GOOGLE_SITE_VERIFICATION` is configured, and confirm `google5e0c132c682138aa.html` still passes the 2-hop `308 -> 200` check.
+3. **`/llms.txt` & missing static file 404 check:**
+   - `curl -i "https://community-link-hub.pages.dev/llms.txt"` -> `HTTP 200`, `Content-Type: text/plain; charset=utf-8`.
+   - `curl -i "https://community-link-hub.pages.dev/.well-known/ard.json"` -> `HTTP 404`, `Content-Type: text/plain; charset=utf-8` (no SPA `200 index.html`).
+4. **PageSpeed Insights (before/after):** Run `https://pagespeed.web.dev/` on both **mobile** and **desktop** for `https://community-link-hub.pages.dev/` and `/groups`; record real live LCP, CLS, INP, and Accessibility scores (offline checks cannot measure these).
+5. **Review `Content-Security-Policy-Report-Only`:** Inspect browser DevTools console across `/`, `/groups`, `/login`, Google Sign-In, Turnstile, and Cloudinary uploads before considering promotion to an enforcing `Content-Security-Policy` header.
+6. **Submit sitemap in Google Search Console:** Submit `https://community-link-hub.pages.dev/sitemap.xml` under **Indexing -> Sitemaps**.
+7. **URL Inspection -> Request Indexing:** Run **Test Live URL** and **Request Indexing** on `/` (and key populated hubs).
+8. **Monitor Page Indexing report:** Track status over subsequent crawls until Google updates indexing status (see `docs/INDEXING_READINESS.md`).
+

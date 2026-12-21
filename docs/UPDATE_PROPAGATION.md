@@ -79,3 +79,17 @@ Cloudflare Pages Functions expose `caches.default` and per-worker isolate `Map` 
    - `admin-groups`, `admin-users`, `admin-reports`, and member `dashboard` display a `"Last updated"` timestamp plus a manual **Refresh** button.
    - Lists refresh automatically after every mutation, on window `focus`/`visibilitychange`, and on browser `online` reconnect (with a 5-second throttle for focus refreshes).
 
+---
+
+## 6. Security Headers, `/llms.txt` & Static Parity (`Z3` / `Z6`)
+
+1. **Single source of truth for security headers:**
+   - `artifacts/linkcloud/src/lib/security-headers.ts` defines `X-Content-Type-Options: nosniff`, `X-Frame-Options: SAMEORIGIN`, `Referrer-Policy` (`strict-origin-when-cross-origin`, overridden to `no-referrer` on `/acctmgmt`), `Permissions-Policy`, `Cross-Origin-Opener-Policy: same-origin-allow-popups`, and `Content-Security-Policy-Report-Only` (Report-Only only; no enforced CSP or fake HSTS preload).
+   - Edge SSR (`src/lib/edge-seo.ts`) applies headers via `buildDocumentSecurityHeaders`; static asset headers in `artifacts/linkcloud/public/_headers` and `public/_headers` are generated and verified via:
+     ```bash
+     node scripts/sync-headers.cjs --check
+     ```
+2. **`/llms.txt` & `robots.txt` parity:**
+   - `/llms.txt` is stored identically in `artifacts/linkcloud/public/llms.txt` and `public/llms.txt` and excluded in all 4 copies of `_routes.json` (plus `functions/_middleware.ts` enforces `text/plain; charset=utf-8` if routed).
+   - `Allow: /llms.txt` must stay identical across `artifacts/linkcloud/src/lib/seo-builder.ts`, `artifacts/linkcloud/public/robots.txt`, and `public/robots.txt` (enforced by `scripts/test-gsc-verification-v7.cjs`).
+   - Missing non-HTML static files (e.g. `/.well-known/ard.json`, `/ai-catalog.json`) are probed via `env.ASSETS.fetch` in `functions/_middleware.ts` and return genuine `404 text/plain; charset=utf-8` (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`) rather than SPA `200 index.html`.

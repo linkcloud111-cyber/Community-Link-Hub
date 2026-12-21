@@ -62,19 +62,113 @@ export function validateImageFile(
   return { valid: true };
 }
 
+export interface CloudinaryTransformOptions {
+  width?: number;
+  height?: number;
+  mode?: "limit" | "fill" | "fit";
+  quality?: string | number;
+  format?: string;
+}
+
+const CLOUDINARY_TRANSFORM_SEG_RE =
+  /^(?:[a-z]{1,3}_[^/]+)(?:,[a-z]{1,3}_[^/]+)*$/i;
+
+function splitCloudinaryUploadUrl(url: string): {
+  prefix: string;
+  versionAndRest: string;
+} | null {
+  if (!url || typeof url !== "string" || !url.includes("cloudinary.com")) return null;
+  const uploadIdx = url.indexOf("/upload/");
+  if (uploadIdx === -1) return null;
+  const prefix = url.slice(0, uploadIdx + 8);
+  const tail = url.slice(uploadIdx + 8);
+  const segments = tail.split("/").filter(Boolean);
+  let start = 0;
+  while (start < segments.length) {
+    const seg = segments[start];
+    if (/^v\d+$/.test(seg)) break;
+    if (
+      seg.includes(",") ||
+      (CLOUDINARY_TRANSFORM_SEG_RE.test(seg) &&
+        /^(c|w|h|q|f|g|e|l|u|o|r|a|b|t|dpr|ar|fl)_/.test(seg))
+    ) {
+      start++;
+      continue;
+    }
+    break;
+  }
+  const versionAndRest = segments.slice(start).join("/");
+  if (!versionAndRest) return null;
+  return { prefix, versionAndRest };
+}
+
 /**
- * Transforms a Cloudinary URL to add responsive optimization flags (/c_limit,w_800,q_auto,f_auto/).
+ * Transforms a Cloudinary delivery URL cleanly (replacing any previous delivery
+ * transform segment while preserving stored originals and version tags).
  */
-export function getOptimizedCloudinaryUrl(url: string, width = 800, quality = "auto"): string {
+export function getOptimizedCloudinaryUrl(
+  url: string,
+  width = 800,
+  quality: string | number = "auto",
+  options?: Omit<CloudinaryTransformOptions, "width" | "quality">
+): string {
   if (!url || typeof url !== "string") return url;
-  if (!url.includes("cloudinary.com") || url.includes("/c_limit")) return url;
+  const parts = splitCloudinaryUploadUrl(url);
+  if (!parts) return url;
 
-  const uploadIndex = url.indexOf("/upload/");
-  if (uploadIndex === -1) return url;
+  const mode = options?.mode || "limit";
+  const format = options?.format || "auto";
+  const safeW = Math.max(16, Math.round(width));
+  const transforms = [`c_${mode}`, `w_${safeW}`];
+  if (options?.height && options.height > 0) {
+    transforms.push(`h_${Math.round(options.height)}`);
+    if (mode === "fill") transforms.push("g_auto");
+  }
+  transforms.push(`q_${quality}`, `f_${format}`);
+  return `${parts.prefix}${transforms.join(",")}/${parts.versionAndRest}`;
+}
 
-  const prefix = url.substring(0, uploadIndex + 8);
-  const suffix = url.substring(uploadIndex + 8);
-  return `${prefix}c_limit,w_${width},q_${quality},f_auto/${suffix}`;
+export interface ResponsiveCloudinaryImageProps {
+  src: string;
+  srcSet?: string;
+  sizes?: string;
+  width: number;
+  height: number;
+}
+
+/**
+ * Builds responsive `src`, `srcSet` (1x and 2x displayed dimensions), `sizes`,
+ * `width`, and `height` for Cloudinary images using `c_fill`, `f_auto`, `q_auto`.
+ * Non-Cloudinary URLs are returned unchanged with explicit dimensions.
+ */
+export function buildResponsiveCloudinaryImageProps(
+  url: string,
+  displayWidth: number,
+  displayHeight = displayWidth,
+  options?: { mode?: "fill" | "limit" | "fit"; sizes?: string }
+): ResponsiveCloudinaryImageProps {
+  const safeW = Math.max(16, Math.round(displayWidth));
+  const safeH = Math.max(16, Math.round(displayHeight));
+  const mode = options?.mode || "fill";
+  const parts = splitCloudinaryUploadUrl(url);
+  if (!parts) {
+    return { src: url, width: safeW, height: safeH };
+  }
+  const url1x = getOptimizedCloudinaryUrl(url, safeW, "auto", {
+    mode,
+    height: mode === "fill" ? safeH : undefined,
+  });
+  const url2x = getOptimizedCloudinaryUrl(url, safeW * 2, "auto", {
+    mode,
+    height: mode === "fill" ? safeH * 2 : undefined,
+  });
+  return {
+    src: url2x,
+    srcSet: `${url1x} 1x, ${url2x} 2x`,
+    sizes: options?.sizes || `${safeW}px`,
+    width: safeW,
+    height: safeH,
+  };
 }
 
 /**

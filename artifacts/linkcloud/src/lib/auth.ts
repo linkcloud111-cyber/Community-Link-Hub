@@ -2,6 +2,7 @@ import {
   signInWithEmailAndPassword,
   fetchSignInMethodsForEmail,
   signInWithPopup,
+  browserPopupRedirectResolver,
   GoogleAuthProvider,
   signOut as firebaseSignOut,
   updateProfile,
@@ -369,7 +370,7 @@ export async function signInUserWithGoogle(): Promise<User> {
     if (siteSettings?.googleLoginEnabled === false) {
       throw new Error("Google sign-in is currently disabled by the webmaster.");
     }
-    const result = await signInWithPopup(auth, googleProvider);
+    const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
     const u = result.user;
 
     const isWebmasterDoc = await checkWebmasterCollection(u.uid);
@@ -743,7 +744,7 @@ export async function loginWebmasterWithMobilePassword(
 
 export async function signInWebmasterGoogle(): Promise<User> {
   try {
-    const result = await signInWithPopup(auth, googleProvider);
+    const result = await signInWithPopup(auth, googleProvider, browserPopupRedirectResolver);
     const u = result.user;
     const uid = u.uid;
 

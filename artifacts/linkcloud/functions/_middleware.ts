@@ -8,6 +8,8 @@ import {
   buildEdgeSeoForRequest,
   classifyEdgeRoute,
   injectEdgeSeoIntoHtml,
+  isNonHtmlStaticFilePath,
+  normalizeEdgePathname,
   shouldBypassEdgeMiddleware,
   type EdgeSeoContextInput,
 } from "../src/lib/edge-seo";
@@ -121,6 +123,39 @@ export async function handleEdgeMiddlewareRequest(
     return next();
   }
 
+  const cleanPathname = normalizeEdgePathname(parsedUrl.pathname);
+
+  // Serve real static files cleanly; convert missing non-HTML files (e.g. /.well-known/ard.json,
+  // /ai-catalog.json) into genuine HTTP 404 responses instead of Cloudflare Pages SPA index.html fallback.
+  if (isNonHtmlStaticFilePath(cleanPathname)) {
+    const assetRes =
+      env?.ASSETS && typeof env.ASSETS.fetch === "function"
+        ? await env.ASSETS.fetch(request).catch(() => null)
+        : await next().catch(() => null);
+    const ct = (assetRes?.headers?.get("Content-Type") || "").toLowerCase();
+    const isSpaFallbackHtml = Boolean(assetRes && assetRes.ok && ct.includes("text/html"));
+    if (!assetRes || assetRes.status === 404 || isSpaFallbackHtml) {
+      return new Response(method === "HEAD" ? null : "Not Found\n", {
+        status: 404,
+        headers: {
+          "Content-Type": "text/plain; charset=utf-8",
+          "Cache-Control": "no-store",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    }
+    if (cleanPathname === "/llms.txt") {
+      const outHeaders = new Headers(assetRes.headers);
+      outHeaders.set("Content-Type", "text/plain; charset=utf-8");
+      outHeaders.set("X-Content-Type-Options", "nosniff");
+      return new Response(method === "HEAD" ? null : assetRes.body, {
+        status: assetRes.status,
+        headers: outHeaders,
+      });
+    }
+    return assetRes;
+  }
+
   if (shouldBypassEdgeMiddleware(parsedUrl.pathname)) {
     return next();
   }
@@ -178,6 +213,7 @@ export async function handleEdgeMiddlewareRequest(
       hostHeader: request.headers.get("Host"),
       forwardedProto: request.headers.get("X-Forwarded-Proto"),
       envOrigin: env.APP_URL || env.SITE_URL || env.VITE_APP_URL || null,
+      envGoogleSiteVerification: env.GOOGLE_SITE_VERIFICATION || null,
       rawSettings: null,
     };
 

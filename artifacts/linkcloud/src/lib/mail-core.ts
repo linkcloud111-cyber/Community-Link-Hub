@@ -33,6 +33,7 @@ import type {
   EmailQuotaSettings,
   MailLogStatus,
   MailWebhookProvider,
+  ProviderHealthRecord,
   ProviderWebhookStatus,
 } from "./types";
 import {
@@ -47,6 +48,201 @@ export const EMAIL_MAX_ATTEMPTS = MAIL_MAX_ATTEMPTS;
 export { WEBMASTER_TEST_EMAIL_DAILY_LIMIT, constantTimeEqualStrings };
 export const EMAIL_PROVIDER_TIMEOUT_MS = 10_000;
 export const RESEND_WEBHOOK_TOLERANCE_SECONDS = MAIL_WEBHOOK_TOLERANCE_SECONDS;
+export const PROVIDER_HEALTH_DOC_PATH = "mail_state/provider_health";
+export const PROVIDER_BLOCKED_BANNER_NEXT_STEP =
+  "Contact the provider's support, or switch provider; Firebase verify and reset emails are not affected.";
+
+export type ProviderErrorCategory =
+  | "provider_blocked"
+  | "rate_limited"
+  | "transient"
+  | "permanent";
+
+export interface ClassifiedProviderError {
+  category: ProviderErrorCategory;
+  retryable: boolean;
+  sanitizedReason: string;
+}
+
+const PROVIDER_BLOCKED_PATTERNS = [
+  /account\s+temporarily\s+blocked/i,
+  /temporarily\s+blocked/i,
+  /account\s+(?:has\s+been\s+)?suspended/i,
+  /\bsuspended\b/i,
+  /\bunauthorized\b/i,
+  /invalid\s+api\s+key/i,
+  /api\s+key\s+(?:is\s+)?(?:invalid|revoked|expired|disabled)/i,
+  /account\s+(?:is\s+)?(?:disabled|blocked|restricted|locked)/i,
+  /forbidden/i,
+];
+
+function sanitizeProviderReason(raw: string, statusCode: number): string {
+  const cleaned = String(raw || "")
+    .replace(/Bearer\s+\S+/gi, "Bearer [redacted]")
+    .replace(/\b(re|mj|sk)_[A-Za-z0-9_-]{8,}\b/g, "[redacted]")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 180);
+  if (cleaned) return `HTTP ${statusCode}: ${cleaned}`;
+  return `HTTP ${statusCode}`;
+}
+
+export function classifyProviderError(
+  statusCode: number,
+  message?: string
+): ClassifiedProviderError {
+  const text = String(message || "");
+  const isBlockedStatus = statusCode === 401 || statusCode === 403;
+  const isBlockedMessage = PROVIDER_BLOCKED_PATTERNS.some((re) => re.test(text));
+  if (isBlockedStatus || isBlockedMessage) {
+    return {
+      category: "provider_blocked",
+      retryable: false,
+      sanitizedReason: sanitizeProviderReason(text || "Provider authentication or account blocked", statusCode),
+    };
+  }
+  if (statusCode === 429) {
+    return {
+      category: "rate_limited",
+      retryable: true,
+      sanitizedReason: sanitizeProviderReason(text || "Rate limit exceeded", statusCode),
+    };
+  }
+  if (statusCode >= 500 || statusCode === 0) {
+    return {
+      category: "transient",
+      retryable: true,
+      sanitizedReason: sanitizeProviderReason(text || "Temporary provider error", statusCode),
+    };
+  }
+  return {
+    category: "permanent",
+    retryable: false,
+    sanitizedReason: sanitizeProviderReason(text || "Provider rejected request", statusCode),
+  };
+}
+
+export function buildProviderBlockedAlertId(
+  provider: EmailProviderMode,
+  nowMs: number = Date.now(),
+  recipientUid?: string
+): string {
+  const { dayKey } = getDateKeys(nowMs);
+  const compactDay = dayKey.replace(/-/g, "");
+  const suffix = recipientUid ? `_${recipientUid}` : "";
+  return `notif_sys_mail_blocked_${provider}_${compactDay}${suffix}`;
+}
+
+export async function getProviderHealth(
+  store: MailStoreAdapter
+): Promise<ProviderHealthRecord | null> {
+  const doc = await store.getDoc(PROVIDER_HEALTH_DOC_PATH).catch(() => null);
+  if (!doc || (doc.state !== "healthy" && doc.state !== "provider_blocked")) {
+    return null;
+  }
+  return {
+    state: doc.state,
+    provider: (doc.provider === "resend" || doc.provider === "mailjet" || doc.provider === "off"
+      ? doc.provider
+      : "resend") as EmailProviderMode,
+    reason: typeof doc.reason === "string" ? doc.reason : "",
+    since: typeof doc.since === "string" ? doc.since : null,
+    updatedAt: typeof doc.updatedAt === "string" ? doc.updatedAt : "",
+  };
+}
+
+async function notifyWebmastersProviderBlocked(
+  store: MailStoreAdapter,
+  env: MailEnvBindings,
+  provider: EmailProviderMode,
+  reason: string,
+  nowMs: number
+): Promise<void> {
+  const targetUids = new Set<string>();
+  const wmUid = resolveServerWebmasterUid(env);
+  if (wmUid) targetUids.add(wmUid);
+
+  if (targetUids.size === 0) {
+    const queried = await store
+      .runQueryField("users", "role", "EQUAL", "webmaster", 10)
+      .catch(() => []);
+    for (const u of queried) {
+      if (u && typeof u.id === "string" && u.id) targetUids.add(u.id);
+    }
+  }
+  if (targetUids.size === 0) return;
+
+  const nowIso = new Date(nowMs).toISOString();
+  for (const uid of targetUids) {
+    const notifId = buildProviderBlockedAlertId(provider, nowMs, uid);
+    const payload = {
+      userId: uid,
+      type: "system_alert",
+      title: `Email provider blocked (${provider.toUpperCase()})`,
+      message: `${reason}. ${PROVIDER_BLOCKED_BANNER_NEXT_STEP}`,
+      link: "/webmaster/settings?tab=email",
+      read: false,
+      severity: "critical",
+      dedupKey: notifId,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+    if (typeof store.createDocIfAbsent === "function") {
+      await store.createDocIfAbsent(`notifications/${notifId}`, payload).catch(() => {});
+    } else {
+      const existing = await store.getDoc(`notifications/${notifId}`).catch(() => null);
+      if (!existing) {
+        await store.setDoc(`notifications/${notifId}`, payload, false).catch(() => {});
+      }
+    }
+  }
+}
+
+export async function recordProviderBlocked(
+  store: MailStoreAdapter,
+  env: MailEnvBindings,
+  provider: EmailProviderMode,
+  sanitizedReason: string,
+  nowMs: number = Date.now()
+): Promise<ProviderHealthRecord> {
+  const existing = await getProviderHealth(store);
+  const nowIso = new Date(nowMs).toISOString();
+  const since =
+    existing && existing.state === "provider_blocked" && existing.provider === provider && existing.since
+      ? existing.since
+      : nowIso;
+  const record: ProviderHealthRecord = {
+    state: "provider_blocked",
+    provider,
+    reason: sanitizedReason,
+    since,
+    updatedAt: nowIso,
+  };
+  await store.setDoc(PROVIDER_HEALTH_DOC_PATH, record, false).catch(() => {});
+  await notifyWebmastersProviderBlocked(store, env, provider, sanitizedReason, nowMs).catch(() => {});
+  return record;
+}
+
+export async function clearProviderHealth(
+  store: MailStoreAdapter,
+  provider: EmailProviderMode,
+  nowMs: number = Date.now()
+): Promise<void> {
+  const nowIso = new Date(nowMs).toISOString();
+  await store
+    .setDoc(
+      PROVIDER_HEALTH_DOC_PATH,
+      {
+        state: "healthy",
+        provider,
+        reason: "",
+        since: null,
+        updatedAt: nowIso,
+      },
+      false
+    )
+    .catch(() => {});
+}
 
 export interface MailEnvBindings {
   RESEND_API_KEY?: string;
@@ -509,6 +705,7 @@ interface ProviderDispatchOutcome {
   providerMessageId?: string | null;
   statusCode: number;
   retryable: boolean;
+  blocked?: boolean;
   errorSummary?: string;
 }
 
@@ -564,12 +761,13 @@ async function dispatchResendSingle(opts: {
     }
 
     const errText = await res.text().catch(() => "");
-    const retryable = res.status === 429 || res.status >= 500;
+    const classified = classifyProviderError(res.status, errText);
     return {
       ok: false,
       statusCode: res.status,
-      retryable,
-      errorSummary: `Resend HTTP ${res.status}: ${errText.slice(0, 180)}`,
+      retryable: classified.retryable,
+      blocked: classified.category === "provider_blocked",
+      errorSummary: `Resend ${classified.sanitizedReason}`,
     };
   } catch (err: any) {
     const isAbort = err?.name === "AbortError";
@@ -652,24 +850,27 @@ async function dispatchMailjetSingle(opts: {
       }
       const errDetail = msg?.Errors?.[0]?.ErrorMessage || JSON.stringify(msg?.Errors || msg);
       const errCode = Number(msg?.Errors?.[0]?.StatusCode || res.status || 400);
+      const classified = classifyProviderError(errCode, String(errDetail || ""));
       return {
         ok: false,
         statusCode: errCode,
-        retryable: errCode === 429 || errCode >= 500,
-        errorSummary: `Mailjet API error: ${String(errDetail).slice(0, 180)}`,
+        retryable: classified.retryable,
+        blocked: classified.category === "provider_blocked",
+        errorSummary: `Mailjet ${classified.sanitizedReason}`,
       };
     }
 
-    const retryable = res.status === 429 || res.status >= 500;
     const errMsg =
       data?.ErrorMessage ||
       data?.Messages?.[0]?.Errors?.[0]?.ErrorMessage ||
       `HTTP ${res.status}`;
+    const classified = classifyProviderError(res.status, String(errMsg || ""));
     return {
       ok: false,
       statusCode: res.status,
-      retryable,
-      errorSummary: `Mailjet HTTP ${res.status}: ${String(errMsg).slice(0, 180)}`,
+      retryable: classified.retryable,
+      blocked: classified.category === "provider_blocked",
+      errorSummary: `Mailjet ${classified.sanitizedReason}`,
     };
   } catch (err: any) {
     const isAbort = err?.name === "AbortError";
@@ -804,6 +1005,76 @@ export async function sendMail(
       provider,
       mailLogId,
     };
+  }
+
+  // 4a. Provider health gate: when active provider is marked provider_blocked,
+  // allow admin_test probes so recovery can clear the state; skip optional mail;
+  // fail essential/forced mail loudly without hitting the blocked provider.
+  if (input.event !== "admin_test") {
+    const providerHealth = await getProviderHealth(store);
+    if (
+      providerHealth &&
+      providerHealth.state === "provider_blocked" &&
+      providerHealth.provider === provider
+    ) {
+      await notifyWebmastersProviderBlocked(
+        store,
+        env,
+        provider,
+        providerHealth.reason || `${provider.toUpperCase()} blocked`,
+        nowMs
+      ).catch(() => {});
+
+      if (!isCritical && !isForced) {
+        await writeMailLog({
+          status: "skipped_blocked",
+          reason: "provider_blocked",
+          errorSummary: providerHealth.reason || "Provider account blocked",
+          retryable: false,
+          nextRetryAt: null,
+        });
+        if (input.existingMailLogId) {
+          await store.deleteDoc(`email_queue/${mailLogId}`).catch(() => {});
+        }
+        return {
+          success: true,
+          sent: false,
+          skipped: true,
+          queued: false,
+          status: "skipped_blocked",
+          reason: "provider_blocked",
+          provider,
+          mailLogId,
+          errorSummary: providerHealth.reason || "Provider account blocked",
+          retryable: false,
+        };
+      }
+
+      await writeMailLog({
+        status: "failed",
+        reason: "provider_blocked",
+        errorSummary: providerHealth.reason || "Provider account blocked",
+        statusCode: 503,
+        retryable: false,
+        nextRetryAt: null,
+      });
+      if (input.existingMailLogId) {
+        await store.deleteDoc(`email_queue/${mailLogId}`).catch(() => {});
+      }
+      return {
+        success: false,
+        sent: false,
+        skipped: false,
+        queued: false,
+        status: "failed",
+        reason: "provider_blocked",
+        provider,
+        mailLogId,
+        statusCode: 503,
+        errorSummary: providerHealth.reason || "Provider account blocked",
+        retryable: false,
+      };
+    }
   }
 
   // 4b. Suppression gate (server-only mail_suppressions by hashed email)
@@ -960,7 +1231,55 @@ export async function sendMail(
     };
   }
 
-  // Handle failed provider call: transient -> queue for +15m (if attempts < maxAttempts), 4xx -> fail permanently
+  // Handle failed provider call:
+  // - provider_blocked (401/403/suspended): terminal, NEVER retried, persist health + 24h webmaster alert
+  // - transient (429/5xx/timeout): queue for +15m (if attempts < maxAttempts)
+  // - other 4xx: fail permanently
+  if (dispatchOutcome.blocked) {
+    const blockedSummary = dispatchOutcome.errorSummary || "Provider authentication or account blocked";
+    await recordProviderBlocked(store, env, provider, blockedSummary, nowMs);
+    await writeMailLog({
+      status: "failed",
+      reason: "provider_blocked",
+      errorSummary: blockedSummary,
+      statusCode: dispatchOutcome.statusCode || 403,
+      idempotencyKey: effectiveIdempotencyKey,
+      retryable: false,
+      nextRetryAt: null,
+    });
+    await store.deleteDoc(`email_queue/${mailLogId}`).catch(() => {});
+    if (idemDocPath) {
+      await store
+        .setDoc(
+          idemDocPath,
+          {
+            idempotencyKey: callerKey,
+            mailLogId,
+            provider,
+            status: "failed",
+            reason: "provider_blocked",
+            updatedAt: nowIso,
+          },
+          true
+        )
+        .catch(() => {});
+    }
+    return {
+      success: false,
+      sent: false,
+      skipped: false,
+      queued: false,
+      status: "failed",
+      reason: "provider_blocked",
+      provider,
+      mailLogId,
+      statusCode: dispatchOutcome.statusCode || 403,
+      errorSummary: blockedSummary,
+      retryable: false,
+      nextRetryAt: null,
+    };
+  }
+
   const canQueueRetry = dispatchOutcome.retryable && attemptNumber < maxAttempts;
   const nextRetryAtMs = nowMs + EMAIL_RETRY_MIN_DELAY_MS;
   const nextRetryAtIso = canQueueRetry ? new Date(nextRetryAtMs).toISOString() : null;
@@ -1296,6 +1615,10 @@ export async function sendWebmasterTestEmail(
     maxAttempts: 1,
   });
 
+  if (result.sent) {
+    await clearProviderHealth(store, provider);
+  }
+
   return {
     ok: result.sent,
     statusCode: result.sent ? 200 : result.skipped ? 503 : result.statusCode || 502,
@@ -1369,6 +1692,7 @@ export async function getMailStatusSummary(
   queueCount: number;
   recentLogs: any[];
   webhooks: Record<MailWebhookProvider, ProviderWebhookStatus>;
+  providerHealth: ProviderHealthRecord | null;
 }> {
   const siteSettings = await store.getDoc("settings/site").catch(() => null);
   const provider = resolveEmailProvider(siteSettings);
@@ -1384,6 +1708,7 @@ export async function getMailStatusSummary(
     queueDocs,
     mailLogDocs,
     webhooks,
+    providerHealth,
   ] = await Promise.all([
     store.getDoc(`emailQuota/resend_d_${dayKey}`).catch(() => null),
     store.getDoc(`emailQuota/resend_m_${monthKey}`).catch(() => null),
@@ -1393,6 +1718,7 @@ export async function getMailStatusSummary(
     store.listCollection("email_queue", 100).catch((): any[] => []),
     store.listCollection("mail_logs", 50).catch(() => []),
     getWebhookStatusSummary(store, env),
+    getProviderHealth(store),
   ]);
 
   const sortedLogs = [...mailLogDocs].sort((a, b) => {
@@ -1424,6 +1750,7 @@ export async function getMailStatusSummary(
     queueCount: queueDocs.filter((q) => q?.status === "queued").length,
     recentLogs: sortedLogs.slice(0, 25),
     webhooks,
+    providerHealth,
   };
 }
 

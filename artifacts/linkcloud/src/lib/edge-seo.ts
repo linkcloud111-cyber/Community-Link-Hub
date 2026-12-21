@@ -19,6 +19,7 @@ import {
   groupMatchesState,
   isApprovedPublicActiveGroup,
   isTaxonomyLandingIndexable,
+  rankActiveCategoriesByGroupCount,
   resolveDynamicSeoOrigin,
   slugifySeoSegment,
 } from "./seo-builder";
@@ -36,6 +37,7 @@ import {
   type SEOProps,
 } from "./seo-head-core";
 import { formatPublicGroupLocation } from "./location-utils";
+import { buildDocumentSecurityHeaders } from "./security-headers";
 import type { CmsPageSlug, SiteSettings } from "./types";
 
 export type TaxonomyLandingKind = "category" | "platform" | "state" | "district";
@@ -65,6 +67,9 @@ export interface EdgeRouteClassification {
 
 const STATIC_ASSET_EXT_RE =
   /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|otf|json|xml|txt|html?|pdf|webm|mp4)$/i;
+
+const NON_HTML_STATIC_EXT_RE =
+  /\.(?:js|mjs|cjs|css|map|png|jpe?g|webp|gif|svg|ico|woff2?|ttf|eot|otf|json|xml|txt|pdf|webm|mp4)$/i;
 
 export const GOOGLE_VERIFICATION_FILE_RE = /^\/google[0-9a-f]{16}(?:\.html)?$/i;
 
@@ -152,6 +157,24 @@ export function isSensitiveReferrerPath(pathname: string): boolean {
   return SENSITIVE_REFERRER_PATHS.has(clean);
 }
 
+export function isNonHtmlStaticFilePath(pathname: string): boolean {
+  const clean = normalizeEdgePathname(pathname);
+  if (
+    clean.startsWith("/api/") ||
+    clean === "/api" ||
+    clean === "/sitemap.xml" ||
+    clean === "/robots.txt" ||
+    clean === "/health" ||
+    clean === "/health.json" ||
+    clean === "/_health" ||
+    clean === "/__health" ||
+    GOOGLE_VERIFICATION_FILE_RE.test(clean)
+  ) {
+    return false;
+  }
+  return NON_HTML_STATIC_EXT_RE.test(clean);
+}
+
 export function shouldBypassEdgeMiddleware(pathname: string): boolean {
   const clean = normalizeEdgePathname(pathname);
   if (
@@ -160,6 +183,7 @@ export function shouldBypassEdgeMiddleware(pathname: string): boolean {
     clean.startsWith("/assets/") ||
     clean === "/sitemap.xml" ||
     clean === "/robots.txt" ||
+    clean === "/llms.txt" ||
     clean === "/favicon.svg" ||
     clean === "/og-default.png" ||
     clean === "/health" ||
@@ -428,6 +452,7 @@ export interface EdgeSeoContextInput {
   hostHeader?: string | null;
   forwardedProto?: string | null;
   envOrigin?: string | null;
+  envGoogleSiteVerification?: string | null;
   rawSettings?: Record<string, any> | null;
   categories?: Array<{ id: string; [key: string]: any }>;
   platforms?: Array<{ id: string; [key: string]: any }>;
@@ -595,7 +620,12 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
       jsonLd: buildHomePageJsonLd(canonicalBase, publishedHomeFaqs),
     };
 
-    const catLinks = rawActiveCategories.slice(0, 12).map((cat) => {
+    const rankedHomeCategories = rankActiveCategoriesByGroupCount(
+      rawActiveCategories,
+      activeGroups,
+      { disabledStateSet, disabledDistrictSet, disabledCitySet, limit: 12 }
+    );
+    const catLinks = rankedHomeCategories.map(({ category: cat }) => {
       const catSlug = slugifySeoSegment(cat.slug || cat.name || cat.id || "");
       const label = String(cat.name || catSlug);
       return `<li><a href="/category/${encodeURIComponent(catSlug)}">${escapeHtmlText(label)}</a></li>`;
@@ -623,7 +653,7 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
           ? `<section><h2>Supported Platforms</h2><ul>${platformLinks.join("")}</ul></section>`
           : "",
         catLinks.length > 0
-          ? `<section><h2>Popular Categories</h2><ul>${catLinks.join("")}</ul></section>`
+          ? `<section><h2>Categories with Active Groups</h2><ul>${catLinks.join("")}</ul></section>`
           : "",
         groupLinks.length > 0
           ? `<section><h2>Featured &amp; Recent Communities</h2><ul>${groupLinks.join("")}</ul></section>`
@@ -905,7 +935,6 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
 
       pageSeo = {
         title,
-        subtitle: `${siteName} Directory`,
         description,
         canonicalPath,
         noIndex: !indexable,
@@ -920,7 +949,12 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
         )}</a>${meta ? ` <span>(${escapeHtmlText(meta)})</span>` : ""}</li>`;
       });
 
-      const relatedCatLinks = activeCategories.slice(0, 10).map((cat) => {
+      const rankedRelatedCats = rankActiveCategoriesByGroupCount(
+        activeCategories,
+        activeGroups,
+        { disabledStateSet, disabledDistrictSet, disabledCitySet, limit: 10 }
+      );
+      const relatedCatLinks = rankedRelatedCats.map(({ category: cat }) => {
         const cSlug = slugifySeoSegment(cat.slug || cat.name || cat.id || "");
         return `<li><a href="/category/${encodeURIComponent(cSlug)}">${escapeHtmlText(cat.name || cSlug)}</a></li>`;
       });
@@ -933,7 +967,7 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
             ? `<ul>${groupLinks.join("")}</ul>`
             : `<p>Not enough active communities are currently listed in this collection.</p>`,
           relatedCatLinks.length > 0
-            ? `<section><h2>Explore Active Categories</h2><ul>${relatedCatLinks.join("")}</ul></section>`
+            ? `<section><h2>Categories with Active Groups</h2><ul>${relatedCatLinks.join("")}</ul></section>`
             : "",
           renderNavFooterLinks(siteName),
         ]
@@ -1238,11 +1272,14 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
     page: pageSeo,
     runtimeOrigin: canonicalBase,
     envOrigin: input.envOrigin || undefined,
+    envGoogleSiteVerification: input.envGoogleSiteVerification || undefined,
   });
 
+  const sensitiveReferrer = isSensitiveReferrerPath(route.cleanPath);
   const headers: Record<string, string> = {
     "Content-Type": "text/html; charset=utf-8",
     Vary: "Accept",
+    ...buildDocumentSecurityHeaders({ sensitiveReferrer }),
   };
 
   if (status === 404 || route.kind === "private" || head.robots !== "index, follow") {
@@ -1258,7 +1295,7 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
   }
 
   let referrerPolicy: string | undefined;
-  if (isSensitiveReferrerPath(route.cleanPath)) {
+  if (sensitiveReferrer) {
     referrerPolicy = "no-referrer";
     headers["Referrer-Policy"] = "no-referrer";
   }

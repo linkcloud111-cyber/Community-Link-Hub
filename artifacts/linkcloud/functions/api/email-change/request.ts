@@ -208,6 +208,16 @@ export async function onRequestPost(context: {
         firestoreSetDoc(`emailChangeRequests/${requestId}`, { status: "cancelled", updatedAt: Date.now() }, env),
         firestoreSetDoc(`users/${uid}/emailChanges/active`, { status: "CANCELLED", updatedAt: Date.now() }, env),
       ]);
+      if (mailResult.reason === "provider_blocked") {
+        return errorResponse(
+          "Email delivery is currently paused by the email provider. Please try again later.",
+          503,
+          { reason: mailResult.reason },
+          {},
+          request,
+          env
+        );
+      }
       if (mailResult.reason === "not_configured" || mailResult.reason === "provider_off") {
         return errorResponse(
           "Email delivery service is not configured or disabled on the server.",

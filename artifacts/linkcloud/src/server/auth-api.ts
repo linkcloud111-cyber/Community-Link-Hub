@@ -1154,6 +1154,12 @@ export async function handleAuthMobilePasswordLogin(
     return;
   }
 
+  const phoneIpKey = `${clientIp}:${detected.normalized.toLowerCase()}`;
+  if (isMobileRateLimited(mobilePhoneIpRateLimitMap, phoneIpKey, MOBILE_PHONE_MAX, MOBILE_PHONE_WINDOW_MS)) {
+    sendJson(res, { success: false, error: "Too many login attempts for this account. Please try again later." }, 429);
+    return;
+  }
+
   const app = getFirebaseAdminApp();
   const webApiKey = resolveFirebaseWebApiKey();
   if (!app || !webApiKey) {

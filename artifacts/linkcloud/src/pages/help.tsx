@@ -183,6 +183,7 @@ export default function HelpPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search help articles"
             placeholder="Search help articles, categories, or step guides..."
             className="w-full pl-12 pr-4 py-3.5 bg-card border border-border/80 rounded-2xl text-sm focus:ring-2 focus:ring-primary outline-none transition shadow-sm"
           />
@@ -292,7 +293,7 @@ export default function HelpPage() {
       ) : null}
 
       <div className="bg-card border border-border/80 rounded-3xl p-8 text-center space-y-4">
-        <h3 className="text-xl font-bold">Need Personal Assistance?</h3>
+        <h2 className="text-xl font-bold">Need Personal Assistance?</h2>
         <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
           Our support desk is ready to answer your questions and assist with community listings.
         </p>

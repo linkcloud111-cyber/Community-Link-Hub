@@ -81,16 +81,27 @@ async function handleUpdateSettings(context: {
       updatedByEmail: auth.email,
     };
 
+    const prevSettings = await firestoreGetDoc("settings/site", env).catch(() => null);
+    const prevProvider = String(prevSettings?.emailProvider || "resend").toLowerCase();
+    const nextProvider =
+      typeof (validation.sanitized as any).emailProvider === "string"
+        ? String((validation.sanitized as any).emailProvider).toLowerCase()
+        : prevProvider;
+
     // 1. Update settings/site (merge: true preserves any legacy compatibility fields)
     await firestoreSetDoc("settings/site", updatePayload, env, true);
 
-    // 2. Append audit log
+    // 2. Append audit log (explicit action when email provider transitions)
+    const providerChanged = prevProvider !== nextProvider;
     const auditId = `audit_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
     await firestoreSetDoc(
       `audit_logs/${auditId}`,
       {
-        action: "Settings Changed",
-        details: "Updated platform settings & global SEO configuration via Webmaster API",
+        action: providerChanged ? "EMAIL_PROVIDER_CHANGED" : "Settings Changed",
+        details: providerChanged
+          ? `Email provider changed from ${prevProvider} to ${nextProvider} via Webmaster API`
+          : "Updated platform settings & global SEO configuration via Webmaster API",
+        ...(providerChanged ? { previousProvider: prevProvider, newProvider: nextProvider } : {}),
         adminUid: auth.uid || "webmaster",
         adminEmail: resolveWebmasterActorEmail(auth.email),
         actorUid: auth.uid || "webmaster",

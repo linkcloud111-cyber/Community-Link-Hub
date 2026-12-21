@@ -155,12 +155,36 @@ if (!resolved.config) {
   try {
     app = isNewApp ? initializeApp(resolved.config) : getApps()[0];
 
+    // Check whether this visitor already has a stored session or is visiting an auth/account route.
+    // On first-time anonymous public page loads, omitting popupRedirectResolver prevents eager
+    // injection of the cross-origin /__/auth/iframe; signInWithPopup passes the resolver on demand.
+    const hasStoredSession = (() => {
+      if (typeof window === "undefined") return false;
+      try {
+        for (let i = 0; i < window.localStorage.length; i++) {
+          const k = window.localStorage.key(i) || "";
+          if (k.startsWith("firebase:authUser:")) return true;
+        }
+        for (let i = 0; i < window.sessionStorage.length; i++) {
+          const k = window.sessionStorage.key(i) || "";
+          if (k.startsWith("firebase:authUser:")) return true;
+        }
+      } catch {}
+      return false;
+    })();
+    const isAuthRoute = (() => {
+      if (typeof window === "undefined") return false;
+      const p = window.location.pathname || "/";
+      return /^\/(?:login|register|webmaster|admin|dashboard|submit|verify-email|acctmgmt|email-action|verify-handler|reset-password)(?:\/|$)/.test(p);
+    })();
+    const shouldAttachEagerResolver = hasStoredSession || isAuthRoute;
+
     // Initialize Auth using localStorage & inMemory persistence explicitly (avoiding IndexedDB closing/hidden in iframe)
     if (isNewApp) {
       try {
         auth = initializeAuth(app, {
           persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
-          popupRedirectResolver: browserPopupRedirectResolver,
+          ...(shouldAttachEagerResolver ? { popupRedirectResolver: browserPopupRedirectResolver } : {}),
         });
       } catch {
         auth = getAuth(app);
@@ -171,7 +195,7 @@ if (!resolved.config) {
       } catch {
         auth = initializeAuth(app, {
           persistence: [browserLocalPersistence, browserSessionPersistence, inMemoryPersistence],
-          popupRedirectResolver: browserPopupRedirectResolver,
+          ...(shouldAttachEagerResolver ? { popupRedirectResolver: browserPopupRedirectResolver } : {}),
         });
       }
     }

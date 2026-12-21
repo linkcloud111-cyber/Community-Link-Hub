@@ -16,6 +16,7 @@ import {
   groupMatchesState,
   isApprovedPublicActiveGroup,
   isTaxonomyLandingIndexable,
+  rankActiveCategoriesByGroupCount,
   slugifySeoSegment,
 } from "@/lib/seo-builder";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
@@ -244,7 +245,6 @@ export default function DirectoryLanding({ kind }: { kind: DirectoryLandingKind 
 
   usePageSEO({
     title: pageTitle,
-    subtitle: isUnavailable ? undefined : `${siteName} Directory`,
     description: pageDescription,
     canonicalPath: isUnavailable ? "/groups" : canonicalPath,
     noIndex: !indexable,
@@ -364,40 +364,70 @@ export default function DirectoryLanding({ kind }: { kind: DirectoryLandingKind 
         </>
       )}
 
-      {/* Clean internal navigation to active categories & platforms */}
-      <section className="pt-6 border-t border-border space-y-4">
-        <h2 className="text-base font-bold text-foreground">
-          {kind === "category" ? "Other Active Categories" : "Explore Active Categories & Platforms"}
-        </h2>
-        <div className="flex flex-wrap gap-2">
-          {activeCategories.slice(0, 10).map((cat) => {
-            const catSlug = slugifySeoSegment(cat.slug || cat.name || cat.id);
-            if (!catSlug) return null;
-            return (
-              <Link
-                key={cat.id}
-                href={`/category/${encodeURIComponent(catSlug)}`}
-                className="px-3 py-1.5 rounded-lg bg-card border border-border hover:border-primary/40 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-              >
-                {cat.name}
-              </Link>
-            );
-          })}
-          {activePlatforms.slice(0, 5).map((plat) => {
-            const platSlug = slugifySeoSegment(plat.slug || plat.name || plat.id);
-            if (!platSlug) return null;
-            return (
-              <Link
-                key={plat.id}
-                href={`/platform/${encodeURIComponent(platSlug)}`}
-                className="px-3 py-1.5 rounded-lg bg-card border border-border hover:border-primary/40 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
-              >
-                {plat.name}
-              </Link>
-            );
-          })}
-        </div>
-      </section>
+      {/* Clean internal navigation to categories with approved active groups */}
+      {(() => {
+        const rankedRelatedCategories = rankActiveCategoriesByGroupCount(
+          activeCategories,
+          allApproved,
+          {
+            disabledStateSet: disabledSets.disabledStateSet,
+            disabledDistrictSet: disabledSets.disabledDistrictSet,
+            disabledCitySet: disabledSets.disabledCitySet,
+            limit: 10,
+          }
+        );
+        const visiblePlatforms = activePlatforms.filter((plat) =>
+          allApproved.some(
+            (g) =>
+              isApprovedPublicActiveGroup(
+                g,
+                disabledSets.disabledStateSet,
+                disabledSets.disabledDistrictSet,
+                disabledSets.disabledCitySet
+              ) && groupMatchesPlatform(g, plat)
+          )
+        );
+        if (rankedRelatedCategories.length === 0 && visiblePlatforms.length === 0) {
+          return null;
+        }
+        return (
+          <section className="pt-6 border-t border-border space-y-4">
+            <h2 className="text-base font-bold text-foreground">
+              {kind === "category"
+                ? "Other Categories with Active Groups"
+                : "Categories & Platforms with Active Groups"}
+            </h2>
+            <div className="flex flex-wrap gap-2">
+              {rankedRelatedCategories.map(({ category: cat }) => {
+                const catSlug = slugifySeoSegment(cat.slug || cat.name || cat.id);
+                if (!catSlug) return null;
+                return (
+                  <Link
+                    key={cat.id}
+                    href={`/category/${encodeURIComponent(catSlug)}`}
+                    className="px-3 py-1.5 rounded-lg bg-card border border-border hover:border-primary/40 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {cat.name}
+                  </Link>
+                );
+              })}
+              {visiblePlatforms.slice(0, 5).map((plat) => {
+                const platSlug = slugifySeoSegment(plat.slug || plat.name || plat.id);
+                if (!platSlug) return null;
+                return (
+                  <Link
+                    key={plat.id}
+                    href={`/platform/${encodeURIComponent(platSlug)}`}
+                    className="px-3 py-1.5 rounded-lg bg-card border border-border hover:border-primary/40 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
+                  >
+                    {plat.name}
+                  </Link>
+                );
+              })}
+            </div>
+          </section>
+        );
+      })()}
     </div>
   );
 }

@@ -29,7 +29,7 @@ export function EmptyState({
         {icon || <FolderSearch className="w-6 h-6" />}
       </div>
       <div className="max-w-md space-y-1.5">
-        <h3 className="text-lg font-bold text-foreground tracking-tight">{title}</h3>
+        <h2 className="text-lg font-bold text-foreground tracking-tight">{title}</h2>
         <p className="text-sm text-muted-foreground leading-relaxed">{description}</p>
       </div>
       {actionLabel && (

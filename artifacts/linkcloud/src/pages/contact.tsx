@@ -410,10 +410,11 @@ export default function ContactPage() {
 
                 {/* Email Address */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                  <label htmlFor="contact-email" className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
                     <Mail className="w-3.5 h-3.5 text-primary" /> Email Address *
                   </label>
                   <input
+                    id="contact-email"
                     type="email"
                     required
                     maxLength={150}
@@ -441,10 +442,11 @@ export default function ContactPage() {
 
                 {/* Subject */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
+                  <label htmlFor="contact-subject" className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
                     <MessageSquare className="w-3.5 h-3.5 text-primary" /> Subject *
                   </label>
                   <input
+                    id="contact-subject"
                     type="text"
                     required
                     value={subject}
@@ -459,10 +461,11 @@ export default function ContactPage() {
 
               {/* Message */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-foreground uppercase tracking-wider">
+                <label htmlFor="contact-message" className="text-xs font-bold text-foreground uppercase tracking-wider">
                   Message Content *
                 </label>
                 <textarea
+                  id="contact-message"
                   required
                   rows={5}
                   value={message}

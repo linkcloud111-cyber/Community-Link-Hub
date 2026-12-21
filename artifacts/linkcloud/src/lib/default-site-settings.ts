@@ -121,8 +121,7 @@ export const DEFAULT_SITE_SETTINGS: SiteSettings = {
   metaTitle: "LinkCloud — Indian Community Link Directory",
   metaDescription:
     "Discover and join moderated WhatsApp groups, Telegram channels, Discord servers, and online communities across India.",
-  metaKeywords:
-    "whatsapp groups india, telegram channels india, discord servers india, linkcloud, indian communities",
+  metaKeywords: "",
   canonicalUrl: "",
   ogTitle: "",
   ogDescription: "",

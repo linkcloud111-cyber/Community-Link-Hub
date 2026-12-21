@@ -1,0 +1,17 @@
+# LinkCloud
+
+> LinkCloud is a public directory for discovering moderated WhatsApp, Telegram, Discord, and regional communities across India by topic and location.
+
+## Main Pages
+
+- [Browse Communities](https://community-link-hub.pages.dev/groups): Search and filter approved public communities by platform, category, language, and location.
+- [Submit a Community](https://community-link-hub.pages.dev/submit): Submit a public community link for moderation review.
+- [About LinkCloud](https://community-link-hub.pages.dev/about): Overview of the directory, moderation model, and supported platforms.
+- [FAQ](https://community-link-hub.pages.dev/faq): Frequently asked questions about finding, submitting, and reporting groups.
+- [Help Center](https://community-link-hub.pages.dev/help): Guides for using the directory and managing community listings.
+- [Contact](https://community-link-hub.pages.dev/contact): Reach the LinkCloud webmaster desk for support or listing inquiries.
+
+## Machine-Readable Endpoints
+
+- [XML Sitemap](https://community-link-hub.pages.dev/sitemap.xml): Canonical list of indexable public pages and active communities.
+- [Robots Policy](https://community-link-hub.pages.dev/robots.txt): Crawler access rules for this site.

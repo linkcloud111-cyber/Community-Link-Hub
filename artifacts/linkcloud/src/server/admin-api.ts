@@ -1432,12 +1432,67 @@ export async function handleAdminReadinessRequest(
     return;
   }
 
+  const readiness = evaluateServerReadiness(process.env);
+  try {
+    const app = getFirebaseAdminApp();
+    if (app) {
+      const firestore = getFirestore(app);
+      const [settingsSnap, healthSnap] = await Promise.all([
+        firestore.collection("settings").doc("site").get().catch(() => null),
+        firestore.doc("mail_state/provider_health").get().catch(() => null),
+      ]);
+      const siteData = settingsSnap?.exists ? settingsSnap.data() : null;
+      const healthData = healthSnap?.exists ? healthSnap.data() : null;
+      const settingsToken =
+        typeof siteData?.googleSiteVerification === "string"
+          ? siteData.googleSiteVerification.trim()
+          : "";
+      const envToken =
+        typeof process.env.GOOGLE_SITE_VERIFICATION === "string"
+          ? process.env.GOOGLE_SITE_VERIFICATION.trim()
+          : "";
+      readiness.verification = {
+        settingsConfigured: settingsToken.length > 0,
+        settingsMasked:
+          settingsToken.length > 4
+            ? `${settingsToken.slice(0, 4)}••••`
+            : settingsToken.length > 0
+            ? "••••"
+            : "",
+        envConfigured: envToken.length > 0,
+        edgeEmits: settingsToken.length > 0 || envToken.length > 0,
+        source: settingsToken.length > 0 ? "settings" : envToken.length > 0 ? "env" : "none",
+      };
+      if (
+        healthData &&
+        (healthData.state === "healthy" || healthData.state === "provider_blocked")
+      ) {
+        readiness.providerHealth = {
+          state: healthData.state,
+          provider:
+            healthData.provider === "resend" ||
+            healthData.provider === "mailjet" ||
+            healthData.provider === "off"
+              ? healthData.provider
+              : "resend",
+          reason: typeof healthData.reason === "string" ? healthData.reason : "",
+          since: typeof healthData.since === "string" ? healthData.since : null,
+          updatedAt: typeof healthData.updatedAt === "string" ? healthData.updatedAt : "",
+        };
+      } else {
+        readiness.providerHealth = null;
+      }
+    }
+  } catch {
+    // Non-fatal: return env-only readiness if Firestore unavailable
+  }
+
   res.setHeader("Cache-Control", "no-store");
   sendJson(
     res,
     {
       success: true,
-      readiness: evaluateServerReadiness(process.env),
+      readiness,
       timestamp: new Date().toISOString(),
     },
     200,
@@ -2148,18 +2203,29 @@ export async function handleAdminSettingsUpdateRequest(
       updatedByEmail: authResult.email,
     };
 
+    const siteSettingsRef = firestore.collection("settings").doc("site");
+    const prevSnap = await siteSettingsRef.get().catch(() => null);
+    const prevProvider = String(prevSnap?.data()?.emailProvider || "resend").toLowerCase();
+    const nextProvider =
+      typeof (validation.sanitized as any).emailProvider === "string"
+        ? String((validation.sanitized as any).emailProvider).toLowerCase()
+        : prevProvider;
+    const providerChanged = prevProvider !== nextProvider;
+
     // Atomic batch write: settings/site (merge preserves legacy compatibility fields) and audit_logs
     const batch = firestore.batch();
 
     // 1. settings/site
-    const siteSettingsRef = firestore.collection("settings").doc("site");
     batch.set(siteSettingsRef, updatePayload, { merge: true });
 
-    // 2. Append tamper-proof audit log
+    // 2. Append tamper-proof audit log (explicit action on emailProvider change)
     const auditRef = firestore.collection("audit_logs").doc();
     batch.set(auditRef, {
-      action: "Settings Changed",
-      details: "Updated platform settings & global SEO configuration via Webmaster API",
+      action: providerChanged ? "EMAIL_PROVIDER_CHANGED" : "Settings Changed",
+      details: providerChanged
+        ? `Email provider changed from ${prevProvider} to ${nextProvider} via Webmaster API`
+        : "Updated platform settings & global SEO configuration via Webmaster API",
+      ...(providerChanged ? { previousProvider: prevProvider, newProvider: nextProvider } : {}),
       adminUid: authResult.uid || "webmaster",
       adminEmail: resolveWebmasterActorEmail(authResult.email),
       actorUid: authResult.uid || "webmaster",

@@ -205,6 +205,7 @@ export default function FAQPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
+            aria-label="Search frequently asked questions"
             placeholder="Search questions or keywords..."
             className="w-full pl-12 pr-4 py-3.5 bg-card border border-border/80 rounded-2xl text-sm focus:ring-2 focus:ring-primary outline-none transition shadow-sm"
           />
@@ -314,7 +315,7 @@ export default function FAQPage() {
 
       {/* Contact Card */}
       <div className="bg-card border border-border/80 rounded-3xl p-6 sm:p-8 text-center space-y-4">
-        <h3 className="text-lg font-bold">Still have questions?</h3>
+        <h2 className="text-lg font-bold">Still have questions?</h2>
         <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
           If you couldn't find the answer to your question, feel free to contact our webmaster support desk.
         </p>

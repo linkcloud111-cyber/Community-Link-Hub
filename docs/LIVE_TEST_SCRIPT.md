@@ -63,3 +63,13 @@ If any step fails, send back:
 | C5 | Email Self-Check Table | `/webmaster/settings` → **Email** → inspect **Email self-check** table → click **Send test** on a custom template | Firebase-native rows say `"sent by Firebase, status not visible here"`. Custom row sends test to your own webmaster inbox and updates status (`accepted` / `delivered` / `bounced` / `failed` / `skipped`) | Selected custom template (**Custom relay**) | Check webmaster Inbox + Spam |
 | C6 | Deploy Update Banner | Keep a tab open across a new Cloudflare Pages deploy, then focus the tab (or wait 3 min) | Non-blocking **"Update available. Refresh"** bar appears without wiping an open form | None | N/A |
 | C7 | GSC 2-Hop Check | Open `https://community-link-hub.pages.dev/google5e0c132c682138aa.html` | Redirects `308` → `/google5e0c132c682138aa`, returns HTTP `200` with exact line `google-site-verification: google5e0c132c682138aa.html` | None | N/A |
+
+---
+
+## Pack T Live Owner Checks (After Deployment)
+
+1. **Selected vs Effective Submission Mode (T1):** Open **Settings > System & Submissions**. Confirm the readout shows **Selected**, **Effective now**, and (if Turnstile keys are absent) the reason plus the link jumping to `#environment-readiness-checklist`. Verify `/submit`, navbar, footer, and home CTA stay neutral for guests with no error wording.
+2. **Email Provider Blocked (`provider_blocked`) (T2):** If a provider ever returns `401`/`403` or a blocked/suspended message, verify the red banner appears in **Settings > Email & Quotas** and the **Environment Readiness Checklist**, optional mail logs `skipped_blocked` (`provider_blocked`), email-change returns a friendly `503` (never fake `200`), switching provider opens a confirmation dialog and logs `EMAIL_PROVIDER_CHANGED` in **Audit Log**, and sending a successful test email clears the banner.
+3. **Content Check & `metaKeywords` (T3):** In **Settings > General** and **Settings > SEO**, review any non-blocking **Content check** suggestions (nothing is auto-edited). When `metaKeywords` is empty, inspect page source to confirm zero `<meta name="keywords">` tag is emitted.
+4. **Category Rankings & Hub Titles (T4):** On `/` and hub pages (`/platform/...`, `/category/...`), confirm only categories with `>= 1` approved group are listed (ranked descending; empty section hidden when none) and `<title>` mentions the brand name at most once.
+5. **Google Verification Readiness (T5):** In **Settings > SEO**, confirm saved token is masked (first 4 characters + `••••`), edge emission source reads `settings` / `env` / `none`, and page source contains exactly one `<meta name="google-site-verification">` tag.

@@ -4,6 +4,7 @@ import { SiWhatsapp } from "react-icons/si";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
+import { buildResponsiveCloudinaryImageProps } from "@/lib/cloudinary";
 import { PlatformIcon } from "@/components/platform-icon";
 import { OfficialChannelsBlock } from "@/components/OfficialChannelsBlock";
 import { usePublishedExplorePages } from "@/lib/cms-client";
@@ -74,10 +75,8 @@ export default function Footer() {
               <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
                 {settings?.logoUrl ? (
                   <img
-                    src={settings.logoUrl}
+                    {...buildResponsiveCloudinaryImageProps(settings.logoUrl, 20, 20, { mode: "limit", sizes: "20px" })}
                     alt={siteName}
-                    width={20}
-                    height={20}
                     loading="lazy"
                     decoding="async"
                     className="w-5 h-5 rounded object-contain"

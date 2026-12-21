@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import type { Group } from "@/lib/types";
 import { incrementJoinCount } from "@/lib/firestore";
+import { buildResponsiveCloudinaryImageProps } from "@/lib/cloudinary";
 import { PlatformIcon } from "@/components/platform-icon";
 import { CategoryIcon } from "@/components/category-icon";
 import { getPlatformVisual, getCategoryVisual } from "@/lib/taxonomy-visuals";
@@ -107,10 +108,8 @@ export default function GroupCard({ group, delay: _delay = 0 }: GroupCardProps) 
               <div className="relative w-14 h-14 rounded-2xl overflow-hidden bg-muted flex-shrink-0 flex items-center justify-center border border-border shadow-sm">
                 {!imageError && group.logoUrl ? (
                   <img
-                    src={group.logoUrl}
+                    {...buildResponsiveCloudinaryImageProps(group.logoUrl, 56, 56, { sizes: "56px" })}
                     alt={group.name}
-                    width={56}
-                    height={56}
                     loading="lazy"
                     decoding="async"
                     className="w-full h-full object-cover"

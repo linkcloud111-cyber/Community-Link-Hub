@@ -5258,6 +5258,13 @@ export interface AdminMailStatusResponse {
   queueCount: number;
   recentLogs: MailLog[];
   webhooks?: Record<MailWebhookProvider, ProviderWebhookStatus>;
+  providerHealth?: {
+    state: "healthy" | "provider_blocked";
+    provider: "resend" | "mailjet" | "off";
+    reason: string;
+    since: string | null;
+    updatedAt: string;
+  } | null;
   timestamp?: string;
 }
 

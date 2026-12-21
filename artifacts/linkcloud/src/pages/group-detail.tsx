@@ -13,6 +13,7 @@ import {
   type GroupOwnershipMetadata,
 } from "@/lib/firestore";
 import type { Group } from "@/lib/types";
+import { buildResponsiveCloudinaryImageProps } from "@/lib/cloudinary";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
@@ -452,10 +453,9 @@ export default function GroupDetail() {
               <div className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl overflow-hidden bg-muted border-2 border-border/80 shadow-md flex-shrink-0 flex items-center justify-center">
                 {group.logoUrl ? (
                   <img
-                    src={group.logoUrl}
+                    {...buildResponsiveCloudinaryImageProps(group.logoUrl, 112, 112, { sizes: "(min-width: 640px) 112px, 96px" })}
                     alt={group.name}
-                    width={112}
-                    height={112}
+                    fetchPriority="high"
                     decoding="async"
                     className="w-full h-full object-cover"
                     onError={(e) => {

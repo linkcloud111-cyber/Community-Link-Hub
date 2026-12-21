@@ -30,6 +30,7 @@ import {
 } from "@/lib/public-bootstrap";
 import GroupCard from "@/components/group-card";
 import SkeletonCard from "@/components/skeleton-card";
+import { buildResponsiveCloudinaryImageProps } from "@/lib/cloudinary";
 import { PlatformIcon } from "@/components/platform-icon";
 import { CategoryIcon } from "@/components/category-icon";
 import { getPlatformVisual, getCategoryVisual } from "@/lib/taxonomy-visuals";
@@ -50,7 +51,7 @@ import {
 } from "lucide-react";
 import { buildHomePageJsonLd, usePageSEO } from "@/lib/page-meta";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
-import { slugifySeoSegment } from "@/lib/seo-builder";
+import { rankActiveCategoriesByGroupCount, slugifySeoSegment } from "@/lib/seo-builder";
 import { getSubmissionNavTarget } from "@/lib/submission-availability";
 
 
@@ -291,13 +292,15 @@ export default function Home() {
   const isSearchEnabled = settings?.searchEnabled !== false;
   const isPublicDirectoryVisible = settings?.publicDirectoryEnabled !== false || isWebmaster;
 
-  // Sort Top Categories by groupCount desc, then displayOrder asc
+  // Show only active categories with >= 1 approved group, ranked by real count desc
   const sortedCategories = useMemo(() => {
-    return [...categories].sort((a, b) => {
-      const countDiff = (b.groupCount ?? 0) - (a.groupCount ?? 0);
-      if (countDiff !== 0) return countDiff;
-      return (a.displayOrder ?? 0) - (b.displayOrder ?? 0);
-    });
+    return rankActiveCategoriesByGroupCount(categories, [], {
+      useCategoryGroupCountFallback: true,
+      limit: 12,
+    }).map((entry) => ({
+      ...entry.category,
+      groupCount: entry.groupCount,
+    }));
   }, [categories]);
 
   // Handle instant autocomplete suggestions
@@ -461,7 +464,7 @@ export default function Home() {
                 heroCopy.headline
               ) : (
                 <>
-                  <span className="sr-only">{settings?.siteName || "LinkCloud"}</span>
+                  <span className="sr-only">{heroCopy.headline || settings?.siteName || "LinkCloud"}</span>
                   <span
                     aria-hidden="true"
                     className="block h-10 sm:h-14 w-4/5 mx-auto rounded-xl skeleton-shimmer"
@@ -534,10 +537,8 @@ export default function Home() {
                           >
                             {g.logoUrl ? (
                               <img
-                                src={g.logoUrl}
+                                {...buildResponsiveCloudinaryImageProps(g.logoUrl, 36, 36, { sizes: "36px" })}
                                 alt={g.name}
-                                width={36}
-                                height={36}
                                 loading="lazy"
                                 decoding="async"
                                 className="w-9 h-9 rounded-xl object-cover border border-border flex-shrink-0"
@@ -713,9 +714,9 @@ export default function Home() {
             <div className="min-w-0">
               <h2 className="text-xl font-bold tracking-tight flex items-center gap-2 text-foreground">
                 <Compass className="w-5 h-5 text-primary shrink-0" />
-                <span>Explore Top Categories</span>
+                <span>Categories with Active Groups</span>
               </h2>
-              <p className="text-xs text-muted-foreground">Discover groups by topic and interest</p>
+              <p className="text-xs text-muted-foreground">Ranked by approved community count</p>
             </div>
             <Link
               href="/groups"

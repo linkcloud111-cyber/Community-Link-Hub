@@ -325,6 +325,7 @@ export function resolveDocumentHeadMetadata(params: {
   page?: SEOProps | null;
   runtimeOrigin?: string;
   envOrigin?: string;
+  envGoogleSiteVerification?: string;
 }): ResolvedDocumentHead {
   const { location, settings, page, runtimeOrigin } = params;
   const rawPath = (location || "/").split("?")[0].split("#")[0] || "/";
@@ -336,9 +337,7 @@ export function resolveDocumentHeadMetadata(params: {
     normalizeMetaDescription(settings?.metaDescription, 155) ||
     normalizeMetaDescription(settings?.siteDescription, 155) ||
     "Discover moderated WhatsApp, Telegram, Discord, and regional communities across India by topic and location.";
-  const defaultKeywords =
-    settings?.metaKeywords?.trim() ||
-    "WhatsApp groups, Telegram channels, Discord servers, India group links";
+  const defaultKeywords = settings?.metaKeywords?.trim() || "";
 
   const envOrigin =
     params.envOrigin ||
@@ -357,12 +356,15 @@ export function resolveDocumentHeadMetadata(params: {
   // 1. Document <title>
   const pageTitleInput = page?.title?.trim();
   const pageSubtitleInput = page?.subtitle?.trim();
+  const siteNameLower = siteName.toLowerCase();
   let pageTitle = siteName;
   if (pageTitleInput) {
-    if (pageTitleInput.includes(siteName)) {
+    if (pageTitleInput.toLowerCase().includes(siteNameLower)) {
       pageTitle = pageTitleInput;
     } else if (pageSubtitleInput) {
-      pageTitle = `${pageTitleInput} — ${pageSubtitleInput} | ${siteName}`;
+      pageTitle = pageSubtitleInput.toLowerCase().includes(siteNameLower)
+        ? `${pageTitleInput} — ${pageSubtitleInput}`
+        : `${pageTitleInput} — ${pageSubtitleInput} | ${siteName}`;
     } else {
       pageTitle = `${pageTitleInput} — ${siteName}`;
     }
@@ -372,7 +374,7 @@ export function resolveDocumentHeadMetadata(params: {
     pageTitle = `${siteName} — ${settings.siteTagline.trim()}`;
   }
 
-  // 2. Meta Description & Keywords (collapsed whitespace + word-boundary truncation)
+  // 2. Meta Description & Keywords (collapsed whitespace + word-boundary truncation; empty keywords stay omitted)
   const finalDesc = normalizeMetaDescription(page?.description, 155) || defaultDesc;
   const finalKeywords = (page?.keywords || defaultKeywords).replace(/\s+/g, " ").trim();
 
@@ -532,7 +534,11 @@ export function resolveDocumentHeadMetadata(params: {
     twitterTitle: resolvedTwitterTitle,
     twitterDescription: resolvedTwitterDesc,
     twitterImage: resolvedTwitterImage,
-    googleSiteVerification: (settings?.googleSiteVerification || "").trim(),
+    googleSiteVerification: (
+      settings?.googleSiteVerification ||
+      params.envGoogleSiteVerification ||
+      ""
+    ).trim(),
     globalJsonLd,
     pageJsonLd: page?.jsonLd,
   };

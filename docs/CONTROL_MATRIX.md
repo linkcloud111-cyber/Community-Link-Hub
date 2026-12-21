@@ -158,7 +158,7 @@ Defined in `artifacts/linkcloud/src/components/dashboard/DashboardSidebar.tsx`:
 | :--- | :--- | :--- | :--- | :--- |
 | `metaTitle` | `seo` | `"LinkCloud — India's Verified Community Link Directory"` | Tier 2 | Default `<title>` (client + Edge SSR) |
 | `metaDescription` | `seo` | *(directory summary)* | Tier 2 | Default `<meta name="description">` |
-| `metaKeywords` | `seo` | *(comma-separated keywords)* | Tier 2 | Default `<meta name="keywords">` |
+| `metaKeywords` | `seo` | `""` | Tier 2 | Optional `<meta name="keywords">`; omitted completely when empty (Content check warns when non-empty) |
 | `canonicalUrl` | `seo` | `""` | Tier 3 (Protected) | Optional verified canonical origin (legacy `linkcloud.in` rejected unless actively hosted there) |
 | `ogTitle` | `seo` | `""` | Tier 2 | Optional `og:title` override; blank inherits `metaTitle` / page `<title>` |
 | `ogDescription` | `seo` | `""` | Tier 2 | Optional `og:description` override; blank inherits `metaDescription` / page description |

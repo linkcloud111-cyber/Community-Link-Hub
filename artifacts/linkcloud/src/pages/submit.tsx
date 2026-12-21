@@ -194,11 +194,18 @@ export default function Submit() {
     toast.info("Your saved submission draft has been restored.");
   }, [submitted]);
 
+  const effectiveTurnstileReady =
+    turnstileStatus === "ready" ? true : turnstileStatus === "loading" ? null : false;
+  const submissionAvailability = resolveSubmissionAvailability(
+    submissionMode,
+    effectiveTurnstileReady
+  );
+
   useEffect(() => {
     if (
       !authLoading &&
       !modeLoading &&
-      submissionMode === "signin" &&
+      submissionAvailability === "signin" &&
       !user &&
       !sessionExpiredOpen
     ) {
@@ -213,7 +220,7 @@ export default function Submit() {
   }, [
     authLoading,
     modeLoading,
-    submissionMode,
+    submissionAvailability,
     user,
     sessionExpiredOpen,
     form,
@@ -689,7 +696,7 @@ export default function Submit() {
   const isAdminActor = Boolean(isWebmaster || profile?.role === "webmaster");
 
   // Closed Mode (Webmaster can always add groups)
-  if (submissionMode === "closed" && !isAdminActor) {
+  if (submissionAvailability === "closed" && !isAdminActor) {
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
         <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20 shadow-lg">
@@ -713,7 +720,7 @@ export default function Submit() {
   }
 
   // Sign-In Required Mode: signed-out visitors redirect to /login?redirect=/submit
-  if (submissionMode === "signin" && !user) {
+  if (submissionAvailability === "signin" && !user) {
     const signInCopy = SUBMISSION_AVAILABILITY_COPY.signin;
     return (
       <div className="max-w-xl mx-auto py-20 px-4 text-center space-y-5">
@@ -743,13 +750,9 @@ export default function Submit() {
   }
 
   // Public-Unconfigured: never render the visitor quick-submit form or CTA; show normal sign-in/register path
-  const currentAvailability = resolveSubmissionAvailability(
-    submissionMode,
-    turnstileStatus === "ready"
-  );
   if (
     isVisitorFlow &&
-    (currentAvailability === "public-unconfigured" ||
+    (submissionAvailability === "public-unconfigured" ||
       turnstileStatus === "unavailable" ||
       turnstileStatus === "error") &&
     turnstileStatus !== "loading"

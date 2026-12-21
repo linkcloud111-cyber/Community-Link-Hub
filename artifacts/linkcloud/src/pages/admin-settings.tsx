@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, lazy, Suspense, type SetStateAction } from "react";
+import { useState, useEffect, useCallback, useMemo, lazy, Suspense, type SetStateAction } from "react";
 import { useLocation } from "wouter";
 import {
   getAuditLogs,
@@ -58,7 +58,11 @@ import { PhoneInput } from "@/components/ui/phone-input";
 import CmsPagesManager from "@/components/cms/CmsPagesManager";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { SUBMISSION_AVAILABILITY_COPY } from "@/lib/submission-availability";
+import {
+  SUBMISSION_AVAILABILITY_COPY,
+  describeSubmissionModeState,
+} from "@/lib/submission-availability";
+import { scanStoredCopyForClaims } from "@/lib/content-check";
 import { DataRetentionPanel } from "@/components/admin/DataRetentionPanel";
 import { EmailSelfCheckTable } from "@/components/admin/EmailSelfCheckTable";
 import { OfficialChannelsBlock } from "@/components/OfficialChannelsBlock";
@@ -120,7 +124,11 @@ import {
   XCircle,
   Download,
 } from "lucide-react";
-import type { AdminReadinessReport } from "@/lib/readiness";
+import {
+  evaluateVerificationReadiness,
+  maskVerificationToken,
+  type AdminReadinessReport,
+} from "@/lib/readiness";
 import {
   RestoreDefaultSettingsDialog,
   type SettingsResetApiResponse,
@@ -321,6 +329,8 @@ export default function AdminSettings() {
     useState<SettingsResetApiResponse | null>(null);
   const [pendingSubmissionModeConfirm, setPendingSubmissionModeConfirm] =
     useState<"closed" | "public" | null>(null);
+  const [pendingEmailProviderConfirm, setPendingEmailProviderConfirm] =
+    useState<EmailProviderMode | null>(null);
   const [blockedEmailInput, setBlockedEmailInput] = useState("");
   const [turnstileConfigured, setTurnstileConfigured] = useState<boolean>(() =>
     Boolean((import.meta as any)?.env?.VITE_TURNSTILE_SITE_KEY)
@@ -331,6 +341,11 @@ export default function AdminSettings() {
   const [mediaUsageLoading, setMediaUsageLoading] = useState(false);
   const [mediaUsageError, setMediaUsageError] = useState<string | null>(null);
 
+  const contentCheckReport = useMemo(
+    () => scanStoredCopyForClaims(settings),
+    [settings]
+  );
+
   useEffect(() => {
     if (!hasUnsavedDraft) {
       setSettingsRaw(normalizeSiteSettings(liveSettings));
@@ -338,7 +353,14 @@ export default function AdminSettings() {
   }, [liveSettings, hasUnsavedDraft]);
 
   useEffect(() => {
-    if (tab !== "system" && tab !== "cloudinary" && tab !== "email") return;
+    if (
+      tab !== "system" &&
+      tab !== "cloudinary" &&
+      tab !== "email" &&
+      tab !== "seo"
+    ) {
+      return;
+    }
     let cancelled = false;
 
     const loadReadiness = async () => {
@@ -1230,6 +1252,45 @@ export default function AdminSettings() {
               {/* TAB 1: GENERAL BRANDING */}
               {tab === "general" && (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                  {contentCheckReport.hasWarnings && (
+                    <AdminCard
+                      compact
+                      className="lg:col-span-2 border-amber-500/35 bg-amber-500/5 space-y-2.5"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        <div className="space-y-1 min-w-0">
+                          <p className="text-sm font-semibold text-foreground">
+                            Content check (non-blocking)
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Some stored text contains claim words or legacy meta keywords. Values are not auto-edited — review below if you prefer neutral phrasing.
+                          </p>
+                        </div>
+                      </div>
+                      {contentCheckReport.findings.length > 0 && (
+                        <ul className="space-y-1.5 text-xs pl-6 list-disc text-muted-foreground">
+                          {contentCheckReport.findings.slice(0, 6).map((f) => (
+                            <li key={`${f.field}-${f.matchedPhrase}`}>
+                              <span className="font-semibold text-foreground">
+                                {f.label}
+                              </span>{" "}
+                              matched{" "}
+                              <code className="font-mono text-amber-800 dark:text-amber-300">
+                                {f.matchedPhrase}
+                              </code>
+                              : {f.suggestedReplacement}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {contentCheckReport.metaKeywordsWarning && (
+                        <p className="text-xs text-amber-800 dark:text-amber-300 pl-6">
+                          Meta Keywords is non-empty. Modern search engines ignore meta keywords — clear it in Settings &gt; SEO to stop emitting the tag.
+                        </p>
+                      )}
+                    </AdminCard>
+                  )}
                   <AdminCard className="space-y-4">
                     <AdminCardTitle
                       icon={Globe}
@@ -2240,6 +2301,47 @@ export default function AdminSettings() {
                     </div>
                   </AdminCard>
 
+                  {contentCheckReport.hasWarnings && (
+                    <AdminCard
+                      compact
+                      className="border-amber-500/35 bg-amber-500/5 space-y-2.5"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        <div className="space-y-1 min-w-0">
+                          <p className="text-sm font-semibold text-foreground">
+                            Content check (non-blocking)
+                          </p>
+                          <p className="text-xs text-muted-foreground">
+                            Review stored copy for unverifiable claims or legacy meta keywords. Nothing is changed automatically.
+                          </p>
+                        </div>
+                      </div>
+                      {contentCheckReport.findings.length > 0 && (
+                        <ul className="space-y-1.5 text-xs pl-6 list-disc text-muted-foreground">
+                          {contentCheckReport.findings.map((f) => (
+                            <li key={`${f.field}-${f.matchedPhrase}`}>
+                              <span className="font-semibold text-foreground">
+                                {f.label}
+                              </span>{" "}
+                              ({f.snippet}) — matched{" "}
+                              <code className="font-mono text-amber-800 dark:text-amber-300">
+                                {f.matchedPhrase}
+                              </code>
+                              . Suggestion: {f.suggestedReplacement}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {contentCheckReport.metaKeywordsWarning && (
+                        <p className="text-xs text-amber-800 dark:text-amber-300 pl-6">
+                          Meta Keywords is non-empty. Leaving it empty stops LinkCloud from emitting{" "}
+                          <code className="font-mono">&lt;meta name=&quot;keywords&quot;&gt;</code>.
+                        </p>
+                      )}
+                    </AdminCard>
+                  )}
+
                   <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
                     <AdminCard className="space-y-4">
                       <AdminCardTitle
@@ -2343,6 +2445,34 @@ export default function AdminSettings() {
                           maxLength={200}
                           className={ADMIN_INPUT_MONO_CLASS}
                         />
+                        {(() => {
+                          const localSaved = Boolean(settings.googleSiteVerification?.trim());
+                          const maskedSaved = maskVerificationToken(settings.googleSiteVerification);
+                          const serverVerify =
+                            readiness?.verification ||
+                            evaluateVerificationReadiness({
+                              settingsToken: settings.googleSiteVerification,
+                              envToken: "",
+                            });
+                          const effectiveEmits = localSaved || serverVerify.edgeEmits;
+                          const effectiveSource = localSaved
+                            ? "settings"
+                            : serverVerify.source;
+                          return (
+                            <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+                              <AdminBadge variant={localSaved ? "success" : "neutral"}>
+                                {localSaved
+                                  ? `Saved (${maskedSaved})`
+                                  : "Not saved in Settings"}
+                              </AdminBadge>
+                              <AdminBadge variant={effectiveEmits ? "primary" : "warning"}>
+                                {effectiveEmits
+                                  ? `Edge emits tag (source: ${effectiveSource})`
+                                  : "Edge does not emit tag yet"}
+                              </AdminBadge>
+                            </div>
+                          );
+                        })()}
                       </AdminField>
 
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border">
@@ -2638,6 +2768,7 @@ export default function AdminSettings() {
                       return (
                         <div className="col-span-full space-y-4">
                           {/* Server Readiness Checklist (booleans only) */}
+                          <div id="environment-readiness-checklist" className="scroll-mt-24">
                           <AdminCard className="p-4 sm:p-5 space-y-3">
                             <div className="flex flex-wrap items-center justify-between gap-2">
                               <div>
@@ -2654,6 +2785,23 @@ export default function AdminSettings() {
                                 </span>
                               )}
                             </div>
+
+                            {readiness?.providerHealth?.state === "provider_blocked" && (
+                              <div
+                                role="alert"
+                                className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3 flex items-start gap-2.5 text-xs text-rose-900 dark:text-rose-200"
+                              >
+                                <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                                <div className="space-y-0.5">
+                                  <p className="font-semibold">
+                                    Email provider blocked ({readiness.providerHealth.provider.toUpperCase()} — provider_blocked)
+                                  </p>
+                                  <p className="text-rose-800 dark:text-rose-300 leading-relaxed">
+                                    {readiness.providerHealth.reason || "Provider rejected requests with an auth or block error."} Contact the provider&apos;s support, or switch provider; Firebase verify and reset emails are not affected.
+                                  </p>
+                                </div>
+                              </div>
+                            )}
 
                             {readiness ? (
                               <div className="space-y-3">
@@ -2768,31 +2916,63 @@ export default function AdminSettings() {
                               </p>
                             )}
                           </AdminCard>
+                          </div>
 
                           <AdminCard className="p-4 sm:p-5 space-y-4">
-                            <div className="flex flex-wrap items-center justify-between gap-2">
-                              <div>
-                                <h4 className="text-sm font-semibold text-foreground">
-                                  Community Submission Mode
-                                </h4>
-                                <p className="text-xs text-muted-foreground mt-0.5">
-                                  Controls who can access /submit and whether Submit CTAs are shown publicly. Webmaster can always add groups.
-                                </p>
-                              </div>
-                              <AdminBadge
-                                variant={
-                                  activeSubmissionMode === "closed"
-                                    ? "warning"
-                                    : activeSubmissionMode === "public"
-                                    ? turnstileConfigured
-                                      ? "success"
-                                      : "danger"
-                                    : "primary"
-                                }
-                              >
-                                Active: {activeModeMeta.label}
-                              </AdminBadge>
-                            </div>
+                            {(() => {
+                              const modeState = describeSubmissionModeState(
+                                activeSubmissionMode,
+                                turnstileConfigured
+                              );
+                              return (
+                                <>
+                                  <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <div>
+                                      <h4 className="text-sm font-semibold text-foreground">
+                                        Community Submission Mode
+                                      </h4>
+                                      <p className="text-xs text-muted-foreground mt-0.5">
+                                        Controls who can access /submit and whether Submit CTAs are shown publicly. Webmaster can always add groups.
+                                      </p>
+                                    </div>
+                                    <AdminBadge
+                                      variant={
+                                        modeState.effectiveMode === "closed"
+                                          ? "warning"
+                                          : modeState.effectiveMode === "public"
+                                          ? "success"
+                                          : modeState.needsAttention
+                                          ? "danger"
+                                          : "primary"
+                                      }
+                                    >
+                                      Effective now: {modeState.effectiveLabel}
+                                    </AdminBadge>
+                                  </div>
+
+                                  <div className="rounded-xl border border-border bg-muted/30 p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                                    <p className="text-foreground leading-relaxed">
+                                      <span className="font-semibold">Selected:</span>{" "}
+                                      {modeState.selectedLabel}.{" "}
+                                      <span className="font-semibold">Effective now:</span>{" "}
+                                      {modeState.effectiveLabel}.{" "}
+                                      {modeState.needsAttention && (
+                                        <>
+                                          <span className="font-semibold">Reason:</span>{" "}
+                                          {modeState.reason}
+                                        </>
+                                      )}
+                                    </p>
+                                    <a
+                                      href="#environment-readiness-checklist"
+                                      className="font-semibold text-primary hover:underline whitespace-nowrap shrink-0"
+                                    >
+                                      View readiness checklist
+                                    </a>
+                                  </div>
+                                </>
+                              );
+                            })()}
 
                             {activeSubmissionMode === "public" && !turnstileConfigured && (
                               <div
@@ -3992,6 +4172,27 @@ export default function AdminSettings() {
                       }
                     />
 
+                    {readiness?.providerHealth?.state === "provider_blocked" && (
+                      <div
+                        role="alert"
+                        className="rounded-xl border border-rose-500/40 bg-rose-500/10 p-3.5 flex items-start gap-2.5 text-xs text-rose-900 dark:text-rose-200"
+                      >
+                        <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
+                        <div className="space-y-0.5">
+                          <p className="font-semibold">
+                            Email provider blocked ({readiness.providerHealth.provider.toUpperCase()} — provider_blocked)
+                          </p>
+                          <p className="text-rose-800 dark:text-rose-300 leading-relaxed">
+                            {readiness.providerHealth.reason || "Provider rejected delivery requests."}
+                            {readiness.providerHealth.since
+                              ? ` Since ${readiness.providerHealth.since}.`
+                              : ""}{" "}
+                            Contact the provider&apos;s support, or switch provider; Firebase verify and reset emails are not affected. A successful test email clears this status.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                       {(
                         [
@@ -4021,8 +4222,9 @@ export default function AdminSettings() {
                             key={opt.value}
                             type="button"
                             onClick={() => {
-                              setHasUnsavedDraft(true);
-                              setSettings((s) => ({ ...s, emailProvider: opt.value }));
+                              if (!selected) {
+                                setPendingEmailProviderConfirm(opt.value);
+                              }
                             }}
                             className={`text-left rounded-xl border p-4 transition-colors space-y-2 ${
                               selected
@@ -6169,6 +6371,35 @@ export default function AdminSettings() {
             submissionMode: "public",
           }));
           setPendingSubmissionModeConfirm(null);
+        }}
+      />
+      <ConfirmDialog
+        open={pendingEmailProviderConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingEmailProviderConfirm(null);
+        }}
+        title="Switch email provider?"
+        description={
+          pendingEmailProviderConfirm === "off"
+            ? "Setting transactional email to Off pauses all relay emails until re-enabled. Firebase verify and reset emails are not affected. Remember to Save Settings to apply and record this change in the audit log."
+            : `Switch transactional email provider from ${resolveEmailProvider(settings).toUpperCase()} to ${String(pendingEmailProviderConfirm || "").toUpperCase()}? Firebase verify and reset emails are not affected. Remember to Save Settings to apply and record this change in the audit log.`
+        }
+        confirmText={
+          pendingEmailProviderConfirm === "off"
+            ? "Set Provider to Off"
+            : `Switch to ${String(pendingEmailProviderConfirm || "").toUpperCase()}`
+        }
+        cancelText="Keep Current Provider"
+        variant="warning"
+        onConfirm={() => {
+          if (pendingEmailProviderConfirm) {
+            setHasUnsavedDraft(true);
+            setSettings((s) => ({
+              ...s,
+              emailProvider: pendingEmailProviderConfirm,
+            }));
+          }
+          setPendingEmailProviderConfirm(null);
         }}
       />
       <RestoreDefaultSettingsDialog

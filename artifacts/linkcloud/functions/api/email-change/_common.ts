@@ -31,6 +31,7 @@ export interface Env {
   BOOTSTRAP_ACCOUNT_UID?: string;
   ALLOW_TRANSITIONAL_WEBMASTER_FALLBACK?: string;
   BULK_IMPORT_DISABLED?: string;
+  GOOGLE_SITE_VERIFICATION?: string;
 }
 
 export function corsPreflightResponse(

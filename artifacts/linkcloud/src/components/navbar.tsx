@@ -30,6 +30,7 @@ import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
 import { formatIndianMobileDisplay } from "@/lib/utils";
 import { ThemeToggleButton } from "@/components/ThemeToggleButton";
+import { buildResponsiveCloudinaryImageProps } from "@/lib/cloudinary";
 import { shouldShowPublicSubmitCta } from "@/lib/submission-availability";
 
 export default function Navbar() {
@@ -123,9 +124,10 @@ export default function Navbar() {
       >
         Skip to main content
       </a>
+      <header className={`relative w-full bg-background ${isDashboardRoute ? "hidden lg:block" : ""}`}>
       <nav
         aria-label="Main Navigation"
-        className={`relative w-full bg-background ${isDashboardRoute ? "hidden lg:block" : ""}`}
+        className="w-full"
       >
         <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
           <div className="flex justify-between items-center h-14 md:h-16">
@@ -135,10 +137,8 @@ export default function Navbar() {
                 <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground shadow-lg shadow-primary/30 group-hover:scale-105 transition-transform overflow-hidden">
                   {settings?.logoUrl ? (
                     <img
-                      src={settings.logoUrl}
+                      {...buildResponsiveCloudinaryImageProps(settings.logoUrl, 32, 32, { mode: "limit", sizes: "32px" })}
                       alt={settings?.headerTitle?.trim() || settings?.siteName?.trim() || "LinkCloud"}
-                      width={32}
-                      height={32}
                       className="w-full h-full object-contain p-1"
                     />
                   ) : (
@@ -198,10 +198,8 @@ export default function Navbar() {
                   >
                     {user.photoURL ? (
                       <img
-                        src={user.photoURL}
+                        {...buildResponsiveCloudinaryImageProps(user.photoURL, 28, 28, { sizes: "28px" })}
                         alt="Avatar"
-                        width={28}
-                        height={28}
                         className="w-7 h-7 rounded-full object-cover"
                       />
                     ) : (
@@ -725,6 +723,7 @@ export default function Navbar() {
         </div>
       )}
     </nav>
+    </header>
   </>
 );
 }
