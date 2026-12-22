@@ -88,3 +88,14 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
 - **Email Provider Blocked (`provider_blocked`):** HTTP `401`, `403`, or suspended/blocked provider responses are classified as terminal (never retried) and saved to the server-only document `mail_state/provider_health`. A red banner appears in **Settings > Email & Quotas** and the **Environment Readiness Checklist**. Contact the provider's support, or switch provider (requires confirmation and writes `EMAIL_PROVIDER_CHANGED` to `audit_logs`); **Firebase verify and reset emails are not affected.** A successful test email clears the blocked state.
 - **Google Site Verification Readiness:** `Settings > SEO` displays whether `googleSiteVerification` is saved (masked after the first 4 characters) and whether the edge currently emits the tag (`settings`, `env` via `GOOGLE_SITE_VERIFICATION`, or `none`). Never exposes raw tokens.
 - **Legacy `metaKeywords` & Content Check:** `metaKeywords` defaults to `""`, and `<meta name="keywords">` is omitted whenever empty. A non-blocking **Content check** banner in Settings flags unverifiable superlatives (`#1`, `leading`, `best`, `thousands`, `verified`, `guaranteed`, `top-rated`, `official`) and non-empty `metaKeywords` without auto-editing saved values.
+
+---
+
+## Pack N Additions (Turnstile Keys, Secret Check & 25 Default Hindi FAQs)
+
+- **Required Cloudflare Turnstile Environment Variables (names only — never paste secrets into client code or chat):**
+  - `TURNSTILE_SITE_KEY` (**plain text**) — Turnstile site key read by Cloudflare Pages Functions and readiness checks.
+  - `VITE_TURNSTILE_SITE_KEY` (**plain text**) — same site key baked into the client bundle by Vite at build time (**requires a full redeploy** after saving or changing).
+  - `TURNSTILE_SECRET_KEY` (**encrypted Secret**) — server-only secret used to call `https://challenges.cloudflare.com/turnstile/v0/siteverify`.
+- **Verify Turnstile After Deploy:** In **Webmaster > Settings > Submissions > Turnstile check**, confirm all 3 variables show configured, run **Widget test** (discards the token after verifying render), then run **Secret check** (`POST /api/admin/turnstile/check-secret`, confirms Cloudflare accepts the secret without exposing it). Review the last 24-hour sanitized outcome counters after testing a real guest submission.
+- **Default Hindi FAQs (`default-faq-001`..`default-faq-025`):** Opening **Settings > FAQs** as a verified webmaster seeds 25 Hindi Devanagari FAQs once (guarded by server-only marker `seedMarkers/default_faqs_v1`) as **Draft** + **Enabled**. Drafts are never shown publicly. Review wording, privacy references (`/privacy`), and disclaimers carefully (*this content is informational guidance, not legal advice*), then use checkboxes + **Publish selected** to make approved items public.

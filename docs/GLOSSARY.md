@@ -174,4 +174,11 @@ Every React page and component MUST read global site configuration exclusively t
 - **Custom City Requests (`cityRequests` collection, `CityRequestInline`):** Server-created (`allow create: if false`) queue populated exclusively via rate-limited `POST /api/locations/request-city` (`8/hr` member / `5/hr` IP, deduplicated per `State > District > City`). Webmasters approve (creating or enabling the city) or reject (with reason) inside `Webmaster -> Locations -> City Requests`.
 - **Group Card Location (`settings/site.showGroupLocation`):** Single Webmaster toggle controlling public visibility of location lines on group cards, group detail pages, and Edge SSR `group_detail` fallback HTML (`src/lib/edge-seo.ts`).
 
+---
+
+## 8. Pack N Additions (Turnstile Diagnostics & FAQ Seed Marker)
+- **`TURNSTILE_SITEVERIFY_URL` (`src/lib/submission-availability.ts`):** Single shared constant for Cloudflare's official verification endpoint `https://challenges.cloudflare.com/turnstile/v0/siteverify` (reused by `group-validation.ts` and `functions/api/admin/turnstile/check-secret.ts`; fixes the legacy URL missing `/v0/`).
+- **`mail_state/turnstile_diagnostics`:** Server-only Firestore document (`allow read, write: if false`) storing sanitized 24-hour rolling outcome counters from server-side Turnstile `v0/siteverify` checks (never stores tokens, IPs, secrets, or PII). Surfaced via `/api/admin/readiness` inside `TurnstileCheckPanel`.
+- **`seedMarkers/default_faqs_v1`:** Server-only metadata marker (`allow read, write: if false`) tracking initial seed completion and latest auto-recreation metadata (`lastRecreatedAt`, `lastRecreatedIds`, `lastRecreatedCount`). On every verified-webmaster `Settings > FAQs` load, `seedDefaultFaqsIfNeeded` checks all 25 stable default IDs (`default-faq-001`..`default-faq-025`), atomically recreates any missing default as `draft` + `enabled: true`, logs `FAQ Default Auto-Seed Recreated` to `audit_logs`, and never touches existing or custom FAQs.
+
 

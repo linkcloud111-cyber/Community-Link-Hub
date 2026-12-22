@@ -21,7 +21,10 @@ export async function onRequestGet(context: { request: Request; env: Env }): Pro
   if (!auth.valid) return auth.response!;
   try {
     return cfResultResponse(
-      await handleAdminListFaqs(createCloudflareCmsStorage(context.env)),
+      await handleAdminListFaqs(
+        createCloudflareCmsStorage(context.env),
+        { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) }
+      ),
       context.request,
       context.env
     );

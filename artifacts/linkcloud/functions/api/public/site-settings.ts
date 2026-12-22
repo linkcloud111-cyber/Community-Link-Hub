@@ -3,6 +3,7 @@ import { firestoreGetDoc } from "../email-change/_firestore";
 import { pickPublicSiteSettings } from "../../../src/lib/public-bootstrap";
 import { DEFAULT_THEME_POLICY, normalizeThemePolicy } from "../../../src/lib/theme-policy";
 import { CACHE_CONTROL_HEADERS } from "../../../src/lib/cache-policy";
+import { resolveServerSubmissionState } from "../../../src/lib/submission-availability";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -29,6 +30,10 @@ export async function onRequestGet(context: {
     const themePolicy = hasSettings
       ? normalizeThemePolicy(raw)
       : { ...DEFAULT_THEME_POLICY };
+    const serverSubmission = resolveServerSubmissionState(
+      raw?.submissionMode,
+      env as unknown as Record<string, unknown>
+    );
 
     return jsonResponse(
       {
@@ -36,6 +41,9 @@ export async function onRequestGet(context: {
         hasSettings,
         settings,
         themePolicy,
+        guestSubmissionAvailable: serverSubmission.guestSubmissionAvailable,
+        turnstileConfigured: serverSubmission.turnstileConfigured,
+        effectiveSubmissionMode: serverSubmission.effectiveMode,
         timestamp: new Date().toISOString(),
       },
       200,

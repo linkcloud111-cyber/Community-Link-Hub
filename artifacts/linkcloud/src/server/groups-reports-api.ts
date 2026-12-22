@@ -56,7 +56,10 @@ import { computeGroupCounterDeltas } from "../lib/counting.ts";
 import { applyCounterDeltasNonNegative } from "./group-counters-core.ts";
 import {
   SUBMISSION_AVAILABILITY_COPY,
+  TURNSTILE_DIAGNOSTICS_DOC_PATH,
+  buildNextTurnstileDiagnosticsDoc,
   buildTurnstileUnconfiguredAlertId,
+  resolveServerSubmissionState,
 } from "../lib/submission-availability.ts";
 
 const TURNSTILE_ALERT_COOLDOWN_MS = 24 * 60 * 60 * 1000;
@@ -268,12 +271,15 @@ export async function handleGroupSubmitRequest(
 
   if (req.method === "GET") {
     const cfg = resolveNodeTurnstileConfig();
+    res.setHeader("Cache-Control", "no-store");
     sendJson(
       res,
       {
         success: true,
         turnstileEnabled: cfg.enabled,
         turnstileSiteKey: cfg.siteKey,
+        siteKeyConfigured: Boolean(cfg.siteKey),
+        secretKeyConfigured: Boolean(cfg.secretKey),
       },
       200,
       req
@@ -440,8 +446,30 @@ export async function handleGroupSubmitRequest(
       }
 
       const turnstileCfg = resolveNodeTurnstileConfig();
-      if (!turnstileCfg.secretKey) {
-        await notifyNodeWebmasterTurnstileUnavailableOnce24h(firestore, "missing_secret_key");
+      const serverState = resolveServerSubmissionState(mode, process.env);
+      const recordTurnstileOutcome = async (outcome: string) => {
+        try {
+          const ref = firestore.doc(TURNSTILE_DIAGNOSTICS_DOC_PATH);
+          const snap = await ref.get().catch(() => null);
+          const next = buildNextTurnstileDiagnosticsDoc(
+            snap?.exists ? (snap.data() as Record<string, any>) : null,
+            outcome
+          );
+          await ref.set(next);
+        } catch {
+          // Non-blocking sanitized counter write
+        }
+      };
+
+      if (!turnstileCfg.siteKey || !turnstileCfg.secretKey) {
+        const missingReason = !turnstileCfg.secretKey ? "missing_secret" : "missing_site_key";
+        await Promise.allSettled([
+          recordTurnstileOutcome(missingReason),
+          notifyNodeWebmasterTurnstileUnavailableOnce24h(
+            firestore,
+            serverState.missingVarNames.join(",") || missingReason
+          ),
+        ]);
         sendJson(
           res,
           {
@@ -465,16 +493,20 @@ export async function handleGroupSubmitRequest(
         });
       }
       if (!grantedByMediaSign) {
+        const hostHeader = String(req.headers.host || "").split(":")[0].trim();
         const tsCheck = await verifyTurnstileToken({
           secretKey: turnstileCfg.secretKey,
           token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
           remoteIp: clientIp,
+          expectedHostname: hostHeader,
         });
         if (!tsCheck.ok) {
+          await recordTurnstileOutcome(tsCheck.reasonCode || "other_error");
           if (tsCheck.misconfigured || tsCheck.serviceUnavailable) {
             await notifyNodeWebmasterTurnstileUnavailableOnce24h(
               firestore,
-              tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable"
+              tsCheck.reasonCode ||
+                (tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable")
             );
             sendJson(
               res,
@@ -497,6 +529,7 @@ export async function handleGroupSubmitRequest(
           );
           return;
         }
+        await recordTurnstileOutcome("ok");
       }
 
       const nowMs = Date.now();

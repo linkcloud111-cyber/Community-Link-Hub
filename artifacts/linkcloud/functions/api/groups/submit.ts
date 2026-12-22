@@ -56,7 +56,10 @@ import { computeGroupCounterDeltas } from "../../../src/lib/counting";
 import { applyCounterDeltasNonNegative } from "../../../src/server/group-counters-core";
 import {
   SUBMISSION_AVAILABILITY_COPY,
+  TURNSTILE_DIAGNOSTICS_DOC_PATH,
+  buildNextTurnstileDiagnosticsDoc,
   buildTurnstileUnconfiguredAlertId,
+  resolveServerSubmissionState,
 } from "../../../src/lib/submission-availability";
 
 const cfIpBurstMap = new Map<string, number[]>();
@@ -108,12 +111,24 @@ export async function onRequestGet(context: {
       success: true,
       turnstileEnabled: cfg.enabled,
       turnstileSiteKey: cfg.siteKey,
+      siteKeyConfigured: Boolean(cfg.siteKey),
+      secretKeyConfigured: Boolean(cfg.secretKey),
     },
     200,
-    { "Cache-Control": "public, max-age=60" },
+    { "Cache-Control": "no-store" },
     context.request,
     context.env
   );
+}
+
+async function recordTurnstileOutcome(outcome: string, env: Env): Promise<void> {
+  try {
+    const prev = await firestoreGetDoc(TURNSTILE_DIAGNOSTICS_DOC_PATH, env).catch(() => null);
+    const next = buildNextTurnstileDiagnosticsDoc(prev, outcome);
+    await firestoreSetDoc(TURNSTILE_DIAGNOSTICS_DOC_PATH, next, env, false);
+  } catch {
+    // Non-blocking sanitized counter write
+  }
 }
 
 function generateDocId(prefix: string): string {
@@ -350,10 +365,18 @@ export async function onRequestPost(context: {
         return fail("Unable to process submission with this email address.", 403);
       }
 
-      // Fail closed in public visitor mode when TURNSTILE_SECRET_KEY is not configured or unavailable
+      // Fail closed in public visitor mode when TURNSTILE_SITE_KEY or TURNSTILE_SECRET_KEY is missing or unavailable
       const turnstileCfg = resolveTurnstileConfig(env);
-      if (!turnstileCfg.secretKey) {
-        await notifyWebmasterTurnstileUnavailableOnce24h("missing_secret_key", env);
+      const serverState = resolveServerSubmissionState(mode, env as unknown as Record<string, unknown>);
+      if (!turnstileCfg.siteKey || !turnstileCfg.secretKey) {
+        const missingReason = !turnstileCfg.secretKey ? "missing_secret" : "missing_site_key";
+        await Promise.allSettled([
+          recordTurnstileOutcome(missingReason, env),
+          notifyWebmasterTurnstileUnavailableOnce24h(
+            serverState.missingVarNames.join(",") || missingReason,
+            env
+          ),
+        ]);
         return fail(FRIENDLY_VISITOR_UNAVAILABLE_MSG, 503, {
           code: "VISITOR_VERIFICATION_UNAVAILABLE",
           signInUrl: "/login?redirect=%2Fsubmit",
@@ -369,15 +392,19 @@ export async function onRequestPost(context: {
         });
       }
       if (!grantedByMediaSign) {
+        const requestHost = new URL(request.url).hostname;
         const tsCheck = await verifyTurnstileToken({
           secretKey: turnstileCfg.secretKey,
           token: typeof body.turnstileToken === "string" ? body.turnstileToken : "",
           remoteIp: clientIp,
+          expectedHostname: requestHost,
         });
         if (!tsCheck.ok) {
+          await recordTurnstileOutcome(tsCheck.reasonCode || "other_error", env);
           if (tsCheck.misconfigured || tsCheck.serviceUnavailable) {
             await notifyWebmasterTurnstileUnavailableOnce24h(
-              tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable",
+              tsCheck.reasonCode ||
+                (tsCheck.misconfigured ? "misconfigured" : "turnstile_siteverify_unavailable"),
               env
             );
             return fail(FRIENDLY_VISITOR_UNAVAILABLE_MSG, 503, {
@@ -387,6 +414,7 @@ export async function onRequestPost(context: {
           }
           return fail(tsCheck.error || "Verification check did not pass. Please retry.", 400);
         }
+        await recordTurnstileOutcome("ok", env);
       }
 
       const nowMs = Date.now();

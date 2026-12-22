@@ -34,6 +34,7 @@ import {
 } from "@/lib/submit-draft";
 import {
   SUBMISSION_AVAILABILITY_COPY,
+  mapTurnstileWidgetError,
   resolveSubmissionAvailability,
 } from "@/lib/submission-availability";
 import { usePageSEO } from "@/lib/page-meta";
@@ -119,6 +120,8 @@ export default function Submit() {
   const [turnstileStatus, setTurnstileStatus] = useState<
     "loading" | "ready" | "unavailable" | "error"
   >("loading");
+  const [turnstileErrorCode, setTurnstileErrorCode] = useState<string>("");
+  const [turnstileRetrySeq, setTurnstileRetrySeq] = useState(0);
   const [turnstileToken, setTurnstileToken] = useState("");
   const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
   const turnstileWidgetIdRef = useRef<string | null>(null);
@@ -195,7 +198,11 @@ export default function Submit() {
   }, [submitted]);
 
   const effectiveTurnstileReady =
-    turnstileStatus === "ready" ? true : turnstileStatus === "loading" ? null : false;
+    turnstileStatus === "ready" || turnstileStatus === "error"
+      ? true
+      : turnstileStatus === "loading"
+      ? null
+      : false;
   const submissionAvailability = resolveSubmissionAvailability(
     submissionMode,
     effectiveTurnstileReady
@@ -281,11 +288,21 @@ export default function Submit() {
         sitekey: turnstileConfig.siteKey,
         callback: (token: string) => {
           setTurnstileToken(token || "");
+          setTurnstileErrorCode("");
           setTurnstileStatus("ready");
         },
-        "expired-callback": () => setTurnstileToken(""),
-        "error-callback": () => {
+        "expired-callback": () => {
           setTurnstileToken("");
+          setTurnstileErrorCode("expired");
+          try {
+            if (turnstileWidgetIdRef.current && typeof ts.reset === "function") {
+              ts.reset(turnstileWidgetIdRef.current);
+            }
+          } catch {}
+        },
+        "error-callback": (code?: string | number) => {
+          setTurnstileToken("");
+          setTurnstileErrorCode(String(code || "widget_error"));
           setTurnstileStatus("error");
         },
       });
@@ -302,7 +319,10 @@ export default function Submit() {
         existingScript.addEventListener(
           "error",
           () => {
-            if (!cancelled) setTurnstileStatus("error");
+            if (!cancelled) {
+              setTurnstileErrorCode("script_blocked");
+              setTurnstileStatus("error");
+            }
           },
           { once: true }
         );
@@ -313,7 +333,10 @@ export default function Submit() {
         script.defer = true;
         script.onload = renderWidget;
         script.onerror = () => {
-          if (!cancelled) setTurnstileStatus("error");
+          if (!cancelled) {
+            setTurnstileErrorCode("script_blocked");
+            setTurnstileStatus("error");
+          }
         };
         document.head.appendChild(script);
       }
@@ -329,7 +352,14 @@ export default function Submit() {
         turnstileWidgetIdRef.current = null;
       }
     };
-  }, [isVisitorFlow, turnstileConfig.enabled, turnstileConfig.siteKey, submitted]);
+  }, [isVisitorFlow, turnstileConfig.enabled, turnstileConfig.siteKey, submitted, turnstileRetrySeq]);
+
+  const retryTurnstile = () => {
+    setTurnstileToken("");
+    setTurnstileErrorCode("");
+    setTurnstileStatus("ready");
+    setTurnstileRetrySeq((n) => n + 1);
+  };
 
   const update = (key: keyof FormData, value: string) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -749,12 +779,11 @@ export default function Submit() {
     );
   }
 
-  // Public-Unconfigured: never render the visitor quick-submit form or CTA; show normal sign-in/register path
+  // Public-Unconfigured: only when server reports Turnstile keys are missing (never on temporary widget errors)
   if (
     isVisitorFlow &&
     (submissionAvailability === "public-unconfigured" ||
-      turnstileStatus === "unavailable" ||
-      turnstileStatus === "error") &&
+      turnstileStatus === "unavailable") &&
     turnstileStatus !== "loading"
   ) {
     const unconfCopy = SUBMISSION_AVAILABILITY_COPY["public-unconfigured"];
@@ -1454,27 +1483,48 @@ export default function Submit() {
             <div className="space-y-2 pt-1">
               <p className="text-xs font-semibold text-foreground">Verification Check *</p>
               <div ref={turnstileContainerRef} className="min-h-[65px]" />
-              {turnstileStatus === "error" && (
-                <p className="text-xs text-amber-600 dark:text-amber-400">
-                  Verification check did not load.{" "}
-                  <Link href="/login?redirect=%2Fsubmit" className="underline font-semibold text-primary">
-                    Sign in to submit
-                  </Link>
-                  .
+              {turnstileErrorCode === "expired" && turnstileStatus !== "error" && (
+                <p className="text-xs text-amber-700 dark:text-amber-400">
+                  {mapTurnstileWidgetError("expired")}
                 </p>
+              )}
+              {turnstileStatus === "error" && (
+                <div
+                  role="alert"
+                  className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs space-y-2"
+                >
+                  <p className="text-foreground leading-relaxed">
+                    {mapTurnstileWidgetError(turnstileErrorCode)}
+                  </p>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={retryTurnstile}
+                      className="px-3 py-1.5 rounded-lg bg-background border border-border font-semibold text-foreground hover:bg-muted transition"
+                    >
+                      Retry verification
+                    </button>
+                    <Link
+                      href="/login?redirect=%2Fsubmit"
+                      className="underline font-semibold text-primary"
+                    >
+                      Sign in to submit
+                    </Link>
+                  </div>
+                </div>
               )}
             </div>
           )}
           {isVisitorFlow && (!turnstileConfig.enabled || turnstileStatus === "unavailable") && (
             <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs flex flex-wrap items-center justify-between gap-3">
               <span className="text-foreground">
-                Guest verification is unavailable right now. Please sign in to submit your listing.
+                {SUBMISSION_AVAILABILITY_COPY["public-unconfigured"].message}
               </span>
               <Link
                 href="/login?redirect=%2Fsubmit"
                 className="px-3.5 py-2 rounded-lg bg-primary text-primary-foreground font-semibold hover:bg-primary/90 transition whitespace-nowrap"
               >
-                Sign in to submit
+                Sign In
               </Link>
             </div>
           )}

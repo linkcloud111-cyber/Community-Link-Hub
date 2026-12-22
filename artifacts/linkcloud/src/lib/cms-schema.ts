@@ -1479,6 +1479,33 @@ export function validateFaqPayload(
   };
 }
 
+export const HELP_AUDIENCE_LABELS: Record<"public" | "member" | "webmaster", string> = {
+  public: "Public Visitor",
+  member: "Registered Member",
+  webmaster: "Webmaster Only",
+};
+
+export function formatIstTimestamp(iso?: unknown): string | null {
+  if (!iso || typeof iso !== "string") return null;
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return null;
+  try {
+    return (
+      new Intl.DateTimeFormat("en-IN", {
+        timeZone: "Asia/Kolkata",
+        year: "numeric",
+        month: "short",
+        day: "numeric",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: true,
+      }).format(parsed) + " IST"
+    );
+  } catch {
+    return parsed.toISOString();
+  }
+}
+
 export function validateHelpArticlePayload(
   raw: any,
   existingCount = 0
@@ -1492,11 +1519,24 @@ export function validateHelpArticlePayload(
   }
 
   const title = sanitizeCmsText(raw.title, 180);
+  const summary = sanitizeCmsText(raw.summary || "", 400);
   const category = sanitizeCmsText(raw.category || "General", 80) || "General";
   const content = sanitizeCmsText(raw.content, 8000);
+  const titleHi = sanitizeCmsText(raw.titleHi || "", 220);
+  const summaryHi = sanitizeCmsText(raw.summaryHi || "", 500);
+  const contentHi = sanitizeCmsText(raw.contentHi || "", 8000);
   const icon = sanitizeCmsText(raw.icon || "", 60);
   const enabled = raw.enabled !== false;
   const status: "draft" | "published" = raw.status === "draft" ? "draft" : "published";
+  const rawAudience = typeof raw.audience === "string" ? raw.audience.trim().toLowerCase() : "public";
+  const audience: "public" | "member" | "webmaster" =
+    rawAudience === "member" || rawAudience === "webmaster" ? rawAudience : "public";
+  const rawLanguage = typeof raw.language === "string" ? raw.language.trim().toLowerCase() : "en";
+  const language: "en" | "hi" | "bilingual" =
+    rawLanguage === "hi" || rawLanguage === "bilingual" ? rawLanguage : "en";
+  const outdatedFlag = raw.outdatedFlag === true;
+  const outdatedReason = outdatedFlag ? sanitizeCmsText(raw.outdatedReason || "", 300) : "";
+
   const sortOrderRaw = Number(raw.sortOrder);
   const sortOrder = Number.isFinite(sortOrderRaw)
     ? Math.max(0, Math.min(9999, Math.floor(sortOrderRaw)))
@@ -1511,24 +1551,42 @@ export function validateHelpArticlePayload(
     return { valid: false, error: "Help article content must be at least 10 characters." };
   }
 
-  let steps: string[] = [];
-  if (Array.isArray(raw.steps)) {
-    steps = raw.steps
-      .map((s: any) => sanitizeCmsText(String(s || ""), 500))
+  const normalizeLines = (arr: any, maxItems = 30, maxLen = 500): string[] => {
+    if (!Array.isArray(arr)) return [];
+    return arr
+      .map((s: any) => sanitizeCmsText(String(s || ""), maxLen))
       .filter((s: string) => s.length > 0)
-      .slice(0, 30);
-  }
+      .slice(0, maxItems);
+  };
+
+  const steps = normalizeLines(raw.steps, 30, 500);
+  const stepsHi = normalizeLines(raw.stepsHi, 30, 500);
+  const troubleshooting = normalizeLines(raw.troubleshooting, 20, 500);
+  const troubleshootingHi = normalizeLines(raw.troubleshootingHi, 20, 500);
+  const relatedIds = normalizeLines(raw.relatedIds, 12, 80);
 
   return {
     valid: true,
     cleaned: {
       title,
+      ...(summary ? { summary } : {}),
       category,
       content,
       steps,
+      ...(troubleshooting.length > 0 ? { troubleshooting } : {}),
+      ...(titleHi ? { titleHi } : {}),
+      ...(summaryHi ? { summaryHi } : {}),
+      ...(contentHi ? { contentHi } : {}),
+      ...(stepsHi.length > 0 ? { stepsHi } : {}),
+      ...(troubleshootingHi.length > 0 ? { troubleshootingHi } : {}),
+      ...(relatedIds.length > 0 ? { relatedIds } : {}),
+      audience,
+      language,
       enabled,
       sortOrder,
       status,
+      outdatedFlag,
+      ...(outdatedReason ? { outdatedReason } : {}),
       views,
       ...(icon ? { icon } : {}),
     },

@@ -182,3 +182,42 @@ export async function requireWebmasterAuth(
     };
   }
 }
+
+/**
+ * Resolves the caller's verified Help Center role from an optional Bearer token.
+ * Always fails closed to "public" if token is missing, malformed, or unverifiable.
+ */
+export async function resolveOptionalHelpViewerRole(
+  request: Request,
+  env: Env
+): Promise<"public" | "member" | "webmaster"> {
+  const authHeader = request.headers.get("Authorization") || "";
+  if (!authHeader.startsWith("Bearer ")) return "public";
+  const idToken = authHeader.replace("Bearer ", "").trim();
+  if (!idToken || idToken.split(".").length !== 3) return "public";
+
+  let uid: string;
+  try {
+    const verified = await verifyFirebaseIdToken(idToken, env);
+    uid = verified.uid;
+  } catch {
+    return "public";
+  }
+
+  try {
+    const webmasterDoc = await firestoreGetDoc(`webmaster/${uid}`, env);
+    if (webmasterDoc) {
+      const isActive =
+        webmasterDoc.active !== false &&
+        (webmasterDoc.role === "webmaster" || !webmasterDoc.role);
+      if (isActive) return "webmaster";
+    }
+    const userDoc = await firestoreGetDoc(`users/${uid}`, env);
+    if (userDoc && userDoc.role === "webmaster" && userDoc.status === "active") {
+      return "webmaster";
+    }
+    return "member";
+  } catch {
+    return "member";
+  }
+}

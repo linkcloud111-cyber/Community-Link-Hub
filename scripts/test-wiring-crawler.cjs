@@ -610,8 +610,8 @@ async function runBrowserCrawler() {
       }
     } else {
       const mainText = await page.locator("main").innerText();
-      if (/temporarily unavailable/i.test(mainText)) {
-        throw new Error("/submit still displays legacy 'temporarily unavailable' copy");
+      if (/visitor quick-submit is temporarily unavailable|^sign in to submit$/im.test(mainText)) {
+        throw new Error("/submit still displays legacy misleading unavailable copy");
       }
     }
     const pAfterSub = apiPosts.length;

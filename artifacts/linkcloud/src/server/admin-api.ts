@@ -52,6 +52,13 @@ import { pickPublicSiteSettings } from "../lib/public-bootstrap";
 import { CACHE_CONTROL_HEADERS } from "../lib/cache-policy";
 import { DEFAULT_THEME_POLICY, normalizeThemePolicy } from "../lib/theme-policy";
 import { runDataRetentionCore } from "./retention-core";
+import {
+  TURNSTILE_DIAGNOSTICS_DOC_PATH,
+  TURNSTILE_SITEVERIFY_URL,
+  buildNextTurnstileDiagnosticsDoc,
+  resolveServerSubmissionState,
+  sanitizeTurnstileDiagnosticsDoc,
+} from "../lib/submission-availability";
 
 let adminApp: App | null = null;
 
@@ -1437,12 +1444,16 @@ export async function handleAdminReadinessRequest(
     const app = getFirebaseAdminApp();
     if (app) {
       const firestore = getFirestore(app);
-      const [settingsSnap, healthSnap] = await Promise.all([
+      const [settingsSnap, healthSnap, turnstileDiagSnap] = await Promise.all([
         firestore.collection("settings").doc("site").get().catch(() => null),
         firestore.doc("mail_state/provider_health").get().catch(() => null),
+        firestore.doc(TURNSTILE_DIAGNOSTICS_DOC_PATH).get().catch(() => null),
       ]);
       const siteData = settingsSnap?.exists ? settingsSnap.data() : null;
       const healthData = healthSnap?.exists ? healthSnap.data() : null;
+      readiness.turnstileDiagnostics = sanitizeTurnstileDiagnosticsDoc(
+        turnstileDiagSnap?.exists ? (turnstileDiagSnap.data() as Record<string, any>) : null
+      );
       const settingsToken =
         typeof siteData?.googleSiteVerification === "string"
           ? siteData.googleSiteVerification.trim()
@@ -2666,12 +2677,16 @@ export async function handlePublicSiteSettingsGetRequest(
     const themePolicy = hasSettings
       ? normalizeThemePolicy(raw)
       : { ...DEFAULT_THEME_POLICY };
+    const serverSubmission = resolveServerSubmissionState(raw?.submissionMode, process.env);
     res.setHeader("Cache-Control", CACHE_CONTROL_HEADERS.PUBLIC_SETTINGS);
     sendJson(res, {
       success: true,
       hasSettings,
       settings,
       themePolicy,
+      guestSubmissionAvailable: serverSubmission.guestSubmissionAvailable,
+      turnstileConfigured: serverSubmission.turnstileConfigured,
+      effectiveSubmissionMode: serverSubmission.effectiveMode,
       timestamp: new Date().toISOString(),
     });
   } catch {
@@ -3506,6 +3521,178 @@ export async function handleAdminRetentionRunRequest(
     console.error("[Admin API] Data retention error:", err?.name || "Error");
     sendAdminError(res, err, "Failed to run data retention cleanup.");
   }
+}
+
+const nodeSecretCheckRateMap = new Map<string, number[]>();
+
+/**
+ * POST /api/admin/turnstile/check-secret
+ * Webmaster-only Secret check: sends a deliberately invalid response to Cloudflare's
+ * /turnstile/v0/siteverify endpoint and interprets invalid-input-response (accepted)
+ * vs invalid-input-secret (rejected). Never exposes secrets or tokens.
+ */
+export async function handleAdminTurnstileCheckSecretRequest(
+  req: IncomingMessage,
+  res: ServerResponse
+) {
+  if (req.method === "OPTIONS") {
+    sendJson(res, {}, 204, req);
+    return;
+  }
+  if (req.method !== "POST") {
+    sendJson(res, { error: "Method not allowed. Use POST." }, 405, req);
+    return;
+  }
+
+  const authResult = await verifyWebmasterToken(req);
+  if (!authResult.valid) {
+    sendJson(res, { error: authResult.error }, authResult.statusCode || 401, req);
+    return;
+  }
+
+  const nowMs = Date.now();
+  const actorUid = authResult.uid || "webmaster";
+  const recent = (nodeSecretCheckRateMap.get(actorUid) || []).filter((ts) => ts >= nowMs - 60_000);
+  if (recent.length >= 5) {
+    nodeSecretCheckRateMap.set(actorUid, recent);
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(
+      res,
+      {
+        success: false,
+        status: "rate_limited",
+        error: "Please wait a moment before running another Secret check.",
+      },
+      429,
+      req
+    );
+    return;
+  }
+  recent.push(nowMs);
+  nodeSecretCheckRateMap.set(actorUid, recent);
+
+  const secret = String(process.env.TURNSTILE_SECRET_KEY || "").trim();
+  const siteKeyConfigured = Boolean(
+    String(process.env.TURNSTILE_SITE_KEY || process.env.VITE_TURNSTILE_SITE_KEY || "").trim()
+  );
+  if (!secret) {
+    res.setHeader("Cache-Control", "no-store");
+    sendJson(
+      res,
+      {
+        success: false,
+        status: "missing_secret",
+        secretAccepted: false,
+        siteKeyConfigured,
+        secretKeyConfigured: false,
+        message: "TURNSTILE_SECRET_KEY is not set in runtime environment variables.",
+      },
+      200,
+      req
+    );
+    return;
+  }
+
+  let status: "accepted" | "rejected" | "timeout" | "unreachable" | "unexpected" = "unexpected";
+  let errorCodes: string[] = [];
+  let message = "Unable to verify Turnstile secret status right now.";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 6000);
+  try {
+    const form = new URLSearchParams();
+    form.set("secret", secret);
+    form.set("response", "__linkcloud_secret_check_invalid__");
+    const resp = await fetch(TURNSTILE_SITEVERIFY_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: form.toString(),
+      signal: controller.signal,
+    });
+    if (!resp.ok) {
+      status = "unreachable";
+      message = `Cloudflare siteverify returned HTTP ${resp.status}.`;
+    } else {
+      const data: any = await resp.json().catch(() => ({}));
+      errorCodes = Array.isArray(data?.["error-codes"])
+        ? data["error-codes"].map((c: unknown) => String(c || "").trim()).filter(Boolean)
+        : [];
+      if (errorCodes.includes("invalid-input-secret") || errorCodes.includes("missing-input-secret")) {
+        status = "rejected";
+        message = "TURNSTILE_SECRET_KEY was rejected by Cloudflare (invalid-input-secret).";
+      } else if (errorCodes.includes("invalid-input-response")) {
+        status = "accepted";
+        message = "TURNSTILE_SECRET_KEY was accepted by Cloudflare (expected invalid-input-response for test probe).";
+      } else {
+        status = "unexpected";
+        message = errorCodes.length
+          ? `Unexpected response from Cloudflare: ${errorCodes.join(", ")}`
+          : "Unexpected response from Cloudflare siteverify.";
+      }
+    }
+  } catch (err: any) {
+    if (err?.name === "AbortError") {
+      status = "timeout";
+      message = "Cloudflare siteverify timed out after 6 seconds.";
+    } else {
+      status = "unreachable";
+      message = "Cloudflare siteverify could not be reached from this runtime.";
+    }
+  } finally {
+    clearTimeout(timer);
+  }
+
+  let diagnostics = null;
+  try {
+    const app = getFirebaseAdminApp();
+    if (app) {
+      const firestore = getFirestore(app);
+      const diagRef = firestore.doc(TURNSTILE_DIAGNOSTICS_DOC_PATH);
+      const prevSnap = await diagRef.get().catch(() => null);
+      const prevData = prevSnap?.exists ? (prevSnap.data() as Record<string, any>) : null;
+      if (status !== "accepted") {
+        const outcomeKey =
+          status === "rejected"
+            ? "invalid-input-secret"
+            : status === "timeout"
+            ? "siteverify_timeout"
+            : status === "unreachable"
+            ? "siteverify_unreachable"
+            : "other_error";
+        const next = buildNextTurnstileDiagnosticsDoc(prevData, outcomeKey, nowMs);
+        await diagRef.set(next).catch(() => {});
+        diagnostics = sanitizeTurnstileDiagnosticsDoc(next, nowMs);
+      } else {
+        diagnostics = sanitizeTurnstileDiagnosticsDoc(prevData, nowMs);
+      }
+      await firestore.collection("audit_logs").add({
+        action: "TURNSTILE_SECRET_CHECK",
+        actorUid,
+        status,
+        errorCodes,
+        endpoint: TURNSTILE_SITEVERIFY_URL,
+        createdAt: new Date(nowMs).toISOString(),
+      }).catch(() => {});
+    }
+  } catch {
+    // Non-fatal
+  }
+
+  res.setHeader("Cache-Control", "no-store");
+  sendJson(
+    res,
+    {
+      success: true,
+      status,
+      secretAccepted: status === "accepted",
+      siteKeyConfigured,
+      secretKeyConfigured: true,
+      errorCodes,
+      message,
+      diagnostics,
+    },
+    200,
+    req
+  );
 }
 
 

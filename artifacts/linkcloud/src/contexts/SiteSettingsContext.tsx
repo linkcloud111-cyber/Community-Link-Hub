@@ -52,6 +52,8 @@ interface SiteSettingsContextType {
   setUserThemePreference: (theme: ResolvedTheme | null) => void;
   toggleUserTheme: () => void;
   refreshSettings: () => Promise<void>;
+  serverTurnstileConfigured: boolean | null;
+  serverGuestSubmissionAvailable: boolean | null;
 }
 
 function hexToHslCssVars(hex: string): { primary: string; ring: string } | null {
@@ -145,15 +147,28 @@ const SiteSettingsContext = createContext<SiteSettingsContextType>({
   setUserThemePreference: () => {},
   toggleUserTheme: () => {},
   refreshSettings: async () => {},
+  serverTurnstileConfigured: null,
+  serverGuestSubmissionAvailable: null,
 });
 
 function resolveInitialSettingsState(): {
   settings: SiteSettings;
   source: SettingsSource;
   hasEdgeSettings: boolean;
+  turnstileConfigured: boolean | null;
+  guestSubmissionAvailable: boolean | null;
 } {
   const bootstrap = readPublicBootstrapSnapshot();
   const cachedSettings = readCachedSettingsObject();
+
+  const bootTurnstile =
+    typeof bootstrap?.turnstileConfigured === "boolean"
+      ? bootstrap.turnstileConfigured
+      : null;
+  const bootGuest =
+    typeof bootstrap?.guestSubmissionAvailable === "boolean"
+      ? bootstrap.guestSubmissionAvailable
+      : null;
 
   if (
     bootstrap?.hasSettings &&
@@ -165,7 +180,13 @@ function resolveInitialSettingsState(): {
       ...bootstrap.settings,
       themePolicy: bootstrap.themePolicy,
     });
-    return { settings: merged, source: "edge", hasEdgeSettings: true };
+    return {
+      settings: merged,
+      source: "edge",
+      hasEdgeSettings: true,
+      turnstileConfigured: bootTurnstile,
+      guestSubmissionAvailable: bootGuest,
+    };
   }
 
   const cachedPolicy = readCachedThemePolicy();
@@ -174,7 +195,13 @@ function resolveInitialSettingsState(): {
       ...cachedSettings,
       ...(cachedPolicy ? { themePolicy: cachedPolicy } : {}),
     });
-    return { settings: merged, source: "cache", hasEdgeSettings: false };
+    return {
+      settings: merged,
+      source: "cache",
+      hasEdgeSettings: false,
+      turnstileConfigured: bootTurnstile,
+      guestSubmissionAvailable: bootGuest,
+    };
   }
 
   if (cachedPolicy) {
@@ -182,10 +209,22 @@ function resolveInitialSettingsState(): {
       ...DEFAULT_SITE_SETTINGS,
       themePolicy: cachedPolicy,
     });
-    return { settings: merged, source: "default", hasEdgeSettings: false };
+    return {
+      settings: merged,
+      source: "default",
+      hasEdgeSettings: false,
+      turnstileConfigured: bootTurnstile,
+      guestSubmissionAvailable: bootGuest,
+    };
   }
 
-  return { settings: DEFAULT_SITE_SETTINGS, source: "default", hasEdgeSettings: false };
+  return {
+    settings: DEFAULT_SITE_SETTINGS,
+    source: "default",
+    hasEdgeSettings: false,
+    turnstileConfigured: bootTurnstile,
+    guestSubmissionAvailable: bootGuest,
+  };
 }
 
 export function SiteSettingsProvider({ children }: { children: React.ReactNode }) {
@@ -198,6 +237,12 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
   const [settingsSource, setSettingsSource] = useState<SettingsSource>(() => initialRef.current!.source);
   const [loading, setLoading] = useState<boolean>(() => initialRef.current!.source === "default");
   const [error, setError] = useState<string | null>(null);
+  const [serverTurnstileConfigured, setServerTurnstileConfigured] = useState<boolean | null>(
+    () => initialRef.current!.turnstileConfigured
+  );
+  const [serverGuestSubmissionAvailable, setServerGuestSubmissionAvailable] = useState<
+    boolean | null
+  >(() => initialRef.current!.guestSubmissionAvailable);
   const liveFirestoreReceivedRef = useRef(false);
 
   const [userThemePreference, setUserThemePreferenceState] = useState<ResolvedTheme | null>(() =>
@@ -271,6 +316,12 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
           }
           const data = await res.json();
           if (!active || liveFirestoreReceivedRef.current) return;
+          if (data && typeof data.turnstileConfigured === "boolean") {
+            setServerTurnstileConfigured(data.turnstileConfigured);
+          }
+          if (data && typeof data.guestSubmissionAvailable === "boolean") {
+            setServerGuestSubmissionAvailable(data.guestSubmissionAvailable);
+          }
           if (data && data.hasSettings && data.settings && typeof data.settings === "object") {
             const incomingPolicy = normalizeThemePolicy(data.themePolicy ?? data.settings);
             setSettings((prev) => {
@@ -447,6 +498,8 @@ export function SiteSettingsProvider({ children }: { children: React.ReactNode }
         setUserThemePreference,
         toggleUserTheme,
         refreshSettings,
+        serverTurnstileConfigured,
+        serverGuestSubmissionAvailable,
       }}
     >
       {children}
@@ -467,12 +520,23 @@ export function useSubmissionMode(): {
   loading: boolean;
   error: string | null;
 } {
-  const { settings, loading, error } = useSiteSettings();
+  const {
+    settings,
+    loading,
+    error,
+    serverTurnstileConfigured,
+    serverGuestSubmissionAvailable,
+  } = useSiteSettings();
   const mode = resolveSubmissionMode(settings);
-  const turnstileReady = Boolean(
-    (typeof import.meta !== "undefined" && (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY) ||
-      (typeof window !== "undefined" && (window as any).__LINKCLOUD_TURNSTILE_READY__ === true)
-  );
+  const turnstileReady =
+    typeof serverTurnstileConfigured === "boolean"
+      ? serverTurnstileConfigured
+      : typeof serverGuestSubmissionAvailable === "boolean" && mode === "public"
+      ? serverGuestSubmissionAvailable
+      : Boolean(
+          typeof import.meta !== "undefined" &&
+            (import.meta as any).env?.VITE_TURNSTILE_SITE_KEY
+        );
   const availability = resolveSubmissionAvailability(mode, turnstileReady);
   return {
     mode,

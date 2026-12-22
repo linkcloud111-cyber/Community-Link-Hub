@@ -73,3 +73,15 @@ If any step fails, send back:
 3. **Content Check & `metaKeywords` (T3):** In **Settings > General** and **Settings > SEO**, review any non-blocking **Content check** suggestions (nothing is auto-edited). When `metaKeywords` is empty, inspect page source to confirm zero `<meta name="keywords">` tag is emitted.
 4. **Category Rankings & Hub Titles (T4):** On `/` and hub pages (`/platform/...`, `/category/...`), confirm only categories with `>= 1` approved group are listed (ranked descending; empty section hidden when none) and `<title>` mentions the brand name at most once.
 5. **Google Verification Readiness (T5):** In **Settings > SEO**, confirm saved token is masked (first 4 characters + `••••`), edge emission source reads `settings` / `env` / `none`, and page source contains exactly one `<meta name="google-site-verification">` tag.
+
+---
+
+## Pack N Live Owner Checks (After Deployment & Turnstile Env Setup)
+
+1. **Public Submission 4-State Matrix (N1b):**
+   - `submissionMode = "signin"`: `/submit` requires sign-in (guests see sign-in gate).
+   - `submissionMode = "closed"`: `/submit` and `POST /api/groups/submit` return closed state (`403`).
+   - `submissionMode = "public"` with Turnstile keys **missing**: `/submit` shows `"Guest Submissions Unavailable"` (never misleading `"Sign In to Submit"` heading) and offers sign-in fallback; `GET /api/groups/submit` returns `Cache-Control: no-store`.
+   - `submissionMode = "public"` with **all 3 Turnstile keys set and redeployed**: guest sees Turnstile widget, form stays mounted on any widget error with friendly message + **Retry verification** button, and a valid guest test submission lands as `pending` with zero fabricated owner.
+2. **Turnstile Check Panel (`Settings > Submissions`):** Confirm variable status flags match Cloudflare Pages config, run **Widget test** (verifies widget renders and token is discarded), run **Secret check** (expects accepted status; `invalid-input-secret` indicates wrong key), and verify 24-hour outcome counters update after a test run.
+3. **25 Default Hindi FAQs (`Settings > FAQs`) (N2 / Auto-Seed):** Open the FAQ tab as webmaster once to trigger seeding of `default-faq-001`..`default-faq-025` as **Draft** + **Enabled**. Confirm none appear on `/` or `/faq` while Draft. Select 1–2 reviewed items, click **Publish selected**, confirm the confirmation dialog counts match and the items appear on `/faq` and `/`. Delete one default FAQ and reopen **Settings > FAQs** to verify it is **automatically recreated** with its original ID and default content as **Draft** + **Enabled** (with an `FAQ Default Auto-Seed Recreated` entry in **Audit Log**), while edited defaults and custom FAQs remain untouched.

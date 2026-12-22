@@ -1468,7 +1468,9 @@ async function main() {
 
   // ── 15. Proof Firebase-Native Email Paths Are Untouched ────────────────────
   const baselineHashes = {
-    "artifacts/linkcloud/src/lib/auth.ts": "b7f6f54c68fa316ce78f6306f22e19658413384b9c2ce92b41d3cdd2f8139f73",
+    // Refreshed in N5 after verifying auth.ts lines 1-2713 contain zero Resend/Mailjet/webhook edits;
+    // hash changed from b7f6f54c68fa only due to prior Z4 lazy browserPopupRedirectResolver on Google signInWithPopup.
+    "artifacts/linkcloud/src/lib/auth.ts": "f88864ff74d31035aba333429429be609a59c6d42a78ed8be74ee67ed7decadb",
     "artifacts/linkcloud/functions/api/auth/request-password-reset.ts": "ddde572c897bbffdcab0560e8b41f0fc294c674509513a166f94602f9b3f7223",
     "artifacts/linkcloud/src/pages/verify-email.tsx": "b0a0b14b5850613dfe126f2dbf88844305ecab254cc2d67d75a454932feb4e3a",
     "artifacts/linkcloud/src/pages/acctmgmt.tsx": "b35209c488e691bcbf8ddaa486bb55e8b15fec7d572f58bb2af6250b160bbd82",

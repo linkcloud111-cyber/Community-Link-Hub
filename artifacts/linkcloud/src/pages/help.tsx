@@ -1,5 +1,16 @@
 import { useState, useEffect, useMemo } from "react";
-import { BookOpen, Search, MessageSquare, HelpCircle, Loader2, ListChecks } from "lucide-react";
+import {
+  BookOpen,
+  Search,
+  MessageSquare,
+  HelpCircle,
+  Loader2,
+  ListChecks,
+  AlertTriangle,
+  Wrench,
+  Link2,
+  Languages,
+} from "lucide-react";
 import { Link } from "wouter";
 import { fetchPublicHelpArticles, usePublishedCmsPage } from "@/lib/cms-client";
 import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
@@ -7,7 +18,8 @@ import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
-import type { HelpArticle } from "@/lib/types";
+import { HELP_AUDIENCE_LABELS, formatIstTimestamp } from "@/lib/cms-schema";
+import type { HelpArticle, HelpArticleAudience } from "@/lib/types";
 
 function formatCmsDate(iso?: string): string | null {
   if (!iso) return null;
@@ -20,16 +32,40 @@ function formatCmsDate(iso?: string): string | null {
   });
 }
 
+function getLocalizedArticle(art: HelpArticle, lang: "en" | "hi") {
+  const useHi = lang === "hi";
+  const title = (useHi && art.titleHi?.trim()) || art.title;
+  const summary = (useHi && art.summaryHi?.trim()) || art.summary || "";
+  const content = (useHi && art.contentHi?.trim()) || art.content;
+  const steps =
+    useHi && Array.isArray(art.stepsHi) && art.stepsHi.length > 0
+      ? art.stepsHi
+      : Array.isArray(art.steps)
+      ? art.steps
+      : [];
+  const troubleshooting =
+    useHi && Array.isArray(art.troubleshootingHi) && art.troubleshootingHi.length > 0
+      ? art.troubleshootingHi
+      : Array.isArray(art.troubleshooting)
+      ? art.troubleshooting
+      : [];
+  return { title, summary, content, steps, troubleshooting };
+}
+
 export default function HelpPage() {
   const { mode: submissionMode } = useSubmissionMode();
   const { settings } = useSiteSettings();
-  const { isWebmaster } = useAuth();
+  const { user, isWebmaster } = useAuth();
   const canSubmit = Boolean(isWebmaster || submissionMode !== "closed");
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("help");
   const [articles, setArticles] = useState<HelpArticle[]>([]);
+  const [viewerRole, setViewerRole] = useState<HelpArticleAudience>("public");
   const [articlesLoading, setArticlesLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
+  const [selectedAudience, setSelectedAudience] = useState<"ALL" | HelpArticleAudience>("ALL");
+  const [selectedLang, setSelectedLang] = useState<"en" | "hi">("en");
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   const canonicalBase = resolveActiveCanonicalOrigin({
     configuredCanonicalUrl: settings?.canonicalUrl,
@@ -72,13 +108,24 @@ export default function HelpPage() {
   useEffect(() => {
     let active = true;
     setArticlesLoading(true);
-    fetchPublicHelpArticles()
-      .then((items) => {
+    fetchPublicHelpArticles(user)
+      .then((res) => {
         if (!active) return;
-        setArticles(items.filter((a) => a.enabled !== false && a.status !== "draft"));
+        const safeArticles = res.articles.filter(
+          (a) => a.enabled !== false && a.status !== "draft"
+        );
+        setArticles(safeArticles);
+        setViewerRole(res.viewerRole);
+        setSelectedAudience((prev) => {
+          if (prev === "webmaster" && res.viewerRole !== "webmaster") return "ALL";
+          if (prev === "member" && res.viewerRole === "public") return "ALL";
+          return prev;
+        });
       })
       .catch(() => {
-        if (active) setArticles([]);
+        if (!active) return;
+        setArticles([]);
+        setViewerRole("public");
       })
       .finally(() => {
         if (active) setArticlesLoading(false);
@@ -86,7 +133,30 @@ export default function HelpPage() {
     return () => {
       active = false;
     };
-  }, []);
+  }, [user?.uid]);
+
+  const permittedAudiences = useMemo<HelpArticleAudience[]>(() => {
+    if (viewerRole === "webmaster") return ["public", "member", "webmaster"];
+    if (viewerRole === "member") return ["public", "member"];
+    return ["public"];
+  }, [viewerRole]);
+
+  const hasBilingualContent = useMemo(
+    () =>
+      articles.some(
+        (a) =>
+          a.language === "hi" ||
+          a.language === "bilingual" ||
+          Boolean(a.titleHi?.trim() || a.contentHi?.trim())
+      ),
+    [articles]
+  );
+
+  const articleById = useMemo(() => {
+    const map = new Map<string, HelpArticle>();
+    articles.forEach((a) => map.set(a.id, a));
+    return map;
+  }, [articles]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -99,19 +169,51 @@ export default function HelpPage() {
   const filteredArticles = useMemo(() => {
     const q = search.trim().toLowerCase();
     return articles.filter((art) => {
+      const artAudience: HelpArticleAudience =
+        art.audience === "member" || art.audience === "webmaster" ? art.audience : "public";
+      const audOk = selectedAudience === "ALL" || artAudience === selectedAudience;
       const catOk = selectedCategory === "ALL" || art.category === selectedCategory;
-      const stepsMatch = Array.isArray(art.steps)
-        ? art.steps.some((s) => s.toLowerCase().includes(q))
-        : false;
+      const stepsMatch = [
+        ...(Array.isArray(art.steps) ? art.steps : []),
+        ...(Array.isArray(art.stepsHi) ? art.stepsHi : []),
+      ].some((s) => s.toLowerCase().includes(q));
+      const troubleshootingMatch = [
+        ...(Array.isArray(art.troubleshooting) ? art.troubleshooting : []),
+        ...(Array.isArray(art.troubleshootingHi) ? art.troubleshootingHi : []),
+      ].some((t) => t.toLowerCase().includes(q));
       const textOk =
         !q ||
         art.title.toLowerCase().includes(q) ||
+        (art.titleHi || "").toLowerCase().includes(q) ||
+        (art.summary || "").toLowerCase().includes(q) ||
+        (art.summaryHi || "").toLowerCase().includes(q) ||
         art.content.toLowerCase().includes(q) ||
+        (art.contentHi || "").toLowerCase().includes(q) ||
         (art.category || "").toLowerCase().includes(q) ||
-        stepsMatch;
-      return catOk && textOk;
+        stepsMatch ||
+        troubleshootingMatch;
+      return audOk && catOk && textOk;
     });
-  }, [articles, search, selectedCategory]);
+  }, [articles, search, selectedCategory, selectedAudience]);
+
+  const handleJumpToArticle = (targetId: string) => {
+    if (!articleById.has(targetId)) return;
+    setSelectedCategory("ALL");
+    setSelectedAudience("ALL");
+    setSearch("");
+    setHighlightedId(targetId);
+    window.requestAnimationFrame(() => {
+      window.setTimeout(() => {
+        const el = document.getElementById(targetId);
+        if (el) {
+          el.scrollIntoView({ behavior: "smooth", block: "center" });
+        }
+      }, 60);
+    });
+    window.setTimeout(() => {
+      setHighlightedId((curr) => (curr === targetId ? null : curr));
+    }, 2400);
+  };
 
   const hasCmsBlocks = Boolean(published && page && Array.isArray(page.blocks) && page.blocks.length > 0);
   const isLoading = pageLoading || articlesLoading;
@@ -145,18 +247,25 @@ export default function HelpPage() {
   }
 
   const lastUpdated = published && page ? formatCmsDate(page.lastPublishedAt || page.updatedAt) : null;
+  const isHindi = selectedLang === "hi";
 
   return (
-    <div className="max-w-4xl mx-auto space-y-10 pb-20">
+    <div className="max-w-5xl mx-auto space-y-8 sm:space-y-10 pb-20 px-1 sm:px-0">
       <div className="text-center space-y-3">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
-          Help Center
+          {isHindi ? "सहायता केंद्र" : "Help Center"}
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-          {published && page?.title ? page.title : "How Can We Help You?"}
+          {isHindi
+            ? "हम आपकी कैसे मदद कर सकते हैं?"
+            : published && page?.title
+            ? page.title
+            : "How Can We Help You?"}
         </h1>
         <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
-          {published && page?.description
+          {isHindi
+            ? "कम्युनिटी खोजने, ग्रुप सबमिट करने, अकाउंट सेटिंग्स और समस्या रिपोर्ट करने के लिए चरण-दर-चरण गाइड।"
+            : published && page?.description
             ? page.description
             : "Guides, instructions, and assistance for discovering communities, submitting listings, and reporting issues on LinkCloud."}
         </p>
@@ -175,22 +284,92 @@ export default function HelpPage() {
         </div>
       )}
 
-      {/* Search & Category Filter */}
+      {/* Search, Language, Audience & Category Filters */}
       <div className="space-y-3">
-        <div className="relative">
-          <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            aria-label="Search help articles"
-            placeholder="Search help articles, categories, or step guides..."
-            className="w-full pl-12 pr-4 py-3.5 bg-card border border-border/80 rounded-2xl text-sm focus:ring-2 focus:ring-primary outline-none transition shadow-sm"
-          />
+        <div className="flex flex-col sm:flex-row gap-3">
+          <div className="relative flex-1">
+            <Search className="w-5 h-5 absolute left-4 top-1/2 -translate-y-1/2 text-muted-foreground" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              aria-label="Search help articles"
+              placeholder={
+                isHindi
+                  ? "हेल्प गाइड, कैटेगरी या समस्या निवारण खोजें..."
+                  : "Search help articles, categories, or step guides..."
+              }
+              className="w-full pl-12 pr-4 py-3.5 bg-card border border-border/80 rounded-2xl text-sm focus:ring-2 focus:ring-primary outline-none transition shadow-sm"
+            />
+          </div>
+
+          {hasBilingualContent && (
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-2xl bg-card border border-border/80 shadow-sm self-start sm:self-stretch shrink-0"
+              role="group"
+              aria-label="Help Center language"
+            >
+              <Languages className="w-4 h-4 text-muted-foreground ml-2 mr-1" />
+              <button
+                type="button"
+                onClick={() => setSelectedLang("en")}
+                aria-pressed={selectedLang === "en"}
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition ${
+                  selectedLang === "en"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedLang("hi")}
+                aria-pressed={selectedLang === "hi"}
+                className={`px-3 py-2 rounded-xl text-xs font-bold transition ${
+                  selectedLang === "hi"
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                हिन्दी
+              </button>
+            </div>
+          )}
         </div>
 
+        {permittedAudiences.length > 1 && (
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by audience">
+            <button
+              type="button"
+              onClick={() => setSelectedAudience("ALL")}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                selectedAudience === "ALL"
+                  ? "bg-foreground text-background border-foreground"
+                  : "bg-card text-muted-foreground border-border hover:text-foreground"
+              }`}
+            >
+              {isHindi ? "सभी दर्शक" : "All Guides"}
+            </button>
+            {permittedAudiences.map((aud) => (
+              <button
+                key={aud}
+                type="button"
+                onClick={() => setSelectedAudience(aud)}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                  selectedAudience === aud
+                    ? "bg-foreground text-background border-foreground"
+                    : "bg-card text-muted-foreground border-border hover:text-foreground"
+                }`}
+              >
+                {HELP_AUDIENCE_LABELS[aud]}
+              </button>
+            ))}
+          </div>
+        )}
+
         {categories.length > 2 && (
-          <div className="flex flex-wrap gap-2">
+          <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
             {categories.map((cat) => (
               <button
                 key={cat}
@@ -202,7 +381,7 @@ export default function HelpPage() {
                     : "bg-card text-muted-foreground border-border hover:text-foreground"
                 }`}
               >
-                {cat === "ALL" ? "All Topics" : cat}
+                {cat === "ALL" ? (isHindi ? "सभी विषय" : "All Topics") : cat}
               </button>
             ))}
           </div>
@@ -213,43 +392,167 @@ export default function HelpPage() {
       {isLoading ? (
         <div className="text-center py-12 bg-card border border-border/80 rounded-3xl p-6 flex flex-col items-center gap-2 text-muted-foreground">
           <Loader2 className="w-6 h-6 animate-spin text-primary" />
-          <p className="text-xs font-medium">Loading Help Center guides...</p>
+          <p className="text-xs font-medium">
+            {isHindi ? "सहायता गाइड लोड हो रही हैं..." : "Loading Help Center guides..."}
+          </p>
         </div>
       ) : filteredArticles.length > 0 ? (
         <div className="space-y-4">
-          <h2 className="text-xl font-bold flex items-center gap-2">
-            <BookOpen className="w-5 h-5 text-primary" /> Help Guides & Knowledgebase
-          </h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-xl font-bold flex items-center gap-2">
+              <BookOpen className="w-5 h-5 text-primary" />{" "}
+              {isHindi ? "सहायता गाइड और नॉलेजबेस" : "Help Guides & Knowledgebase"}
+            </h2>
+            <span className="text-xs text-muted-foreground font-medium">
+              {filteredArticles.length} {isHindi ? "लेख" : filteredArticles.length === 1 ? "article" : "articles"}
+            </span>
+          </div>
           <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-            {filteredArticles.map((art) => (
-              <article
-                key={art.id}
-                className="p-6 rounded-3xl bg-card border border-border/80 shadow-sm space-y-3 flex flex-col justify-between"
-              >
-                <div className="space-y-2.5">
-                  <span className="inline-block text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-md bg-primary/10 text-primary">
-                    {art.category || "General"}
-                  </span>
-                  <h3 className="font-bold text-base text-foreground">{art.title}</h3>
-                  <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
-                    {art.content}
-                  </p>
+            {filteredArticles.map((art) => {
+              const loc = getLocalizedArticle(art, selectedLang);
+              const audKey: HelpArticleAudience =
+                art.audience === "member" || art.audience === "webmaster"
+                  ? art.audience
+                  : "public";
+              const updatedIst = formatIstTimestamp(art.updatedAt);
+              const restoredIst = formatIstTimestamp(art.restoredAt);
+              const accessibleRelated = Array.isArray(art.relatedIds)
+                ? art.relatedIds
+                    .map((id) => articleById.get(id))
+                    .filter((item): item is HelpArticle => Boolean(item))
+                : [];
+              const isHighlighted = highlightedId === art.id;
 
-                  {Array.isArray(art.steps) && art.steps.length > 0 && (
-                    <div className="pt-2 space-y-2 border-t border-border/50">
-                      <p className="text-[11px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
-                        <ListChecks className="w-3.5 h-3.5 text-primary" /> Step-by-step instructions
+              return (
+                <article
+                  key={art.id}
+                  id={art.id}
+                  className={`p-5 sm:p-6 rounded-3xl bg-card border shadow-sm space-y-3.5 flex flex-col justify-between transition ${
+                    isHighlighted
+                      ? "border-primary ring-2 ring-primary/30"
+                      : "border-border/80"
+                  }`}
+                >
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="inline-block text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-md bg-primary/10 text-primary">
+                        {art.category || "General"}
+                      </span>
+                      {permittedAudiences.length > 1 && (
+                        <span
+                          className={`inline-block text-[10px] font-bold px-2 py-0.5 rounded-md border ${
+                            audKey === "webmaster"
+                              ? "border-rose-500/40 bg-rose-500/10 text-rose-700 dark:text-rose-300"
+                              : audKey === "member"
+                              ? "border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300"
+                              : "border-border bg-muted text-muted-foreground"
+                          }`}
+                        >
+                          {HELP_AUDIENCE_LABELS[audKey]}
+                        </span>
+                      )}
+                      {art.outdatedFlag && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-bold px-2 py-0.5 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+                          <AlertTriangle className="w-3 h-3" />
+                          {isHindi ? "समीक्षा आवश्यक" : "Outdated"}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="space-y-1.5">
+                      <h3 className="font-bold text-base text-foreground leading-snug">
+                        {loc.title}
+                      </h3>
+                      {loc.summary && (
+                        <p className="text-xs font-medium text-foreground/80 leading-relaxed">
+                          {loc.summary}
+                        </p>
+                      )}
+                    </div>
+
+                    {art.outdatedFlag && art.outdatedReason && (
+                      <p className="text-[11px] rounded-xl border border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200 px-3 py-2">
+                        {art.outdatedReason}
                       </p>
-                      <ol className="list-decimal pl-5 space-y-1 text-xs text-muted-foreground">
-                        {art.steps.map((step, sIdx) => (
-                          <li key={sIdx}>{step}</li>
-                        ))}
-                      </ol>
+                    )}
+
+                    <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed whitespace-pre-wrap">
+                      {loc.content}
+                    </p>
+
+                    {loc.steps.length > 0 && (
+                      <div className="pt-2.5 space-y-2 border-t border-border/50">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
+                          <ListChecks className="w-3.5 h-3.5 text-primary" />
+                          {isHindi ? "चरण-दर-चरण निर्देश" : "Step-by-step instructions"}
+                        </p>
+                        <ol className="list-decimal pl-5 space-y-1 text-xs text-muted-foreground">
+                          {loc.steps.map((step, sIdx) => (
+                            <li key={sIdx}>{step}</li>
+                          ))}
+                        </ol>
+                      </div>
+                    )}
+
+                    {loc.troubleshooting.length > 0 && (
+                      <div className="pt-2.5 space-y-2 border-t border-border/50">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-foreground flex items-center gap-1.5">
+                          <Wrench className="w-3.5 h-3.5 text-primary" />
+                          {isHindi ? "समस्या निवारण" : "Troubleshooting"}
+                        </p>
+                        <ul className="list-disc pl-5 space-y-1 text-xs text-muted-foreground">
+                          {loc.troubleshooting.map((tip, tIdx) => (
+                            <li key={tIdx}>{tip}</li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                  </div>
+
+                  {(accessibleRelated.length > 0 || updatedIst || restoredIst) && (
+                    <div className="pt-3 border-t border-border/50 space-y-2">
+                      {accessibleRelated.length > 0 && (
+                        <div className="space-y-1.5">
+                          <p className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground flex items-center gap-1">
+                            <Link2 className="w-3 h-3" />
+                            {isHindi ? "संबंधित लेख" : "Related Articles"}
+                          </p>
+                          <div className="flex flex-wrap gap-1.5">
+                            {accessibleRelated.map((rel) => {
+                              const relTitle =
+                                (isHindi && rel.titleHi?.trim()) || rel.title;
+                              return (
+                                <button
+                                  key={rel.id}
+                                  type="button"
+                                  onClick={() => handleJumpToArticle(rel.id)}
+                                  className="text-[11px] font-semibold px-2.5 py-1 rounded-lg bg-muted hover:bg-muted/80 text-foreground border border-border transition text-left"
+                                >
+                                  {relTitle}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      {(updatedIst || restoredIst) && (
+                        <p className="text-[10px] text-muted-foreground font-mono">
+                          {updatedIst
+                            ? `${isHindi ? "अपडेट" : "Updated"}: ${updatedIst}`
+                            : ""}
+                          {restoredIst
+                            ? `${updatedIst ? " · " : ""}${
+                                isHindi ? "पुनर्स्थापित" : "Restored"
+                              }: ${restoredIst}`
+                            : ""}
+                        </p>
+                      )}
                     </div>
                   )}
-                </div>
-              </article>
-            ))}
+                </article>
+              );
+            })}
           </div>
         </div>
       ) : !hasCmsBlocks ? (
@@ -258,12 +561,20 @@ export default function HelpPage() {
           <div className="space-y-1.5">
             <p className="text-sm font-semibold">
               {articles.length === 0
-                ? "Help Center articles are not yet published."
+                ? isHindi
+                  ? "सहायता केंद्र के लेख अभी प्रकाशित नहीं हुए हैं।"
+                  : "Help Center articles are not yet published."
+                : isHindi
+                ? "आपकी खोज से कोई सहायता लेख मेल नहीं खाया।"
                 : "No Help Center articles matched your search."}
             </p>
             <p className="text-xs text-muted-foreground max-w-md mx-auto">
               {articles.length === 0
-                ? "Once published by the Webmaster, step-by-step guides and knowledgebase articles will appear here."
+                ? isHindi
+                  ? "वेबमास्टर द्वारा प्रकाशित किए जाने के बाद गाइड यहाँ दिखाई देंगी।"
+                  : "Once published by the Webmaster, step-by-step guides and knowledgebase articles will appear here."
+                : isHindi
+                ? "खोज शब्द हटाकर या दूसरी कैटेगरी चुनकर देखें।"
                 : "Try clearing your search or selecting another category."}
             </p>
           </div>
@@ -292,10 +603,14 @@ export default function HelpPage() {
         </div>
       ) : null}
 
-      <div className="bg-card border border-border/80 rounded-3xl p-8 text-center space-y-4">
-        <h2 className="text-xl font-bold">Need Personal Assistance?</h2>
+      <div className="bg-card border border-border/80 rounded-3xl p-6 sm:p-8 text-center space-y-4">
+        <h2 className="text-xl font-bold">
+          {isHindi ? "व्यक्तिगत सहायता चाहिए?" : "Need Personal Assistance?"}
+        </h2>
         <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
-          Our support desk is ready to answer your questions and assist with community listings.
+          {isHindi
+            ? "हमारी सपोर्ट डेस्क आपके प्रश्नों और कम्युनिटी लिस्टिंग में सहायता के लिए तैयार है।"
+            : "Our support desk is ready to answer your questions and assist with community listings."}
         </p>
         <div className="flex flex-wrap justify-center gap-3 pt-2">
           <Link

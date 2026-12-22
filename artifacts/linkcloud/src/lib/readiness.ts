@@ -51,6 +51,12 @@ export interface AdminReadinessReport {
     since: string | null;
     updatedAt: string;
   } | null;
+  turnstileDiagnostics?: {
+    windowStartIso: string;
+    updatedAt: string;
+    counts: Record<string, number>;
+    total: number;
+  } | null;
 }
 
 export interface VerificationReadinessReport {

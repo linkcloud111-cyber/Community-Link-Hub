@@ -383,6 +383,9 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/readiness') {
               return h.handleAdminReadinessRequest(req, res);
             }
+            if (url === '/api/admin/turnstile/check-secret') {
+              return h.handleAdminTurnstileCheckSecretRequest(req, res);
+            }
             if (url === '/api/admin/migration/dry-run') {
               return h.handleAdminMigrationDryRunRequest(req, res);
             }

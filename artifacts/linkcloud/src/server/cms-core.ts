@@ -29,6 +29,16 @@ import {
   validateFaqPayload,
   validateHelpArticlePayload,
 } from "../lib/cms-schema";
+import {
+  DEFAULT_FAQ_SEED_MARKER_PATH,
+  DEFAULT_FAQ_SEED_VERSION,
+  DEFAULT_HINDI_FAQS,
+} from "../lib/default-faqs-seed";
+import {
+  DEFAULT_HELP_ARTICLES,
+  DEFAULT_HELP_SEED_MARKER_PATH,
+  DEFAULT_HELP_SEED_VERSION,
+} from "../lib/default-help-articles-seed";
 
 export interface CmsAuthActor {
   uid: string;
@@ -51,6 +61,7 @@ export interface CmsAuditEntry {
 export interface CmsStorageAdapter {
   getDoc(path: string): Promise<Record<string, any> | null>;
   setDoc(path: string, data: Record<string, any>, merge?: boolean): Promise<void>;
+  createDocIfAbsent?(path: string, data: Record<string, any>): Promise<boolean>;
   deleteDoc(path: string): Promise<void>;
   listCollection(
     collectionPath: string,
@@ -527,30 +538,74 @@ export async function handlePublicGetFaqs(
   };
 }
 
+export type HelpViewerRole = "public" | "member" | "webmaster";
+
+export function canViewerAccessHelpArticle(
+  item: Record<string, any> | null | undefined,
+  viewerRole: HelpViewerRole
+): boolean {
+  if (!item) return false;
+  if (item.enabled === false) return false;
+  if (item.status === "draft") return false;
+  const rawAud = typeof item.audience === "string" ? item.audience.trim().toLowerCase() : "public";
+  const audience: HelpViewerRole =
+    rawAud === "member" || rawAud === "webmaster" ? rawAud : "public";
+  if (audience === "public") return true;
+  if (audience === "member") return viewerRole === "member" || viewerRole === "webmaster";
+  return viewerRole === "webmaster";
+}
+
 export async function handlePublicGetHelpArticles(
-  storage: CmsStorageAdapter
+  storage: CmsStorageAdapter,
+  viewerRole: HelpViewerRole = "public"
 ): Promise<CmsHandlerResponse> {
+  const safeRole: HelpViewerRole =
+    viewerRole === "member" || viewerRole === "webmaster" ? viewerRole : "public";
   const raw = await storage.listCollection("help_articles", 500);
   const articles = raw
-    .filter((item) => item.enabled !== false && item.status !== "draft")
+    .filter((item) => canViewerAccessHelpArticle(item, safeRole))
     .sort((a, b) => (Number(a.sortOrder) || 0) - (Number(b.sortOrder) || 0))
     .map((item) => ({
       id: item.id,
       category: item.category || "General",
       title: item.title,
+      ...(item.summary ? { summary: item.summary } : {}),
       content: item.content,
       steps: Array.isArray(item.steps) ? item.steps : [],
+      ...(Array.isArray(item.troubleshooting) && item.troubleshooting.length > 0
+        ? { troubleshooting: item.troubleshooting }
+        : {}),
+      ...(item.titleHi ? { titleHi: item.titleHi } : {}),
+      ...(item.summaryHi ? { summaryHi: item.summaryHi } : {}),
+      ...(item.contentHi ? { contentHi: item.contentHi } : {}),
+      ...(Array.isArray(item.stepsHi) && item.stepsHi.length > 0 ? { stepsHi: item.stepsHi } : {}),
+      ...(Array.isArray(item.troubleshootingHi) && item.troubleshootingHi.length > 0
+        ? { troubleshootingHi: item.troubleshootingHi }
+        : {}),
+      ...(Array.isArray(item.relatedIds) && item.relatedIds.length > 0
+        ? { relatedIds: item.relatedIds }
+        : {}),
+      audience:
+        item.audience === "member" || item.audience === "webmaster" ? item.audience : "public",
+      language:
+        item.language === "hi" || item.language === "bilingual" ? item.language : "en",
       enabled: true,
       sortOrder: Number(item.sortOrder) || 0,
       status: item.status || "published",
+      outdatedFlag: item.outdatedFlag === true,
+      ...(item.outdatedReason ? { outdatedReason: item.outdatedReason } : {}),
       views: Number(item.views) || 0,
       icon: item.icon || "",
+      ...(item.createdAt ? { createdAt: item.createdAt } : {}),
+      ...(item.updatedAt ? { updatedAt: item.updatedAt } : {}),
+      ...(item.restoredAt ? { restoredAt: item.restoredAt } : {}),
     }));
 
   return {
     status: 200,
     body: {
       success: true,
+      viewerRole: safeRole,
       articles,
     },
   };
@@ -1483,9 +1538,178 @@ export async function handleAdminCmsRefresh(
 
 // ─── Webmaster FAQ CRUD Handlers ──────────────────────────────────────────────
 
+let activeFaqSeedRun: Promise<void> | null = null;
+
+export async function seedDefaultFaqsIfNeeded(
+  storage: CmsStorageAdapter,
+  actor: CmsAuthActor
+): Promise<{
+  createdCount: number;
+  skippedCount: number;
+  failedCount: number;
+  alreadyCompleted: boolean;
+  recreatedIds: string[];
+}> {
+  if (!actor || !actor.uid) {
+    return {
+      createdCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      alreadyCompleted: false,
+      recreatedIds: [],
+    };
+  }
+
+  // Wait for any in-flight run across any adapter instance in this process/isolate,
+  // then re-check once so concurrent requests cannot duplicate writes or audit logs.
+  if (activeFaqSeedRun) {
+    await activeFaqSeedRun;
+    return {
+      createdCount: 0,
+      skippedCount: DEFAULT_HINDI_FAQS.length,
+      failedCount: 0,
+      alreadyCompleted: true,
+      recreatedIds: [],
+    };
+  }
+
+  let result = {
+    createdCount: 0,
+    skippedCount: 0,
+    failedCount: 0,
+    alreadyCompleted: false,
+    recreatedIds: [] as string[],
+  };
+
+  const runPromise = (async () => {
+    const marker = await storage.getDoc(DEFAULT_FAQ_SEED_MARKER_PATH).catch(() => null);
+    const wasPreviouslyCompleted = Boolean(
+      marker && marker.completed === true && Number(marker.version || 0) >= DEFAULT_FAQ_SEED_VERSION
+    );
+
+    const existingList = await storage.listCollection("faqs", 500).catch(() => []);
+    const existingIds = new Set(existingList.map((d) => String(d?.id || "")));
+
+    const nowIso = new Date().toISOString();
+    let createdCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const createdIds: string[] = [];
+
+    for (const item of DEFAULT_HINDI_FAQS) {
+      if (existingIds.has(item.id)) {
+        skippedCount++;
+        continue;
+      }
+      try {
+        const current = await storage.getDoc(`faqs/${item.id}`).catch(() => null);
+        if (current) {
+          existingIds.add(item.id);
+          skippedCount++;
+          continue;
+        }
+        const payload = {
+          id: item.id,
+          seedKey: item.seedKey,
+          seedVersion: item.seedVersion,
+          question: item.question,
+          answer: item.answer,
+          category: item.category,
+          sortOrder: item.sortOrder,
+          enabled: true,
+          status: "draft",
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+        };
+        if (typeof storage.createDocIfAbsent === "function") {
+          const created = await storage.createDocIfAbsent(`faqs/${item.id}`, payload);
+          if (!created) {
+            existingIds.add(item.id);
+            skippedCount++;
+            continue;
+          }
+        } else {
+          await storage.setDoc(`faqs/${item.id}`, payload, false);
+        }
+        existingIds.add(item.id);
+        createdIds.push(item.id);
+        createdCount++;
+      } catch {
+        failedCount++;
+      }
+    }
+
+    const recreatedIds = wasPreviouslyCompleted ? createdIds : [];
+    const alreadyCompleted = createdCount === 0 && failedCount === 0 && wasPreviouslyCompleted;
+    result = { createdCount, skippedCount, failedCount, alreadyCompleted, recreatedIds };
+
+    if (alreadyCompleted) {
+      return;
+    }
+
+    await storage.setDoc(
+      DEFAULT_FAQ_SEED_MARKER_PATH,
+      {
+        version: DEFAULT_FAQ_SEED_VERSION,
+        completed: failedCount === 0,
+        createdCount,
+        skippedCount,
+        failedCount,
+        seededBy: marker?.seededBy || actor.uid,
+        updatedAt: nowIso,
+        ...(failedCount === 0 && !marker?.completedAt ? { completedAt: nowIso } : {}),
+        ...(recreatedIds.length > 0
+          ? {
+              lastRecreatedAt: nowIso,
+              lastRecreatedBy: actor.uid,
+              lastRecreatedCount: recreatedIds.length,
+              lastRecreatedIds: recreatedIds,
+            }
+          : {}),
+      },
+      true
+    );
+
+    if (createdCount > 0) {
+      const isRecreation = wasPreviouslyCompleted;
+      await storage.addAuditLog({
+        action: isRecreation ? "FAQ Default Auto-Seed Recreated" : "FAQ Default Seed",
+        details: isRecreation
+          ? `Auto-recreated ${createdCount} missing default Hindi FAQ(s) as Draft+Enabled: ${createdIds.join(", ")} (skipped ${skippedCount}, failed ${failedCount}).`
+          : `Seeded ${createdCount} default Hindi FAQs as Draft+Enabled (skipped ${skippedCount}, failed ${failedCount}).`,
+        adminEmail: actor.email,
+        adminUid: actor.uid,
+        actorEmail: actor.email,
+        actorUid: actor.uid,
+        target: DEFAULT_FAQ_SEED_MARKER_PATH,
+        outcome: failedCount === 0 ? "success" : "failure",
+        createdAt: nowIso,
+        timestamp: nowIso,
+      });
+    }
+  })().finally(() => {
+    activeFaqSeedRun = null;
+  });
+
+  activeFaqSeedRun = runPromise;
+  await runPromise;
+  return result;
+}
+
 export async function handleAdminListFaqs(
-  storage: CmsStorageAdapter
+  storage: CmsStorageAdapter,
+  actor?: CmsAuthActor
 ): Promise<CmsHandlerResponse> {
+  if (actor && actor.uid) {
+    try {
+      await seedDefaultFaqsIfNeeded(storage, actor);
+    } catch {
+      // Non-fatal: still return existing FAQs if seed marker write fails
+    }
+  }
+
   const raw = await storage.listCollection("faqs", 500);
   const faqs = raw
     .map((item) => ({
@@ -1592,6 +1816,77 @@ export async function handleAdminUpdateFaq(
     return { status: 200, body: { success: true, message: "FAQ order updated." } };
   }
 
+  // Batch status/enable support: { bulkAction: { ids, action } }
+  if (body?.bulkAction && typeof body.bulkAction === "object") {
+    const rawIds = Array.isArray(body.bulkAction.ids) ? body.bulkAction.ids : [];
+    const ids = Array.from(
+      new Set(
+        rawIds
+          .map((id: unknown) => (typeof id === "string" ? id.trim() : ""))
+          .filter(Boolean)
+      )
+    ) as string[];
+    const action = String(body.bulkAction.action || "").trim().toLowerCase();
+    if (ids.length === 0) {
+      return { status: 400, body: { success: false, error: "Select at least one FAQ item." } };
+    }
+    if (!["publish", "unpublish", "enable", "disable"].includes(action)) {
+      return { status: 400, body: { success: false, error: "Invalid FAQ bulk action." } };
+    }
+    const patch =
+      action === "publish"
+        ? { status: "published" as const, enabled: true }
+        : action === "unpublish"
+        ? { status: "draft" as const }
+        : action === "enable"
+        ? { enabled: true }
+        : { enabled: false };
+
+    let updatedCount = 0;
+    let skippedCount = 0;
+    for (const id of ids) {
+      const existing = await storage.getDoc(`faqs/${id}`).catch(() => null);
+      if (!existing) {
+        skippedCount++;
+        continue;
+      }
+      await storage.setDoc(
+        `faqs/${id}`,
+        {
+          ...patch,
+          updatedAt: nowIso,
+          updatedBy: actor.uid,
+        },
+        true
+      );
+      updatedCount++;
+    }
+
+    await storage.addAuditLog({
+      action: "FAQ Bulk Updated",
+      details: `Bulk action "${action}" applied to ${updatedCount} FAQ items (skipped ${skippedCount}).`,
+      adminEmail: actor.email,
+      adminUid: actor.uid,
+      actorEmail: actor.email,
+      actorUid: actor.uid,
+      target: "faqs",
+      outcome: "success",
+      createdAt: nowIso,
+      timestamp: nowIso,
+    });
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        action,
+        updatedCount,
+        skippedCount,
+        message: `Updated ${updatedCount} FAQ item(s).`,
+      },
+    };
+  }
+
   const id = typeof body?.id === "string" ? body.id.trim() : "";
   if (!id) {
     return { status: 400, body: { success: false, error: "FAQ ID is required." } };
@@ -1689,16 +1984,205 @@ export async function handleAdminDeleteFaq(
 
 // ─── Webmaster Help Center CRUD Handlers ──────────────────────────────────────
 
+let activeHelpSeedRun: Promise<void> | null = null;
+
+export async function seedDefaultHelpArticlesIfNeeded(
+  storage: CmsStorageAdapter,
+  actor: CmsAuthActor
+): Promise<{
+  createdCount: number;
+  skippedCount: number;
+  failedCount: number;
+  alreadyCompleted: boolean;
+  restoredIds: string[];
+}> {
+  if (!actor || !actor.uid) {
+    return {
+      createdCount: 0,
+      skippedCount: 0,
+      failedCount: 0,
+      alreadyCompleted: false,
+      restoredIds: [],
+    };
+  }
+
+  if (activeHelpSeedRun) {
+    await activeHelpSeedRun;
+    return {
+      createdCount: 0,
+      skippedCount: DEFAULT_HELP_ARTICLES.length,
+      failedCount: 0,
+      alreadyCompleted: true,
+      restoredIds: [],
+    };
+  }
+
+  let result = {
+    createdCount: 0,
+    skippedCount: 0,
+    failedCount: 0,
+    alreadyCompleted: false,
+    restoredIds: [] as string[],
+  };
+
+  const runPromise = (async () => {
+    const marker = await storage.getDoc(DEFAULT_HELP_SEED_MARKER_PATH).catch(() => null);
+    const wasPreviouslyCompleted = Boolean(
+      marker && marker.completed === true && Number(marker.version || 0) >= DEFAULT_HELP_SEED_VERSION
+    );
+
+    const existingList = await storage.listCollection("help_articles", 500).catch(() => []);
+    const existingIds = new Set(existingList.map((d) => String(d?.id || "")));
+
+    const nowIso = new Date().toISOString();
+    let createdCount = 0;
+    let skippedCount = 0;
+    let failedCount = 0;
+    const createdIds: string[] = [];
+
+    for (const item of DEFAULT_HELP_ARTICLES) {
+      if (existingIds.has(item.id)) {
+        skippedCount++;
+        continue;
+      }
+      try {
+        const current = await storage.getDoc(`help_articles/${item.id}`).catch(() => null);
+        if (current) {
+          existingIds.add(item.id);
+          skippedCount++;
+          continue;
+        }
+        const payload: Record<string, any> = {
+          id: item.id,
+          seedKey: item.seedKey,
+          seedVersion: item.seedVersion,
+          audience: item.audience,
+          language: item.language,
+          category: item.category,
+          title: item.title,
+          titleHi: item.titleHi,
+          summary: item.summary,
+          summaryHi: item.summaryHi,
+          content: item.content,
+          contentHi: item.contentHi,
+          steps: item.steps,
+          stepsHi: item.stepsHi,
+          troubleshooting: item.troubleshooting,
+          troubleshootingHi: item.troubleshootingHi,
+          relatedIds: item.relatedIds,
+          sortOrder: item.sortOrder,
+          enabled: true,
+          status: "draft",
+          outdatedFlag: false,
+          views: 0,
+          ...(item.icon ? { icon: item.icon } : {}),
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          createdBy: actor.uid,
+          updatedBy: actor.uid,
+          ...(wasPreviouslyCompleted ? { restoredAt: nowIso, lastRestoredBy: actor.uid } : {}),
+        };
+        if (typeof storage.createDocIfAbsent === "function") {
+          const created = await storage.createDocIfAbsent(`help_articles/${item.id}`, payload);
+          if (!created) {
+            existingIds.add(item.id);
+            skippedCount++;
+            continue;
+          }
+        } else {
+          await storage.setDoc(`help_articles/${item.id}`, payload, false);
+        }
+        existingIds.add(item.id);
+        createdIds.push(item.id);
+        createdCount++;
+      } catch {
+        failedCount++;
+      }
+    }
+
+    const restoredIds = wasPreviouslyCompleted ? createdIds : [];
+    const alreadyCompleted = createdCount === 0 && failedCount === 0 && wasPreviouslyCompleted;
+    result = { createdCount, skippedCount, failedCount, alreadyCompleted, restoredIds };
+
+    if (alreadyCompleted) {
+      return;
+    }
+
+    await storage.setDoc(
+      DEFAULT_HELP_SEED_MARKER_PATH,
+      {
+        version: DEFAULT_HELP_SEED_VERSION,
+        completed: failedCount === 0,
+        createdCount,
+        skippedCount,
+        failedCount,
+        seededBy: marker?.seededBy || actor.uid,
+        updatedAt: nowIso,
+        ...(failedCount === 0 && !marker?.completedAt ? { completedAt: nowIso } : {}),
+        ...(restoredIds.length > 0
+          ? {
+              lastRestoredAt: nowIso,
+              lastRestoredBy: actor.uid,
+              lastRestoredCount: restoredIds.length,
+              lastRestoredIds: restoredIds,
+            }
+          : {}),
+      },
+      true
+    );
+
+    if (createdCount > 0) {
+      const isRestore = wasPreviouslyCompleted;
+      await storage.addAuditLog({
+        action: isRestore ? "Help Article Default Auto-Seed Restored" : "Help Article Default Seed",
+        details: isRestore
+          ? `Auto-restored ${createdCount} missing default Help Article(s) as Draft+Enabled: ${createdIds.join(", ")} (skipped ${skippedCount}, failed ${failedCount}).`
+          : `Installed ${createdCount} default Help Articles as Draft+Enabled (skipped ${skippedCount}, failed ${failedCount}).`,
+        adminEmail: actor.email,
+        adminUid: actor.uid,
+        actorEmail: actor.email,
+        actorUid: actor.uid,
+        target: DEFAULT_HELP_SEED_MARKER_PATH,
+        outcome: failedCount === 0 ? "success" : "failure",
+        createdAt: nowIso,
+        timestamp: nowIso,
+      });
+    }
+  })().finally(() => {
+    activeHelpSeedRun = null;
+  });
+
+  activeHelpSeedRun = runPromise;
+  await runPromise;
+  return result;
+}
+
 export async function handleAdminListHelpArticles(
-  storage: CmsStorageAdapter
+  storage: CmsStorageAdapter,
+  actor?: CmsAuthActor
 ): Promise<CmsHandlerResponse> {
+  if (actor && actor.uid) {
+    try {
+      await seedDefaultHelpArticlesIfNeeded(storage, actor);
+    } catch {
+      // Non-fatal: still return existing articles if marker write fails
+    }
+  }
+
   const raw = await storage.listCollection("help_articles", 500);
   const articles = raw
     .map((item) => ({
       ...item,
       id: item.id,
+      audience:
+        item.audience === "member" || item.audience === "webmaster" ? item.audience : "public",
+      language:
+        item.language === "hi" || item.language === "bilingual" ? item.language : "en",
       steps: Array.isArray(item.steps) ? item.steps : [],
+      troubleshooting: Array.isArray(item.troubleshooting) ? item.troubleshooting : [],
+      relatedIds: Array.isArray(item.relatedIds) ? item.relatedIds : [],
       enabled: item.enabled !== false,
+      outdatedFlag: item.outdatedFlag === true,
       sortOrder: Number(item.sortOrder) || 0,
       status: item.status || "published",
     }))
@@ -1733,7 +2217,7 @@ export async function handleAdminCreateHelpArticle(
     storage.setDoc(`help_articles/${id}`, docData, false),
     storage.addAuditLog({
       action: "Help Article Created",
-      details: `Created Help Article "${docData.title.slice(0, 80)}" [${docData.category}]`,
+      details: `Created Help Article "${docData.title.slice(0, 80)}" [${docData.category}, audience: ${docData.audience}, status: ${docData.status}, enabled: ${docData.enabled}]`,
       adminEmail: actor.email,
       adminUid: actor.uid,
       actorEmail: actor.email,
@@ -1810,12 +2294,27 @@ export async function handleAdminUpdateHelpArticle(
 
   const mergedInput = {
     title: body.title !== undefined ? body.title : existing.title,
+    summary: body.summary !== undefined ? body.summary : existing.summary,
     category: body.category !== undefined ? body.category : existing.category,
     content: body.content !== undefined ? body.content : existing.content,
     steps: body.steps !== undefined ? body.steps : existing.steps,
+    troubleshooting:
+      body.troubleshooting !== undefined ? body.troubleshooting : existing.troubleshooting,
+    titleHi: body.titleHi !== undefined ? body.titleHi : existing.titleHi,
+    summaryHi: body.summaryHi !== undefined ? body.summaryHi : existing.summaryHi,
+    contentHi: body.contentHi !== undefined ? body.contentHi : existing.contentHi,
+    stepsHi: body.stepsHi !== undefined ? body.stepsHi : existing.stepsHi,
+    troubleshootingHi:
+      body.troubleshootingHi !== undefined ? body.troubleshootingHi : existing.troubleshootingHi,
+    relatedIds: body.relatedIds !== undefined ? body.relatedIds : existing.relatedIds,
+    audience: body.audience !== undefined ? body.audience : existing.audience,
+    language: body.language !== undefined ? body.language : existing.language,
     enabled: body.enabled !== undefined ? body.enabled : existing.enabled,
     sortOrder: body.sortOrder !== undefined ? body.sortOrder : existing.sortOrder,
     status: body.status !== undefined ? body.status : existing.status,
+    outdatedFlag: body.outdatedFlag !== undefined ? body.outdatedFlag : existing.outdatedFlag,
+    outdatedReason:
+      body.outdatedReason !== undefined ? body.outdatedReason : existing.outdatedReason,
     views: body.views !== undefined ? body.views : existing.views,
     icon: body.icon !== undefined ? body.icon : existing.icon,
   };
@@ -1825,26 +2324,72 @@ export async function handleAdminUpdateHelpArticle(
     return { status: 400, body: { success: false, error: check.error } };
   }
 
-  const updateDoc = {
+  // Always preserve server-controlled metadata and original ID; ignore client timestamps
+  const updateDoc: Record<string, any> = {
     ...check.cleaned,
+    id,
+    ...(existing.seedKey ? { seedKey: existing.seedKey } : {}),
+    ...(existing.seedVersion ? { seedVersion: existing.seedVersion } : {}),
+    ...(existing.createdAt ? { createdAt: existing.createdAt } : { createdAt: nowIso }),
+    ...(existing.createdBy ? { createdBy: existing.createdBy } : {}),
+    ...(existing.restoredAt ? { restoredAt: existing.restoredAt } : {}),
+    ...(existing.lastRestoredBy ? { lastRestoredBy: existing.lastRestoredBy } : {}),
     updatedAt: nowIso,
     updatedBy: actor.uid,
   };
 
+  const prevEnabled = existing.enabled !== false;
+  const nextEnabled = updateDoc.enabled !== false;
+  const prevStatus = existing.status === "draft" ? "draft" : "published";
+  const nextStatus = updateDoc.status === "draft" ? "draft" : "published";
+
+  const contentChanged =
+    body.title !== undefined && body.title !== existing.title ||
+    body.content !== undefined && body.content !== existing.content ||
+    body.summary !== undefined && body.summary !== existing.summary ||
+    body.category !== undefined && body.category !== existing.category ||
+    body.audience !== undefined && body.audience !== (existing.audience || "public") ||
+    body.language !== undefined && body.language !== (existing.language || "en") ||
+    body.outdatedFlag !== undefined && Boolean(body.outdatedFlag) !== Boolean(existing.outdatedFlag) ||
+    body.steps !== undefined && JSON.stringify(body.steps) !== JSON.stringify(existing.steps || []) ||
+    body.troubleshooting !== undefined && JSON.stringify(body.troubleshooting) !== JSON.stringify(existing.troubleshooting || []);
+
+  const auditActions: Array<{ action: string; details: string }> = [];
+  if (prevEnabled !== nextEnabled) {
+    auditActions.push({
+      action: nextEnabled ? "Help Article Enabled" : "Help Article Disabled",
+      details: `${nextEnabled ? "Enabled" : "Disabled"} Help Article "${updateDoc.title.slice(0, 80)}" [${id}] (status: ${nextStatus}, audience: ${updateDoc.audience})`,
+    });
+  }
+  if (prevStatus !== nextStatus) {
+    auditActions.push({
+      action: nextStatus === "published" ? "Help Article Published" : "Help Article Returned to Draft",
+      details: `${nextStatus === "published" ? "Published" : "Returned to Draft"} Help Article "${updateDoc.title.slice(0, 80)}" [${id}] (enabled: ${nextEnabled}, audience: ${updateDoc.audience})`,
+    });
+  }
+  if (contentChanged || auditActions.length === 0) {
+    auditActions.push({
+      action: "Help Article Updated",
+      details: `Updated Help Article "${updateDoc.title.slice(0, 80)}" [${id}] (status: ${nextStatus}, enabled: ${nextEnabled}, audience: ${updateDoc.audience})`,
+    });
+  }
+
   await Promise.all([
     storage.setDoc(`help_articles/${id}`, updateDoc, true),
-    storage.addAuditLog({
-      action: "Help Article Updated",
-      details: `Updated Help Article "${updateDoc.title.slice(0, 80)}" (status: ${updateDoc.status}, enabled: ${updateDoc.enabled})`,
-      adminEmail: actor.email,
-      adminUid: actor.uid,
-      actorEmail: actor.email,
-      actorUid: actor.uid,
-      target: `help_articles/${id}`,
-      outcome: "success",
-      createdAt: nowIso,
-      timestamp: nowIso,
-    }),
+    ...auditActions.map((entry) =>
+      storage.addAuditLog({
+        action: entry.action,
+        details: entry.details,
+        adminEmail: actor.email,
+        adminUid: actor.uid,
+        actorEmail: actor.email,
+        actorUid: actor.uid,
+        target: `help_articles/${id}`,
+        outcome: "success",
+        createdAt: nowIso,
+        timestamp: nowIso,
+      })
+    ),
   ]);
 
   return {

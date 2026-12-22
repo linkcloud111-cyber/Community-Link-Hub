@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "http";
+import { getAuth } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp, verifyWebmasterToken } from "./admin-api";
 import { resolveWebmasterActorEmail } from "../lib/webmaster-config";
@@ -28,6 +29,7 @@ import {
   type CmsAuditEntry,
   type CmsAuthActor,
   type CmsStorageAdapter,
+  type HelpViewerRole,
 } from "./cms-core";
 
 export type VerifyWebmasterFn = (
@@ -98,6 +100,45 @@ function parseQuery(req: IncomingMessage): URLSearchParams {
   return new URLSearchParams(idx >= 0 ? rawUrl.slice(idx + 1) : "");
 }
 
+async function resolveNodeHelpViewerRole(req: IncomingMessage): Promise<HelpViewerRole> {
+  const rawAuth = req.headers.authorization;
+  const authHeader = typeof rawAuth === "string" ? rawAuth : "";
+  if (!authHeader.startsWith("Bearer ")) return "public";
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.split(".").length !== 3) return "public";
+
+  const app = getFirebaseAdminApp();
+  if (!app) return "public";
+
+  let uid: string;
+  try {
+    const decoded = await getAuth(app).verifyIdToken(idToken);
+    uid = decoded.uid;
+  } catch {
+    return "public";
+  }
+
+  try {
+    const firestore = getFirestore(app);
+    const webmasterSnap = await firestore.doc(`webmaster/${uid}`).get();
+    if (webmasterSnap.exists) {
+      const data = webmasterSnap.data() || {};
+      const isActive = data.active !== false && (data.role === "webmaster" || !data.role);
+      if (isActive) return "webmaster";
+    }
+    const userSnap = await firestore.doc(`users/${uid}`).get();
+    if (userSnap.exists) {
+      const data = userSnap.data() || {};
+      if (data.role === "webmaster" && data.status === "active") {
+        return "webmaster";
+      }
+    }
+    return "member";
+  } catch {
+    return "member";
+  }
+}
+
 export function createFirebaseAdminCmsAdapter(): CmsStorageAdapter | null {
   const app = getFirebaseAdminApp();
   if (!app) return null;
@@ -114,6 +155,19 @@ export function createFirebaseAdminCmsAdapter(): CmsStorageAdapter | null {
         await firestore.doc(path).set(data, { merge: true });
       } else {
         await firestore.doc(path).set(data);
+      }
+    },
+    async createDocIfAbsent(path: string, data: Record<string, any>) {
+      try {
+        await firestore.doc(path).create(data);
+        return true;
+      } catch (err: any) {
+        const code = Number(err?.code);
+        const msg = String(err?.message || "");
+        if (code === 6 || msg.includes("ALREADY_EXISTS") || msg.includes("already exists")) {
+          return false;
+        }
+        throw err;
       }
     },
     async deleteDoc(path: string) {
@@ -218,8 +272,16 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
         return sendJson(res, { success: false, error: "Help storage unavailable." }, 503);
       }
       try {
-        const result = await handlePublicGetHelpArticles(storage);
-        return sendJson(res, result.body, result.status);
+        const hasAuthHeader =
+          typeof req.headers.authorization === "string" &&
+          req.headers.authorization.trim().length > 0;
+        const viewerRole = hasAuthHeader ? await resolveNodeHelpViewerRole(req) : "public";
+        const result = await handlePublicGetHelpArticles(storage, viewerRole);
+        if (hasAuthHeader) {
+          res.setHeader("Cache-Control", "private, no-store");
+          res.setHeader("Vary", "Authorization");
+        }
+        return sendJson(res, result.body, result.status, req);
       } catch (err: any) {
         return sendCmsError(res, err, "Failed to load Help Center articles");
       }
@@ -398,7 +460,7 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
       if (!ctx) return;
       try {
         if (req.method === "GET") {
-          const result = await handleAdminListFaqs(ctx.storage);
+          const result = await handleAdminListFaqs(ctx.storage, ctx.actor);
           return sendJson(res, result.body, result.status);
         }
         if (req.method === "POST") {
@@ -432,8 +494,8 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
       if (!ctx) return;
       try {
         if (req.method === "GET") {
-          const result = await handleAdminListHelpArticles(ctx.storage);
-          return sendJson(res, result.body, result.status);
+          const result = await handleAdminListHelpArticles(ctx.storage, ctx.actor);
+          return sendJson(res, result.body, result.status, req);
         }
         if (req.method === "POST") {
           const body = await parseBody(req);

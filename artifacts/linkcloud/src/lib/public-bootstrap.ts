@@ -201,6 +201,8 @@ export interface PublicBootstrapSnapshot {
   };
   hasFaqs?: boolean;
   faqs?: BootstrapFaq[];
+  guestSubmissionAvailable?: boolean;
+  turnstileConfigured?: boolean;
 }
 
 function toEpochMs(value: unknown): number {
@@ -421,6 +423,8 @@ export function buildPublicBootstrapSnapshot(input: {
   approvedGroups?: Array<Record<string, any>> | null;
   faqs?: Array<Record<string, any>> | null;
   includeHomeFeed?: boolean;
+  guestSubmissionAvailable?: boolean;
+  turnstileConfigured?: boolean;
 }): PublicBootstrapSnapshot {
   const hasSettings = Boolean(input.rawSettings && typeof input.rawSettings === "object");
   const settings = hasSettings ? pickPublicSiteSettings(input.rawSettings) : null;
@@ -434,6 +438,12 @@ export function buildPublicBootstrapSnapshot(input: {
     hasSettings,
     themePolicy,
     settings,
+    ...(typeof input.guestSubmissionAvailable === "boolean"
+      ? { guestSubmissionAvailable: input.guestSubmissionAvailable }
+      : {}),
+    ...(typeof input.turnstileConfigured === "boolean"
+      ? { turnstileConfigured: input.turnstileConfigured }
+      : {}),
   };
 
   if (Array.isArray(input.categories) && input.categories.length > 0) {

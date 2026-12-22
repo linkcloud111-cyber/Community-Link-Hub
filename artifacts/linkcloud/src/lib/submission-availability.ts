@@ -48,16 +48,16 @@ export const SUBMISSION_AVAILABILITY_COPY: Record<
     serverErrorMessage: "",
   },
   "public-unconfigured": {
-    heading: "Sign In to Submit",
+    heading: "Guest Submissions Unavailable",
     message:
-      "Sign in or create an account to submit your community and track its review status.",
+      "Guest submissions are temporarily unavailable because of a site configuration issue. Please sign in or create an account to submit your community.",
     ctaLabel: null,
     secondaryCtaLabel: "Create Account",
     serverErrorMessage:
-      "Please sign in to your account to submit your community.",
+      "Guest submissions are temporarily unavailable because of a site configuration issue. Please sign in or create an account to submit your community.",
     webmasterBannerTitle: "Visitor verification is not configured",
     webmasterBannerMessage:
-      "Public submission mode is selected, but Cloudflare Turnstile keys are missing. Visitors see the standard sign-in path until Turnstile is configured, or switch mode to Sign-in required.",
+      "Public submission mode is selected, but Cloudflare Turnstile bindings are incomplete. Verify TURNSTILE_SITE_KEY (runtime plain text), VITE_TURNSTILE_SITE_KEY (build-time plain text, requires redeploy), and TURNSTILE_SECRET_KEY (runtime secret) in Cloudflare Pages.",
   },
 };
 
@@ -78,6 +78,53 @@ export interface SubmissionModeDescriptor {
   needsAttention: boolean;
 }
 
+export interface ServerSubmissionState {
+  selectedMode: SubmissionMode;
+  effectiveMode: SubmissionMode;
+  availability: SubmissionAvailabilityState;
+  guestSubmissionAvailable: boolean;
+  turnstileConfigured: boolean;
+  siteKeyConfigured: boolean;
+  secretKeyConfigured: boolean;
+  missingVarNames: string[];
+}
+
+export const TURNSTILE_SITEVERIFY_URL =
+  "https://challenges.cloudflare.com/turnstile/v0/siteverify" as const;
+
+export const TURNSTILE_DIAGNOSTICS_DOC_PATH = "mail_state/turnstile_diagnostics" as const;
+
+export const TURNSTILE_DIAGNOSTICS_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+export const TURNSTILE_OUTCOME_KEYS = [
+  "ok",
+  "missing_site_key",
+  "missing_secret",
+  "missing_token",
+  "siteverify_unreachable",
+  "siteverify_timeout",
+  "invalid-input-secret",
+  "invalid-input-response",
+  "timeout-or-duplicate",
+  "bad-request",
+  "internal-error",
+  "hostname_mismatch",
+  "other_error",
+] as const;
+
+export type TurnstileOutcomeKey = (typeof TURNSTILE_OUTCOME_KEYS)[number];
+
+export interface TurnstileDiagnosticsSummary {
+  windowStartIso: string;
+  updatedAt: string;
+  counts: Record<string, number>;
+  total: number;
+}
+
+function isNonEmptyString(value: unknown): boolean {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 export function resolveSubmissionAvailability(
   mode: SubmissionMode,
   turnstileReady?: boolean | null
@@ -86,6 +133,135 @@ export function resolveSubmissionAvailability(
   if (mode === "signin") return "signin";
   if (mode === "public" && turnstileReady === true) return "public-ready";
   return "public-unconfigured";
+}
+
+/**
+ * Single server-side effective mode & Turnstile readiness resolver.
+ * Never returns raw key or secret values — booleans and variable NAMES only.
+ */
+export function resolveServerSubmissionState(
+  rawMode: unknown,
+  env: Record<string, unknown> | null | undefined
+): ServerSubmissionState {
+  const modeStr = String(rawMode || "signin").trim().toLowerCase();
+  const selectedMode: SubmissionMode =
+    modeStr === "closed" || modeStr === "public" || modeStr === "signin"
+      ? modeStr
+      : "signin";
+  const e = env || {};
+  const siteKeyConfigured =
+    isNonEmptyString(e.TURNSTILE_SITE_KEY) || isNonEmptyString(e.VITE_TURNSTILE_SITE_KEY);
+  const secretKeyConfigured = isNonEmptyString(e.TURNSTILE_SECRET_KEY);
+  const turnstileConfigured = siteKeyConfigured && secretKeyConfigured;
+  const missingVarNames: string[] = [];
+  if (!siteKeyConfigured) missingVarNames.push("TURNSTILE_SITE_KEY");
+  if (!secretKeyConfigured) missingVarNames.push("TURNSTILE_SECRET_KEY");
+
+  const availability = resolveSubmissionAvailability(selectedMode, turnstileConfigured);
+  const effectiveMode: SubmissionMode =
+    availability === "public-unconfigured" ? "signin" : selectedMode;
+
+  return {
+    selectedMode,
+    effectiveMode,
+    availability,
+    guestSubmissionAvailable: availability === "public-ready",
+    turnstileConfigured,
+    siteKeyConfigured,
+    secretKeyConfigured,
+    missingVarNames,
+  };
+}
+
+export function normalizeTurnstileOutcomeKey(raw: unknown): TurnstileOutcomeKey {
+  const k = String(raw || "").trim();
+  if ((TURNSTILE_OUTCOME_KEYS as readonly string[]).includes(k)) {
+    return k as TurnstileOutcomeKey;
+  }
+  return "other_error";
+}
+
+export function buildNextTurnstileDiagnosticsDoc(
+  existing: Record<string, any> | null | undefined,
+  outcome: unknown,
+  nowMs: number = Date.now()
+): Record<string, any> {
+  const safeKey = normalizeTurnstileOutcomeKey(outcome);
+  const existingStartMs = Number(existing?.windowStartMs || 0);
+  const resetWindow = !existingStartMs || nowMs - existingStartMs >= TURNSTILE_DIAGNOSTICS_WINDOW_MS;
+  const windowStartMs = resetWindow ? nowMs : existingStartMs;
+  const prevCounts =
+    !resetWindow && existing?.counts && typeof existing.counts === "object"
+      ? existing.counts
+      : {};
+  const nextCounts: Record<string, number> = {};
+  for (const key of TURNSTILE_OUTCOME_KEYS) {
+    const val = Number(prevCounts[key] || 0);
+    if (Number.isFinite(val) && val > 0) {
+      nextCounts[key] = Math.floor(val);
+    }
+  }
+  nextCounts[safeKey] = (nextCounts[safeKey] || 0) + 1;
+  const nowIso = new Date(nowMs).toISOString();
+  return {
+    windowStartMs,
+    windowStartIso: new Date(windowStartMs).toISOString(),
+    counts: nextCounts,
+    lastOutcome: safeKey,
+    updatedAt: nowIso,
+  };
+}
+
+export function sanitizeTurnstileDiagnosticsDoc(
+  doc: Record<string, any> | null | undefined,
+  nowMs: number = Date.now()
+): TurnstileDiagnosticsSummary | null {
+  if (!doc || typeof doc !== "object") return null;
+  const windowStartMs = Number(doc.windowStartMs || 0);
+  if (!windowStartMs || nowMs - windowStartMs >= TURNSTILE_DIAGNOSTICS_WINDOW_MS) {
+    return {
+      windowStartIso: new Date(nowMs).toISOString(),
+      updatedAt: typeof doc.updatedAt === "string" ? doc.updatedAt : "",
+      counts: {},
+      total: 0,
+    };
+  }
+  const rawCounts = doc.counts && typeof doc.counts === "object" ? doc.counts : {};
+  const counts: Record<string, number> = {};
+  let total = 0;
+  for (const key of TURNSTILE_OUTCOME_KEYS) {
+    const v = Math.floor(Number(rawCounts[key] || 0));
+    if (Number.isFinite(v) && v > 0) {
+      counts[key] = v;
+      total += v;
+    }
+  }
+  return {
+    windowStartIso:
+      typeof doc.windowStartIso === "string"
+        ? doc.windowStartIso
+        : new Date(windowStartMs).toISOString(),
+    updatedAt: typeof doc.updatedAt === "string" ? doc.updatedAt : "",
+    counts,
+    total,
+  };
+}
+
+export function mapTurnstileWidgetError(code?: string | number | null): string {
+  const c = String(code || "").trim();
+  if (c === "script_blocked") {
+    return "The verification widget could not load. An ad blocker or firewall may be blocking challenges.cloudflare.com. Allow it or try again, or sign in to submit.";
+  }
+  if (c === "110200" || c === "110100" || c === "110110" || c === "domain_not_allowed") {
+    return "Verification is not enabled for this domain yet. Please retry in a moment or sign in to submit your community.";
+  }
+  if (c === "expired" || c === "timeout-or-duplicate") {
+    return "The verification check expired and is refreshing automatically. Please complete it again before submitting.";
+  }
+  if (c === "300010" || c === "300020" || c === "300030") {
+    return "The verification check could not finish. Please retry verification or sign in to submit.";
+  }
+  return "Verification could not be completed right now. Your form is saved here — click Retry verification, or sign in to submit.";
 }
 
 export function describeSubmissionModeState(

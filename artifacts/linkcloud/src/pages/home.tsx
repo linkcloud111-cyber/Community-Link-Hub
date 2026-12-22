@@ -898,7 +898,7 @@ export default function Home() {
           </div>
 
           <div className="space-y-3">
-            {faqs.filter((f) => f.enabled !== false).map((faq, idx) => {
+            {faqs.filter((f) => f.enabled !== false && f.status !== "draft").map((faq, idx) => {
               const isOpen = faqOpen === idx;
               const panelId = `faq-panel-${faq.id || idx}`;
               const triggerId = `faq-trigger-${faq.id || idx}`;

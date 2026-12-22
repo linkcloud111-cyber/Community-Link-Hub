@@ -670,13 +670,15 @@ async function main() {
 
     const origFetch = globalThis.fetch;
     const origTurnstileSecret = process.env.TURNSTILE_SECRET_KEY;
+    const origTurnstileSite = process.env.TURNSTILE_SITE_KEY;
     globalThis.fetch = async (url, init) => {
-      if (String(url).includes("challenges.cloudflare.com/turnstile/siteverify")) {
+      if (String(url).includes("challenges.cloudflare.com/turnstile/v0/siteverify")) {
         return new Response(JSON.stringify({ success: true }), { status: 200 });
       }
       return origFetch(url, init);
     };
     process.env.TURNSTILE_SECRET_KEY = "mock_turnstile_secret";
+    process.env.TURNSTILE_SITE_KEY = "mock_turnstile_site";
 
     try {
       // (a) submissionMode = "signin": no Authorization header -> 401; forged Bearer -> 401
@@ -696,7 +698,7 @@ async function main() {
       const bCleanCf = await callCf(
         { "CF-Connecting-IP": "198.51.100.71" },
         visitorPayload({ name: "Clean Visitor Community" }),
-        { TURNSTILE_SECRET_KEY: "mock_turnstile_secret" }
+        { TURNSTILE_SITE_KEY: "mock_turnstile_site", TURNSTILE_SECRET_KEY: "mock_turnstile_secret" }
       );
       assert.strictEqual(bCleanCf.status, 200, `(b) Expected 200 for valid visitor payload, got ${bCleanCf.status}: ${JSON.stringify(bCleanCf.json)}`);
       assert.strictEqual(bCleanCf.json.status, "pending");
@@ -761,6 +763,8 @@ async function main() {
       globalThis.fetch = origFetch;
       if (origTurnstileSecret === undefined) delete process.env.TURNSTILE_SECRET_KEY;
       else process.env.TURNSTILE_SECRET_KEY = origTurnstileSecret;
+      if (origTurnstileSite === undefined) delete process.env.TURNSTILE_SITE_KEY;
+      else process.env.TURNSTILE_SITE_KEY = origTurnstileSite;
       delete globalThis.__P1_FS__;
       delete globalThis.__P1_CF_GET__;
       delete globalThis.__P1_CF_SET__;

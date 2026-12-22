@@ -23,6 +23,7 @@ import {
   type SeoStorageAdapter,
 } from "../src/lib/seo-builder";
 import { CACHE_TTL_MS, EDGE_CACHE_KEYS } from "../src/lib/cache-policy";
+import { resolveServerSubmissionState } from "../src/lib/submission-availability";
 import {
   peekIsolateCacheValue,
   primeCachedJson,
@@ -426,6 +427,11 @@ export async function handleEdgeMiddlewareRequest(
       );
     }
 
+    const serverSubmission = resolveServerSubmissionState(
+      settingsOk ? contextInput.rawSettings?.submissionMode : "signin",
+      env as unknown as Record<string, unknown>
+    );
+
     const bootstrap = buildPublicBootstrapSnapshot({
       rawSettings: settingsOk ? contextInput.rawSettings : null,
       categories: contextInput.categories ?? null,
@@ -434,6 +440,8 @@ export async function handleEdgeMiddlewareRequest(
       approvedGroups: activeGroupsForHome,
       faqs: isHomeRoute && faqsOk ? contextInput.faqs ?? null : null,
       includeHomeFeed: isHomeRoute && (groupsOk || faqsOk),
+      guestSubmissionAvailable: serverSubmission.guestSubmissionAvailable,
+      turnstileConfigured: serverSubmission.turnstileConfigured,
     });
 
     const renderedHtml = injectEdgeSeoIntoHtml(baseHtml, {

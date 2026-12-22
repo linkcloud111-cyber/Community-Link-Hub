@@ -6,6 +6,10 @@ import {
   evaluateVerificationReadiness,
 } from "../../../src/lib/readiness";
 import { PROVIDER_HEALTH_DOC_PATH } from "../../../src/lib/mail-core";
+import {
+  TURNSTILE_DIAGNOSTICS_DOC_PATH,
+  sanitizeTurnstileDiagnosticsDoc,
+} from "../../../src/lib/submission-availability";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -26,11 +30,13 @@ export async function onRequestGet(context: {
   }
 
   try {
-    const [siteSettings, providerHealthDoc] = await Promise.all([
+    const [siteSettings, providerHealthDoc, turnstileDiagDoc] = await Promise.all([
       firestoreGetDoc("settings/site", env).catch(() => null),
       firestoreGetDoc(PROVIDER_HEALTH_DOC_PATH, env).catch(() => null),
+      firestoreGetDoc(TURNSTILE_DIAGNOSTICS_DOC_PATH, env).catch(() => null),
     ]);
     const readiness = evaluateServerReadiness(env);
+    readiness.turnstileDiagnostics = sanitizeTurnstileDiagnosticsDoc(turnstileDiagDoc);
     readiness.verification = evaluateVerificationReadiness({
       settingsToken: siteSettings?.googleSiteVerification,
       envToken: env.GOOGLE_SITE_VERIFICATION,

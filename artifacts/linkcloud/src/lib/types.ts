@@ -560,27 +560,48 @@ export interface FAQItem {
   enabled: boolean;
   sortOrder: number;
   status?: "draft" | "published";
+  seedKey?: string;
+  seedVersion?: number;
   createdAt?: any;
   updatedAt?: any;
   createdBy?: string;
   updatedBy?: string;
 }
 
+export type HelpArticleAudience = "public" | "member" | "webmaster";
+export type HelpArticleLanguage = "en" | "hi" | "bilingual";
+
 export interface HelpArticle {
   id: string;
   category: string;
   title: string;
+  summary?: string;
   content: string;
   steps?: string[];
+  troubleshooting?: string[];
+  titleHi?: string;
+  summaryHi?: string;
+  contentHi?: string;
+  stepsHi?: string[];
+  troubleshootingHi?: string[];
+  relatedIds?: string[];
+  audience?: HelpArticleAudience;
+  language?: HelpArticleLanguage;
   enabled?: boolean;
   sortOrder?: number;
   status?: "draft" | "published";
+  outdatedFlag?: boolean;
+  outdatedReason?: string;
+  seedKey?: string;
+  seedVersion?: number;
   views: number;
   icon?: string;
   createdAt?: any;
   updatedAt?: any;
+  restoredAt?: any;
   createdBy?: string;
   updatedBy?: string;
+  lastRestoredBy?: string;
 }
 
 export interface AuditLog {

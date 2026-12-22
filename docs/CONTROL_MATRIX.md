@@ -256,3 +256,16 @@ Public `DEFAULT_SITE_SETTINGS` remains unchanged at **99 keys**. Bulk import saf
 | `enabled` | `settings/bulkImport` | `true` | `boolean` | Pause/resume bulk group import immediately without redeploy | `GET/POST /api/admin/groups/import-batches` -> `Webmaster > Groups > Import History` |
 | `dailyWriteBudget` | `settings/bulkImport` | `8000` | `100` – `20000` | Daily UTC write cap protecting shared Firebase Spark `20,000` writes/day limit | `GET/POST /api/admin/groups/import-batches` -> `Import History` + `Bulk Import Wizard` notice |
 | `BULK_IMPORT_DISABLED` | Cloudflare / Node env | unset | `"true"` / `"1"` | Emergency environment-level kill switch overriding Firestore setting | `functions/api/admin/groups/import.ts` & `src/server/bulk-import-api.ts` (`503 BULK_IMPORT_DISABLED`) |
+
+---
+
+## Pack N Controls (Turnstile Check Panel & FAQ Bulk Actions)
+
+Public `DEFAULT_SITE_SETTINGS` remains unchanged at **99 keys**.
+
+| Control | Storage / Endpoint | Auth & Limits | Purpose | UI Location |
+| :--- | :--- | :--- | :--- | :--- |
+| **Widget test** | Client Turnstile widget (token immediately discarded, never displayed) | Webmaster console | Verify `VITE_TURNSTILE_SITE_KEY` renders widget and issues token | `Settings > Submissions > Turnstile check` (`TurnstileCheckPanel.tsx`) |
+| **Secret check** | `POST /api/admin/turnstile/check-secret` | Webmaster-only (`401`/`403`), `5/min/uid`, audit-logged `TURNSTILE_SECRET_CHECK` | Sends deliberately invalid dummy response to `v0/siteverify`; interprets `invalid-input-response` (accepted) vs `invalid-input-secret` (rejected) | `Settings > Submissions > Turnstile check` |
+| **24h Turnstile outcome counts** | Server-only `mail_state/turnstile_diagnostics` (default-deny to clients) | Read via `/api/admin/readiness` (sanitized counters only) | Surface `pass`, `invalid-input-response`, `timeout-or-duplicate`, `siteverify_timeout`, `siteverify_unreachable`, `hostname_mismatch`, etc. | `Settings > Submissions > Turnstile check` |
+| **FAQ bulk actions** (`Publish selected` / `Disable selected`) | `POST /api/admin/faqs` (`bulkAction`: `publish` / `unpublish` / `enable` / `disable`) | Webmaster-only (`401`/`403`), `ConfirmDialog` affected count, audit-logged | Batch publish/unpublish/enable/disable selected FAQs (including seeded `default-faq-001`..`025`) | `Settings > FAQs` (`admin-settings.tsx`) |

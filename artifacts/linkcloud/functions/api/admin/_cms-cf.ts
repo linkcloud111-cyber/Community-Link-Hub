@@ -1,5 +1,6 @@
 import { corsPreflightResponse, jsonResponse, type Env } from "../email-change/_common";
 import {
+  firestoreCreateDocIfAbsent,
   firestoreDeleteDoc,
   firestoreGetDoc,
   firestoreListCollection,
@@ -14,6 +15,9 @@ export function createCloudflareCmsStorage(env: Env): CmsStorageAdapter {
     },
     async setDoc(path: string, data: Record<string, any>, merge = true) {
       await firestoreSetDoc(path, data, env, merge);
+    },
+    async createDocIfAbsent(path: string, data: Record<string, any>) {
+      return firestoreCreateDocIfAbsent(path, data, env);
     },
     async deleteDoc(path: string) {
       await firestoreDeleteDoc(path, env);

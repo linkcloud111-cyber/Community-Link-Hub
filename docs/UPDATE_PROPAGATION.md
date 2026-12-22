@@ -93,3 +93,10 @@ Cloudflare Pages Functions expose `caches.default` and per-worker isolate `Map` 
    - `/llms.txt` is stored identically in `artifacts/linkcloud/public/llms.txt` and `public/llms.txt` and excluded in all 4 copies of `_routes.json` (plus `functions/_middleware.ts` enforces `text/plain; charset=utf-8` if routed).
    - `Allow: /llms.txt` must stay identical across `artifacts/linkcloud/src/lib/seo-builder.ts`, `artifacts/linkcloud/public/robots.txt`, and `public/robots.txt` (enforced by `scripts/test-gsc-verification-v7.cjs`).
    - Missing non-HTML static files (e.g. `/.well-known/ard.json`, `/ai-catalog.json`) are probed via `env.ASSETS.fetch` in `functions/_middleware.ts` and return genuine `404 text/plain; charset=utf-8` (`Cache-Control: no-store`, `X-Content-Type-Options: nosniff`) rather than SPA `200 index.html`.
+
+---
+
+## 7. Submission Readiness & Bootstrap Booleans (Pack N)
+1. **`GET /api/groups/submit` returns `Cache-Control: no-store`** so changes to `submissionMode` or Cloudflare Turnstile environment variables are reflected immediately without waiting for stale edge caches.
+2. **Public bootstrap booleans:** `functions/_middleware.ts` (`public-bootstrap.ts`) and `GET /api/public/site-settings` compute `resolveServerSubmissionState` server-side and expose only public-safe booleans (`guestSubmissionAvailable`, `turnstileConfigured`, `effectiveSubmissionMode`). The client no longer guesses readiness from a dead `window.__LINKCLOUD_TURNSTILE_READY__` flag.
+3. **`VITE_TURNSTILE_SITE_KEY` build-time note:** Changing `VITE_TURNSTILE_SITE_KEY` in Cloudflare Pages requires a **redeploy** so the updated public site key is baked into the Vite bundle and served fresh after `/version.json` update banner refresh.

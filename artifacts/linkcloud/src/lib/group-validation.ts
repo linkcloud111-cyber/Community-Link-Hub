@@ -1215,23 +1215,49 @@ export function isRecordDisabled(doc: Record<string, any> | null | undefined): b
   return doc.enabled === false || doc.status === "disabled";
 }
 
+export interface TurnstileVerifyResult {
+  ok: boolean;
+  error?: string;
+  misconfigured?: boolean;
+  serviceUnavailable?: boolean;
+  reasonCode?: string;
+  errorCodes?: string[];
+  timedOut?: boolean;
+  hostname?: string;
+}
+
+const OFFICIAL_TURNSTILE_SITEVERIFY_URL =
+  "https://challenges.cloudflare.com/turnstile/v0/siteverify";
+
+function normalizeHostForCompare(raw: unknown): string {
+  const s = String(raw || "").trim().toLowerCase();
+  if (!s) return "";
+  return s.replace(/^https?:\/\//, "").split("/")[0].split(":")[0].trim();
+}
+
 export async function verifyTurnstileToken(opts: {
   secretKey?: string;
   token?: string;
   remoteIp?: string;
-}): Promise<{ ok: boolean; error?: string; misconfigured?: boolean; serviceUnavailable?: boolean }> {
+  expectedHostname?: string;
+}): Promise<TurnstileVerifyResult> {
   const secret = String(opts.secretKey || "").trim();
   if (!secret) {
     return {
       ok: false,
       misconfigured: true,
       serviceUnavailable: true,
-      error: "Visitor submissions are temporarily unavailable right now. Please sign in to submit your community.",
+      reasonCode: "missing_secret",
+      error: "Guest submissions are temporarily unavailable because of a site configuration issue. Please sign in or create an account to submit your community.",
     };
   }
   const token = String(opts.token || "").trim();
   if (!token) {
-    return { ok: false, error: "Please complete the verification check before submitting." };
+    return {
+      ok: false,
+      reasonCode: "missing_token",
+      error: "Please complete the verification check before submitting.",
+    };
   }
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 6000);
@@ -1242,7 +1268,7 @@ export async function verifyTurnstileToken(opts: {
     if (opts.remoteIp && opts.remoteIp !== "local") {
       form.set("remoteip", opts.remoteIp);
     }
-    const resp = await fetch("https://challenges.cloudflare.com/turnstile/siteverify", {
+    const resp = await fetch(OFFICIAL_TURNSTILE_SITEVERIFY_URL, {
       method: "POST",
       headers: { "Content-Type": "application/x-www-form-urlencoded" },
       body: form.toString(),
@@ -1252,19 +1278,72 @@ export async function verifyTurnstileToken(opts: {
       return {
         ok: false,
         serviceUnavailable: true,
-        error: "Visitor submissions are temporarily unavailable right now. Please sign in to submit your community.",
+        reasonCode: "siteverify_unreachable",
+        error: "Guest submissions are temporarily unavailable because verification could not be reached. Please sign in or try again shortly.",
       };
     }
     const data: any = await resp.json().catch(() => ({}));
+    const rawCodes = Array.isArray(data?.["error-codes"])
+      ? data["error-codes"].map((c: unknown) => String(c || "").trim()).filter(Boolean)
+      : [];
+    const responseHostname = normalizeHostForCompare(data?.hostname);
+
     if (data?.success === true) {
-      return { ok: true };
+      const expected = normalizeHostForCompare(opts.expectedHostname);
+      const isLocalExpected =
+        !expected || expected === "localhost" || expected === "127.0.0.1";
+      if (!isLocalExpected && responseHostname && responseHostname !== expected) {
+        return {
+          ok: false,
+          reasonCode: "hostname_mismatch",
+          hostname: responseHostname,
+          error: "Verification check did not match this site domain. Please refresh and try again.",
+        };
+      }
+      return {
+        ok: true,
+        reasonCode: "ok",
+        ...(responseHostname ? { hostname: responseHostname } : {}),
+      };
     }
-    return { ok: false, error: "Verification check did not pass. Please try again and submit." };
-  } catch {
+
+    const primaryCode = rawCodes[0] || "other_error";
+    const isSecretInvalid =
+      rawCodes.includes("invalid-input-secret") || rawCodes.includes("missing-input-secret");
+    if (isSecretInvalid) {
+      return {
+        ok: false,
+        misconfigured: true,
+        serviceUnavailable: true,
+        reasonCode: rawCodes.includes("invalid-input-secret")
+          ? "invalid-input-secret"
+          : "missing_secret",
+        errorCodes: rawCodes,
+        error: "Guest submissions are temporarily unavailable because of a site configuration issue. Please sign in or create an account to submit your community.",
+      };
+    }
+    if (rawCodes.includes("timeout-or-duplicate")) {
+      return {
+        ok: false,
+        reasonCode: "timeout-or-duplicate",
+        errorCodes: rawCodes,
+        error: "The verification check expired. Please complete it again and submit.",
+      };
+    }
+    return {
+      ok: false,
+      reasonCode: primaryCode,
+      errorCodes: rawCodes,
+      error: "Verification check did not pass. Please try again and submit.",
+    };
+  } catch (err: any) {
+    const isTimeout = err?.name === "AbortError";
     return {
       ok: false,
       serviceUnavailable: true,
-      error: "Visitor submissions are temporarily unavailable right now. Please sign in to submit your community.",
+      timedOut: isTimeout,
+      reasonCode: isTimeout ? "siteverify_timeout" : "siteverify_unreachable",
+      error: "Guest submissions are temporarily unavailable because verification could not be reached. Please sign in or try again shortly.",
     };
   } finally {
     clearTimeout(timeout);

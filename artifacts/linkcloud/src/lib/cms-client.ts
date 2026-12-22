@@ -190,10 +190,30 @@ export async function fetchPublicFaqs(): Promise<FAQItem[]> {
   return Array.isArray(data?.faqs) ? data.faqs : [];
 }
 
-export async function fetchPublicHelpArticles(): Promise<HelpArticle[]> {
-  const res = await fetch("/api/help-articles");
+export async function fetchPublicHelpArticles(
+  user?: User | null
+): Promise<{ articles: HelpArticle[]; viewerRole: "public" | "member" | "webmaster" }> {
+  let headers: Record<string, string> | undefined;
+  if (user) {
+    try {
+      const token = await user.getIdToken();
+      if (token) {
+        headers = { Authorization: `Bearer ${token}` };
+      }
+    } catch {
+      // Fail closed to public request if token retrieval fails
+    }
+  }
+  const res = await fetch("/api/help-articles", headers ? { headers } : undefined);
   const data = await parseApiJson(res);
-  return Array.isArray(data?.articles) ? data.articles : [];
+  const role =
+    data?.viewerRole === "member" || data?.viewerRole === "webmaster"
+      ? data.viewerRole
+      : "public";
+  return {
+    articles: Array.isArray(data?.articles) ? data.articles : [],
+    viewerRole: role,
+  };
 }
 
 // ─── Webmaster Authenticated CMS APIs ─────────────────────────────────────────
@@ -328,7 +348,11 @@ export async function adminCreateFaq(user: User | null, payload: Omit<FAQItem, "
 
 export async function adminUpdateFaq(
   user: User | null,
-  payload: Partial<FAQItem> & { id?: string; reorder?: { id: string; sortOrder: number }[] }
+  payload: Partial<FAQItem> & {
+    id?: string;
+    reorder?: { id: string; sortOrder: number }[];
+    bulkAction?: { ids: string[]; action: "publish" | "unpublish" | "enable" | "disable" };
+  }
 ) {
   const headers = await authHeaders(user);
   const res = await fetch("/api/admin/faqs", {
