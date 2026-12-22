@@ -120,7 +120,7 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicyMap = {
     maxDays: 365,
   },
   resolvedCityRequests: {
-    collection: "customCityRequests",
+    collection: "cityRequests",
     label: "Resolved custom-city requests",
     enabled: true,
     days: 90,
@@ -137,7 +137,7 @@ export const DEFAULT_RETENTION_POLICY: RetentionPolicyMap = {
     maxDays: 1095,
   },
   resolvedContacts: {
-    collection: "contactMessages",
+    collection: "contacts",
     label: "Resolved contact messages",
     enabled: false,
     days: 180,

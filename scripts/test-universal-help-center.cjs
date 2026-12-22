@@ -155,17 +155,28 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
       assert.ok(!/AIza|sk_live|private_key|BEGIN PRIVATE KEY/i.test(joined), `${art.id} must contain no secrets`);
     }
 
+    // L2: GET list never auto-seeds; explicit Webmaster restore installs all 24 default articles
+    const beforeRestore = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    assert.strictEqual(beforeRestore.status, 200);
+    assert.strictEqual(beforeRestore.body.articles.length, 0);
+    assert.strictEqual(beforeRestore.body.missingDefaultCount, 24);
+
+    const restoreRes = await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
+    assert.strictEqual(restoreRes.status, 200);
+    assert.strictEqual(restoreRes.body.createdCount, 24);
+
     const res = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
     assert.strictEqual(res.status, 200);
-    assert.strictEqual(res.body.articles.length, 24, "Expected 24 installed articles after first admin load");
+    assert.strictEqual(res.body.articles.length, 24, "Expected 24 installed articles after explicit restore");
+    assert.strictEqual(res.body.missingDefaultCount, 0);
     assert.ok(storage.docs.has(seedMod.DEFAULT_HELP_SEED_MARKER_PATH), "Seed marker must be created");
   });
 
-  // 2. Single deleted default article automatically restored
-  await check("2. Single deleted default article automatically restored with original ID, default content & restoredAt", async () => {
+  // 2. Single deleted default article stays deleted on reload; restored only on explicit Webmaster restore
+  await check("2. Single deleted default article stays deleted on reload and restores only on explicit action", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     const targetId = "default-help-003";
     const expected = seedMod.DEFAULT_HELP_ARTICLES.find((a) => a.id === targetId);
@@ -173,10 +184,16 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     assert.strictEqual(delRes.status, 200);
     assert.ok(!storage.docs.has(`help_articles/${targetId}`));
 
+    // Reload must NOT auto-resurrect deleted default article
+    const reloadRes = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    assert.strictEqual(reloadRes.status, 200);
+    assert.ok(!reloadRes.body.articles.find((a) => a.id === targetId), "Reload must NOT auto-recreate deleted article");
+    assert.strictEqual(reloadRes.body.missingDefaultCount, 1);
+
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const listRes = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
-    assert.strictEqual(listRes.status, 200);
     const restored = listRes.body.articles.find((a) => a.id === targetId);
-    assert.ok(restored, "Deleted default article must be recreated");
+    assert.ok(restored, "Deleted default article must be recreated on explicit restore");
     assert.strictEqual(restored.title, expected.title);
     assert.strictEqual(restored.content, expected.content);
     assert.strictEqual(restored.audience, expected.audience);
@@ -186,18 +203,21 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     assert.strictEqual(restored.lastRestoredBy, WEBMASTER_ACTOR.uid);
   });
 
-  // 3. Multiple deleted default articles all restored
-  await check("3. Multiple deleted default articles are all automatically restored", async () => {
+  // 3. Multiple deleted default articles stay deleted on reload; restored on explicit action
+  await check("3. Multiple deleted default articles stay deleted on reload and restore via explicit action", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     const toDelete = ["default-help-001", "default-help-010", "default-help-019"];
     for (const id of toDelete) {
       await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, id);
     }
-    assert.strictEqual(storage.docs.size - 1, 21, "Expected 21 articles + 1 marker before restore");
+    const reload = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    assert.strictEqual(reload.body.articles.length, 21);
+    assert.strictEqual(reload.body.missingDefaultCount, 3);
 
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const listRes = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
     assert.strictEqual(listRes.body.articles.length, 24);
     for (const id of toDelete) {
@@ -213,7 +233,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("4. Existing edited default articles remain completely unchanged", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     const editRes = await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, {
       id: "default-help-002",
@@ -227,8 +247,8 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     const originalCreatedAt = editRes.body.article.createdAt;
     assert.notStrictEqual(originalCreatedAt, "1999-01-01T00:00:00.000Z", "Server must ignore client createdAt");
 
-    // Trigger another seed/restore by deleting a different default article
     await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, "default-help-004");
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const listRes = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
     const edited = listRes.body.articles.find((a) => a.id === "default-help-002");
     assert.strictEqual(edited.title, "Custom Edited Browse Guide");
@@ -239,10 +259,10 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   });
 
   // 5. Existing Disabled default articles remain Disabled
-  await check("5. Existing Disabled default articles remain Disabled after auto-seed reload", async () => {
+  await check("5. Existing Disabled default articles remain Disabled after explicit restore", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     const upd = await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, {
       id: "default-help-005",
@@ -252,11 +272,11 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     assert.strictEqual(upd.status, 200);
     assert.strictEqual(upd.body.article.enabled, false);
 
-    // Delete another article to ensure auto-restore executes while #005 is disabled
     await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, "default-help-006");
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const listRes = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
     const disabledItem = listRes.body.articles.find((a) => a.id === "default-help-005");
-    assert.strictEqual(disabledItem.enabled, false, "Auto-seed must NEVER re-enable a Disabled article");
+    assert.strictEqual(disabledItem.enabled, false, "Restore must NEVER re-enable a Disabled article");
     assert.strictEqual(disabledItem.status, "published");
   });
 
@@ -264,7 +284,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("6. Custom articles remain untouched and are never recreated after deletion", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     const createKeep = await core.handleAdminCreateHelpArticle(storage, WEBMASTER_ACTOR, {
       title: "Custom Community Policy",
@@ -290,6 +310,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     const dropId = createDrop.body.article.id;
     await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, dropId);
 
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const listRes = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
     assert.ok(listRes.body.articles.find((a) => a.id === keepId), "Kept custom article must remain");
     assert.ok(!listRes.body.articles.find((a) => a.id === dropId), "Deleted custom article must NOT be recreated");
@@ -300,7 +321,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("7. Restored articles are always Draft + Enabled even if previously Published + Disabled", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, {
       id: "default-help-007",
@@ -309,6 +330,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     });
     await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, "default-help-007");
 
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const listRes = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
     const restored = listRes.body.articles.find((a) => a.id === "default-help-007");
     assert.strictEqual(restored.status, "draft");
@@ -319,6 +341,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("8. Initial install and restored articles are never automatically published", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const adminRes = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
     assert.ok(adminRes.body.articles.every((a) => a.status === "draft"));
 
@@ -334,7 +357,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("9. Enable/Disable toggles persist across reload", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, {
       id: "default-help-008",
@@ -356,7 +379,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("10. Published + Enabled articles are visible; Published + Disabled are hidden", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, {
       id: "default-help-001",
@@ -380,7 +403,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("11. Draft articles remain strictly hidden from /api/help-articles even for webmaster role", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, {
       id: "default-help-017", // webmaster audience
@@ -403,7 +426,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("12. Public/Member/Webmaster RBAC enforced in core and both CF & Node route handlers", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     // Publish one of each audience
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, { id: "default-help-001", status: "published", enabled: true });
@@ -420,12 +443,12 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     assert.strictEqual(wm.body.viewerRole, "webmaster");
     assert.deepStrictEqual(wm.body.articles.map((a) => a.id), ["default-help-001", "default-help-010", "default-help-017"]);
 
-    // Unauthorized caller (no actor) must NOT trigger seeding
+    // Unauthorized caller (no actor) must NOT trigger restore
     const emptyStorage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(emptyStorage, undefined);
-    assert.strictEqual(emptyStorage.docs.size, 0, "Unauthenticated/missing actor must not seed");
-    const seedDirect = await core.seedDefaultHelpArticlesIfNeeded(emptyStorage, { uid: "", email: "" });
-    assert.strictEqual(seedDirect.createdCount, 0, "Empty actor uid must not seed");
+    await core.handleAdminListHelpArticles(emptyStorage, WEBMASTER_ACTOR);
+    assert.strictEqual(emptyStorage.docs.size, 0, "GET list must NEVER auto-seed");
+    const restoreUnauth = await core.handleAdminRestoreMissingDefaultHelpArticles(emptyStorage, { uid: "", email: "" });
+    assert.strictEqual(restoreUnauth.status, 401, "Empty actor uid must be rejected");
 
     // Verify CF & Node route handlers fail closed and prevent caching of authenticated responses
     const cfPublic = read("artifacts/linkcloud/functions/api/help-articles.ts");
@@ -435,7 +458,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
 
     const cfAdmin = read("artifacts/linkcloud/functions/api/admin/help-articles.ts");
     assert.ok(cfAdmin.includes("requireWebmasterAuth"), "CF admin route must require Webmaster auth");
-    assert.ok(cfAdmin.includes("resolveWebmasterActorEmail"), "CF admin route must pass actor to handleAdminListHelpArticles");
+    assert.ok(cfAdmin.includes("handleAdminRestoreMissingDefaultHelpArticles"), "CF admin route must handle explicit restore");
 
     const cfAuth = read("artifacts/linkcloud/functions/api/admin/_admin-common.ts");
     assert.ok(cfAuth.includes('if (!authHeader.startsWith("Bearer ")) return "public"'), "CF auth helper must fail closed to public");
@@ -443,11 +466,11 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     const nodeApi = read("artifacts/linkcloud/src/server/cms-api.ts");
     assert.ok(nodeApi.includes("resolveNodeHelpViewerRole"), "Node API must verify optional Bearer token");
     assert.ok(nodeApi.includes("private, no-store"), "Node API must set private, no-store when auth header present");
-    assert.ok(nodeApi.includes("handleAdminListHelpArticles(ctx.storage, ctx.actor)"), "Node admin API must pass actor");
+    assert.ok(nodeApi.includes("handleAdminRestoreMissingDefaultHelpArticles"), "Node admin API must handle explicit restore");
   });
 
   // 13. Concurrent requests cannot create duplicates
-  await check("13. Concurrent requests across distinct adapter instances create no duplicates or duplicate audit logs", async () => {
+  await check("13. Concurrent explicit restore requests across distinct adapter instances create no duplicates or duplicate audit logs", async () => {
     const core = loadFreshCmsCore();
     const sharedDocs = new Map();
     const sharedAudit = [];
@@ -456,9 +479,9 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     const s3 = makeMemoryCmsStorage({ docs: sharedDocs, auditLogs: sharedAudit });
 
     await Promise.all([
-      core.handleAdminListHelpArticles(s1, WEBMASTER_ACTOR),
-      core.handleAdminListHelpArticles(s2, WEBMASTER_ACTOR),
-      core.handleAdminListHelpArticles(s3, WEBMASTER_ACTOR),
+      core.handleAdminRestoreMissingDefaultHelpArticles(s1, WEBMASTER_ACTOR),
+      core.handleAdminRestoreMissingDefaultHelpArticles(s2, WEBMASTER_ACTOR),
+      core.handleAdminRestoreMissingDefaultHelpArticles(s3, WEBMASTER_ACTOR),
     ]);
 
     const articleKeys = Array.from(sharedDocs.keys()).filter((k) => k.startsWith("help_articles/"));
@@ -468,12 +491,12 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   });
 
   // 14. Granular audit logging
-  await check("14. Audit logs record Created, Updated, Enabled, Disabled, Published, Returned to Draft, Deleted & Auto-Restored with actor UID, ID & UTC timestamp", async () => {
+  await check("14. Audit logs record Created, Updated, Enabled, Disabled, Published, Returned to Draft, Deleted & Restored with actor UID, ID & UTC timestamp", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
 
-    // Initial install -> Help Article Default Seed
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    // Initial explicit install -> Help Article Default Seed
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     assert.ok(storage.auditLogs.some((l) => l.action === "Help Article Default Seed"));
 
     // No-op reload must NOT create redundant seed logs
@@ -505,9 +528,9 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, { id: newId, title: "Audit Test Guide Updated" });
     // Delete custom
     await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, newId);
-    // Delete default + Auto-Restore
+    // Delete default + Explicit Restore
     await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, "default-help-009");
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     const actions = storage.auditLogs.map((l) => l.action);
     for (const expectedAction of [
@@ -519,7 +542,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
       "Help Article Returned to Draft",
       "Help Article Updated",
       "Help Article Deleted",
-      "Help Article Default Auto-Seed Restored",
+      "Help Article Default Restored",
     ]) {
       assert.ok(actions.includes(expectedAction), `Missing audit log action: ${expectedAction}`);
     }
@@ -555,7 +578,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     assert.ok(adminUi.includes("handleOpenPreviewArticle"), "admin-settings.tsx must provide standalone Preview button");
     assert.ok(adminUi.includes("outdatedFlag"), "admin-settings.tsx must support Outdated documentation flag");
     assert.ok(adminUi.includes("Automatic code-change detection is not enabled"), "admin-settings.tsx must honestly note manual outdated workflow");
-    assert.ok(adminUi.includes("no manual seed button"), "admin-settings.tsx must explain auto-seed/auto-restore without manual seed button");
+    assert.ok(adminUi.includes("Restore Missing Defaults"), "admin-settings.tsx must provide explicit Restore Missing Defaults button");
     assert.ok(adminUi.includes("formatIstTimestamp"), "admin-settings.tsx must show IST timestamps");
   });
 
@@ -563,7 +586,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("16. Bulk Publish preserves existing enabled status (never enables Disabled articles) and logs per article", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     // Disable default-help-002 (still draft); leave default-help-001 draft+enabled; pre-publish default-help-003
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, { id: "default-help-002", enabled: false });
@@ -606,7 +629,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("17. Bulk Set Draft, Enable, and Disable act independently with per-article audit logs", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     // Seed mixed states: #001 published+enabled, #002 published+disabled, #003 draft+enabled, #004 draft+disabled
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, { id: "default-help-001", status: "published", enabled: true });
@@ -660,11 +683,11 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("18. Bulk actions preserve all content, audience, language, seed & restore metadata", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
-    // Delete & auto-restore #017 (webmaster) to obtain restoredAt + lastRestoredBy
+    // Delete & explicitly restore #017 (webmaster) to obtain restoredAt + lastRestoredBy
     await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, "default-help-017");
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const before = await storage.getDoc("help_articles/default-help-017");
 
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, {
@@ -695,7 +718,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("19. Bulk validation enforces allowlist, safe IDs, deduplication & 100 unique ID limit", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     assert.strictEqual((await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, { bulkAction: null })).status, 400);
     assert.strictEqual((await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, { bulkAction: [] })).status, 400);
@@ -728,7 +751,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("20. Unauthorized/missing actor rejected with 403 and zero writes on bulkAction", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const writesBefore = storage.getSetWriteCount();
 
     const rNoActor = await core.handleAdminUpdateHelpArticle(storage, null, {
@@ -746,7 +769,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("21. Explicit partial-failure reporting on missing IDs, read error, write error & all-failed 500", async () => {
     const core = loadFreshCmsCore();
     const base = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(base, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(base, WEBMASTER_ACTOR);
 
     const flakyStorage = {
       ...base,
@@ -803,7 +826,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("22. Bulk-disabled defaults stay Disabled; deleted bulk-published default restores as Draft + Enabled", async () => {
     const core = loadFreshCmsCore();
     const storage = makeMemoryCmsStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     await core.handleAdminUpdateHelpArticle(storage, WEBMASTER_ACTOR, {
       bulkAction: { ids: ["default-help-005"], action: "disable" },
@@ -813,10 +836,22 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     });
     await core.handleAdminDeleteHelpArticle(storage, WEBMASTER_ACTOR, "default-help-006");
 
+    const reloadBeforeRestore = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    assert.strictEqual(
+      reloadBeforeRestore.body.articles.find((a) => a.id === "default-help-005").enabled,
+      false,
+      "Bulk-disabled article must stay Disabled on reload"
+    );
+    assert.ok(
+      !reloadBeforeRestore.body.articles.find((a) => a.id === "default-help-006"),
+      "Deleted default must stay deleted on reload until explicit restore"
+    );
+
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     const reload = await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
     const a5 = reload.body.articles.find((a) => a.id === "default-help-005");
     const a6 = reload.body.articles.find((a) => a.id === "default-help-006");
-    assert.strictEqual(a5.enabled, false, "Bulk-disabled article must stay Disabled on reload");
+    assert.strictEqual(a5.enabled, false, "Bulk-disabled article must stay Disabled after explicit restore");
     assert.strictEqual(a6.status, "draft", "Deleted bulk-published default must restore as Draft");
     assert.strictEqual(a6.enabled, true, "Deleted default must restore as Enabled");
   });
@@ -883,7 +918,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
     assert.strictEqual(clientMod.HELP_ARTICLE_BULK_MAX_IDS, 100);
 
     const storage = makeIdempotentAuditStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     const elevenIds = Array.from({ length: 11 }, (_, i) => `default-help-${String(i + 1).padStart(3, "0")}`);
     const r11 = await core.handleAdminUpdateHelpArticle(
@@ -914,7 +949,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("25. Verified subrequest budget per 10-article chunk (30 Firestore + <=4 auth = 34 <= 50 CF Free limit)", async () => {
     const core = loadFreshCmsCore();
     const storage = makeIdempotentAuditStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     storage.counters.getDoc = 0;
     storage.counters.setDoc = 0;
@@ -955,7 +990,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("26. runHelpArticleBulkInChunks splits 25 articles into sequential [10, 10, 5] calls with live progress", async () => {
     const core = loadFreshCmsCore();
     const storage = makeIdempotentAuditStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
     // Seed 1 extra custom article so we have 25 articles total
     storage.docs.set("help_articles/custom-help-025", {
       id: "custom-help-025",
@@ -1007,7 +1042,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("27. Network interruption stops cleanly; resume reuses idempotencyKey with zero duplicate updates or audits", async () => {
     const core = loadFreshCmsCore();
     const storage = makeIdempotentAuditStorage();
-    await core.handleAdminListHelpArticles(storage, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(storage, WEBMASTER_ACTOR);
 
     const all24 = Array.from({ length: 24 }, (_, i) => `default-help-${String(i + 1).padStart(3, "0")}`);
     let droppedChunk2 = false;
@@ -1090,7 +1125,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("28. Audit-log write failure reports 'updated but audit logging failed' and separates auditFailedIds from failedIds", async () => {
     const core = loadFreshCmsCore();
     const base = makeIdempotentAuditStorage();
-    await core.handleAdminListHelpArticles(base, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(base, WEBMASTER_ACTOR);
 
     const auditFlaky = {
       ...base,
@@ -1140,7 +1175,7 @@ const WEBMASTER_ACTOR = { uid: "wm-test-01", email: "webmaster@linkcloud.in" };
   await check("29. retryHelpArticleAuditLogs / retryAuditOnly recovers audit without re-updating article or duplicating audits", async () => {
     const core = loadFreshCmsCore();
     const base = makeIdempotentAuditStorage();
-    await core.handleAdminListHelpArticles(base, WEBMASTER_ACTOR);
+    await core.handleAdminRestoreMissingDefaultHelpArticles(base, WEBMASTER_ACTOR);
 
     let failAuditOnce = true;
     const flaky = {

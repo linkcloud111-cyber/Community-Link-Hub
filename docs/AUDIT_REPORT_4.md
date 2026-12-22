@@ -78,3 +78,51 @@
 4. **Verify Turnstile in Webmaster Console:** Open **Settings > Submissions > Turnstile check**, run **Widget test** (confirms widget renders and issues a token), then run **Secret check** (confirms Cloudflare accepts `TURNSTILE_SECRET_KEY`). Watch the 24-hour outcome counters after a real guest test submission.
 5. **Review & publish Hindi FAQs:** Open **Settings > FAQs** (the first webmaster visit seeds `default-faq-001`..`default-faq-025` as **Draft** + **Enabled**). Review Hindi phrasing and legal/privacy notes (*not legal advice*), then select items and click **Publish selected**.
 6. **Live smoke & external checks:** Run the Pack N checks in `docs/LIVE_TEST_SCRIPT.md`, verify the GSC 2-hop file check & Search Console status, and confirm PageSpeed / email delivery in production.
+
+---
+
+## 6. Prompt L Addendum (`L0–L8`, 2026-12-22 — Local Only, Zero Deploys)
+
+### Summary of Changes
+- **L0:** Created `docs/PROJECT_HISTORY.md` and `docs/PROJECT_RECONCILIATION.md`. Documented absent `.git` snapshot honestly (zero commits claimed).
+- **L1:** Completed Turnstile widget error diagnostics (`110200`–`600x`, public rate-limited `POST /api/telemetry/turnstile-error`, `submit.tsx` `error-callback`, `TurnstileCheckPanel`).
+- **L2:** Replaced automatic default resurrection on reload with explicit Webmaster-only **Restore Missing Defaults** buttons + `ConfirmDialog` for FAQs and Help Center (Draft + Enabled only; never overwrites custom/edited items). Wrote `docs/SEED_PATTERN.md`. Preserved chunked Help Center Bulk Actions (`10`/chunk, max `100`, deterministic `auditId`, `auditFailedIds`, retry/resume) **100% intact**.
+- **L3:** Upgraded all 4 legal templates (`/privacy`, `/terms`, `/dmca`, `/disclaimer`) to bilingual EN/HI **DRAFT**s (`effectiveDate: null`, `reviewStatus: "owner_review_required"`), added breadcrumb, EN/HI toggle, sticky/collapsible TOC, Print button & `@media print` CSS, and editor warnings for `linkcloud.in`/placeholders. Fixed `PageBreadcrumb` named import in `PublishedCmsPageView.tsx` (caught by `tsc`). Created `docs/LEGAL_REVIEW_CHECKLIST.md` & `docs/LEGAL_MATRIX.md`.
+- **L4:** Verified zero client components call `getFAQs()`/`getHelpArticles()` directly; hardened `/faqs` & `/help_articles` read rules locally in `artifacts/linkcloud/firestore.rules` (synced byte-identically to root `firestore.rules`, **`31,868` B** — **NOT deployed**). Created `docs/ROLES_MATRIX.md`.
+- **L5:** Upgraded complaint/copyright workflow (12 categories, 8 workflow stages + legacy compat, strict `https://` evidence links max `5`, listing ID/URL, `subject<=150`/`message<=1500`, reviewer notes, action taken, `resolvedAt`, PII-free `Complaint Updated` audit log, no file uploads, removed unverified 48-hour SLA). Fixed `retention-policy.ts` collection-name bugs (`customCityRequests`→`cityRequests`, `contactMessages`→`contacts`) while keeping `contacts`, `complaints`, and `reports` `enabled: false`; added `rejected_with_reason` to `retention-core.ts`.
+- **L6:** Created `docs/RISK_REGISTER.md`, `docs/INCIDENT_RESPONSE.md`, `docs/BACKUP_AND_RECOVERY.md`, `docs/DATA_RETENTION.md`, and `docs/ANNUAL_REVIEW_CHECKLIST.md`.
+
+### Final Verification Matrix (`L7`–`L8`)
+
+| Check / Suite | Scope | Evidence | Result |
+| :--- | :--- | :--- | :--- |
+| `scripts/test-l1-turnstile-diagnostics.cjs` | LOCAL/MOCK | Turnstile widget error map & telemetry | **6/6 PASS** |
+| `scripts/test-n1-turnstile-matrix.cjs` | LOCAL/MOCK | Turnstile server/UI matrix | **10/10 PASS** |
+| `scripts/test-n2-default-faqs.cjs` | LOCAL/MOCK | Explicit restore & FAQ bulk | **13/13 PASS** |
+| `scripts/test-universal-help-center.cjs` | LOCAL/MOCK | Explicit restore + chunked bulk intact | **30/30 PASS** |
+| `scripts/test-l3-legal-pages.cjs` | LOCAL | Bilingual EN/HI drafts, warnings, print CSS | **5/5 PASS** |
+| `scripts/test-l4-rules-roles.cjs` | LOCAL | Rules parity, FAQ/Help hardening, no direct readers | **5/5 PASS** |
+| `scripts/test-l5-complaints-retention.cjs` | LOCAL/MOCK | 12 categories, 8 stages, https URLs, retention fixes | **7/7 PASS** |
+| `scripts/test-single-source-n3.cjs` | LOCAL | 99-key contract, single sources | **7/7 PASS** |
+| `scripts/test-cache-invalidation-p1.cjs` | LOCAL | Cache & `84/84` CF Functions dry-bundle | **14/14 PASS** |
+| `scripts/test-data-retention-q5.cjs` | LOCAL/MOCK | Retention dry-run, legalHold, `500` cap | **4/4 PASS** |
+| `scripts/test-firestore-security-behavior.cjs` | LOCAL (emulator) | Firestore rules behavior | **10/10 PASS** |
+| `scripts/test-rules-isolation-f8.cjs` | LOCAL | Isolation & default-deny rules | **18/18 PASS** |
+| `scripts/test-auth-flows-l3-l6.cjs` | LOCAL/MOCK | Auth flows, lockouts, rate limits | **20/20 PASS** |
+| `scripts/test-auth-responsive-a11y-l9.cjs` | LOCAL (browser) | Auth responsive/a11y matrix | **104/104 PASS** |
+| `scripts/test-cms-seo-controls-p5.cjs` | LOCAL | 9 CMS slugs, SEO & cookie hygiene | **28/28 PASS** |
+| `scripts/test-seo-keyword-drafts.cjs` | LOCAL | S5 SEO drafts reconciled | **4/4 PASS** |
+| `scripts/test-wiring-crawler.cjs` | LOCAL (browser) | 21 routes + interactive controls | **18/18 PASS** |
+| `scripts/test-responsive-a11y.cjs` | LOCAL (browser) | 40 viewport/theme checks, 0 overflow/errors | **49/49 PASS** |
+| `node scripts/sync-rules.cjs --check` | LOCAL | `31,868` B byte-identical | **PASS** |
+| `npm run typecheck` (root + workspace) | LOCAL | Exit 0 | **PASS** |
+| `npm run build` + `compile_applet` + `lint_applet` | LOCAL | Exit 0 | **PASS** |
+| Live Cloudflare/Firebase/Mail/Turnstile checks | LIVE | External blockers below | **BLOCKED** |
+
+### External Blockers & Owner Decisions Required
+1. **Turnstile hostname `110200`:** Add `community-link-hub.pages.dev` in Cloudflare Turnstile dashboard + confirm 3 env vars + redeploy.
+2. **Mailjet ticket `4390104`:** Resolve account block or configure approved replacement provider.
+3. **Legal counsel review & owner metadata:** Supply entity name, active grievance/contact email, jurisdiction, effective dates, age rules, and breach notice guidance before publishing the 4 legal drafts.
+4. **Deploy approval:** Local build and hardened `firestore.rules` have **not** been deployed.
+5. **`xlsx` dependency approval:** Pending owner decision before adding any spreadsheet parser dependency.
+

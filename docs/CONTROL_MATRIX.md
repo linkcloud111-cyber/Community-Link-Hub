@@ -269,3 +269,19 @@ Public `DEFAULT_SITE_SETTINGS` remains unchanged at **99 keys**.
 | **Secret check** | `POST /api/admin/turnstile/check-secret` | Webmaster-only (`401`/`403`), `5/min/uid`, audit-logged `TURNSTILE_SECRET_CHECK` | Sends deliberately invalid dummy response to `v0/siteverify`; interprets `invalid-input-response` (accepted) vs `invalid-input-secret` (rejected) | `Settings > Submissions > Turnstile check` |
 | **24h Turnstile outcome counts** | Server-only `mail_state/turnstile_diagnostics` (default-deny to clients) | Read via `/api/admin/readiness` (sanitized counters only) | Surface `pass`, `invalid-input-response`, `timeout-or-duplicate`, `siteverify_timeout`, `siteverify_unreachable`, `hostname_mismatch`, etc. | `Settings > Submissions > Turnstile check` |
 | **FAQ bulk actions** (`Publish selected` / `Disable selected`) | `POST /api/admin/faqs` (`bulkAction`: `publish` / `unpublish` / `enable` / `disable`) | Webmaster-only (`401`/`403`), `ConfirmDialog` affected count, audit-logged | Batch publish/unpublish/enable/disable selected FAQs (including seeded `default-faq-001`..`025`) | `Settings > FAQs` (`admin-settings.tsx`) |
+
+---
+
+## Prompt L Controls (`L1–L5` — Diagnostics, Explicit Restore, Legal Review & Complaint Workflow)
+
+Public `DEFAULT_SITE_SETTINGS` remains unchanged at **99 keys**.
+
+| Control | Storage / Endpoint | Auth & Limits | Purpose | UI Location |
+| :--- | :--- | :--- | :--- | :--- |
+| **Turnstile widget error telemetry (`L1`)** | `POST /api/telemetry/turnstile-error` → `mail_state/turnstile_diagnostics` (`widget_error_*`) | Public, `10/min/IP`, `<=256B`, numeric allowlist only, zero tokens/PII | Records sanitized Turnstile widget errors (`110200`, `110100`, etc.) for Webmaster diagnostics | `/submit` (`error-callback`) → `TurnstileCheckPanel.tsx` |
+| **Restore Missing Defaults — FAQs (`L2`)** | `POST /api/admin/faqs` (`{ action: "restore-missing-defaults" }`) | Webmaster-only (`401`/`403`), `ConfirmDialog`, audit-logged `FAQ Default Restored` | Explicitly recreates deleted default FAQs as Draft + Enabled (zero auto-resurrection) | `Settings > FAQs` |
+| **Restore Missing Defaults — Help (`L2`)** | `POST /api/admin/help-articles` (`{ action: "restore-missing-defaults" }`) | Webmaster-only (`401`/`403`), `ConfirmDialog`, audit-logged `Help Article Default Restored` | Explicitly recreates deleted default Help Center articles as Draft + Enabled (zero auto-resurrection) | `Settings > Help Center` |
+| **Help Center Chunked Bulk Actions (kept intact)** | `POST /api/admin/help-articles` (`bulkAction`) | Webmaster-only, sequential chunks of `10` (max `100`), deterministic `auditId`, `auditFailedIds`, HTTP `207`, retry/resume | Free-tier-safe bulk Publish / Set Draft / Enable / Disable preserving metadata | `Settings > Help Center` |
+| **Legal Page Draft Warnings & Print (`L3`)** | `cms_pages/{privacy,terms,dmca,disclaimer}` (`titleHi`, `blocksHi`, `effectiveDate`, `reviewStatus`) | Webmaster CMS edit | EN/HI switcher, sticky/collapsible TOC, Print button, `OWNER REVIEW REQUIRED` badge & placeholder/`linkcloud.in` warnings | `/privacy`, `/terms`, `/dmca`, `/disclaimer` & `CmsPageEditorModal` |
+| **Complaint & Copyright Workflow (`L5`)** | `POST /api/complaints/submit` → `complaints/{GRV-*}` + `audit_logs` (`Complaint Updated`) | Honeypot, IP rate limit, `https://`-only evidence links (max `5`), `subject<=150`, `message<=1500`; Webmaster-only updates | 12 categories, listing ID/URL, 8 workflow stages + legacy compat, reviewer notes, action taken, `resolvedAt` | `/complaint` & `Inbox & Grievance Console` (`admin-contacts.tsx`) |
+

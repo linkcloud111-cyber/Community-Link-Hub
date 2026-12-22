@@ -35,6 +35,7 @@ import {
 import {
   SUBMISSION_AVAILABILITY_COPY,
   mapTurnstileWidgetError,
+  normalizeTurnstileWidgetErrorCode,
   resolveSubmissionAvailability,
 } from "@/lib/submission-availability";
 import { usePageSEO } from "@/lib/page-meta";
@@ -302,8 +303,17 @@ export default function Submit() {
         },
         "error-callback": (code?: string | number) => {
           setTurnstileToken("");
-          setTurnstileErrorCode(String(code || "widget_error"));
+          const rawCode = String(code || "widget_error");
+          setTurnstileErrorCode(rawCode);
           setTurnstileStatus("error");
+          const allowlisted = normalizeTurnstileWidgetErrorCode(code);
+          if (allowlisted) {
+            fetch("/api/telemetry/turnstile-error", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ code: allowlisted }),
+            }).catch(() => {});
+          }
         },
       });
     };

@@ -22,6 +22,8 @@ import {
   adminFetchCmsOverview,
   adminListFaqs,
   adminListHelpArticles,
+  adminRestoreMissingDefaultFaqs,
+  adminRestoreMissingDefaultHelpArticles,
   adminUpdateFaq,
   adminUpdateHelpArticle,
   HELP_ARTICLE_BULK_CHUNK_SIZE,
@@ -460,7 +462,11 @@ export default function AdminSettings() {
   const [selectedFaqIds, setSelectedFaqIds] = useState<string[]>([]);
   const [pendingFaqBulkAction, setPendingFaqBulkAction] = useState<"publish" | "disable" | null>(null);
   const [faqBulkSaving, setFaqBulkSaving] = useState(false);
+  const [faqRestoreOpen, setFaqRestoreOpen] = useState(false);
+  const [faqRestoring, setFaqRestoring] = useState(false);
   const [helpArticles, setHelpArticles] = useState<HelpArticle[]>([]);
+  const [helpRestoreOpen, setHelpRestoreOpen] = useState(false);
+  const [helpRestoring, setHelpRestoring] = useState(false);
   const [selectedHelpArticleIds, setSelectedHelpArticleIds] = useState<string[]>([]);
   const [pendingHelpBulkAction, setPendingHelpBulkAction] = useState<
     HelpArticleBulkAction | null
@@ -908,6 +914,34 @@ export default function AdminSettings() {
     } finally {
       setFaqBulkSaving(false);
       setPendingFaqBulkAction(null);
+    }
+  };
+
+  const handleConfirmRestoreDefaultFaqs = async () => {
+    setFaqRestoring(true);
+    try {
+      const res = await adminRestoreMissingDefaultFaqs(user);
+      toast.success(res?.message || "Default FAQ check completed.");
+      await refreshCmsAndContent();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to restore missing default FAQs");
+    } finally {
+      setFaqRestoring(false);
+      setFaqRestoreOpen(false);
+    }
+  };
+
+  const handleConfirmRestoreDefaultHelpArticles = async () => {
+    setHelpRestoring(true);
+    try {
+      const res = await adminRestoreMissingDefaultHelpArticles(user);
+      toast.success(res?.message || "Default Help Center check completed.");
+      await refreshCmsAndContent();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to restore missing default Help Center articles");
+    } finally {
+      setHelpRestoring(false);
+      setHelpRestoreOpen(false);
     }
   };
 
@@ -5293,16 +5327,27 @@ export default function AdminSettings() {
                     <AdminCardTitle
                       icon={HelpCircle}
                       title="Help Center Articles"
-                      helper="24 bilingual default articles auto-install and auto-restore missing IDs as Draft + Enabled on reload (no manual seed button needed). Existing Disabled or edited articles are never overwritten. Automatic code-change detection is not enabled; use the Outdated flag when features change."
+                      helper='Manage bilingual Help Center guides. Deleted default articles stay deleted across reloads — use "Restore Missing Defaults" to recreate only missing default IDs as Draft + Enabled. Existing edited and custom articles are never overwritten. Automatic code-change detection is not enabled; use the Outdated flag when features change.'
                       right={
-                        <AdminActionButton
-                          variant="primary"
-                          size="card"
-                          icon={Plus}
-                          onClick={handleOpenCreateArticle}
-                        >
-                          Add Article
-                        </AdminActionButton>
+                        <div className="flex flex-wrap items-center gap-2">
+                          <AdminActionButton
+                            variant="secondary"
+                            size="card"
+                            icon={RotateCcw}
+                            disabled={helpRestoring}
+                            onClick={() => setHelpRestoreOpen(true)}
+                          >
+                            Restore Missing Defaults
+                          </AdminActionButton>
+                          <AdminActionButton
+                            variant="primary"
+                            size="card"
+                            icon={Plus}
+                            onClick={handleOpenCreateArticle}
+                          >
+                            Add Article
+                          </AdminActionButton>
+                        </div>
                       }
                     />
 
@@ -5310,16 +5355,27 @@ export default function AdminSettings() {
                       <AdminEmptyState
                         icon={HelpCircle}
                         message="No Help Center articles created yet."
-                        helper='Reload this tab to auto-install default articles or click "Add Article" to create a custom guide.'
+                        helper='Click "Restore Missing Defaults" to install default articles as Draft + Enabled, or "Add Article" to create a custom guide.'
                         action={
-                          <AdminActionButton
-                            variant="primary"
-                            size="sm"
-                            icon={Plus}
-                            onClick={handleOpenCreateArticle}
-                          >
-                            Add Article
-                          </AdminActionButton>
+                          <div className="flex flex-wrap items-center justify-center gap-2">
+                            <AdminActionButton
+                              variant="secondary"
+                              size="sm"
+                              icon={RotateCcw}
+                              disabled={helpRestoring}
+                              onClick={() => setHelpRestoreOpen(true)}
+                            >
+                              Restore Missing Defaults
+                            </AdminActionButton>
+                            <AdminActionButton
+                              variant="primary"
+                              size="sm"
+                              icon={Plus}
+                              onClick={handleOpenCreateArticle}
+                            >
+                              Add Article
+                            </AdminActionButton>
+                          </div>
                         }
                       />
                     ) : (
@@ -5800,26 +5856,37 @@ export default function AdminSettings() {
                       </>
                     }
                     right={
-                      <AdminActionButton
-                        variant="primary"
-                        size="card"
-                        icon={Plus}
-                        onClick={() => {
-                          setEditingFaq(null);
-                          setFaqPreviewMode(false);
-                          setFaqForm({
-                            question: "",
-                            answer: "",
-                            category: "General",
-                            sortOrder: faqs.length + 1,
-                            enabled: true,
-                            status: "published",
-                          });
-                          setFaqModalOpen(true);
-                        }}
-                      >
-                        Add FAQ Item
-                      </AdminActionButton>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <AdminActionButton
+                          variant="secondary"
+                          size="card"
+                          icon={RotateCcw}
+                          disabled={faqRestoring}
+                          onClick={() => setFaqRestoreOpen(true)}
+                        >
+                          Restore Missing Defaults
+                        </AdminActionButton>
+                        <AdminActionButton
+                          variant="primary"
+                          size="card"
+                          icon={Plus}
+                          onClick={() => {
+                            setEditingFaq(null);
+                            setFaqPreviewMode(false);
+                            setFaqForm({
+                              question: "",
+                              answer: "",
+                              category: "General",
+                              sortOrder: faqs.length + 1,
+                              enabled: true,
+                              status: "published",
+                            });
+                            setFaqModalOpen(true);
+                          }}
+                        >
+                          Add FAQ Item
+                        </AdminActionButton>
+                      </div>
                     }
                   />
 
@@ -5827,7 +5894,18 @@ export default function AdminSettings() {
                     <AdminEmptyState
                       icon={HelpCircle}
                       message="No FAQ entries yet."
-                      helper="Add your first question to publish on /faq."
+                      helper='Click "Restore Missing Defaults" to install the 25 default Hindi FAQs as Draft + Enabled, or add a custom question.'
+                      action={
+                        <AdminActionButton
+                          variant="secondary"
+                          size="sm"
+                          icon={RotateCcw}
+                          disabled={faqRestoring}
+                          onClick={() => setFaqRestoreOpen(true)}
+                        >
+                          Restore Missing Defaults
+                        </AdminActionButton>
+                      }
                     />
                   ) : (
                     <div className="space-y-3">
@@ -7389,6 +7467,26 @@ export default function AdminSettings() {
         cancelText="Cancel"
         variant={pendingFaqBulkAction === "publish" ? "default" : "warning"}
         onConfirm={handleConfirmFaqBulkAction}
+      />
+      <ConfirmDialog
+        open={faqRestoreOpen}
+        onOpenChange={setFaqRestoreOpen}
+        title="Restore missing default FAQs?"
+        description="This checks the 25 default Hindi FAQ IDs and recreates only missing entries as Draft + Enabled (never auto-published). Existing edited FAQs and custom FAQs are never overwritten. This action is audit logged."
+        confirmText={faqRestoring ? "Restoring..." : "Restore Missing Defaults"}
+        cancelText="Cancel"
+        variant="default"
+        onConfirm={handleConfirmRestoreDefaultFaqs}
+      />
+      <ConfirmDialog
+        open={helpRestoreOpen}
+        onOpenChange={setHelpRestoreOpen}
+        title="Restore missing default Help Center articles?"
+        description="This checks the 24 default bilingual Help Center article IDs and recreates only missing entries as Draft + Enabled (never auto-published). Existing edited articles, custom guides, and audience permissions are never overwritten. This action is audit logged."
+        confirmText={helpRestoring ? "Restoring..." : "Restore Missing Defaults"}
+        cancelText="Cancel"
+        variant="default"
+        onConfirm={handleConfirmRestoreDefaultHelpArticles}
       />
       <ConfirmDialog
         open={Boolean(pendingHelpBulkAction)}

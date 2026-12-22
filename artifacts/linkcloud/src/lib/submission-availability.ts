@@ -109,8 +109,69 @@ export const TURNSTILE_OUTCOME_KEYS = [
   "bad-request",
   "internal-error",
   "hostname_mismatch",
+  "widget_error_110200",
+  "widget_error_110100",
+  "widget_error_110110",
+  "widget_error_400020",
+  "widget_error_400070",
+  "widget_error_200500",
+  "widget_error_110600",
+  "widget_error_110620",
+  "widget_error_300x",
+  "widget_error_600x",
   "other_error",
 ] as const;
+
+/** Strict numeric allowlist for public Turnstile widget error telemetry (no tokens, no strings). */
+export const TURNSTILE_WIDGET_ERROR_ALLOWED_CODES = [
+  "110200",
+  "110100",
+  "110110",
+  "400020",
+  "400070",
+  "200500",
+  "110600",
+  "110620",
+  "300010",
+  "300020",
+  "300030",
+  "600010",
+] as const;
+
+export function normalizeTurnstileWidgetErrorCode(raw: unknown): string | null {
+  if (raw === null || raw === undefined) return null;
+  const s = String(raw).trim();
+  if (!/^\d{6}$/.test(s)) return null;
+  if ((TURNSTILE_WIDGET_ERROR_ALLOWED_CODES as readonly string[]).includes(s)) {
+    return s;
+  }
+  if (s.startsWith("300")) return s;
+  if (s.startsWith("600")) return s;
+  return null;
+}
+
+export function turnstileWidgetErrorOutcomeKey(raw: unknown): TurnstileOutcomeKey | null {
+  const code = normalizeTurnstileWidgetErrorCode(raw);
+  if (!code) return null;
+  if (code === "110200") return "widget_error_110200";
+  if (code === "110100") return "widget_error_110100";
+  if (code === "110110") return "widget_error_110110";
+  if (code === "400020") return "widget_error_400020";
+  if (code === "400070") return "widget_error_400070";
+  if (code === "200500") return "widget_error_200500";
+  if (code === "110600") return "widget_error_110600";
+  if (code === "110620") return "widget_error_110620";
+  if (code.startsWith("300")) return "widget_error_300x";
+  if (code.startsWith("600")) return "widget_error_600x";
+  return null;
+}
+
+export function formatTurnstileOutcomeLabel(key: string): string {
+  if (key.startsWith("widget_error_")) {
+    return `widget error ${key.slice("widget_error_".length)}`;
+  }
+  return key;
+}
 
 export type TurnstileOutcomeKey = (typeof TURNSTILE_OUTCOME_KEYS)[number];
 
@@ -262,6 +323,42 @@ export function mapTurnstileWidgetError(code?: string | number | null): string {
     return "The verification check could not finish. Please retry verification or sign in to submit.";
   }
   return "Verification could not be completed right now. Your form is saved here — click Retry verification, or sign in to submit.";
+}
+
+/**
+ * Webmaster-only precise diagnostics for Cloudflare Turnstile widget error codes.
+ * Never exposes secrets or token values.
+ */
+export function mapTurnstileWidgetErrorForWebmaster(code?: string | number | null): string {
+  const c = String(code ?? "").trim();
+  if (c === "110200") {
+    return "Error 110200 — Domain not authorized: add this hostname in Cloudflare Turnstile Hostname Management (e.g. community-link-hub.pages.dev).";
+  }
+  if (c === "110100" || c === "110110" || c === "400020") {
+    return `Error ${c} — Invalid or unknown site key: verify VITE_TURNSTILE_SITE_KEY (build-time, redeploy required) and TURNSTILE_SITE_KEY match the active Cloudflare Turnstile widget.`;
+  }
+  if (c === "400070") {
+    return "Error 400070 — Site key disabled: re-enable the widget in the Cloudflare Turnstile dashboard or configure a new active site key.";
+  }
+  if (c === "200500") {
+    return "Error 200500 — Turnstile iframe blocked: a browser extension, CSP rule, or network firewall prevented challenges.cloudflare.com from loading.";
+  }
+  if (c === "110600" || c === "110620") {
+    return `Error ${c} — Verification challenge timed out: reload the widget and retry (or check client network latency).`;
+  }
+  if (/^300\d{3}$/.test(c)) {
+    return `Error ${c} — Generic Turnstile client challenge failure (300x family). Reload the widget or inspect browser console/network.`;
+  }
+  if (/^600\d{3}$/.test(c)) {
+    return `Error ${c} — Generic Turnstile challenge error (600x family). Reload the widget or check Cloudflare Turnstile status.`;
+  }
+  if (c === "script_blocked") {
+    return "Script blocked — challenges.cloudflare.com/turnstile/v0/api.js could not load (ad blocker, firewall, or CSP).";
+  }
+  if (c === "missing_site_key") {
+    return "Site key missing — set VITE_TURNSTILE_SITE_KEY (build-time, redeploy) and TURNSTILE_SITE_KEY (runtime).";
+  }
+  return `Widget error code: ${c || "unknown"}. Verify Turnstile site key and Hostname Management in Cloudflare.`;
 }
 
 export function describeSubmissionModeState(

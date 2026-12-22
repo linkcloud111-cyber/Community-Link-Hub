@@ -15,6 +15,8 @@ import {
   Copy,
   Check,
   ShieldAlert,
+  Link2,
+  Tag,
 } from "lucide-react";
 import { motion } from "framer-motion";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
@@ -31,6 +33,15 @@ import {
 } from "@/lib/utils";
 import { PhoneInput } from "@/components/ui/phone-input";
 import { FullNameInput } from "@/components/ui/full-name-input";
+import {
+  COMPLAINT_CATEGORIES,
+  MAX_COMPLAINT_EVIDENCE_LINKS,
+  MAX_COMPLAINT_LISTING_REF_LENGTH,
+  MAX_COMPLAINT_SUBJECT_LENGTH,
+  MAX_COMPLAINT_MESSAGE_LENGTH,
+  parseAndValidateEvidenceLinks,
+  validateListingRef,
+} from "@/lib/group-validation";
 
 export default function ComplaintPage() {
   const { user, profile } = useAuth();
@@ -76,6 +87,9 @@ export default function ComplaintPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [phone, setPhone] = useState("");
+  const [category, setCategory] = useState("");
+  const [listingRef, setListingRef] = useState("");
+  const [evidenceLinksText, setEvidenceLinksText] = useState("");
   const [subject, setSubject] = useState("");
   const [message, setMessage] = useState("");
   const [honeypot, setHoneypot] = useState("");
@@ -118,7 +132,7 @@ export default function ComplaintPage() {
       toast.error("The grievance desk is currently paused by the webmaster.");
       return;
     }
-    if (!name.trim() || !email.trim() || !phone.trim() || !subject.trim() || !message.trim()) {
+    if (!name.trim() || !email.trim() || !phone.trim() || !category || !subject.trim() || !message.trim()) {
       toast.error("Please fill in all required complaint fields.");
       return;
     }
@@ -135,6 +149,18 @@ export default function ComplaintPage() {
       return;
     }
 
+    const listingCheck = validateListingRef(listingRef);
+    if (!listingCheck.valid) {
+      toast.error(listingCheck.error || "Invalid listing ID or URL.");
+      return;
+    }
+
+    const evidenceCheck = parseAndValidateEvidenceLinks(evidenceLinksText);
+    if (!evidenceCheck.valid) {
+      toast.error(evidenceCheck.error || "Please provide valid https:// evidence links.");
+      return;
+    }
+
     if (message.trim().length < 20) {
       toast.error("Grievance description must be at least 20 characters long.");
       return;
@@ -146,12 +172,18 @@ export default function ComplaintPage() {
         name: nameCheck.formatted,
         email: email.trim(),
         phone: phoneCheck.formatted,
+        category,
+        listingRef: listingCheck.value,
+        evidenceLinks: evidenceCheck.links,
         subject: subject.trim(),
         message: message.trim(),
       });
       setComplaintRefNumber(refId || `GRV-${Date.now().toString().slice(-8)}`);
       toast.success("Complaint registered successfully.");
       setSubmitted(true);
+      setCategory("");
+      setListingRef("");
+      setEvidenceLinksText("");
       setSubject("");
       setMessage("");
     } catch (err: any) {
@@ -226,7 +258,7 @@ export default function ComplaintPage() {
             <div className="space-y-2">
               <h2 className="text-2xl font-bold">Grievance Registered Successfully</h2>
               <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Your report has been logged in the LinkCloud Grievance Redressal system. Our compliance team will review the claim within 48 business hours.
+                Your report has been logged with status <strong className="text-foreground">Received</strong>. Keep your reference number below for any follow-up or counter-notice correspondence.
               </p>
             </div>
 
@@ -331,37 +363,114 @@ export default function ComplaintPage() {
 
               {/* Subject */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                  <FileText className="w-3.5 h-3.5 text-destructive" /> Nature of Grievance *
+                <label
+                  htmlFor="complaint-subject"
+                  className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                >
+                  <FileText className="w-3.5 h-3.5 text-destructive" /> Subject Summary *
                 </label>
                 <input
+                  id="complaint-subject"
                   type="text"
                   required
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
-                  maxLength={100}
-                  placeholder="e.g. Copyright Infringement, Harassment, Fraud"
+                  maxLength={MAX_COMPLAINT_SUBJECT_LENGTH}
+                  placeholder="Brief title of your complaint"
                   className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
                 />
-                <CharacterCounter current={subject.length} max={100} />
+                <CharacterCounter current={subject.length} max={MAX_COMPLAINT_SUBJECT_LENGTH} />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
+              {/* Category (12 options) */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="complaint-category"
+                  className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                >
+                  <Tag className="w-3.5 h-3.5 text-destructive" /> Complaint Category *
+                </label>
+                <select
+                  id="complaint-category"
+                  required
+                  value={category}
+                  onChange={(e) => setCategory(e.target.value)}
+                  className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
+                >
+                  <option value="">Select a category...</option>
+                  {COMPLAINT_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* Optional Listing ID / URL */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="complaint-listing-ref"
+                  className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                >
+                  <Link2 className="w-3.5 h-3.5 text-destructive" /> Listing ID or URL (Optional)
+                </label>
+                <input
+                  id="complaint-listing-ref"
+                  type="text"
+                  maxLength={MAX_COMPLAINT_LISTING_REF_LENGTH}
+                  value={listingRef}
+                  onChange={(e) => setListingRef(e.target.value)}
+                  placeholder="e.g. group ID or https://..."
+                  className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
+                />
+                <span className="text-[10px] text-muted-foreground">
+                  Reference the specific LinkCloud listing or GRV-* ID for appeals/counter-notices.
+                </span>
               </div>
             </div>
 
             {/* Message */}
             <div className="space-y-1.5">
-              <label className="text-xs font-bold text-foreground uppercase tracking-wider">
-                Detailed Statement & Evidence Links *
+              <label
+                htmlFor="complaint-message"
+                className="text-xs font-bold text-foreground uppercase tracking-wider"
+              >
+                Detailed Statement *
               </label>
               <textarea
+                id="complaint-message"
                 required
                 rows={5}
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
-                maxLength={1500}
-                placeholder="State specific details, link to the community on LinkCloud, timestamps, and basis of grievance (minimum 20 characters)..."
+                maxLength={MAX_COMPLAINT_MESSAGE_LENGTH}
+                placeholder="State specific details, timestamps, ownership or rights claim, and basis of grievance (minimum 20 characters)..."
                 className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition resize-none"
               />
-              <CharacterCounter current={message.length} min={20} max={1500} />
+              <CharacterCounter current={message.length} min={20} max={MAX_COMPLAINT_MESSAGE_LENGTH} />
+            </div>
+
+            {/* Evidence Links (HTTPS only — no public file uploads) */}
+            <div className="space-y-1.5">
+              <label
+                htmlFor="complaint-evidence-links"
+                className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+              >
+                <Link2 className="w-3.5 h-3.5 text-destructive" /> Supporting Evidence Links (Optional, HTTPS only)
+              </label>
+              <textarea
+                id="complaint-evidence-links"
+                rows={3}
+                value={evidenceLinksText}
+                onChange={(e) => setEvidenceLinksText(e.target.value)}
+                placeholder={"https://example.com/original-work\nhttps://example.com/reference-proof"}
+                className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm font-mono focus:ring-2 focus:ring-destructive outline-none transition resize-none"
+              />
+              <p className="text-[11px] text-muted-foreground leading-relaxed">
+                One <strong>https://</strong> URL per line (maximum {MAX_COMPLAINT_EVIDENCE_LINKS} links). Links are visible only to the Webmaster review team. Do not upload or link sensitive personal documents, government IDs, or passwords.
+              </p>
             </div>
 
             <button

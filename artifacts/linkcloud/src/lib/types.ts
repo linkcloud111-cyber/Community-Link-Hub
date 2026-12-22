@@ -349,6 +349,24 @@ export interface ContactMessage {
   createdAt: Timestamp;
 }
 
+export type ComplaintWorkflowStatus =
+  | "received"
+  | "acknowledged"
+  | "under_review"
+  | "more_info_required"
+  | "action_taken"
+  | "rejected_with_reason"
+  | "resolved"
+  | "closed";
+
+export type ComplaintLegacyStatus =
+  | "pending"
+  | "investigating"
+  | "reviewed"
+  | "dismissed";
+
+export type ComplaintStatus = ComplaintWorkflowStatus | ComplaintLegacyStatus;
+
 export interface Complaint {
   id: string;
   name: string;
@@ -356,8 +374,16 @@ export interface Complaint {
   phone: string;
   subject: string;
   message: string;
-  status: "pending" | "investigating" | "reviewed" | "resolved" | "dismissed";
+  category?: string;
+  listingRef?: string;
+  evidenceLinks?: string[];
+  reviewerNotes?: string;
+  actionTaken?: string;
+  status: ComplaintStatus;
+  submittedBy?: string;
   createdAt: Timestamp;
+  updatedAt?: Timestamp;
+  resolvedAt?: Timestamp;
 }
 
 export interface Notification {
@@ -867,6 +893,14 @@ export interface CmsPageDocument {
   subtitle?: string;
   description: string;
   blocks: CmsSectionBlock[];
+  /** Optional additive Hindi (Devanagari) draft/published translation */
+  titleHi?: string;
+  subtitleHi?: string;
+  descriptionHi?: string;
+  blocksHi?: CmsSectionBlock[];
+  /** Optional genuine effective date (ISO/YYYY-MM-DD); kept null until owner approves & publishes */
+  effectiveDate?: string | null;
+  reviewStatus?: "owner_review_required" | "reviewed" | "approved";
   seo: CmsPageSeo;
   status: CmsPageStatus;
   isLegalPage: boolean;

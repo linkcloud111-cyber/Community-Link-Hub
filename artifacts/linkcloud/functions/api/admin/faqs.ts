@@ -6,6 +6,7 @@ import {
   handleAdminCreateFaq,
   handleAdminDeleteFaq,
   handleAdminListFaqs,
+  handleAdminRestoreMissingDefaultFaqs,
   handleAdminUpdateFaq,
 } from "../../../src/server/cms-core";
 
@@ -43,15 +44,16 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     return errorResponse("Invalid JSON payload", 400, undefined, {}, context.request, context.env);
   }
   try {
-    return cfResultResponse(
-      await handleAdminCreateFaq(
-        createCloudflareCmsStorage(context.env),
-        { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
-        body
-      ),
-      context.request,
-      context.env
-    );
+    const storage = createCloudflareCmsStorage(context.env);
+    const actor = {
+      uid: auth.uid || "webmaster",
+      email: resolveWebmasterActorEmail(auth.email),
+    };
+    const handlerResult =
+      body?.action === "restore-missing-defaults"
+        ? await handleAdminRestoreMissingDefaultFaqs(storage, actor)
+        : await handleAdminCreateFaq(storage, actor, body);
+    return cfResultResponse(handlerResult, context.request, context.env);
   } catch (err: any) {
     return handleAdminFirestoreError(err, "Failed to create FAQ", context.request, context.env);
   }

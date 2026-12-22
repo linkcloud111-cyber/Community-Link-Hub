@@ -41,7 +41,8 @@ export default function CmsBlockRenderer({
             return (
               <h3
                 key={key}
-                className="text-base sm:text-lg font-bold text-foreground pt-2"
+                id={key}
+                className="text-base sm:text-lg font-bold text-foreground pt-2 scroll-mt-24"
               >
                 {text}
               </h3>
@@ -50,7 +51,8 @@ export default function CmsBlockRenderer({
           return (
             <h2
               key={key}
-              className="text-lg sm:text-xl font-extrabold text-foreground pt-2 border-b border-border/50 pb-2"
+              id={key}
+              className="text-lg sm:text-xl font-extrabold text-foreground pt-2 border-b border-border/50 pb-2 scroll-mt-24"
             >
               {text}
             </h2>
@@ -59,7 +61,7 @@ export default function CmsBlockRenderer({
 
         if (block.type === "paragraph") {
           return (
-            <section key={key} className="space-y-2">
+            <section key={key} id={key} className="space-y-2 scroll-mt-24">
               {block.heading && (
                 <h2 className="text-base sm:text-lg font-bold text-foreground">
                   {block.heading}
@@ -75,7 +77,7 @@ export default function CmsBlockRenderer({
         if (block.type === "bullet_list") {
           const items = Array.isArray(block.items) ? block.items : [];
           return (
-            <section key={key} className="space-y-2">
+            <section key={key} id={key} className="space-y-2 scroll-mt-24">
               {block.heading && (
                 <h2 className="text-base sm:text-lg font-bold text-foreground">
                   {block.heading}
@@ -93,7 +95,7 @@ export default function CmsBlockRenderer({
         if (block.type === "numbered_list") {
           const items = Array.isArray(block.items) ? block.items : [];
           return (
-            <section key={key} className="space-y-2">
+            <section key={key} id={key} className="space-y-2 scroll-mt-24">
               {block.heading && (
                 <h2 className="text-base sm:text-lg font-bold text-foreground">
                   {block.heading}
@@ -211,7 +213,7 @@ export default function CmsBlockRenderer({
         if (block.type === "steps") {
           const steps = Array.isArray(block.steps) ? block.steps : [];
           return (
-            <section key={key} className="space-y-3">
+            <section key={key} id={key} className="space-y-3 scroll-mt-24">
               {block.heading && (
                 <h2 className="text-base sm:text-lg font-bold text-foreground">
                   {block.heading}
@@ -245,7 +247,8 @@ export default function CmsBlockRenderer({
           return (
             <section
               key={key}
-              className="rounded-2xl border border-border/80 bg-muted/20 p-4 sm:p-5 space-y-2"
+              id={key}
+              className="rounded-2xl border border-border/80 bg-muted/20 p-4 sm:p-5 space-y-2 scroll-mt-24"
             >
               {block.heading && (
                 <h3 className="text-sm sm:text-base font-bold text-foreground flex items-center gap-2">

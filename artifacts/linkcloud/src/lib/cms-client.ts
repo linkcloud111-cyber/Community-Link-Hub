@@ -372,11 +372,31 @@ export async function adminDeleteFaq(user: User | null, id: string) {
   return parseApiJson(res);
 }
 
+export async function adminRestoreMissingDefaultFaqs(user: User | null) {
+  const headers = await authHeaders(user);
+  const res = await fetch("/api/admin/faqs", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ action: "restore-missing-defaults" }),
+  });
+  return parseApiJson(res);
+}
+
 export async function adminListHelpArticles(user: User | null): Promise<HelpArticle[]> {
   const headers = await authHeaders(user);
   const res = await fetch("/api/admin/help-articles", { headers });
   const data = await parseApiJson(res);
   return Array.isArray(data?.articles) ? data.articles : [];
+}
+
+export async function adminRestoreMissingDefaultHelpArticles(user: User | null) {
+  const headers = await authHeaders(user);
+  const res = await fetch("/api/admin/help-articles", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ action: "restore-missing-defaults" }),
+  });
+  return parseApiJson(res);
 }
 
 export async function adminCreateHelpArticle(

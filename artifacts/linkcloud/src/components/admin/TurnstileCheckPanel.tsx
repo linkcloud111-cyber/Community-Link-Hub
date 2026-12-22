@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { ShieldCheck, ShieldAlert, Loader2, RefreshCw, KeyRound, Play } from "lucide-react";
 import { AdminBadge, AdminCard, AdminActionButton } from "@/components/admin/AdminConsoleUI";
 import type { AdminReadinessReport } from "@/lib/readiness";
-import { TURNSTILE_OUTCOME_KEYS } from "@/lib/submission-availability";
+import {
+  TURNSTILE_OUTCOME_KEYS,
+  formatTurnstileOutcomeLabel,
+  mapTurnstileWidgetErrorForWebmaster,
+} from "@/lib/submission-availability";
 
 interface TurnstileCheckPanelProps {
   readiness: AdminReadinessReport | null;
@@ -312,8 +316,8 @@ export function TurnstileCheckPanel({
             </p>
           )}
           {widgetTestStatus === "error" && (
-            <p className="text-rose-700 dark:text-rose-400 font-medium">
-              Widget error code: <span className="font-mono">{widgetTestCode || "unknown"}</span>
+            <p className="text-rose-700 dark:text-rose-400 font-medium leading-relaxed">
+              {mapTurnstileWidgetErrorForWebmaster(widgetTestCode)}
             </p>
           )}
         </div>
@@ -348,8 +352,8 @@ export function TurnstileCheckPanel({
                 key={key}
                 className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border border-border bg-muted/40 font-mono"
               >
-                <span>{key}</span>
-                <span className="font-bold text-foreground">{diagCounts[key]}</span>
+                <span>{formatTurnstileOutcomeLabel(key)}</span>
+                <span className="font-bold text-foreground">× {diagCounts[key]}</span>
               </span>
             ))}
           </div>

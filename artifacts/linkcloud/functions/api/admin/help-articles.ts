@@ -7,6 +7,7 @@ import {
   handleAdminCreateHelpArticle,
   handleAdminDeleteHelpArticle,
   handleAdminListHelpArticles,
+  handleAdminRestoreMissingDefaultHelpArticles,
   handleAdminUpdateHelpArticle,
 } from "../../../src/server/cms-core";
 
@@ -44,15 +45,16 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     return errorResponse("Invalid JSON payload", 400, undefined, {}, context.request, context.env);
   }
   try {
-    return cfResultResponse(
-      await handleAdminCreateHelpArticle(
-        createCloudflareCmsStorage(context.env),
-        { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
-        body
-      ),
-      context.request,
-      context.env
-    );
+    const storage = createCloudflareCmsStorage(context.env);
+    const actor = {
+      uid: auth.uid || "webmaster",
+      email: resolveWebmasterActorEmail(auth.email),
+    };
+    const handlerResult =
+      body?.action === "restore-missing-defaults"
+        ? await handleAdminRestoreMissingDefaultHelpArticles(storage, actor)
+        : await handleAdminCreateHelpArticle(storage, actor, body);
+    return cfResultResponse(handlerResult, context.request, context.env);
   } catch (err: any) {
     return handleAdminFirestoreError(err, "Failed to create help article", context.request, context.env);
   }

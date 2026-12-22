@@ -589,15 +589,31 @@ service cloud.firestore {
       allow write: if isWebmaster();
     }
 
-    // ─── FAQs ───
+    // ─── FAQs (L4 Hardened — local only until Owner approves deploy) ───
+    // Direct client reads return only published & enabled FAQs.
+    // Draft and disabled FAQs are restricted strictly to Webmasters.
     match /faqs/{faqId} {
-      allow read: if true;
+      allow read: if isWebmaster() || (
+        resource.data.get('enabled', true) != false &&
+        resource.data.get('status', 'published') == 'published'
+      );
       allow write: if isWebmaster();
     }
 
-    // ─── Help Articles ───
+    // ─── Help Articles (L4 Hardened — local only until Owner approves deploy) ───
+    // Direct client reads enforce status, enabled, and audience isolation:
+    // - public: published + enabled + audience 'public'
+    // - active member: additionally audience 'member'
+    // - webmaster: all articles including 'webmaster', draft, and disabled
     match /help_articles/{articleId} {
-      allow read: if true;
+      allow read: if isWebmaster() || (
+        resource.data.get('enabled', true) != false &&
+        resource.data.get('status', 'published') == 'published' &&
+        (
+          resource.data.get('audience', 'public') == 'public' ||
+          (resource.data.get('audience', 'public') == 'member' && isActiveUser())
+        )
+      );
       allow write: if isWebmaster();
     }
 

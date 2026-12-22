@@ -441,6 +441,18 @@ export default function CmsPageEditorModal({
               ))}
             </div>
           )}
+          {form.isLegalPage &&
+            (!supportEmail.trim() ||
+              /linkcloud\.in|@example\.(com|org|net)/i.test(supportEmail)) && (
+              <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-700 dark:text-amber-300 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                <span>
+                  {!supportEmail.trim()
+                    ? "No active contact email is configured in Contact Settings. Set a monitored email before publishing legal pages."
+                    : `Configured contact email (${supportEmail}) uses an unverified placeholder or inactive legacy domain (linkcloud.in). Replace it before publishing.`}
+                </span>
+              </div>
+            )}
 
           {subTab === "content" && (
             <div className="space-y-5">

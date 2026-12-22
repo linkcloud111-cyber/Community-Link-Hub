@@ -71,6 +71,9 @@ import {
   normalizeLegacyTagsArray,
   toPublicGroupDto,
   MIN_GROUP_DESCRIPTION_LENGTH,
+  ALL_VALID_COMPLAINT_STATUSES,
+  MAX_COMPLAINT_NOTES_LENGTH,
+  isComplaintTerminalStatus,
 } from "./group-validation";
 import { emitAdminStatsInvalidated } from "./counting";
 import {
@@ -2209,6 +2212,9 @@ export async function createComplaint(
       name: data.name,
       email: data.email,
       phone: data.phone || "",
+      category: data.category || "Other",
+      listingRef: data.listingRef || "",
+      evidenceLinks: Array.isArray(data.evidenceLinks) ? data.evidenceLinks : [],
       subject: data.subject,
       message: data.message,
     }),
@@ -2237,10 +2243,33 @@ export async function getComplaints(): Promise<Complaint[]> {
 
 export async function updateComplaintStatus(
   id: string,
-  status: Complaint["status"]
+  status: Complaint["status"],
+  extra?: { reviewerNotes?: string; actionTaken?: string }
 ): Promise<void> {
-  await updateDoc(doc(db, "complaints", id), { status });
+  if (!ALL_VALID_COMPLAINT_STATUSES.has(String(status || "").trim().toLowerCase())) {
+    throw new Error("Invalid complaint status.");
+  }
+  const updates: Record<string, any> = {
+    status,
+    updatedAt: serverTimestamp(),
+  };
+  const notesChanged = typeof extra?.reviewerNotes === "string";
+  const actionChanged = typeof extra?.actionTaken === "string";
+  if (notesChanged) {
+    updates.reviewerNotes = extra!.reviewerNotes!.trim().slice(0, MAX_COMPLAINT_NOTES_LENGTH);
+  }
+  if (actionChanged) {
+    updates.actionTaken = extra!.actionTaken!.trim().slice(0, MAX_COMPLAINT_NOTES_LENGTH);
+  }
+  if (isComplaintTerminalStatus(status)) {
+    updates.resolvedAt = serverTimestamp();
+  }
+  await updateDoc(doc(db, "complaints", id), updates);
   invalidateAdminStatsCache();
+  await logAuditEvent(
+    "Complaint Updated",
+    `Complaint ${id} status set to ${status}${notesChanged ? " (notes updated)" : ""}${actionChanged ? " (action updated)" : ""}.`
+  );
 }
 
 export async function deleteComplaint(id: string): Promise<void> {
@@ -5213,12 +5242,17 @@ export async function sendContactOrComplaintReply(params: {
       updatedAt: serverTimestamp(),
     });
   } else {
-    await updateDoc(doc(db, "complaints", params.id), {
-      status: (params.nextStatus as Complaint["status"]) || "resolved",
+    const resolvedNextStatus = (params.nextStatus as Complaint["status"]) || "resolved";
+    const complaintUpdates: Record<string, any> = {
+      status: resolvedNextStatus,
       responseMessage: cleanReply,
       respondedAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    if (isComplaintTerminalStatus(resolvedNextStatus)) {
+      complaintUpdates.resolvedAt = serverTimestamp();
+    }
+    await updateDoc(doc(db, "complaints", params.id), complaintUpdates);
   }
 
   const emailResult = await sendAdminTransactionalEmail({

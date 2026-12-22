@@ -408,6 +408,46 @@ export function validateAndNormalizeCmsPageInput(
     ? Math.max(0, Math.min(999, Math.floor(rawOrder)))
     : CMS_PAGE_DEFAULT_ORDER[slug];
 
+  const titleHi = typeof raw.titleHi === "string" ? sanitizeCmsText(raw.titleHi, 160) : "";
+  const subtitleHi = typeof raw.subtitleHi === "string" ? sanitizeCmsText(raw.subtitleHi, 220) : "";
+  const descriptionHi =
+    typeof raw.descriptionHi === "string" ? sanitizeCmsText(raw.descriptionHi, 500) : "";
+  const effectiveDateRaw = typeof raw.effectiveDate === "string" ? raw.effectiveDate.trim() : "";
+  const effectiveDate =
+    /^\d{4}-\d{2}-\d{2}/.test(effectiveDateRaw) ? effectiveDateRaw.slice(0, 10) : null;
+  const reviewStatus: "owner_review_required" | "reviewed" | "approved" | undefined =
+    raw.reviewStatus === "owner_review_required" ||
+    raw.reviewStatus === "reviewed" ||
+    raw.reviewStatus === "approved"
+      ? raw.reviewStatus
+      : undefined;
+  const blocksHi = Array.isArray(raw.blocksHi)
+    ? raw.blocksHi
+        .slice(0, 60)
+        .filter((b: any) => b && typeof b === "object" && ALLOWED_BLOCK_TYPES.includes(b.type))
+        .map((b: any) => ({
+          ...b,
+          id: typeof b.id === "string" && b.id.trim() ? b.id.trim().slice(0, 80) : generateBlockId(),
+          ...(typeof b.heading === "string" ? { heading: sanitizeCmsText(b.heading, 180) } : {}),
+          ...(typeof b.text === "string" ? { text: sanitizeCmsText(b.text, 4000) } : {}),
+          ...(typeof b.label === "string" ? { label: sanitizeCmsText(b.label, 80) } : {}),
+          ...(typeof b.url === "string" && isSafeCmsUrl(b.url.trim(), true)
+            ? { url: b.url.trim() }
+            : {}),
+          ...(Array.isArray(b.items)
+            ? { items: b.items.slice(0, 30).map((it: any) => sanitizeCmsText(String(it || ""), 500)).filter(Boolean) }
+            : {}),
+          ...(Array.isArray(b.steps)
+            ? {
+                steps: b.steps.slice(0, 20).map((st: any) => ({
+                  title: sanitizeCmsText(String(st?.title || ""), 160),
+                  description: sanitizeCmsText(String(st?.description || ""), 800),
+                })),
+              }
+            : {}),
+        }))
+    : undefined;
+
   return {
     valid: true,
     normalized: {
@@ -417,6 +457,12 @@ export function validateAndNormalizeCmsPageInput(
       subtitle,
       description,
       blocks: normalizedBlocks,
+      ...(titleHi ? { titleHi } : {}),
+      ...(subtitleHi ? { subtitleHi } : {}),
+      ...(descriptionHi ? { descriptionHi } : {}),
+      ...(blocksHi && blocksHi.length > 0 ? { blocksHi } : {}),
+      ...(effectiveDate !== null ? { effectiveDate } : {}),
+      ...(reviewStatus ? { reviewStatus } : {}),
       seo: {
         seoTitle,
         seoDescription,
@@ -474,6 +520,15 @@ export function detectUnverifiedClaims(page: Pick<CmsPageDocument, "blocks" | "d
   }
   if (/registered office:|headquarters at|suite \d+/.test(combinedText)) {
     warnings.push("Verify any physical street address against official legal registration records before publishing.");
+  }
+  if (/linkcloud\.in/.test(combinedText)) {
+    warnings.push("References inactive legacy domain 'linkcloud.in'. Replace with the active domain or remove before publishing.");
+  }
+  if (/@example\.(com|org|net)/.test(combinedText)) {
+    warnings.push("Contains a placeholder email address (@example.*). Replace with a monitored contact email before publishing.");
+  }
+  if (/owner review required/.test(combinedText)) {
+    warnings.push("Still contains 'OWNER REVIEW REQUIRED' placeholders. Complete owner/legal review before publishing.");
   }
 
   return warnings;
@@ -787,14 +842,20 @@ export function buildDefaultCmsSeedTemplate(
     case "privacy":
       return {
         ...baseMeta,
+        reviewStatus: "owner_review_required",
+        effectiveDate: null,
         title: "Privacy Policy",
-        subtitle: "Draft Legal Notice — Requires Owner Review Before Publishing",
+        subtitle: "Draft Legal Notice — OWNER REVIEW REQUIRED Before Publishing",
         description:
-          "Draft Privacy Policy describing account credentials, directory listing metadata, third-party infrastructure used by LinkCloud, and user deletion controls.",
+          "Draft Privacy Policy reflecting LinkCloud's actual infrastructure (Firebase, Cloudflare hosting & Turnstile, optional Cloudinary, configured email provider, Google Fonts), browser storage keys, logs, retention defaults, and user controls.",
+        titleHi: "गोपनीयता नीति (Privacy Policy)",
+        subtitleHi: "ड्राफ़्ट कानूनी सूचना — प्रकाशन से पहले OWNER REVIEW REQUIRED",
+        descriptionHi:
+          "LinkCloud के वास्तविक इन्फ्रास्ट्रक्चर, ब्राउज़र स्टोरेज, लॉग्स, रिटेंशन डिफ़ॉल्ट और उपयोगकर्ता नियंत्रणों का विवरण देने वाला ड्राफ़्ट दस्तावेज़।",
         seo: {
           seoTitle: "Privacy Policy — LinkCloud",
           seoDescription:
-            "Review the draft Privacy Policy explaining what data LinkCloud collects, how accounts and submissions work, and how deletion inquiries are handled.",
+            "Review the draft Privacy Policy explaining what data LinkCloud collects, third-party services used, browser storage, retention settings, and deletion controls.",
           seoKeywords: "linkcloud privacy policy, account data, community submissions, deletion requests",
           canonicalUrl: "/privacy",
           noIndex: false,
@@ -803,41 +864,68 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "privacy_notice",
             type: "notice",
-            heading: "Owner & Legal Review Required",
+            heading: "OWNER REVIEW REQUIRED — Not Legal Advice",
             tone: "legal",
-            text: "Draft Notice: This template accurately reflects current codebase behavior (Firebase Auth, Firestore, optional Cloudinary uploads, and Resend email verification), but must be reviewed and customized by the Website Owner for jurisdiction, retention, and legal compliance before publishing.",
+            text: "This is a DRAFT template written from LinkCloud's actual codebase. It is NOT final legal advice. Before publishing, the Website Owner must verify and replace every 'OWNER REVIEW REQUIRED' item (legal entity name, active contact/grievance email, governing jurisdiction, effective date, and retention policy).",
+          },
+          {
+            id: "privacy_entity",
+            type: "paragraph",
+            heading: "1. Operator Identity & Scope",
+            text: "Operator / Legal Entity Name: OWNER REVIEW REQUIRED. Governing Jurisdiction: OWNER REVIEW REQUIRED. Effective Date: Not yet published (OWNER REVIEW REQUIRED). This draft describes data handling on https://community-link-hub.pages.dev and does not cover third-party messaging groups linked from the directory.",
           },
           {
             id: "privacy_info",
-            type: "paragraph",
-            heading: "1. Information Submitted & Collected",
-            text: "When you register or interact with LinkCloud, the platform stores information you directly provide: account details (such as display name, Gmail address, optional phone number, and authentication identifiers), community listing metadata submitted via /submit, saved favorites, and messages submitted through /contact, /complaint, or group report forms.",
+            type: "bullet_list",
+            heading: "2. Information You Provide",
+            items: [
+              "Account Registration: display name, Gmail address, optional phone number, and Firebase Authentication identifiers.",
+              "Community Submissions (/submit & /dashboard/submit): group title, description, platform, category, language, location, invite URL, and optional logo image.",
+              "Saved Preferences: bookmarked/favorite listings stored under your signed-in account.",
+              "Support & Complaints (/contact, /complaint, listing Report): name, email, optional phone number, subject, message, category, listing reference, and optional evidence URLs submitted voluntarily.",
+            ],
           },
           {
             id: "privacy_infrastructure",
             type: "bullet_list",
-            heading: "2. Service Infrastructure & Storage",
+            heading: "3. Infrastructure & Third-Party Service Providers",
             items: [
-              "Firebase Authentication & Cloud Firestore store user account records, authentication states, community listings, moderation queues, and support/complaint submissions.",
-              "Transactional verification links for account email changes are dispatched via Resend when configured.",
-              "If optional media uploads are enabled by the Webmaster, uploaded group logos or profile images are processed through Cloudinary.",
-              "Browser session/local storage is used strictly for authentication state and UI preferences such as dismissed announcement notices.",
+              "Firebase Authentication & Cloud Firestore (Google): stores accounts, listings, favorites, moderation queues, complaints, reports, contacts, settings, and logs.",
+              "Cloudflare Pages Hosting & Cloudflare Turnstile: serves the website and verifies bot-protection challenges on public forms when configured.",
+              "Email Delivery Provider (configured single active mode: Resend, Mailjet, or Off): sends account email-verification/change messages only when enabled by the Webmaster.",
+              "Cloudinary (optional): processes uploaded group logos or profile images only when media uploads are enabled by the Webmaster.",
+              "Google Fonts: delivers web font assets (Plus Jakarta Sans and JetBrains Mono) requested by your browser.",
             ],
+          },
+          {
+            id: "privacy_storage_logs",
+            type: "bullet_list",
+            heading: "4. Browser Storage (localStorage) & Server Logs",
+            items: [
+              "Exact localStorage keys used by LinkCloud include: saved_email, remember_me_email, user_email (optional Remember-Me on /login), lc_user_theme_preference, lc_theme_policy_v1, lc_cached_site_settings, lc_cached_home_feed_v1, linkcloud_submit_draft (submission draft recovery), and temporary pending_email_* / resend_email_change_* keys for account email-change cooldowns.",
+              "Server & security collections include: submissionRateLimits (abuse prevention), audit_logs (Webmaster administrative actions), auth_event_logs (authentication events), mail_logs (email dispatch diagnostics), and aggregate 24-hour Turnstile error counters (mail_state/turnstile_diagnostics — numeric error codes only, no tokens or emails).",
+            ],
+          },
+          {
+            id: "privacy_retention",
+            type: "paragraph",
+            heading: "5. Retention Defaults, Security Incidents & Age Notice",
+            text: "Automated cleanup rules for complaints, group reports, and contact messages are DISABLED by default until the Owner explicitly enables them in Settings. No absolute security guarantee is claimed; if a material security incident affecting personal data occurs, the Operator should assess impact, revoke compromised credentials, and notify affected users as required by applicable law (notification timelines: OWNER REVIEW REQUIRED). Minimum age / parental consent policy: OWNER REVIEW REQUIRED (confirm eligibility requirements under applicable Indian law before publishing).",
           },
           {
             id: "privacy_thirdparty_chats",
             type: "paragraph",
-            heading: "3. External Messaging Platforms",
-            text: "LinkCloud indexes publicly submitted invite URLs only. LinkCloud does not inspect, store, or monitor private chat messages, member phone numbers, or activity inside WhatsApp, Telegram, Discord, or other external platforms.",
+            heading: "6. External Messaging Platforms",
+            text: "LinkCloud indexes publicly submitted invite URLs only. LinkCloud does not read, monitor, or store private chat messages, member lists, or phone numbers inside WhatsApp, Telegram, Discord, Signal, or other external platforms.",
           },
           {
             id: "privacy_rights",
             type: "bullet_list",
-            heading: "4. Account Controls & Deletion Requests",
+            heading: "7. Your Controls & Deletion Requests",
             items: [
-              "Signed-in users can view and update permitted profile details and initiate email address changes from /dashboard.",
-              "Users can delete pending submissions or submit an account deletion request from dashboard security settings.",
-              "Privacy or data-removal inquiries may be submitted via /contact or /complaint.",
+              "Signed-in members can update permitted profile details and request email changes from /dashboard.",
+              "Pending submissions can be removed, and account deletion requests can be initiated from dashboard security settings.",
+              "Privacy, correction, or data-removal inquiries can be submitted via /contact or /complaint.",
             ],
           },
           ...(safeSupportEmail
@@ -845,36 +933,95 @@ export function buildDefaultCmsSeedTemplate(
                 {
                   id: "privacy_contact",
                   type: "contact_info" as const,
-                  heading: "5. Privacy Contact",
+                  heading: "8. Privacy & Grievance Contact (OWNER REVIEW REQUIRED)",
                   contactEmail: safeSupportEmail,
                   contactNote:
-                    "Verify designated privacy/grievance contact details and applicable local law disclosures before publishing.",
+                    "OWNER REVIEW REQUIRED: Confirm this inbox is active and monitored, and designate any legally required Grievance Officer details before publishing.",
                 },
               ]
             : [
                 {
                   id: "privacy_contact",
                   type: "link" as const,
-                  heading: "5. Privacy Contact",
-                  text: "Configure a verified support email in Contact Settings or route privacy requests through the Contact portal.",
+                  heading: "8. Privacy & Grievance Contact (OWNER REVIEW REQUIRED)",
+                  text: "Active contact email is not configured yet. OWNER REVIEW REQUIRED: Add a monitored email in Contact Settings or use the Contact portal.",
                   label: "Open Contact Page",
                   url: "/contact",
                 },
               ]),
+        ],
+        blocksHi: [
+          {
+            id: "privacy_notice_hi",
+            type: "notice",
+            heading: "OWNER REVIEW REQUIRED — यह कानूनी सलाह नहीं है",
+            tone: "legal",
+            text: "यह LinkCloud के वास्तविक कोडबेस पर आधारित एक ड्राफ़्ट (DRAFT) नीति है। इसे अंतिम कानूनी सलाह न मानें। प्रकाशन से पहले वेबसाइट स्वामी को कंपनी/ऑपरेटर का नाम, सक्रिय संपर्क ईमेल, अधिकार क्षेत्र, प्रभावी तिथि और डेटा रिटेंशन अवधि की समीक्षा करनी होगी।",
+          },
+          {
+            id: "privacy_entity_hi",
+            type: "paragraph",
+            heading: "1. ऑपरेटर पहचान और दायरा",
+            text: "ऑपरेटर / कानूनी संस्था का नाम: OWNER REVIEW REQUIRED। लागू अधिकार क्षेत्र: OWNER REVIEW REQUIRED। प्रभावी तिथि: अभी प्रकाशित नहीं (OWNER REVIEW REQUIRED)। यह नीति https://community-link-hub.pages.dev पर लागू होती है, बाहरी चैट ग्रुप के अंदर की गतिविधि पर नहीं।",
+          },
+          {
+            id: "privacy_info_hi",
+            type: "bullet_list",
+            heading: "2. आपके द्वारा दी गई जानकारी",
+            items: [
+              "खाता पंजीकरण: नाम, Gmail पता, वैकल्पिक फ़ोन नंबर और Firebase Authentication पहचानकर्ता।",
+              "कम्युनिटी सबमिशन: ग्रुप शीर्षक, विवरण, प्लेटफॉर्म, कैटेगरी, भाषा, स्थान, इनवाइट लिंक और वैकल्पिक लोगो।",
+              "पसंदीदा सूची: आपके खाते में सेव किए गए ग्रुप।",
+              "संपर्क एवं शिकायत (/contact, /complaint, Report): नाम, ईमेल, विषय, संदेश, श्रेणी और स्वेच्छा से दिए गए प्रमाण लिंक (Evidence URLs)।",
+            ],
+          },
+          {
+            id: "privacy_infra_hi",
+            type: "bullet_list",
+            heading: "3. इन्फ्रास्ट्रक्चर और थर्ड-पार्टी सेवाएं",
+            items: [
+              "Firebase Authentication और Cloud Firestore (Google): खाते, लिस्टिंग, शिकायतें, रिपोर्ट और लॉग स्टोर करने के लिए।",
+              "Cloudflare Pages और Turnstile: वेबसाइट होस्टिंग और बॉट-रोकथाम जांच के लिए (जब कॉन्फ़िगर हो)।",
+              "ईमेल प्रदाता (Resend, Mailjet या Off — केवल एक सक्रिय मोड): ईमेल सत्यापन संदेश भेजने के लिए।",
+              "Cloudinary (वैकल्पिक): लोगो/प्रोफ़ाइल छवि अपलोड के लिए (यदि सक्षम हो)।",
+              "Google Fonts: वेब फ़ॉन्ट (Plus Jakarta Sans और JetBrains Mono) लोड करने के लिए।",
+            ],
+          },
+          {
+            id: "privacy_storage_hi",
+            type: "bullet_list",
+            heading: "4. ब्राउज़र स्टोरेज और सर्वर लॉग्स",
+            items: [
+              "ब्राउज़र localStorage कुंजियाँ: saved_email, remember_me_email, user_email, lc_user_theme_preference, lc_theme_policy_v1, lc_cached_site_settings, lc_cached_home_feed_v1, linkcloud_submit_draft तथा pending_email_* / resend_email_change_*।",
+              "सर्वर लॉग संग्रह: submissionRateLimits, audit_logs, auth_event_logs, mail_logs तथा अनाम 24-घंटे के Turnstile त्रुटि काउंटर (कोई टोकन या ईमेल नहीं)।",
+            ],
+          },
+          {
+            id: "privacy_rights_hi",
+            type: "paragraph",
+            heading: "5. रिटेंशन डिफ़ॉल्ट, आयु नीति और आपके अधिकार",
+            text: "शिकायतों, ग्रुप रिपोर्ट और संपर्क संदेशों की स्वचालित सफाई (auto-cleanup) डिफ़ॉल्ट रूप से बंद है। न्यूनतम आयु/अभिभावक सहमति नियम: OWNER REVIEW REQUIRED। आप /dashboard से अपनी प्रोफ़ाइल संपादित कर सकते हैं और खाता हटाने या डेटा हटाने का अनुरोध /contact या /complaint के माध्यम से भेज सकते हैं।",
+          },
         ],
       };
 
     case "terms":
       return {
         ...baseMeta,
+        reviewStatus: "owner_review_required",
+        effectiveDate: null,
         title: "Terms & Conditions",
-        subtitle: "Draft Legal Agreement — Requires Owner Review Before Publishing",
+        subtitle: "Draft Legal Agreement — OWNER REVIEW REQUIRED Before Publishing",
         description:
-          "Draft Terms and Conditions outlining permitted directory use, account responsibilities, community submission rules, moderation discretion, and third-party link risks.",
+          "Draft Terms & Conditions covering directory eligibility, non-guaranteed approvals, conduct rules, moderation & appeals, IP respect, availability, liability limits, and unverified jurisdiction placeholders.",
+        titleHi: "नियम और शर्तें (Terms & Conditions)",
+        subtitleHi: "ड्राफ़्ट कानूनी समझौता — प्रकाशन से पहले OWNER REVIEW REQUIRED",
+        descriptionHi:
+          "डायरेक्टरी के उपयोग, पात्रता, सबमिशन नियमों, मॉडरेशन, अपील, उपलब्धता और उत्तरदायित्व सीमा का ड्राफ़्ट विवरण।",
         seo: {
           seoTitle: "Terms & Conditions — LinkCloud",
           seoDescription:
-            "Review the draft Terms and Conditions covering directory browsing, user accounts, group link submissions, and moderation on LinkCloud.",
+            "Review the draft Terms and Conditions covering directory browsing, user accounts, group link submissions, moderation, and appeals on LinkCloud.",
           seoKeywords: "linkcloud terms of service, terms and conditions, community submission rules",
           canonicalUrl: "/terms",
           noIndex: false,
@@ -883,45 +1030,94 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "terms_notice",
             type: "notice",
-            heading: "Owner & Legal Review Required",
+            heading: "OWNER REVIEW REQUIRED — Not Legal Advice",
             tone: "legal",
-            text: "Draft Notice: This Terms & Conditions draft requires Website Owner review (including governing law, minimum age/eligibility, and dispute terms) before publishing.",
+            text: "DRAFT: Verify minimum age/eligibility, legal entity name, governing law/jurisdiction, dispute forum, liability wording, and effective date with qualified legal counsel before publishing.",
           },
           {
-            id: "terms_accounts",
+            id: "terms_eligibility",
             type: "paragraph",
-            heading: "1. Directory Access & Accounts",
-            text: "Public directory pages may be browsed without registration. Submitting community links, bookmarking favorites, and managing personal listings require an active authenticated account. You are responsible for maintaining accurate account credentials and complying with applicable laws.",
+            heading: "1. Eligibility, Directory Access & Accounts",
+            text: "Public directory pages may be browsed without registration. Submitting links, bookmarking favorites, and managing personal listings require an active authenticated account. Minimum age and legal capacity requirement: OWNER REVIEW REQUIRED. You are responsible for keeping your account credentials secure and providing accurate information.",
+          },
+          {
+            id: "terms_submission",
+            type: "paragraph",
+            heading: "2. Submissions & Approval Not Guaranteed",
+            text: "Submitting a community invite link does NOT guarantee approval, ranking, traffic, or continued listing. Webmaster moderators review submissions for completeness, safety, and policy fit and may approve, reject, hide, mark inactive, or remove any listing.",
           },
           {
             id: "terms_conduct",
             type: "bullet_list",
-            heading: "2. Prohibited Submissions & Conduct",
+            heading: "3. Prohibited Submissions & Conduct",
             items: [
-              "Do not submit unlawful, fraudulent, deceptive, spam, malware-bearing, or unauthorized copyrighted community links.",
-              "Ensure listing titles, descriptions, categories, locations, and tags accurately describe the destination community.",
-              "Do not attempt automated scraping, rate-limit circumvention, unauthorized admin access, or abuse of reporting and contact workflows.",
+              "Do not submit unlawful, fraudulent, phishing, deceptive, spam, malware-bearing, or unauthorized copyrighted invite links.",
+              "Provide accurate titles, descriptions, categories, languages, and locations.",
+              "Do not scrape the directory, bypass rate limits or Turnstile protection, attempt unauthorized admin access, or abuse reporting/complaint workflows.",
             ],
           },
           {
             id: "terms_moderation",
             type: "paragraph",
-            heading: "3. Moderation & Listing Removal",
-            text: "LinkCloud Webmaster moderators may approve, reject, hide, mark inactive, or remove any community listing, and may suspend or ban accounts that violate directory guidelines, without prior notice.",
+            heading: "4. Moderation, Account Actions & Appeals",
+            text: "LinkCloud may remove listings or restrict/suspend accounts that violate these rules. If you believe a listing was removed or an account action was taken in error, you may submit an appeal or clarification request via /complaint or /contact with your listing ID or reference number.",
           },
           {
-            id: "terms_external",
+            id: "terms_ip_availability",
             type: "paragraph",
-            heading: "4. Third-Party Communities & Discretion",
-            text: "External invite links lead to third-party messaging platforms outside LinkCloud's operational control. LinkCloud does not guarantee availability, membership eligibility, or conduct inside external communities; visitors join external groups at their own discretion.",
+            heading: "5. Intellectual Property & Service Availability",
+            text: "You confirm you have permission to submit any text, logos, or links you upload. Directory features depend on third-party infrastructure and may be modified, paused, or unavailable for maintenance without prior guarantee of uninterrupted uptime.",
+          },
+          {
+            id: "terms_liability",
+            type: "paragraph",
+            heading: "6. Third-Party Links, Fair Liability & Governing Law",
+            text: "External invite links lead to independent messaging platforms outside LinkCloud's control; join external groups at your own discretion. To the extent permitted by applicable law (and excluding liability that cannot legally be waived), LinkCloud's operator is not responsible for conduct or content inside external communities. Governing Law & Jurisdiction: OWNER REVIEW REQUIRED. Effective Date: OWNER REVIEW REQUIRED.",
           },
           {
             id: "terms_contact",
             type: "link",
-            heading: "5. Questions & Policy Reports",
-            text: "Use the Complaint portal to request listing removal or Contact Support for account questions.",
-            label: "Open Contact Page",
-            url: "/contact",
+            heading: "7. Questions, Appeals & Policy Reports",
+            text: "Use the Complaint portal for listing removal requests or appeals, and Contact Support for account questions.",
+            label: "Open Complaint Portal",
+            url: "/complaint",
+          },
+        ],
+        blocksHi: [
+          {
+            id: "terms_notice_hi",
+            type: "notice",
+            heading: "OWNER REVIEW REQUIRED — यह कानूनी सलाह नहीं है",
+            tone: "legal",
+            text: "यह एक ड्राफ़्ट (DRAFT) दस्तावेज़ है। प्रकाशन से पहले कानूनी विशेषज्ञ से न्यूनतम आयु, संस्था का नाम, लागू कानून/अधिकार क्षेत्र और प्रभावी तिथि की जांच करवाएं।",
+          },
+          {
+            id: "terms_eligibility_hi",
+            type: "paragraph",
+            heading: "1. पात्रता और खाता ज़िम्मेदारी",
+            text: "सार्वजनिक डायरेक्टरी बिना लॉगिन देखी जा सकती है। लिंक सबमिट करने और पसंदीदा सेव करने के लिए सक्रिय खाता आवश्यक है। न्यूनतम आयु सीमा: OWNER REVIEW REQUIRED। आप अपने खाते की सुरक्षा और सही जानकारी के लिए ज़िम्मेदार हैं।",
+          },
+          {
+            id: "terms_submission_hi",
+            type: "paragraph",
+            heading: "2. सबमिशन और स्वीकृति की गारंटी नहीं",
+            text: "किसी ग्रुप लिंक को सबमिट करने से उसकी स्वीकृति, रैंकिंग या स्थायी उपलब्धता की गारंटी नहीं होती। मॉडरेटर सुरक्षा और गुणवत्ता के आधार पर किसी भी लिस्टिंग को स्वीकृत, अस्वीकृत या हटा सकते हैं।",
+          },
+          {
+            id: "terms_conduct_hi",
+            type: "bullet_list",
+            heading: "3. निषिद्ध सामग्री और व्यवहार",
+            items: [
+              "गैर-कानूनी, धोखाधड़ी, फ़िशिंग, स्पैम, मैलवेयर या कॉपीराइट उल्लंघन वाले लिंक सबमिट न करें।",
+              "सही शीर्षक, विवरण, श्रेणी, भाषा और स्थान दर्ज करें।",
+              "स्क्रैपिंग, रेट-लिमिट/Turnstile बायपास, अनधिकृत एडमिन एक्सेस या फ़र्ज़ी रिपोर्ट का प्रयास न करें।",
+            ],
+          },
+          {
+            id: "terms_appeals_hi",
+            type: "paragraph",
+            heading: "4. मॉडरेशन, अपील, सेवा उपलब्धता और अधिकार क्षेत्र",
+            text: "यदि आपको लगता है कि कोई लिस्टिंग गलती से हटाई गई है, तो /complaint या /contact पर लिस्टिंग ID के साथ अपील भेजें। बाहरी प्लेटफॉर्म के लिंक LinkCloud के नियंत्रण से बाहर हैं। लागू कानून और अधिकार क्षेत्र: OWNER REVIEW REQUIRED। प्रभावी तिथि: OWNER REVIEW REQUIRED।",
           },
         ],
       };
@@ -929,15 +1125,21 @@ export function buildDefaultCmsSeedTemplate(
     case "dmca":
       return {
         ...baseMeta,
-        title: "DMCA & Copyright Takedown Policy",
-        subtitle: "Draft Legal Notice — Requires Owner Review Before Publishing",
+        reviewStatus: "owner_review_required",
+        effectiveDate: null,
+        title: "Copyright & DMCA Takedown Policy",
+        subtitle: "Draft Legal Notice — OWNER REVIEW REQUIRED Before Publishing",
         description:
-          "Draft copyright infringement reporting procedure and required notice elements for requesting removal of directory listings on LinkCloud.",
+          "Draft copyright reporting procedure aligned with general Indian Copyright Act 1957 context and neutral DMCA-style notice workflow, including temporary restriction, counter-notice, repeat infringer, and abusive-notice provisions.",
+        titleHi: "कॉपीराइट एवं DMCA टेकडाउन नीति",
+        subtitleHi: "ड्राफ़्ट कानूनी सूचना — प्रकाशन से पहले OWNER REVIEW REQUIRED",
+        descriptionHi:
+          "कॉपीराइट उल्लंघन शिकायत, अस्थायी प्रतिबंध, काउंटर-नोटिस और बार-बार उल्लंघन से संबंधित ड्राफ़्ट प्रक्रिया।",
         seo: {
-          seoTitle: "DMCA & Copyright Policy — LinkCloud",
+          seoTitle: "Copyright & DMCA Policy — LinkCloud",
           seoDescription:
-            "Instructions and required information for submitting a copyright infringement or listing takedown notice on LinkCloud.",
-          seoKeywords: "linkcloud dmca, copyright takedown policy, report infringement",
+            "Instructions and required elements for submitting a copyright infringement or listing takedown notice on LinkCloud.",
+          seoKeywords: "linkcloud dmca, copyright act 1957, copyright takedown policy, report infringement",
           canonicalUrl: "/dmca",
           noIndex: false,
         },
@@ -945,32 +1147,44 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "dmca_notice",
             type: "notice",
-            heading: "Owner & Legal Review Required",
+            heading: "OWNER REVIEW REQUIRED — Not Registered-Agent Legal Advice",
             tone: "legal",
-            text: "Draft Notice: Confirm designated copyright contact details and applicable statutory requirements with legal counsel or the Website Owner before publishing.",
+            text: "DRAFT: LinkCloud does NOT claim to have a registered US Copyright Office DMCA designated agent unless separately filed by the Owner. Confirm statutory obligations under the Indian Copyright Act, 1957, Information Technology Act, 2000 (Intermediary Guidelines), and any applicable jurisdiction with legal counsel before publishing.",
           },
           {
             id: "dmca_scope",
             type: "paragraph",
-            heading: "1. Copyright Respect & Takedown Scope",
-            text: "LinkCloud does not host external messaging conversations or user files stored on third-party platforms, but responds to valid notices requesting removal of infringing community titles, descriptions, logos, or directory listings hosted on LinkCloud.",
+            heading: "1. Scope & Indian Copyright Context",
+            text: "LinkCloud indexes directory listings and does not host external chat conversations or files stored on third-party platforms. In good-faith alignment with general copyright notice-and-takedown principles (including the Indian Copyright Act, 1957 and neutral DMCA-style procedures), LinkCloud reviews valid requests to remove allegedly infringing titles, descriptions, logos, or directory entries hosted on LinkCloud.",
           },
           {
             id: "dmca_elements",
             type: "numbered_list",
             heading: "2. Information Required in a Takedown Notice",
             items: [
-              "Identification of the copyrighted work, trademark, or proprietary material claimed to be infringed.",
-              "The exact LinkCloud listing URL or group ID you are requesting to have reviewed or removed.",
-              "Your full name and valid contact email address so the Webmaster can follow up regarding the request.",
-              "A clear statement explaining why the listing use is unauthorized and confirming your notice is submitted in good faith.",
+              "Identification of the copyrighted work, trademark, or material claimed to be infringed.",
+              "The exact LinkCloud listing URL or group ID requested for review or removal.",
+              "Your full name, relationship to the rights holder, and a valid contact email address.",
+              "Optional supporting evidence links (HTTPS links only — do not upload private or sensitive documents to public forms).",
+              "A good-faith statement that the reported use is unauthorized and that the information provided is accurate.",
+            ],
+          },
+          {
+            id: "dmca_process",
+            type: "bullet_list",
+            heading: "3. Review, Temporary Restriction & Counter-Notice",
+            items: [
+              "Temporary Restriction: While reviewing a substantive complaint, the Webmaster may temporarily hide or restrict the listing without implying a final legal finding.",
+              "Counter-Notice: A listing submitter who believes content was removed due to mistake or misidentification may submit an explanation and supporting evidence URLs via /complaint referencing the listing ID or Grievance Reference (GRV-*).",
+              "Repeat Infringer Policy: Accounts repeatedly confirmed to submit infringing or unauthorized listings may be restricted or suspended.",
+              "Abusive Notices: Knowingly false, retaliatory, or abusive takedown notices may be rejected and logged.",
             ],
           },
           {
             id: "dmca_portal",
             type: "link",
-            heading: "3. Submit Online Notice",
-            text: "Copyright and takedown notices can be submitted through the Complaint portal for tracked review.",
+            heading: "4. Submit a Copyright Notice",
+            text: "Submit copyright or trademark takedown notices through the Complaint portal to receive a tracked Grievance Reference (GRV-*). Response timelines: OWNER REVIEW REQUIRED (no guaranteed fixed SLA).",
             label: "Go to Complaint Portal",
             url: "/complaint",
           },
@@ -979,27 +1193,58 @@ export function buildDefaultCmsSeedTemplate(
                 {
                   id: "dmca_contact",
                   type: "contact_info" as const,
-                  heading: "4. Copyright Desk Email",
+                  heading: "5. Copyright Desk Email (OWNER REVIEW REQUIRED)",
                   contactEmail: safeSupportEmail,
-                  contactNote: "Verify that this inbox is monitored for copyright notices before publishing.",
+                  contactNote: "OWNER REVIEW REQUIRED: Verify this inbox is active and monitored for copyright notices before publishing.",
                 },
               ]
             : []),
+        ],
+        blocksHi: [
+          {
+            id: "dmca_notice_hi",
+            type: "notice",
+            heading: "OWNER REVIEW REQUIRED — कानूनी समीक्षा आवश्यक",
+            tone: "legal",
+            text: "यह ड्राफ़्ट नीति है। LinkCloud किसी पंजीकृत अमेरिकी DMCA एजेंट का दावा नहीं करता। प्रकाशन से पहले भारतीय कॉपीराइट अधिनियम 1957 और IT नियम 2021 के संबंध में कानूनी सलाह लें।",
+          },
+          {
+            id: "dmca_scope_hi",
+            type: "paragraph",
+            heading: "1. दायरा और आवश्यक जानकारी",
+            text: "LinkCloud बाहरी चैट या फ़ाइलें होस्ट नहीं करता, केवल डायरेक्टरी लिस्टिंग दिखाता है। शिकायत में कॉपीराइट कार्य का विवरण, सटीक LinkCloud लिस्टिंग URL/ID, आपका नाम और वैध ईमेल, वैकल्पिक HTTPS प्रमाण लिंक और सद्भावना कथन शामिल करें।",
+          },
+          {
+            id: "dmca_process_hi",
+            type: "bullet_list",
+            heading: "2. समीक्षा, अस्थायी प्रतिबंध और काउंटर-नोटिस",
+            items: [
+              "अस्थायी प्रतिबंध: समीक्षा के दौरान लिस्टिंग अस्थायी रूप से छिपाई जा सकती है।",
+              "काउंटर-नोटिस: यदि आपको लगता है कि हटाने की कार्रवाई गलती से हुई है, तो /complaint पर GRV-* संदर्भ के साथ स्पष्टीकरण भेजें।",
+              "बार-बार उल्लंघन और दुरुपयोग: बार-बार उल्लंघन करने वाले खाते सीमित किए जा सकते हैं और फ़र्ज़ी/दुर्भावनापूर्ण नोटिस अस्वीकार किए जाएंगे।",
+            ],
+          },
         ],
       };
 
     case "disclaimer":
       return {
         ...baseMeta,
+        reviewStatus: "owner_review_required",
+        effectiveDate: null,
         title: "Legal Disclaimer",
-        subtitle: "Draft Legal Notice — Requires Owner Review Before Publishing",
+        subtitle: "Draft Legal Notice — OWNER REVIEW REQUIRED Before Publishing",
         description:
-          "Draft disclaimer clarifying LinkCloud's role as an independent public directory index, limits on third-party group verification, and platform non-affiliation.",
+          "Draft disclaimer clarifying LinkCloud's role as an independent directory index, scam-awareness guidance, non-affiliation with messaging platforms, and fair non-blanket liability wording.",
+        titleHi: "कानूनी अस्वीकरण (Disclaimer)",
+        subtitleHi: "ड्राफ़्ट कानूनी सूचना — प्रकाशन से पहले OWNER REVIEW REQUIRED",
+        descriptionHi:
+          "LinkCloud की स्वतंत्र डायरेक्टरी भूमिका, ठगी से बचाव, गैर-संबद्धता और उत्तरदायित्व सीमा का ड्राफ़्ट विवरण।",
         seo: {
           seoTitle: "Legal Disclaimer — LinkCloud",
           seoDescription:
-            "Important notice clarifying LinkCloud directory index scope, external link responsibility, and non-affiliation with third-party messaging platforms.",
-          seoKeywords: "linkcloud disclaimer, third party non affiliation notice",
+            "Important notice clarifying LinkCloud directory index scope, scam awareness, external link responsibility, and non-affiliation with third-party platforms.",
+          seoKeywords: "linkcloud disclaimer, third party non affiliation notice, scam awareness",
           canonicalUrl: "/disclaimer",
           noIndex: false,
         },
@@ -1007,35 +1252,68 @@ export function buildDefaultCmsSeedTemplate(
           {
             id: "disc_notice",
             type: "notice",
-            heading: "Owner & Legal Review Required",
+            heading: "OWNER REVIEW REQUIRED — Not Legal Advice",
             tone: "legal",
-            text: "Draft Notice: Verify disclaimer scope and liability language with the Website Owner prior to publishing.",
+            text: "DRAFT: Verify disclaimer scope, jurisdiction, and liability wording with the Website Owner / qualified legal counsel prior to publishing.",
           },
           {
             id: "disc_nature",
             type: "paragraph",
             heading: "1. Independent Directory Scope",
-            text: "LinkCloud operates strictly as an informational index of user-submitted community invite links. LinkCloud does not own, manage, or moderate conversations occurring inside external messaging groups.",
+            text: "LinkCloud operates as an informational index of publicly submitted community invite links. LinkCloud does not own, operate, endorse, or moderate conversations occurring inside external messaging groups.",
           },
           {
             id: "disc_accuracy",
             type: "paragraph",
-            heading: "2. Listing Availability & User Caution",
-            text: "While Webmaster moderators review submissions and act on user reports, community administrators on external platforms may change invite links, group names, rules, or membership behavior at any time. Visitors should exercise caution before sharing personal details or joining external groups.",
+            heading: "2. Listing Availability, Scam Awareness & User Caution",
+            text: "External community administrators may change invite links, group titles, rules, or content at any time without notifying LinkCloud. Visitors should stay alert against online scams: never share OTPs, passwords, bank/UPI PINs, or private identity documents, and avoid sending money to unverified strangers inside external groups.",
           },
           {
             id: "disc_trademarks",
             type: "paragraph",
             heading: "3. Non-Affiliation With Messaging Platforms",
-            text: "LinkCloud is an independent directory and is not affiliated with, endorsed by, or sponsored by WhatsApp, Meta, Telegram, Discord, Google, or any other third-party platform referenced in listings.",
+            text: "LinkCloud is independent and is not affiliated with, endorsed by, or sponsored by WhatsApp, Meta, Telegram, Discord, Signal, Google, or any other third-party platform referenced in listings.",
+          },
+          {
+            id: "disc_liability",
+            type: "paragraph",
+            heading: "4. Non-Blanket Liability Statement",
+            text: "Nothing in this disclaimer excludes or limits any liability that cannot legally be excluded under applicable law. Subject to that, LinkCloud is not responsible for third-party content, revoked invite links, or disputes between members of external communities. Operator & Jurisdiction: OWNER REVIEW REQUIRED.",
           },
           {
             id: "disc_report",
             type: "link",
-            heading: "4. Report Broken or Misleading Listings",
-            text: "If you encounter a revoked invite link or misleading group entry, flag it via our Complaint portal or the listing Report action.",
+            heading: "5. Report Broken, Scam, or Misleading Listings",
+            text: "If you encounter a revoked invite link, scam, or misleading entry, flag it via our Complaint portal or the listing Report action.",
             label: "Submit a Complaint",
             url: "/complaint",
+          },
+        ],
+        blocksHi: [
+          {
+            id: "disc_notice_hi",
+            type: "notice",
+            heading: "OWNER REVIEW REQUIRED — यह कानूनी सलाह नहीं है",
+            tone: "legal",
+            text: "प्रकाशन से पहले इस अस्वीकरण की भाषा और अधिकार क्षेत्र की समीक्षा वेबसाइट स्वामी द्वारा की जानी आवश्यक है।",
+          },
+          {
+            id: "disc_nature_hi",
+            type: "paragraph",
+            heading: "1. स्वतंत्र डायरेक्टरी और गैर-संबद्धता",
+            text: "LinkCloud केवल सार्वजनिक रूप से सबमिट किए गए कम्युनिटी इनवाइट लिंक की एक डायरेक्टरी है। यह WhatsApp, Meta, Telegram, Discord, Signal या Google से संबद्ध या प्रायोजित नहीं है।",
+          },
+          {
+            id: "disc_scam_hi",
+            type: "paragraph",
+            heading: "2. ठगी से सावधानी (Scam Awareness)",
+            text: "बाहरी ग्रुप में किसी को भी OTP, पासवर्ड, बैंक/UPI पिन या निजी दस्तावेज़ न दें और अपरिचित लोगों को पैसे न भेजें। किसी भी संदिग्ध या टूटे लिंक की सूचना /complaint या Report बटन से दें।",
+          },
+          {
+            id: "disc_liability_hi",
+            type: "paragraph",
+            heading: "3. उत्तरदायित्व सीमा",
+            text: "यह अस्वीकरण किसी ऐसे उत्तरदायित्व को समाप्त नहीं करता जिसे कानून के तहत समाप्त नहीं किया जा सकता। इसके अधीन, LinkCloud बाहरी कम्युनिटी की सामग्री या व्यवहार के लिए ज़िम्मेदार नहीं है। ऑपरेटर एवं अधिकार क्षेत्र: OWNER REVIEW REQUIRED।",
           },
         ],
       };

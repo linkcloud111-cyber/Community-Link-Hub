@@ -176,11 +176,17 @@ export async function onRequestPost(context: {
         name: validation.cleanData.name,
         email: validation.cleanData.email,
         phone: validation.cleanData.phone,
+        category: validation.cleanData.category,
+        ...(validation.cleanData.listingRef ? { listingRef: validation.cleanData.listingRef } : {}),
+        ...(validation.cleanData.evidenceLinks.length > 0
+          ? { evidenceLinks: validation.cleanData.evidenceLinks }
+          : {}),
         subject: validation.cleanData.subject,
         message: validation.cleanData.message,
-        status: "pending",
+        status: "received",
         ...(uid ? { submittedBy: uid } : {}),
         createdAt: nowIso,
+        updatedAt: nowIso,
       },
       env,
       false

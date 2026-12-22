@@ -10,6 +10,12 @@ import {
 } from "@/lib/firestore";
 import { formatIndianMobileDisplay } from "@/lib/utils";
 import type { ContactMessage, Complaint } from "@/lib/types";
+import {
+  COMPLAINT_WORKFLOW_STATUSES,
+  MAX_COMPLAINT_NOTES_LENGTH,
+  getComplaintStatusLabel,
+  isSafeHttpsUrl,
+} from "@/lib/group-validation";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminRowActions } from "@/components/admin/AdminRowActions";
 import {
@@ -45,10 +51,18 @@ import {
   RefreshCw,
   Send,
   ExternalLink,
+  ClipboardEdit,
+  Link2,
 } from "lucide-react";
 
 type ContactFilter = "unread" | "read" | "replied" | "all";
-type ComplaintFilter = "pending" | "investigating" | "resolved" | "dismissed" | "all";
+type ComplaintFilter =
+  | "new"
+  | "in_review"
+  | "action_taken"
+  | "resolved"
+  | "closed_rejected"
+  | "all";
 
 const CONTACT_EMPTY_COPY: Record<ContactFilter, string> = {
   unread: "No unread contact messages found.",
@@ -58,12 +72,61 @@ const CONTACT_EMPTY_COPY: Record<ContactFilter, string> = {
 };
 
 const COMPLAINT_EMPTY_COPY: Record<ComplaintFilter, string> = {
-  pending: "No pending official complaints found.",
-  investigating: "No investigating official complaints found.",
-  resolved: "No resolved official complaints found.",
-  dismissed: "No dismissed official complaints found.",
+  new: "No newly received complaints found.",
+  in_review: "No complaints currently in review.",
+  action_taken: "No complaints with action taken found.",
+  resolved: "No resolved complaints found.",
+  closed_rejected: "No closed or rejected complaints found.",
   all: "No official complaints found.",
 };
+
+function matchesComplaintFilter(status: string, filter: ComplaintFilter): boolean {
+  const s = String(status || "").toLowerCase();
+  if (filter === "all") return true;
+  if (filter === "new") return s === "received" || s === "pending";
+  if (filter === "in_review") {
+    return (
+      s === "acknowledged" ||
+      s === "under_review" ||
+      s === "more_info_required" ||
+      s === "investigating" ||
+      s === "reviewed"
+    );
+  }
+  if (filter === "action_taken") return s === "action_taken";
+  if (filter === "resolved") return s === "resolved";
+  if (filter === "closed_rejected") {
+    return s === "closed" || s === "rejected_with_reason" || s === "dismissed";
+  }
+  return true;
+}
+
+function getComplaintBadgeVariant(
+  status: string
+): "danger" | "warning" | "primary" | "success" | "neutral" {
+  const s = String(status || "").toLowerCase();
+  if (s === "received" || s === "pending") return "danger";
+  if (s === "more_info_required" || s === "under_review" || s === "investigating") return "warning";
+  if (s === "acknowledged" || s === "action_taken") return "primary";
+  if (s === "resolved") return "success";
+  return "neutral";
+}
+
+function formatComplaintTimestamp(ts: any): string {
+  try {
+    if (!ts) return "";
+    const date =
+      typeof ts?.toDate === "function"
+        ? ts.toDate()
+        : typeof ts === "string" || typeof ts === "number"
+        ? new Date(ts)
+        : null;
+    if (!date || Number.isNaN(date.getTime())) return "";
+    return date.toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" });
+  } catch {
+    return "";
+  }
+}
 
 export default function AdminContacts() {
   const [activeTab, setActiveTab] = useState<"contacts" | "complaints">("contacts");
@@ -98,6 +161,11 @@ export default function AdminContacts() {
   const [replyBody, setReplyBody] = useState("");
   const [replyNextStatus, setReplyNextStatus] = useState("replied");
   const [sendingReply, setSendingReply] = useState(false);
+  const [reviewTarget, setReviewTarget] = useState<Complaint | null>(null);
+  const [reviewStatus, setReviewStatus] = useState<Complaint["status"]>("received");
+  const [reviewNotes, setReviewNotes] = useState("");
+  const [reviewActionTaken, setReviewActionTaken] = useState("");
+  const [savingReview, setSavingReview] = useState(false);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -134,9 +202,46 @@ export default function AdminContacts() {
     try {
       await updateComplaintStatus(id, status);
       setComplaints((prev) => prev.map((c) => (c.id === id ? { ...c, status } : c)));
-      toast.success(`Complaint status updated to ${status}`);
+      toast.success(`Complaint status updated to ${getComplaintStatusLabel(status)}`);
     } catch {
       toast.error("Failed to update complaint");
+    }
+  };
+
+  const openReviewModal = (comp: Complaint) => {
+    setReviewTarget(comp);
+    setReviewStatus(comp.status);
+    setReviewNotes(comp.reviewerNotes || "");
+    setReviewActionTaken(comp.actionTaken || "");
+  };
+
+  const handleSaveReview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewTarget) return;
+    setSavingReview(true);
+    try {
+      await updateComplaintStatus(reviewTarget.id, reviewStatus, {
+        reviewerNotes: reviewNotes,
+        actionTaken: reviewActionTaken,
+      });
+      setComplaints((prev) =>
+        prev.map((c) =>
+          c.id === reviewTarget.id
+            ? {
+                ...c,
+                status: reviewStatus,
+                reviewerNotes: reviewNotes.trim(),
+                actionTaken: reviewActionTaken.trim(),
+              }
+            : c
+        )
+      );
+      toast.success("Complaint review updated and logged.");
+      setReviewTarget(null);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to save complaint review.");
+    } finally {
+      setSavingReview(false);
     }
   };
 
@@ -235,8 +340,8 @@ export default function AdminContacts() {
   const filteredMessages = messages.filter(
     (m) => contactFilter === "all" || m.status === contactFilter
   );
-  const filteredComplaints = complaints.filter(
-    (c) => complaintFilter === "all" || c.status === complaintFilter
+  const filteredComplaints = complaints.filter((c) =>
+    matchesComplaintFilter(c.status, complaintFilter)
   );
   const unreadCount = messages.filter((m) => m.status === "unread").length;
   const pagedMessages = paginateItems(filteredMessages, messagesPage, DEFAULT_ADMIN_PAGE_SIZE);
@@ -434,24 +539,29 @@ export default function AdminContacts() {
             onSelect={setComplaintFilter}
             items={[
               {
-                key: "pending",
-                label: "Pending",
-                count: complaints.filter((c) => c.status === "pending").length,
+                key: "new",
+                label: "Received",
+                count: complaints.filter((c) => matchesComplaintFilter(c.status, "new")).length,
               },
               {
-                key: "investigating",
-                label: "Investigating",
-                count: complaints.filter((c) => c.status === "investigating").length,
+                key: "in_review",
+                label: "In Review",
+                count: complaints.filter((c) => matchesComplaintFilter(c.status, "in_review")).length,
+              },
+              {
+                key: "action_taken",
+                label: "Action Taken",
+                count: complaints.filter((c) => matchesComplaintFilter(c.status, "action_taken")).length,
               },
               {
                 key: "resolved",
                 label: "Resolved",
-                count: complaints.filter((c) => c.status === "resolved").length,
+                count: complaints.filter((c) => matchesComplaintFilter(c.status, "resolved")).length,
               },
               {
-                key: "dismissed",
-                label: "Dismissed",
-                count: complaints.filter((c) => c.status === "dismissed").length,
+                key: "closed_rejected",
+                label: "Closed / Rejected",
+                count: complaints.filter((c) => matchesComplaintFilter(c.status, "closed_rejected")).length,
               },
               { key: "all", label: "All", count: complaints.length },
             ]}
@@ -466,104 +576,189 @@ export default function AdminContacts() {
             />
           ) : (
             <div className="space-y-3">
-              {pagedComplaints.items.map((comp, idx) => (
-                <AdminRow key={comp.id} highlighted={comp.status === "pending"}>
-                  <div className="min-w-0 flex-1 space-y-2">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span
-                        title="Sr. No."
-                        className="text-xs font-mono text-muted-foreground tabular-nums"
-                      >
-                        #{formatSerialNumber(pagedComplaints.page, pagedComplaints.pageSize, idx)}
-                      </span>
-                      <AdminBadge
-                        variant={
-                          comp.status === "pending"
-                            ? "danger"
-                            : comp.status === "investigating"
-                            ? "warning"
-                            : comp.status === "resolved"
-                            ? "success"
-                            : "neutral"
-                        }
-                      >
-                        {comp.status}
-                      </AdminBadge>
-                      <span className="text-sm font-semibold text-foreground">{comp.subject}</span>
-                    </div>
+              {pagedComplaints.items.map((comp, idx) => {
+                const safeEvidence = Array.isArray(comp.evidenceLinks)
+                  ? comp.evidenceLinks.filter((u) => isSafeHttpsUrl(u))
+                  : [];
+                const isNew = comp.status === "received" || comp.status === "pending";
+                const resolvedDateText = formatComplaintTimestamp(comp.resolvedAt);
+                const isLegacyStatus = !COMPLAINT_WORKFLOW_STATUSES.some((s) => s.key === comp.status);
 
-                    <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
-                      <span className="inline-flex items-center gap-1.5 font-medium">
-                        <Mail className="w-4 h-4 text-primary shrink-0" />
-                        <span>
-                          {comp.name} ({comp.email})
+                return (
+                  <AdminRow key={comp.id} highlighted={isNew}>
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span
+                          title="Sr. No."
+                          className="text-xs font-mono text-muted-foreground tabular-nums"
+                        >
+                          #{formatSerialNumber(pagedComplaints.page, pagedComplaints.pageSize, idx)}
                         </span>
-                      </span>
-                      {comp.phone ? (
+                        <span className="text-[11px] font-mono text-muted-foreground">
+                          {comp.id}
+                        </span>
+                        <AdminBadge variant={getComplaintBadgeVariant(comp.status)}>
+                          {getComplaintStatusLabel(comp.status)}
+                        </AdminBadge>
+                        {comp.category ? (
+                          <AdminBadge variant="neutral">{comp.category}</AdminBadge>
+                        ) : null}
+                        <span className="text-sm font-semibold text-foreground">{comp.subject}</span>
+                      </div>
+
+                      <div className="flex items-center gap-3 text-xs text-muted-foreground flex-wrap">
                         <span className="inline-flex items-center gap-1.5 font-medium">
-                          <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                          <span>{formatIndianMobileDisplay(comp.phone)}</span>
+                          <Mail className="w-4 h-4 text-primary shrink-0" />
+                          <span>
+                            {comp.name} ({comp.email})
+                          </span>
                         </span>
+                        {comp.phone ? (
+                          <span className="inline-flex items-center gap-1.5 font-medium">
+                            <Phone className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                            <span>{formatIndianMobileDisplay(comp.phone)}</span>
+                          </span>
+                        ) : null}
+                        {resolvedDateText ? (
+                          <span className="text-xs text-emerald-700 dark:text-emerald-400 font-medium">
+                            Closed: {resolvedDateText}
+                          </span>
+                        ) : null}
+                      </div>
+
+                      {comp.listingRef ? (
+                        <div className="text-xs text-muted-foreground flex items-center gap-1.5 flex-wrap">
+                          <Link2 className="w-3.5 h-3.5 shrink-0" />
+                          <span className="font-semibold text-foreground">Listing Ref:</span>
+                          {isSafeHttpsUrl(comp.listingRef) ? (
+                            <a
+                              href={comp.listingRef}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="text-primary underline break-all inline-flex items-center gap-1"
+                            >
+                              {comp.listingRef}
+                              <ExternalLink className="w-3 h-3 shrink-0" />
+                            </a>
+                          ) : (
+                            <span className="font-mono break-all">{comp.listingRef}</span>
+                          )}
+                        </div>
+                      ) : null}
+
+                      <p className="text-sm text-foreground bg-muted/40 border border-border rounded-lg p-3 whitespace-pre-wrap leading-relaxed">
+                        {comp.message}
+                      </p>
+
+                      {safeEvidence.length > 0 ? (
+                        <div className="space-y-1 text-xs">
+                          <div className="font-semibold text-foreground">
+                            Evidence Links (Private to Webmaster):
+                          </div>
+                          <ul className="space-y-1 pl-1">
+                            {safeEvidence.map((url) => (
+                              <li key={url}>
+                                <a
+                                  href={url}
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-primary underline break-all inline-flex items-center gap-1"
+                                >
+                                  {url}
+                                  <ExternalLink className="w-3 h-3 shrink-0" />
+                                </a>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ) : null}
+
+                      {(comp.reviewerNotes || comp.actionTaken) ? (
+                        <div className="rounded-lg border border-border/80 bg-background/60 p-3 space-y-1.5 text-xs">
+                          {comp.actionTaken ? (
+                            <div>
+                              <span className="font-semibold text-foreground">Action Taken: </span>
+                              <span className="text-muted-foreground whitespace-pre-wrap">
+                                {comp.actionTaken}
+                              </span>
+                            </div>
+                          ) : null}
+                          {comp.reviewerNotes ? (
+                            <div>
+                              <span className="font-semibold text-foreground">Reviewer Notes: </span>
+                              <span className="text-muted-foreground whitespace-pre-wrap">
+                                {comp.reviewerNotes}
+                              </span>
+                            </div>
+                          ) : null}
+                        </div>
                       ) : null}
                     </div>
 
-                    <p className="text-sm text-foreground bg-muted/40 border border-border rounded-lg p-3 whitespace-pre-wrap leading-relaxed">
-                      {comp.message}
-                    </p>
-                  </div>
+                    <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
+                      <select
+                        value={comp.status}
+                        onChange={(e) =>
+                          handleStatusComp(comp.id, e.target.value as Complaint["status"])
+                        }
+                        aria-label="Update complaint status"
+                        className={`${ADMIN_SELECT_CLASS} w-auto h-9 text-xs font-semibold`}
+                      >
+                        {isLegacyStatus ? (
+                          <option value={comp.status}>{getComplaintStatusLabel(comp.status)}</option>
+                        ) : null}
+                        {COMPLAINT_WORKFLOW_STATUSES.map((st) => (
+                          <option key={st.key} value={st.key}>
+                            {st.label}
+                          </option>
+                        ))}
+                      </select>
 
-                  <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
-                    <select
-                      value={comp.status}
-                      onChange={(e) =>
-                        handleStatusComp(comp.id, e.target.value as Complaint["status"])
-                      }
-                      aria-label="Update complaint status"
-                      className={`${ADMIN_SELECT_CLASS} w-auto h-9 text-xs font-semibold`}
-                    >
-                      <option value="pending">Pending</option>
-                      <option value="investigating">Investigating</option>
-                      <option value="resolved">Resolved</option>
-                      <option value="dismissed">Dismissed</option>
-                    </select>
-
-                    <AdminRowActions
-                      rowLabel={comp.name || comp.email}
-                      primary={[
-                        {
-                          id: "respond",
-                          label: "Respond",
-                          icon: Send,
-                          variant: "primary",
-                          showLabelOnPrimary: true,
-                          onClick: () =>
-                            openReplyModal({
-                              recordType: "complaint",
-                              id: comp.id,
-                              email: comp.email,
-                              name: comp.name,
-                              subject: comp.subject,
-                              originalMessage: comp.message,
-                              currentStatus: comp.status,
-                            }),
-                        },
-                      ]}
-                      more={[
-                        {
-                          id: "delete",
-                          label: "Delete Complaint",
-                          icon: Trash2,
-                          variant: "danger-ghost",
-                          destructive: true,
-                          confirmTitle: "Delete Complaint?",
-                          confirmDescription: "This permanently removes this grievance record.",
-                          onClick: () => handleDeleteComp(comp.id),
-                        },
-                      ]}
-                    />
-                  </div>
-                </AdminRow>
-              ))}
+                      <AdminRowActions
+                        rowLabel={comp.name || comp.email}
+                        primary={[
+                          {
+                            id: "review-notes",
+                            label: "Notes",
+                            icon: ClipboardEdit,
+                            variant: "secondary",
+                            onClick: () => openReviewModal(comp),
+                          },
+                          {
+                            id: "respond",
+                            label: "Respond",
+                            icon: Send,
+                            variant: "primary",
+                            showLabelOnPrimary: true,
+                            onClick: () =>
+                              openReplyModal({
+                                recordType: "complaint",
+                                id: comp.id,
+                                email: comp.email,
+                                name: comp.name,
+                                subject: comp.subject,
+                                originalMessage: comp.message,
+                                currentStatus: comp.status,
+                              }),
+                          },
+                        ]}
+                        more={[
+                          {
+                            id: "delete",
+                            label: "Delete Complaint",
+                            icon: Trash2,
+                            variant: "danger-ghost",
+                            destructive: true,
+                            confirmTitle: "Delete Complaint?",
+                            confirmDescription: "This permanently removes this grievance record.",
+                            onClick: () => handleDeleteComp(comp.id),
+                          },
+                        ]}
+                      />
+                    </div>
+                  </AdminRow>
+                );
+              })}
             </div>
           )}
           <AdminPagination
@@ -604,9 +799,11 @@ export default function AdminContacts() {
                   onChange={(e) => setReplyNextStatus(e.target.value)}
                   className={ADMIN_SELECT_CLASS}
                 >
-                  <option value="investigating">Investigating</option>
-                  <option value="resolved">Resolved</option>
-                  <option value="dismissed">Dismissed</option>
+                  {COMPLAINT_WORKFLOW_STATUSES.map((st) => (
+                    <option key={st.key} value={st.key}>
+                      {st.label}
+                    </option>
+                  ))}
                 </select>
               </AdminField>
             ) : null}
@@ -653,6 +850,92 @@ export default function AdminContacts() {
                   Send Reply
                 </AdminActionButton>
               </div>
+            </div>
+          </form>
+        ) : null}
+      </AdminModal>
+
+      <AdminModal
+        open={!!reviewTarget}
+        onClose={() => !savingReview && setReviewTarget(null)}
+        title="Review Complaint & Case Notes"
+        icon={ClipboardEdit}
+      >
+        {reviewTarget ? (
+          <form onSubmit={handleSaveReview} className="space-y-4">
+            <div className="rounded-lg border border-border bg-muted/40 p-3 space-y-1 text-xs">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="font-mono text-muted-foreground">{reviewTarget.id}</span>
+                {reviewTarget.category ? (
+                  <AdminBadge variant="neutral">{reviewTarget.category}</AdminBadge>
+                ) : null}
+              </div>
+              <p className="font-semibold text-foreground">{reviewTarget.subject}</p>
+            </div>
+
+            <AdminField label="Workflow Stage">
+              <select
+                value={reviewStatus}
+                onChange={(e) => setReviewStatus(e.target.value as Complaint["status"])}
+                className={ADMIN_SELECT_CLASS}
+              >
+                {!COMPLAINT_WORKFLOW_STATUSES.some((s) => s.key === reviewStatus) ? (
+                  <option value={reviewStatus}>{getComplaintStatusLabel(reviewStatus)}</option>
+                ) : null}
+                {COMPLAINT_WORKFLOW_STATUSES.map((st) => (
+                  <option key={st.key} value={st.key}>
+                    {st.label}
+                  </option>
+                ))}
+              </select>
+            </AdminField>
+
+            <AdminField
+              label="Action Taken"
+              helper="Summary of moderation action (e.g., listing paused, appeal accepted, more evidence requested)."
+            >
+              <textarea
+                value={reviewActionTaken}
+                onChange={(e) => setReviewActionTaken(e.target.value)}
+                maxLength={MAX_COMPLAINT_NOTES_LENGTH}
+                placeholder="Describe any action taken on this complaint..."
+                className={ADMIN_TEXTAREA_CLASS}
+                rows={3}
+              />
+            </AdminField>
+
+            <AdminField
+              label="Internal Reviewer Notes (Private)"
+              helper="Visible only to Webmasters. Do not store passwords or sensitive personal IDs."
+            >
+              <textarea
+                value={reviewNotes}
+                onChange={(e) => setReviewNotes(e.target.value)}
+                maxLength={MAX_COMPLAINT_NOTES_LENGTH}
+                placeholder="Internal review findings, cross-references, or follow-up details..."
+                className={ADMIN_TEXTAREA_CLASS}
+                rows={3}
+              />
+            </AdminField>
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <AdminActionButton
+                variant="secondary"
+                size="sm"
+                onClick={() => setReviewTarget(null)}
+                disabled={savingReview}
+              >
+                Cancel
+              </AdminActionButton>
+              <AdminActionButton
+                type="submit"
+                variant="primary"
+                size="sm"
+                icon={CheckCircle2}
+                loading={savingReview}
+              >
+                Save Review
+              </AdminActionButton>
             </div>
           </form>
         ) : null}

@@ -14,7 +14,7 @@ export interface RetentionStore {
 }
 
 const PROTECTED_SET = new Set<string>(NEVER_AUTO_DELETE_COLLECTIONS);
-const RESOLVED_STATUS_SET = new Set(["resolved", "closed", "dismissed", "replied", "reviewed", "approved", "rejected"]);
+const RESOLVED_STATUS_SET = new Set(["resolved", "closed", "dismissed", "replied", "reviewed", "approved", "rejected", "rejected_with_reason"]);
 
 function parseDocTimestampMs(doc: Record<string, any>): number | null {
   const candidates = [doc.createdAt, doc.timestampIso, doc.timestamp, doc.updatedAt];

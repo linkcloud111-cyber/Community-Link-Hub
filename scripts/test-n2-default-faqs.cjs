@@ -190,12 +190,12 @@ async function run() {
     assert(q23.includes("/privacy"), "Q23 must reference /privacy");
   });
 
-  await check("FAQ-AS-1: delete one default FAQ, reopen Settings > FAQs, verify automatic recreation with original ID & default content", async () => {
+  await check("FAQ-AS-1: delete one default FAQ, reload stays deleted, explicit Restore Missing Defaults recreates with original ID & default content", async () => {
     const { seedMod, cmsCore } = loadCmsCore();
     const actor = { uid: "wm_1", email: "webmaster@example.com" };
     const store = makeMemoryCmsStorage();
 
-    await cmsCore.handleAdminListFaqs(store, actor);
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     const logsAfterInitial = store.auditLogs.length;
     assert.strictEqual((await store.listCollection("faqs")).length, 25);
 
@@ -203,10 +203,18 @@ async function run() {
     await store.deleteDoc(`faqs/${target.id}`);
     assert.strictEqual(await store.getDoc(`faqs/${target.id}`), null);
 
-    const res = await cmsCore.handleAdminListFaqs(store, actor);
+    // Reloading Settings > FAQs must NOT auto-resurrect deleted default FAQ
+    const reloadRes = await cmsCore.handleAdminListFaqs(store, actor);
+    assert.strictEqual(reloadRes.status, 200);
+    assert.strictEqual(await store.getDoc(`faqs/${target.id}`), null, "Reload must NOT auto-recreate deleted default FAQ");
+    assert.strictEqual(reloadRes.body.missingDefaultCount, 1);
+    assert.deepStrictEqual(reloadRes.body.missingDefaultIds, [target.id]);
+
+    // Explicit Webmaster restore recreates it as Draft + Enabled
+    const res = await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     assert.strictEqual(res.status, 200);
     const recreated = await store.getDoc(`faqs/${target.id}`);
-    assert(recreated, "Deleted default FAQ must be automatically recreated");
+    assert(recreated, "Deleted default FAQ must be recreated on explicit restore");
     assert.strictEqual(recreated.id, target.id);
     assert.strictEqual(recreated.seedKey, target.seedKey);
     assert.strictEqual(recreated.question, target.question);
@@ -215,29 +223,31 @@ async function run() {
     assert.strictEqual(recreated.sortOrder, target.sortOrder);
     assert.strictEqual(recreated.status, "draft");
     assert.strictEqual(recreated.enabled, true);
-    assert(store.auditLogs.length === logsAfterInitial + 1, "Recreation must record an audit log");
+    assert(store.auditLogs.length === logsAfterInitial + 1, "Restore must record an audit log");
     const recLog = store.auditLogs[store.auditLogs.length - 1];
-    assert(recLog.details.includes(target.id), "Audit log must name recreated FAQ ID");
-    assert(/recreat/i.test(`${recLog.action} ${recLog.details}`), "Audit log must indicate recreation");
+    assert(recLog.details.includes(target.id), "Audit log must name restored FAQ ID");
+    assert(/restor/i.test(`${recLog.action} ${recLog.details}`), "Audit log must indicate restore");
   });
 
-  await check("FAQ-AS-2: delete multiple default FAQs, verify all are recreated", async () => {
+  await check("FAQ-AS-2: delete multiple default FAQs, reload keeps them deleted, explicit restore recreates all", async () => {
     const { seedMod, cmsCore } = loadCmsCore();
     const actor = { uid: "wm_1", email: "webmaster@example.com" };
     const store = makeMemoryCmsStorage();
 
-    await cmsCore.handleAdminListFaqs(store, actor);
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     const targets = [seedMod.DEFAULT_HINDI_FAQS[0], seedMod.DEFAULT_HINDI_FAQS[11], seedMod.DEFAULT_HINDI_FAQS[24]];
     for (const t of targets) {
       await store.deleteDoc(`faqs/${t.id}`);
     }
-    assert.strictEqual((await store.listCollection("faqs")).length, 22);
+    const reload = await cmsCore.handleAdminListFaqs(store, actor);
+    assert.strictEqual(reload.body.faqs.length, 22);
+    assert.strictEqual(reload.body.missingDefaultCount, 3);
 
-    await cmsCore.handleAdminListFaqs(store, actor);
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     assert.strictEqual((await store.listCollection("faqs")).length, 25);
     for (const t of targets) {
       const doc = await store.getDoc(`faqs/${t.id}`);
-      assert(doc, `Expected ${t.id} to be recreated`);
+      assert(doc, `Expected ${t.id} to be restored`);
       assert.strictEqual(doc.question, t.question);
       assert.strictEqual(doc.status, "draft");
       assert.strictEqual(doc.enabled, true);
@@ -274,12 +284,12 @@ async function run() {
     assert.strictEqual(store.auditLogs.length, logsAfterFirst, "Second run must not emit extra audit log");
   });
 
-  await check("FAQ-AS-4: existing edited default FAQs remain untouched", async () => {
+  await check("FAQ-AS-4: existing edited default FAQs remain untouched during explicit restore", async () => {
     const { seedMod, cmsCore } = loadCmsCore();
     const actor = { uid: "wm_1", email: "webmaster@example.com" };
     const store = makeMemoryCmsStorage();
 
-    await cmsCore.handleAdminListFaqs(store, actor);
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     const editedId = "default-faq-004";
     await store.setDoc(`faqs/${editedId}`, {
       question: "संपादित सवाल जो नहीं बदलना चाहिए?",
@@ -289,10 +299,9 @@ async function run() {
       status: "published",
       enabled: false,
     }, true);
-    // Also delete a different default FAQ so recreation actually runs
     await store.deleteDoc("faqs/default-faq-006");
 
-    await cmsCore.handleAdminListFaqs(store, actor);
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     const edited = await store.getDoc(`faqs/${editedId}`);
     assert.strictEqual(edited.question, "संपादित सवाल जो नहीं बदलना चाहिए?");
     assert.strictEqual(edited.answer, "यह वेबमास्टर द्वारा संपादित उत्तर है।");
@@ -300,7 +309,7 @@ async function run() {
     assert.strictEqual(edited.sortOrder, 42);
     assert.strictEqual(edited.status, "published");
     assert.strictEqual(edited.enabled, false);
-    assert(await store.getDoc("faqs/default-faq-006"), "Missing default-faq-006 should still be recreated");
+    assert(await store.getDoc("faqs/default-faq-006"), "Missing default-faq-006 should be restored");
     assert.strictEqual((await store.getDoc("faqs/default-faq-006")).question, seedMod.DEFAULT_HINDI_FAQS[5].question);
   });
 
@@ -328,9 +337,9 @@ async function run() {
       status: "draft",
     });
 
-    await cmsCore.handleAdminListFaqs(store, actor);
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     await store.deleteDoc("faqs/custom_deleted");
-    await cmsCore.handleAdminListFaqs(store, actor);
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
 
     const custom1 = await store.getDoc("faqs/custom_1");
     assert(custom1, "custom_1 must remain");
@@ -340,17 +349,16 @@ async function run() {
     assert.strictEqual((await store.listCollection("faqs")).length, 26);
   });
 
-  await check("FAQ-AS-6 & FAQ-AS-7: recreated FAQs are Draft + Enabled and never automatically Published (hidden from public)", async () => {
+  await check("FAQ-AS-6 & FAQ-AS-7: restored FAQs are Draft + Enabled and never automatically Published (hidden from public)", async () => {
     const { cmsCore } = loadCmsCore();
     const actor = { uid: "wm_1", email: "webmaster@example.com" };
     const store = makeMemoryCmsStorage();
 
-    await cmsCore.handleAdminListFaqs(store, actor);
-    // Publish one FAQ, then delete it -> recreation must still be Draft + Enabled, NOT Published
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     await store.setDoc("faqs/default-faq-002", { status: "published", enabled: true }, true);
     await store.deleteDoc("faqs/default-faq-002");
 
-    await cmsCore.handleAdminListFaqs(store, actor);
+    await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, actor);
     const all = await store.listCollection("faqs");
     assert.strictEqual(all.length, 25);
     for (const f of all) {
@@ -358,10 +366,10 @@ async function run() {
       assert.strictEqual(f.enabled, true, `${f.id} must be enabled`);
     }
     const pub = await cmsCore.handlePublicGetFaqs(store);
-    assert.strictEqual(pub.body.faqs.length, 0, "Public FAQs must not include draft/recreated items");
+    assert.strictEqual(pub.body.faqs.length, 0, "Public FAQs must not include draft/restored items");
   });
 
-  await check("FAQ-AS-8: concurrent requests (including distinct adapter instances) cannot create duplicates", async () => {
+  await check("FAQ-AS-8: concurrent explicit restore requests cannot create duplicates", async () => {
     const { cmsCore } = loadCmsCore();
     const actor = { uid: "wm_1", email: "webmaster@example.com" };
     const sharedDocs = new Map();
@@ -372,50 +380,45 @@ async function run() {
     const adapterC = makeMemoryCmsStorage({ docs: sharedDocs, auditLogs: sharedLogs });
 
     await Promise.all([
-      cmsCore.handleAdminListFaqs(adapterA, actor),
-      cmsCore.handleAdminListFaqs(adapterB, actor),
-      cmsCore.handleAdminListFaqs(adapterC, actor),
+      cmsCore.handleAdminRestoreMissingDefaultFaqs(adapterA, actor),
+      cmsCore.handleAdminRestoreMissingDefaultFaqs(adapterB, actor),
+      cmsCore.handleAdminRestoreMissingDefaultFaqs(adapterC, actor),
     ]);
     assert.strictEqual((await adapterA.listCollection("faqs")).length, 25);
     assert.strictEqual(sharedLogs.length, 1, `Expected 1 initial audit log across concurrent adapters, got ${sharedLogs.length}`);
 
-    // Delete 2 defaults and trigger 3 concurrent reopen requests across distinct adapter instances
     await adapterA.deleteDoc("faqs/default-faq-007");
     await adapterB.deleteDoc("faqs/default-faq-014");
     await Promise.all([
-      cmsCore.handleAdminListFaqs(adapterA, actor),
-      cmsCore.handleAdminListFaqs(adapterB, actor),
-      cmsCore.handleAdminListFaqs(adapterC, actor),
+      cmsCore.handleAdminRestoreMissingDefaultFaqs(adapterA, actor),
+      cmsCore.handleAdminRestoreMissingDefaultFaqs(adapterB, actor),
+      cmsCore.handleAdminRestoreMissingDefaultFaqs(adapterC, actor),
     ]);
     assert.strictEqual((await adapterA.listCollection("faqs")).length, 25);
-    assert.strictEqual(sharedLogs.length, 2, `Expected exactly 1 recreation audit log, got ${sharedLogs.length - 1}`);
+    assert.strictEqual(sharedLogs.length, 2, `Expected exactly 1 restore audit log, got ${sharedLogs.length - 1}`);
   });
 
-  await check("FAQ-AS-9: unauthorized users cannot trigger seeding (public route, missing actor, CF/Node auth guards)", async () => {
+  await check("FAQ-AS-9: unauthorized users cannot trigger restore (public route, missing actor, CF/Node auth guards)", async () => {
     const { cmsCore } = loadCmsCore();
     const store = makeMemoryCmsStorage();
 
-    // Public FAQ fetch must never seed
     const pub = await cmsCore.handlePublicGetFaqs(store);
     assert.strictEqual(pub.status, 200);
     assert.strictEqual((await store.listCollection("faqs")).length, 0);
 
-    // Admin list without actor must never seed
-    await cmsCore.handleAdminListFaqs(store);
-    assert.strictEqual((await store.listCollection("faqs")).length, 0);
+    await cmsCore.handleAdminListFaqs(store, { uid: "wm_1", email: "webmaster@example.com" });
+    assert.strictEqual((await store.listCollection("faqs")).length, 0, "GET list must NEVER auto-seed");
 
-    // Direct seed call with empty/missing actor uid must reject/skip without writes
-    const unauth = await cmsCore.seedDefaultFaqsIfNeeded(store, { uid: "", email: "" });
-    assert.strictEqual(unauth.createdCount, 0);
+    const unauth = await cmsCore.handleAdminRestoreMissingDefaultFaqs(store, { uid: "", email: "" });
+    assert.strictEqual(unauth.status, 401);
     assert.strictEqual((await store.listCollection("faqs")).length, 0);
     assert.strictEqual(store.auditLogs.length, 0);
 
-    // HTTP layer guards check (CF & Node)
     const cf = read("artifacts/linkcloud/functions/api/admin/faqs.ts");
     const node = read("artifacts/linkcloud/src/server/cms-api.ts");
     assert(cf.includes("requireWebmasterAuth"), "CF admin faqs must verify webmaster");
-    assert(cf.includes("if (!auth.valid) return auth.response!;"), "CF must return 401/403 before calling handleAdminListFaqs");
-    assert(node.includes("const ctx = await requireAdmin(req, res);"), "Node admin faqs must verify webmaster before listing/seeding");
+    assert(cf.includes("if (!auth.valid) return auth.response!;"), "CF must return 401/403 before calling handler");
+    assert(node.includes("const ctx = await requireAdmin(req, res);"), "Node admin faqs must verify webmaster before restore");
     assert(node.includes("if (!ctx) return;"), "Node must bail out on unauthorized request");
   });
 
@@ -493,12 +496,14 @@ async function run() {
     assert(src.includes("selectedFaqIds"), "Missing multi-select FAQ checkbox state");
   });
 
-  await check("N2-6: CF & Node admin FAQ GET handlers pass actor into handleAdminListFaqs (webmaster-only seeding)", () => {
+  await check("N2-6: CF & Node admin FAQ POST handlers route explicit restore-missing-defaults with webmaster auth", () => {
     const cf = read("artifacts/linkcloud/functions/api/admin/faqs.ts");
     const node = read("artifacts/linkcloud/src/server/cms-api.ts");
     assert(cf.includes("requireWebmasterAuth"), "CF admin faqs must verify webmaster");
-    assert(/handleAdminListFaqs\(\s*createCloudflareCmsStorage\(context\.env\),\s*\{/.test(cf), "CF must pass actor to trigger seed");
-    assert(node.includes("handleAdminListFaqs(ctx.storage, ctx.actor)"), "Node must pass actor to trigger seed");
+    assert(cf.includes("restore-missing-defaults"), "CF must handle restore-missing-defaults");
+    assert(cf.includes("handleAdminRestoreMissingDefaultFaqs"), "CF must call explicit restore handler");
+    assert(node.includes("restore-missing-defaults"), "Node must handle restore-missing-defaults");
+    assert(node.includes("handleAdminRestoreMissingDefaultFaqs"), "Node must call explicit restore handler");
   });
 
   console.log(`\nN2 Summary: ${passed} passed, ${failed} failed`);

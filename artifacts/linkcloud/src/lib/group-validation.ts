@@ -836,12 +836,187 @@ export function validateContactPayload(input: {
   };
 }
 
+export const COMPLAINT_CATEGORIES = [
+  "Copyright Infringement",
+  "Trademark / Impersonation",
+  "Scam / Fraud",
+  "Harassment / Abuse",
+  "Spam / Malicious Link",
+  "Privacy / Personal Data Exposure",
+  "Illegal / Prohibited Content",
+  "Misleading Listing / Broken Invite",
+  "Listing Removal Appeal",
+  "Counter-Notice",
+  "Account / Access Issue",
+  "Other",
+] as const;
+
+export type ComplaintCategory = (typeof COMPLAINT_CATEGORIES)[number];
+
+export const COMPLAINT_WORKFLOW_STATUSES = [
+  { key: "received", label: "Received", terminal: false },
+  { key: "acknowledged", label: "Acknowledged", terminal: false },
+  { key: "under_review", label: "Under Review", terminal: false },
+  { key: "more_info_required", label: "More Info Required", terminal: false },
+  { key: "action_taken", label: "Action Taken", terminal: false },
+  { key: "rejected_with_reason", label: "Rejected with Reason", terminal: true },
+  { key: "resolved", label: "Resolved", terminal: true },
+  { key: "closed", label: "Closed", terminal: true },
+] as const;
+
+export const LEGACY_COMPLAINT_STATUS_LABELS: Record<string, string> = {
+  pending: "Received (Legacy: Pending)",
+  investigating: "Under Review (Legacy: Investigating)",
+  reviewed: "Reviewed (Legacy)",
+  dismissed: "Closed (Legacy: Dismissed)",
+};
+
+export const ALL_VALID_COMPLAINT_STATUSES = new Set<string>([
+  ...COMPLAINT_WORKFLOW_STATUSES.map((s) => s.key),
+  "pending",
+  "investigating",
+  "reviewed",
+  "dismissed",
+]);
+
+export const TERMINAL_COMPLAINT_STATUSES = new Set<string>([
+  "rejected_with_reason",
+  "resolved",
+  "closed",
+  "dismissed",
+]);
+
+export const MAX_COMPLAINT_EVIDENCE_LINKS = 5;
+export const MAX_COMPLAINT_EVIDENCE_URL_LENGTH = 500;
+export const MAX_COMPLAINT_LISTING_REF_LENGTH = 300;
+export const MAX_COMPLAINT_SUBJECT_LENGTH = 150;
+export const MAX_COMPLAINT_MESSAGE_LENGTH = 1500;
+export const MAX_COMPLAINT_NOTES_LENGTH = 2000;
+
+export function isComplaintTerminalStatus(status?: string): boolean {
+  return TERMINAL_COMPLAINT_STATUSES.has(String(status || "").trim().toLowerCase());
+}
+
+export function getComplaintStatusLabel(status?: string): string {
+  const key = String(status || "").trim().toLowerCase();
+  const wf = COMPLAINT_WORKFLOW_STATUSES.find((s) => s.key === key);
+  if (wf) return wf.label;
+  return LEGACY_COMPLAINT_STATUS_LABELS[key] || status || "Unknown";
+}
+
+export function isSafeHttpsUrl(raw: string): boolean {
+  const trimmed = String(raw || "").trim();
+  if (!trimmed || trimmed.length > MAX_COMPLAINT_EVIDENCE_URL_LENGTH) return false;
+  if (/[\s<>"'`\\]/.test(trimmed)) return false;
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol !== "https:") return false;
+    if (!parsed.hostname || !parsed.hostname.includes(".")) return false;
+    if (parsed.username || parsed.password) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function parseAndValidateEvidenceLinks(input: unknown): {
+  valid: boolean;
+  links: string[];
+  error?: string;
+} {
+  if (input === undefined || input === null || input === "") {
+    return { valid: true, links: [] };
+  }
+
+  let rawItems: unknown[] = [];
+  if (Array.isArray(input)) {
+    rawItems = input;
+  } else if (typeof input === "string") {
+    rawItems = input
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  } else {
+    return { valid: false, links: [], error: "Evidence links must be a list of https:// URLs." };
+  }
+
+  const unique: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawItems) {
+    if (typeof item !== "string") {
+      return { valid: false, links: [], error: "Each evidence link must be a valid https:// URL." };
+    }
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (trimmed.length > MAX_COMPLAINT_EVIDENCE_URL_LENGTH) {
+      return {
+        valid: false,
+        links: [],
+        error: `Each evidence link must not exceed ${MAX_COMPLAINT_EVIDENCE_URL_LENGTH} characters.`,
+      };
+    }
+    if (!isSafeHttpsUrl(trimmed)) {
+      return {
+        valid: false,
+        links: [],
+        error: "Evidence links must be valid https:// URLs (http://, javascript:, data:, and file paths are not allowed).",
+      };
+    }
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      unique.push(trimmed);
+    }
+    if (unique.length > MAX_COMPLAINT_EVIDENCE_LINKS) {
+      return {
+        valid: false,
+        links: [],
+        error: `You may include up to ${MAX_COMPLAINT_EVIDENCE_LINKS} evidence links per complaint.`,
+      };
+    }
+  }
+
+  return { valid: true, links: unique };
+}
+
+export function validateListingRef(input: unknown): {
+  valid: boolean;
+  value: string;
+  error?: string;
+} {
+  if (input === undefined || input === null) {
+    return { valid: true, value: "" };
+  }
+  if (typeof input !== "string") {
+    return { valid: false, value: "", error: "Listing reference must be text." };
+  }
+  const clean = sanitizeString(input);
+  if (!clean) return { valid: true, value: "" };
+  if (clean.length > MAX_COMPLAINT_LISTING_REF_LENGTH) {
+    return {
+      valid: false,
+      value: "",
+      error: `Listing ID or URL must not exceed ${MAX_COMPLAINT_LISTING_REF_LENGTH} characters.`,
+    };
+  }
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(clean) && !isSafeHttpsUrl(clean)) {
+    return {
+      valid: false,
+      value: "",
+      error: "Listing URL must use https:// (or enter a plain listing ID).",
+    };
+  }
+  return { valid: true, value: clean };
+}
+
 export function validateComplaintPayload(input: {
   name?: unknown;
   email?: unknown;
   phone?: unknown;
   subject?: unknown;
   message?: unknown;
+  category?: unknown;
+  listingRef?: unknown;
+  evidenceLinks?: unknown;
   isSignedIn?: boolean;
 }): {
   valid: boolean;
@@ -852,6 +1027,9 @@ export function validateComplaintPayload(input: {
     phone: string;
     subject: string;
     message: string;
+    category: ComplaintCategory;
+    listingRef: string;
+    evidenceLinks: string[];
   };
 } {
   const nameRes = validateFullName(typeof input.name === "string" ? input.name : "");
@@ -875,19 +1053,46 @@ export function validateComplaintPayload(input: {
     }
     cleanPhone = mobileRes.canonical;
   }
+
+  let cleanCategory: ComplaintCategory = "Other";
+  if (input.category !== undefined && input.category !== null && String(input.category).trim() !== "") {
+    const rawCat = sanitizeString(typeof input.category === "string" ? input.category : "");
+    const match = COMPLAINT_CATEGORIES.find((c) => c === rawCat);
+    if (!match) {
+      return { valid: false, error: "Please select a valid complaint category." };
+    }
+    cleanCategory = match;
+  }
+
+  const listingRes = validateListingRef(input.listingRef);
+  if (!listingRes.valid) {
+    return { valid: false, error: listingRes.error };
+  }
+
+  const evidenceRes = parseAndValidateEvidenceLinks(input.evidenceLinks);
+  if (!evidenceRes.valid) {
+    return { valid: false, error: evidenceRes.error };
+  }
+
   const cleanSubject = sanitizeString(typeof input.subject === "string" ? input.subject : "");
   if (!cleanSubject || cleanSubject.length < 3) {
     return { valid: false, error: "Grievance subject must be at least 3 characters long." };
   }
-  if (cleanSubject.length > 200) {
-    return { valid: false, error: "Grievance subject must not exceed 200 characters." };
+  if (cleanSubject.length > MAX_COMPLAINT_SUBJECT_LENGTH) {
+    return {
+      valid: false,
+      error: `Grievance subject must not exceed ${MAX_COMPLAINT_SUBJECT_LENGTH} characters.`,
+    };
   }
   const cleanMessage = sanitizeString(typeof input.message === "string" ? input.message : "");
   if (!cleanMessage || cleanMessage.length < 20) {
     return { valid: false, error: "Grievance description must be at least 20 characters long." };
   }
-  if (cleanMessage.length > 2000) {
-    return { valid: false, error: "Grievance description must not exceed 2000 characters." };
+  if (cleanMessage.length > MAX_COMPLAINT_MESSAGE_LENGTH) {
+    return {
+      valid: false,
+      error: `Grievance description must not exceed ${MAX_COMPLAINT_MESSAGE_LENGTH} characters.`,
+    };
   }
   return {
     valid: true,
@@ -897,6 +1102,9 @@ export function validateComplaintPayload(input: {
       phone: cleanPhone,
       subject: cleanSubject,
       message: cleanMessage,
+      category: cleanCategory,
+      listingRef: listingRes.value,
+      evidenceLinks: evidenceRes.links,
     },
   };
 }

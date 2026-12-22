@@ -19,6 +19,8 @@ import {
   handleAdminListHelpArticles,
   handleAdminPublishCmsPage,
   handleAdminRestoreCmsVersion,
+  handleAdminRestoreMissingDefaultFaqs,
+  handleAdminRestoreMissingDefaultHelpArticles,
   handleAdminSaveCmsDraft,
   handleAdminUnpublishCmsPage,
   handleAdminUpdateFaq,
@@ -480,7 +482,10 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
         if (req.method === "POST") {
           const body = await parseBody(req);
           if (!body) return sendJson(res, { success: false, error: "Invalid JSON payload." }, 400);
-          const result = await handleAdminCreateFaq(ctx.storage, ctx.actor, body);
+          const result =
+            body?.action === "restore-missing-defaults"
+              ? await handleAdminRestoreMissingDefaultFaqs(ctx.storage, ctx.actor)
+              : await handleAdminCreateFaq(ctx.storage, ctx.actor, body);
           return sendJson(res, result.body, result.status);
         }
         if (req.method === "PUT" || req.method === "PATCH") {
@@ -514,7 +519,10 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
         if (req.method === "POST") {
           const body = await parseBody(req);
           if (!body) return sendJson(res, { success: false, error: "Invalid JSON payload." }, 400);
-          const result = await handleAdminCreateHelpArticle(ctx.storage, ctx.actor, body);
+          const result =
+            body?.action === "restore-missing-defaults"
+              ? await handleAdminRestoreMissingDefaultHelpArticles(ctx.storage, ctx.actor)
+              : await handleAdminCreateHelpArticle(ctx.storage, ctx.actor, body);
           return sendJson(res, result.body, result.status);
         }
         if (req.method === "PUT" || req.method === "PATCH") {

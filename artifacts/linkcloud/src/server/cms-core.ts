@@ -1676,9 +1676,9 @@ export async function seedDefaultFaqsIfNeeded(
     if (createdCount > 0) {
       const isRecreation = wasPreviouslyCompleted;
       await storage.addAuditLog({
-        action: isRecreation ? "FAQ Default Auto-Seed Recreated" : "FAQ Default Seed",
+        action: isRecreation ? "FAQ Default Restored" : "FAQ Default Seed",
         details: isRecreation
-          ? `Auto-recreated ${createdCount} missing default Hindi FAQ(s) as Draft+Enabled: ${createdIds.join(", ")} (skipped ${skippedCount}, failed ${failedCount}).`
+          ? `Restored ${createdCount} missing default Hindi FAQ(s) as Draft+Enabled: ${createdIds.join(", ")} (skipped ${skippedCount}, failed ${failedCount}).`
           : `Seeded ${createdCount} default Hindi FAQs as Draft+Enabled (skipped ${skippedCount}, failed ${failedCount}).`,
         adminEmail: actor.email,
         adminUid: actor.uid,
@@ -1699,19 +1699,45 @@ export async function seedDefaultFaqsIfNeeded(
   return result;
 }
 
+export async function handleAdminRestoreMissingDefaultFaqs(
+  storage: CmsStorageAdapter,
+  actor: CmsAuthActor
+): Promise<CmsHandlerResponse> {
+  if (!actor || !actor.uid) {
+    return { status: 401, body: { success: false, error: "Unauthorized" } };
+  }
+  const seedResult = await seedDefaultFaqsIfNeeded(storage, actor);
+  const raw = await storage.listCollection("faqs", 500).catch(() => []);
+  const existingIds = new Set(raw.map((item) => String(item?.id || "")));
+  const missingDefaultIds = DEFAULT_HINDI_FAQS.filter((d) => !existingIds.has(d.id)).map((d) => d.id);
+  const message =
+    seedResult.createdCount > 0
+      ? `Restored ${seedResult.createdCount} missing default FAQ(s) as Draft + Enabled.`
+      : seedResult.failedCount > 0
+      ? `Restore completed with ${seedResult.failedCount} error(s).`
+      : "All 25 default FAQs are already present.";
+  return {
+    status: seedResult.failedCount > 0 && seedResult.createdCount === 0 ? 500 : 200,
+    body: {
+      success: seedResult.failedCount === 0,
+      ...seedResult,
+      restoredIds: seedResult.recreatedIds,
+      missingDefaultCount: missingDefaultIds.length,
+      missingDefaultIds,
+      message,
+    },
+  };
+}
+
 export async function handleAdminListFaqs(
   storage: CmsStorageAdapter,
-  actor?: CmsAuthActor
+  _actor?: CmsAuthActor
 ): Promise<CmsHandlerResponse> {
-  if (actor && actor.uid) {
-    try {
-      await seedDefaultFaqsIfNeeded(storage, actor);
-    } catch {
-      // Non-fatal: still return existing FAQs if seed marker write fails
-    }
-  }
-
+  // L2 Owner Decision #1: GET list NEVER auto-recreates deleted default FAQs.
+  // Missing defaults are only restored via explicit Webmaster POST restore-missing-defaults.
   const raw = await storage.listCollection("faqs", 500);
+  const existingIds = new Set(raw.map((item) => String(item?.id || "")));
+  const missingDefaultIds = DEFAULT_HINDI_FAQS.filter((d) => !existingIds.has(d.id)).map((d) => d.id);
   const faqs = raw
     .map((item) => ({
       ...item,
@@ -1722,7 +1748,15 @@ export async function handleAdminListFaqs(
     }))
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
-  return { status: 200, body: { success: true, faqs } };
+  return {
+    status: 200,
+    body: {
+      success: true,
+      faqs,
+      missingDefaultCount: missingDefaultIds.length,
+      missingDefaultIds,
+    },
+  };
 }
 
 export async function handleAdminCreateFaq(
@@ -2135,9 +2169,9 @@ export async function seedDefaultHelpArticlesIfNeeded(
     if (createdCount > 0) {
       const isRestore = wasPreviouslyCompleted;
       await storage.addAuditLog({
-        action: isRestore ? "Help Article Default Auto-Seed Restored" : "Help Article Default Seed",
+        action: isRestore ? "Help Article Default Restored" : "Help Article Default Seed",
         details: isRestore
-          ? `Auto-restored ${createdCount} missing default Help Article(s) as Draft+Enabled: ${createdIds.join(", ")} (skipped ${skippedCount}, failed ${failedCount}).`
+          ? `Restored ${createdCount} missing default Help Article(s) as Draft+Enabled: ${createdIds.join(", ")} (skipped ${skippedCount}, failed ${failedCount}).`
           : `Installed ${createdCount} default Help Articles as Draft+Enabled (skipped ${skippedCount}, failed ${failedCount}).`,
         adminEmail: actor.email,
         adminUid: actor.uid,
@@ -2158,19 +2192,48 @@ export async function seedDefaultHelpArticlesIfNeeded(
   return result;
 }
 
+export async function handleAdminRestoreMissingDefaultHelpArticles(
+  storage: CmsStorageAdapter,
+  actor: CmsAuthActor
+): Promise<CmsHandlerResponse> {
+  if (!actor || !actor.uid) {
+    return { status: 401, body: { success: false, error: "Unauthorized" } };
+  }
+  const seedResult = await seedDefaultHelpArticlesIfNeeded(storage, actor);
+  const raw = await storage.listCollection("help_articles", 500).catch(() => []);
+  const existingIds = new Set(raw.map((item) => String(item?.id || "")));
+  const missingDefaultIds = DEFAULT_HELP_ARTICLES.filter((d) => !existingIds.has(d.id)).map(
+    (d) => d.id
+  );
+  const message =
+    seedResult.createdCount > 0
+      ? `Restored ${seedResult.createdCount} missing default Help Center article(s) as Draft + Enabled.`
+      : seedResult.failedCount > 0
+      ? `Restore completed with ${seedResult.failedCount} error(s).`
+      : `All ${DEFAULT_HELP_ARTICLES.length} default Help Center articles are already present.`;
+  return {
+    status: seedResult.failedCount > 0 && seedResult.createdCount === 0 ? 500 : 200,
+    body: {
+      success: seedResult.failedCount === 0,
+      ...seedResult,
+      missingDefaultCount: missingDefaultIds.length,
+      missingDefaultIds,
+      message,
+    },
+  };
+}
+
 export async function handleAdminListHelpArticles(
   storage: CmsStorageAdapter,
-  actor?: CmsAuthActor
+  _actor?: CmsAuthActor
 ): Promise<CmsHandlerResponse> {
-  if (actor && actor.uid) {
-    try {
-      await seedDefaultHelpArticlesIfNeeded(storage, actor);
-    } catch {
-      // Non-fatal: still return existing articles if marker write fails
-    }
-  }
-
+  // L2 Owner Decision #1: GET list NEVER auto-recreates deleted default Help Center articles.
+  // Missing defaults are only restored via explicit Webmaster POST restore-missing-defaults.
   const raw = await storage.listCollection("help_articles", 500);
+  const existingIds = new Set(raw.map((item) => String(item?.id || "")));
+  const missingDefaultIds = DEFAULT_HELP_ARTICLES.filter((d) => !existingIds.has(d.id)).map(
+    (d) => d.id
+  );
   const articles = raw
     .map((item) => ({
       ...item,
@@ -2189,7 +2252,15 @@ export async function handleAdminListHelpArticles(
     }))
     .sort((a, b) => a.sortOrder - b.sortOrder);
 
-  return { status: 200, body: { success: true, articles } };
+  return {
+    status: 200,
+    body: {
+      success: true,
+      articles,
+      missingDefaultCount: missingDefaultIds.length,
+      missingDefaultIds,
+    },
+  };
 }
 
 export async function handleAdminCreateHelpArticle(
