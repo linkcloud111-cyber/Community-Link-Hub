@@ -114,18 +114,19 @@ export default function PublishedCmsPageView({
       : page?.description;
 
   const tocItems = useMemo(() => {
-    return activeBlocks
-      .map((block, index) => {
-        const key = block.id || `cms_block_${index}`;
-        const label =
-          block.type === "heading"
-            ? block.text || block.heading || ""
-            : block.type === "notice"
-            ? ""
-            : block.heading || "";
-        return label ? { id: key, label } : null;
-      })
-      .filter((x): x is { id: string; label: string } => Boolean(x));
+    const seen = new Set<string>();
+    const items: Array<{ id: string; label: string }> = [];
+    activeBlocks.forEach((block, index) => {
+      if (block.type === "notice" || block.type === "faq_item") return;
+      const key = String(block.id || `cms_block_${index}`).trim();
+      const rawLabel =
+        block.type === "heading" ? block.text || block.heading || "" : block.heading || "";
+      const label = rawLabel.trim();
+      if (!key || !label || seen.has(key)) return;
+      seen.add(key);
+      items.push({ id: key, label });
+    });
+    return items;
   }, [activeBlocks]);
 
   const badgeClass =
@@ -210,10 +211,9 @@ export default function PublishedCmsPageView({
   const lastUpdated = formatCmsDate(page.lastPublishedAt || page.updatedAt);
   const effectiveDate = formatCmsDate(page.effectiveDate);
   const isLegal = Boolean(page.isLegalPage);
-  const needsReview = page.reviewStatus === "owner_review_required";
 
   return (
-    <div className="max-w-6xl mx-auto space-y-6 pb-20">
+    <div className="max-w-6xl mx-auto space-y-6 pb-20" lang={lang === "hi" && hasHindi ? "hi" : "en"}>
       <div className="lc-print-hide">
         <PageBreadcrumb items={[{ label: activeTitle }]} />
       </div>
@@ -225,11 +225,6 @@ export default function PublishedCmsPageView({
           >
             {badgeLabel}
           </span>
-          {needsReview && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-xs font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/25">
-              OWNER REVIEW REQUIRED
-            </span>
-          )}
         </div>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">{activeTitle}</h1>
         {activeSubtitle && (
@@ -238,10 +233,22 @@ export default function PublishedCmsPageView({
           </p>
         )}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
-            {lastUpdated && <span>Last published: {lastUpdated}</span>}
-            {effectiveDate && <span>• Effective: {effectiveDate}</span>}
-            {page.version ? <span>• Version {page.version}</span> : null}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+            {lastUpdated && (
+              <span>
+                {lang === "hi" && hasHindi ? "अंतिम अपडेट" : "Last updated"}: {lastUpdated}
+              </span>
+            )}
+            {effectiveDate && (
+              <span>
+                • {lang === "hi" && hasHindi ? "प्रभावी तिथि" : "Effective"}: {effectiveDate}
+              </span>
+            )}
+            {page.version ? (
+              <span>
+                • {lang === "hi" && hasHindi ? "संस्करण" : "Version"} {page.version}
+              </span>
+            ) : null}
           </div>
           <div className="flex flex-wrap items-center gap-2 lc-print-hide">
             {hasHindi && (

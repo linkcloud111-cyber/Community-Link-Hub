@@ -277,6 +277,14 @@ export default function CmsPagesManager({
                         <ShieldAlert className="w-3 h-3" /> Legal Draft Lock
                       </AdminBadge>
                     )}
+                    {pg.isLegalPage && doc?.reviewStatus === "owner_review_required" && (
+                      <AdminBadge variant="warning">
+                        Owner Review Required
+                      </AdminBadge>
+                    )}
+                    {pg.isLegalPage && doc?.reviewStatus === "reviewed" && (
+                      <AdminBadge variant="neutral">Reviewed — Pending Sign-Off</AdminBadge>
+                    )}
                     {liveHasDraftNotice && (
                       <AdminBadge variant="warning">
                         <AlertTriangle className="w-3 h-3" /> Live Copy Contains Draft Notice

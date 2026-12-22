@@ -8,10 +8,10 @@ export default function DMCAPage() {
       badgeTone="destructive"
       defaultTitle="DMCA & Copyright Takedown Policy"
       defaultSubtitle="Notice and Takedown Procedure"
-      defaultDescription="Review LinkCloud's DMCA & Copyright Takedown Procedure and file copyright complaints."
+      defaultDescription="Learn how to submit copyright infringement notices, listing removal requests, or counter-notices on LinkCloud."
       canonicalPath="/dmca"
-      unavailableTitle="DMCA Policy Pending Review"
-      unavailableMessage="The official DMCA & Copyright Takedown Policy is currently in draft or undergoing compliance review. If you need to file an urgent copyright takedown request right now, please use our Complaint portal."
+      unavailableTitle="Copyright Policy Temporarily Unavailable"
+      unavailableMessage="This policy page is currently being updated. If you need to report an urgent copyright or infringement concern, please submit a request directly through our Complaint portal."
       footerAction={{
         href: "/complaint",
         label: "Submit DMCA / Copyright Complaint",

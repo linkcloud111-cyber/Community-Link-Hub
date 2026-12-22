@@ -7,10 +7,10 @@ export default function PrivacyPage() {
       badgeLabel="Legal & Trust"
       defaultTitle="Privacy Policy"
       defaultSubtitle="Data Protection & Privacy Notice"
-      defaultDescription="Review the official LinkCloud Privacy Policy once published by the Webmaster."
+      defaultDescription="Learn how LinkCloud collects, uses, stores, and protects information across directory browsing, accounts, submissions, and support requests."
       canonicalPath="/privacy"
-      unavailableTitle="Privacy Policy Pending Review"
-      unavailableMessage="The official Privacy Policy is currently in draft or undergoing compliance review. For immediate privacy inquiries, please contact our support desk or submit a request via the Complaint portal."
+      unavailableTitle="Privacy Policy Temporarily Unavailable"
+      unavailableMessage="This policy page is currently being updated. For privacy, data access, or deletion requests, please reach out through our Contact page or Complaint portal."
     />
   );
 }

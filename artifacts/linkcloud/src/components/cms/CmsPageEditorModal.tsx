@@ -454,6 +454,84 @@ export default function CmsPageEditorModal({
               </div>
             )}
 
+          {form.isLegalPage && (
+            <div className="p-4 rounded-2xl bg-muted/25 border border-border space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-extrabold uppercase tracking-wider text-foreground flex items-center gap-1.5">
+                    <ShieldAlert className="w-3.5 h-3.5 text-amber-500" />
+                    Internal Owner Review (Private — Never Shown Publicly)
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">
+                    Review status, draft notes, and verification reminders stay strictly inside the Webmaster Dashboard and are stripped from public API responses.
+                  </p>
+                </div>
+                <span
+                  className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-md border ${
+                    form.reviewStatus === "approved"
+                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                      : form.reviewStatus === "reviewed"
+                      ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30"
+                      : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                  }`}
+                >
+                  {form.reviewStatus === "approved"
+                    ? "Owner Approved"
+                    : form.reviewStatus === "reviewed"
+                    ? "Reviewed"
+                    : "Owner Review Required"}
+                </span>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[11px] font-bold text-muted-foreground block mb-1">
+                    Internal Review Status
+                  </label>
+                  <select
+                    value={form.reviewStatus || "owner_review_required"}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        reviewStatus: e.target.value as
+                          | "owner_review_required"
+                          | "reviewed"
+                          | "approved",
+                      })
+                    }
+                    className={inputClass}
+                  >
+                    <option value="owner_review_required">Owner Review Required</option>
+                    <option value="reviewed">Reviewed (Pending Final Sign-Off)</option>
+                    <option value="approved">Approved by Website Owner</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-muted-foreground block mb-1">
+                    Effective Date (Optional — Set Only On Approval)
+                  </label>
+                  <input
+                    type="date"
+                    value={form.effectiveDate || ""}
+                    onChange={(e) =>
+                      setForm({
+                        ...form,
+                        effectiveDate: e.target.value ? e.target.value : null,
+                      })
+                    }
+                    className={inputClass}
+                  />
+                </div>
+              </div>
+              {Array.isArray(form.internalReviewNotes) && form.internalReviewNotes.length > 0 && (
+                <ul className="list-disc pl-5 space-y-1 text-[11px] text-muted-foreground">
+                  {form.internalReviewNotes.map((note, nIdx) => (
+                    <li key={nIdx}>{note}</li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+
           {subTab === "content" && (
             <div className="space-y-5">
               {/* Page Header Metadata */}

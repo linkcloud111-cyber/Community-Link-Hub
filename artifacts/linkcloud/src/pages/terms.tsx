@@ -7,10 +7,10 @@ export default function TermsPage() {
       badgeLabel="Legal Agreement"
       defaultTitle="Terms & Conditions"
       defaultSubtitle="User Agreement & Platform Rules"
-      defaultDescription="Review the official LinkCloud Terms & Conditions once published by the Webmaster."
+      defaultDescription="Read the Terms & Conditions governing browsing, user accounts, community link submissions, moderation, and external links on LinkCloud."
       canonicalPath="/terms"
-      unavailableTitle="Terms & Conditions Pending Review"
-      unavailableMessage="The official Terms & Conditions document is currently in draft or undergoing compliance review. Please check back soon or reach out via our Contact or Complaint portals."
+      unavailableTitle="Terms & Conditions Temporarily Unavailable"
+      unavailableMessage="This policy page is currently being updated. Please check back shortly or reach out via our Contact or Complaint portals if you have any questions."
     />
   );
 }

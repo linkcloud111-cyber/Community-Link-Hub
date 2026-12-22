@@ -901,6 +901,8 @@ export interface CmsPageDocument {
   /** Optional genuine effective date (ISO/YYYY-MM-DD); kept null until owner approves & publishes */
   effectiveDate?: string | null;
   reviewStatus?: "owner_review_required" | "reviewed" | "approved";
+  /** Private Webmaster-only review & verification notes; stripped from all public API responses and never rendered publicly */
+  internalReviewNotes?: string[];
   seo: CmsPageSeo;
   status: CmsPageStatus;
   isLegalPage: boolean;

@@ -476,7 +476,7 @@ export async function handlePublicGetCmsPage(
     };
   }
 
-  // Strip any internal-only audit properties just in case, projecting only public display fields
+  // Strip all internal-only audit & review metadata; project only public display fields
   const page = publishedDoc as unknown as CmsPageDocument;
   return {
     status: 200,
@@ -491,6 +491,13 @@ export async function handlePublicGetCmsPage(
         subtitle: page.subtitle || "",
         description: page.description,
         blocks: Array.isArray(page.blocks) ? page.blocks : [],
+        ...(page.titleHi ? { titleHi: page.titleHi } : {}),
+        ...(page.subtitleHi ? { subtitleHi: page.subtitleHi } : {}),
+        ...(page.descriptionHi ? { descriptionHi: page.descriptionHi } : {}),
+        ...(Array.isArray(page.blocksHi) && page.blocksHi.length > 0
+          ? { blocksHi: page.blocksHi }
+          : {}),
+        ...(page.effectiveDate ? { effectiveDate: page.effectiveDate } : {}),
         seo: page.seo,
         status: "published",
         isLegalPage: Boolean(page.isLegalPage),
@@ -709,6 +716,17 @@ export async function handleAdminSaveCmsDraft(
     subtitle: normalized.subtitle,
     description: normalized.description,
     blocks: normalized.blocks,
+    ...(normalized.titleHi ? { titleHi: normalized.titleHi } : {}),
+    ...(normalized.subtitleHi ? { subtitleHi: normalized.subtitleHi } : {}),
+    ...(normalized.descriptionHi ? { descriptionHi: normalized.descriptionHi } : {}),
+    ...(normalized.blocksHi ? { blocksHi: normalized.blocksHi } : {}),
+    ...(normalized.effectiveDate !== undefined
+      ? { effectiveDate: normalized.effectiveDate }
+      : {}),
+    ...(normalized.reviewStatus ? { reviewStatus: normalized.reviewStatus } : {}),
+    ...(normalized.internalReviewNotes
+      ? { internalReviewNotes: normalized.internalReviewNotes }
+      : {}),
     seo: normalized.seo,
     status: existingPublished?.status === "published" ? "published" : "draft",
     isLegalPage: normalized.isLegalPage,
@@ -847,6 +865,17 @@ export async function handleAdminPublishCmsPage(
     subtitle: normalized.subtitle,
     description: normalized.description,
     blocks: normalized.blocks,
+    ...(normalized.titleHi ? { titleHi: normalized.titleHi } : {}),
+    ...(normalized.subtitleHi ? { subtitleHi: normalized.subtitleHi } : {}),
+    ...(normalized.descriptionHi ? { descriptionHi: normalized.descriptionHi } : {}),
+    ...(normalized.blocksHi ? { blocksHi: normalized.blocksHi } : {}),
+    ...(normalized.effectiveDate !== undefined
+      ? { effectiveDate: normalized.effectiveDate }
+      : {}),
+    ...(normalized.reviewStatus ? { reviewStatus: normalized.reviewStatus } : {}),
+    ...(normalized.internalReviewNotes
+      ? { internalReviewNotes: normalized.internalReviewNotes }
+      : {}),
     seo: normalized.seo,
     status: "published",
     isLegalPage: normalized.isLegalPage,

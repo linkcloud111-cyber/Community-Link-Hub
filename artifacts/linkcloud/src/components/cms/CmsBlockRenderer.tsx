@@ -157,7 +157,8 @@ export default function CmsBlockRenderer({
           return (
             <section
               key={key}
-              className="rounded-2xl border border-border/80 bg-muted/20 p-4 sm:p-5 space-y-2.5"
+              id={key}
+              className="rounded-2xl border border-border/80 bg-muted/20 p-4 sm:p-5 space-y-2.5 scroll-mt-24"
             >
               {block.heading && (
                 <h3 className="text-sm sm:text-base font-bold text-foreground">

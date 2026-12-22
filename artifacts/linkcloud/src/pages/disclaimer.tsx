@@ -8,10 +8,10 @@ export default function DisclaimerPage() {
       badgeTone="amber"
       defaultTitle="Legal Disclaimer"
       defaultSubtitle="Public Directory & Third-Party Links Notice"
-      defaultDescription="Review the official Legal Disclaimer for LinkCloud once published by the Webmaster."
+      defaultDescription="Understand LinkCloud's scope as an independent directory index, third-party platform non-affiliation, scam-awareness guidance, and external link responsibility."
       canonicalPath="/disclaimer"
-      unavailableTitle="Legal Disclaimer Pending Review"
-      unavailableMessage="The official Legal Disclaimer is currently in draft or undergoing compliance review. Please contact our support team if you have any compliance questions."
+      unavailableTitle="Legal Disclaimer Temporarily Unavailable"
+      unavailableMessage="This policy page is currently being updated. Please check back shortly or reach out through our Contact page with any questions."
     />
   );
 }
