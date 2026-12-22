@@ -24,6 +24,13 @@ import {
   adminListHelpArticles,
   adminUpdateFaq,
   adminUpdateHelpArticle,
+  HELP_ARTICLE_BULK_CHUNK_SIZE,
+  HELP_ARTICLE_BULK_MAX_IDS,
+  retryHelpArticleAuditLogs,
+  runHelpArticleBulkInChunks,
+  type HelpArticleBulkAction,
+  type HelpBulkProgress,
+  type HelpBulkRunSummary,
 } from "@/lib/cms-client";
 import type {
   EmailProviderMode,
@@ -454,6 +461,15 @@ export default function AdminSettings() {
   const [pendingFaqBulkAction, setPendingFaqBulkAction] = useState<"publish" | "disable" | null>(null);
   const [faqBulkSaving, setFaqBulkSaving] = useState(false);
   const [helpArticles, setHelpArticles] = useState<HelpArticle[]>([]);
+  const [selectedHelpArticleIds, setSelectedHelpArticleIds] = useState<string[]>([]);
+  const [pendingHelpBulkAction, setPendingHelpBulkAction] = useState<
+    HelpArticleBulkAction | null
+  >(null);
+  const [helpBulkScope, setHelpBulkScope] = useState<"selected" | "all">("selected");
+  const [helpBulkSaving, setHelpBulkSaving] = useState(false);
+  const [helpBulkProgress, setHelpBulkProgress] = useState<HelpBulkProgress | null>(null);
+  const [helpBulkSummary, setHelpBulkSummary] = useState<HelpBulkRunSummary | null>(null);
+  const [helpBulkAuditRetrySaving, setHelpBulkAuditRetrySaving] = useState(false);
   const [auditLogs, setAuditLogs] = useState<AuditLog[]>([]);
   const [auditActionFilter, setAuditActionFilter] = useState<string>("");
   const [auditActorFilter, setAuditActorFilter] = useState<string>("");
@@ -659,6 +675,10 @@ export default function AdminSettings() {
       if (Array.isArray(cmsRes?.pages)) setCmsPages(cmsRes.pages);
       setFaqs(faqRes);
       setHelpArticles(helpRes);
+      setSelectedHelpArticleIds((prev) => {
+        const liveIds = new Set(helpRes.map((item) => item.id));
+        return prev.filter((id) => liveIds.has(id));
+      });
       setAuditLogs(logsRes);
     } catch (err: any) {
       toast.error(err?.message || "Failed to refresh CMS data from server");
@@ -1039,6 +1059,157 @@ export default function AdminSettings() {
     } catch (err: any) {
       toast.error(err?.message || "Failed to update help article status");
     }
+  };
+
+  const helpBulkLabel = (action: HelpArticleBulkAction) =>
+    action === "publish"
+      ? "published"
+      : action === "unpublish"
+      ? "set to Draft"
+      : action === "enable"
+      ? "enabled"
+      : "disabled";
+
+  const executeHelpBulkBatch = async (
+    targetIds: string[],
+    action: HelpArticleBulkAction,
+    idKeyMap?: Record<string, string>
+  ) => {
+    if (targetIds.length === 0) return;
+    if (targetIds.length > HELP_ARTICLE_BULK_MAX_IDS) {
+      toast.error(
+        `Select at most ${HELP_ARTICLE_BULK_MAX_IDS} Help Center articles per bulk run.`
+      );
+      return;
+    }
+    setHelpBulkSaving(true);
+    setHelpBulkProgress({
+      action,
+      completedChunks: 0,
+      totalChunks: Math.ceil(targetIds.length / HELP_ARTICLE_BULK_CHUNK_SIZE),
+      processedCount: 0,
+      totalCount: targetIds.length,
+      currentChunkSize: Math.min(targetIds.length, HELP_ARTICLE_BULK_CHUNK_SIZE),
+    });
+    try {
+      const result = await runHelpArticleBulkInChunks(user, targetIds, action, {
+        chunkSize: HELP_ARTICLE_BULK_CHUNK_SIZE,
+        idKeyMap,
+        onProgress: (progress) => setHelpBulkProgress(progress),
+      });
+      setHelpBulkSummary(result);
+
+      const cleanUpdated = Math.max(
+        0,
+        result.updatedIds.length - result.auditFailedIds.length
+      );
+      const summaryParts = [
+        result.auditFailedIds.length > 0
+          ? `${cleanUpdated} updated, ${result.auditFailedIds.length} updated but audit logging failed`
+          : `${result.updatedIds.length} updated`,
+        result.unchangedIds.length > 0 ? `${result.unchangedIds.length} unchanged` : "",
+        result.skippedIds.length > 0 ? `${result.skippedIds.length} missing` : "",
+        result.failedIds.length > 0 ? `${result.failedIds.length} failed` : "",
+        result.unprocessedIds.length > 0 ? `${result.unprocessedIds.length} remaining` : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
+      const label = helpBulkLabel(action);
+
+      if (result.auditFailedIds.length > 0) {
+        toast.warning(
+          `Bulk ${label}: ${summaryParts}. Articles were updated, but retry failed audit logs to complete audit trail.`
+        );
+      } else if (result.failedIds.length > 0 || result.interrupted) {
+        toast.warning(`Bulk ${label} completed with issues: ${summaryParts}`);
+      } else {
+        toast.success(`Help Center bulk ${label}: ${summaryParts}`);
+      }
+
+      const retryableSelection = Array.from(
+        new Set([...result.failedIds, ...result.unprocessedIds])
+      ).slice(0, HELP_ARTICLE_BULK_CHUNK_SIZE);
+      setSelectedHelpArticleIds(retryableSelection);
+      await refreshCmsAndContent();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to apply Help Center bulk action");
+    } finally {
+      setHelpBulkSaving(false);
+      setHelpBulkProgress(null);
+      setPendingHelpBulkAction(null);
+      setHelpBulkScope("selected");
+    }
+  };
+
+  const handleConfirmHelpBulkAction = async () => {
+    if (!pendingHelpBulkAction) {
+      return;
+    }
+    const targetIds =
+      helpBulkScope === "all"
+        ? helpArticles.slice(0, HELP_ARTICLE_BULK_MAX_IDS).map((item) => item.id)
+        : selectedHelpArticleIds.slice(0, HELP_ARTICLE_BULK_CHUNK_SIZE);
+    if (targetIds.length === 0) {
+      setPendingHelpBulkAction(null);
+      setHelpBulkScope("selected");
+      return;
+    }
+    await executeHelpBulkBatch(targetIds, pendingHelpBulkAction);
+  };
+
+  const handleRetryHelpBulkAuditLogs = async () => {
+    if (!helpBulkSummary || helpBulkSummary.auditFailedIds.length === 0) return;
+    setHelpBulkAuditRetrySaving(true);
+    try {
+      const retryRes = await retryHelpArticleAuditLogs(
+        user,
+        helpBulkSummary.retryAuditKeyMap,
+        helpBulkSummary.action
+      );
+      const recoveredSet = new Set(retryRes.auditRecoveredIds);
+      const skippedSet = new Set(retryRes.skippedIds);
+      const remainingAuditIds = helpBulkSummary.auditFailedIds.filter(
+        (id) => !recoveredSet.has(id) && !skippedSet.has(id)
+      );
+      setHelpBulkSummary((prev) =>
+        prev
+          ? {
+              ...prev,
+              auditFailedIds: Array.from(
+                new Set([...remainingAuditIds, ...retryRes.auditFailedIds])
+              ),
+              retryAuditKeyMap: retryRes.remainingKeyMap,
+            }
+          : null
+      );
+      if (retryRes.auditFailedIds.length > 0) {
+        toast.warning(
+          `Recovered ${retryRes.auditRecoveredIds.length} audit log(s); ${retryRes.auditFailedIds.length} updated but audit logging failed again.`
+        );
+      } else {
+        toast.success(
+          `Recovered ${retryRes.auditRecoveredIds.length} missing audit log(s) without re-updating articles.`
+        );
+      }
+      await refreshCmsAndContent();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to retry Help Center audit logs");
+    } finally {
+      setHelpBulkAuditRetrySaving(false);
+    }
+  };
+
+  const handleResumeHelpBulkRemaining = async () => {
+    if (!helpBulkSummary) return;
+    const remainingIds = Array.from(
+      new Set([...helpBulkSummary.failedIds, ...helpBulkSummary.unprocessedIds])
+    );
+    if (remainingIds.length === 0) return;
+    await executeHelpBulkBatch(
+      remainingIds,
+      helpBulkSummary.action,
+      helpBulkSummary.resumeChunkKeyMap
+    );
   };
 
   const handleToggleArticleStatus = async (art: HelpArticle) => {
@@ -5153,6 +5324,265 @@ export default function AdminSettings() {
                       />
                     ) : (
                       <div className="space-y-3">
+                        <div className="space-y-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs">
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex flex-wrap items-center gap-2.5">
+                              <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer">
+                                <input
+                                  type="checkbox"
+                                  aria-label="Select Help Center articles (max 10 per chunk)"
+                                  className="w-4 h-4 accent-primary"
+                                  disabled={helpBulkSaving}
+                                  checked={
+                                    helpArticles.length > 0 &&
+                                    selectedHelpArticleIds.length ===
+                                      Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)
+                                  }
+                                  onChange={(e) => {
+                                    setHelpBulkScope("selected");
+                                    setSelectedHelpArticleIds(
+                                      e.target.checked
+                                        ? helpArticles
+                                            .slice(0, HELP_ARTICLE_BULK_CHUNK_SIZE)
+                                            .map((item) => item.id)
+                                        : []
+                                    );
+                                  }}
+                                />
+                                <span>
+                                  {selectedHelpArticleIds.length > 0
+                                    ? `${selectedHelpArticleIds.length} / ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)} selected`
+                                    : `Select chunk (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)})`}
+                                </span>
+                              </label>
+                              <span className="text-[11px] text-muted-foreground">
+                                Max {HELP_ARTICLE_BULK_CHUNK_SIZE} per request chunk
+                              </span>
+                              {selectedHelpArticleIds.length > 0 && (
+                                <button
+                                  type="button"
+                                  disabled={helpBulkSaving}
+                                  onClick={() => {
+                                    setSelectedHelpArticleIds([]);
+                                    setHelpBulkScope("selected");
+                                  }}
+                                  className="text-[11px] underline text-muted-foreground hover:text-foreground disabled:opacity-50"
+                                >
+                                  Clear
+                                </button>
+                              )}
+                              {helpArticles.length > HELP_ARTICLE_BULK_CHUNK_SIZE && (
+                                <button
+                                  type="button"
+                                  disabled={helpBulkSaving}
+                                  onClick={() =>
+                                    setHelpBulkScope((prev) => (prev === "all" ? "selected" : "all"))
+                                  }
+                                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                    helpBulkScope === "all"
+                                      ? "border-primary bg-primary/10 text-primary"
+                                      : "border-border bg-background text-muted-foreground hover:text-foreground"
+                                  }`}
+                                >
+                                  {helpBulkScope === "all"
+                                    ? `Queued: All ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)} (chunks of ${HELP_ARTICLE_BULK_CHUNK_SIZE})`
+                                    : `Process all ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)} in chunks of ${HELP_ARTICLE_BULK_CHUNK_SIZE}`}
+                                </button>
+                              )}
+                            </div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <AdminActionButton
+                                type="button"
+                                size="sm"
+                                variant="primary"
+                                disabled={
+                                  helpBulkSaving ||
+                                  (helpBulkScope === "selected" &&
+                                    selectedHelpArticleIds.length === 0)
+                                }
+                                onClick={() => setPendingHelpBulkAction("publish")}
+                              >
+                                {helpBulkScope === "all"
+                                  ? `Publish all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
+                                  : "Publish selected"}
+                              </AdminActionButton>
+                              <AdminActionButton
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={
+                                  helpBulkSaving ||
+                                  (helpBulkScope === "selected" &&
+                                    selectedHelpArticleIds.length === 0)
+                                }
+                                onClick={() => setPendingHelpBulkAction("unpublish")}
+                              >
+                                {helpBulkScope === "all" ? "Set all Draft" : "Set Draft"}
+                              </AdminActionButton>
+                              <AdminActionButton
+                                type="button"
+                                size="sm"
+                                variant="success-ghost"
+                                disabled={
+                                  helpBulkSaving ||
+                                  (helpBulkScope === "selected" &&
+                                    selectedHelpArticleIds.length === 0)
+                                }
+                                onClick={() => setPendingHelpBulkAction("enable")}
+                              >
+                                {helpBulkScope === "all"
+                                  ? `Enable all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
+                                  : "Enable selected"}
+                              </AdminActionButton>
+                              <AdminActionButton
+                                type="button"
+                                size="sm"
+                                variant="secondary"
+                                disabled={
+                                  helpBulkSaving ||
+                                  (helpBulkScope === "selected" &&
+                                    selectedHelpArticleIds.length === 0)
+                                }
+                                onClick={() => setPendingHelpBulkAction("disable")}
+                              >
+                                {helpBulkScope === "all"
+                                  ? `Disable all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
+                                  : "Disable selected"}
+                              </AdminActionButton>
+                            </div>
+                          </div>
+
+                          {helpBulkProgress && (
+                            <div
+                              role="status"
+                              aria-live="polite"
+                              className="space-y-1.5 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2"
+                            >
+                              <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">
+                                <span>
+                                  Processing chunk {Math.min(helpBulkProgress.completedChunks + 1, helpBulkProgress.totalChunks)} / {helpBulkProgress.totalChunks} ({helpBulkProgress.processedCount} / {helpBulkProgress.totalCount} articles)
+                                </span>
+                                <span>
+                                  {Math.round(
+                                    (helpBulkProgress.processedCount /
+                                      Math.max(1, helpBulkProgress.totalCount)) *
+                                      100
+                                  )}
+                                  %
+                                </span>
+                              </div>
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                                <div
+                                  className="h-full bg-primary transition-all duration-200"
+                                  style={{
+                                    width: `${Math.min(
+                                      100,
+                                      Math.round(
+                                        (helpBulkProgress.processedCount /
+                                          Math.max(1, helpBulkProgress.totalCount)) *
+                                          100
+                                      )
+                                    )}%`,
+                                  }}
+                                />
+                              </div>
+                            </div>
+                          )}
+
+                          {!helpBulkSaving && helpBulkSummary && (
+                            <div
+                              role="status"
+                              className={`space-y-2 rounded-lg border px-3 py-2 text-[11px] ${
+                                helpBulkSummary.auditFailedIds.length > 0 ||
+                                helpBulkSummary.failedIds.length > 0 ||
+                                helpBulkSummary.interrupted
+                                  ? "border-amber-500/40 bg-amber-500/10 text-foreground"
+                                  : "border-emerald-500/30 bg-emerald-500/10 text-foreground"
+                              }`}
+                            >
+                              <div className="flex flex-wrap items-center justify-between gap-2">
+                                <div className="font-semibold">
+                                  Last bulk {helpBulkLabel(helpBulkSummary.action)}:{" "}
+                                  {helpBulkSummary.auditFailedIds.length > 0
+                                    ? `${Math.max(0, helpBulkSummary.updatedIds.length - helpBulkSummary.auditFailedIds.length)} updated, ${helpBulkSummary.auditFailedIds.length} updated but audit logging failed`
+                                    : `${helpBulkSummary.updatedIds.length} updated`}
+                                  {helpBulkSummary.unchangedIds.length > 0
+                                    ? `, ${helpBulkSummary.unchangedIds.length} unchanged`
+                                    : ""}
+                                  {helpBulkSummary.skippedIds.length > 0
+                                    ? `, ${helpBulkSummary.skippedIds.length} missing`
+                                    : ""}
+                                  {helpBulkSummary.failedIds.length > 0
+                                    ? `, ${helpBulkSummary.failedIds.length} failed`
+                                    : ""}
+                                  {helpBulkSummary.unprocessedIds.length > 0
+                                    ? `, ${helpBulkSummary.unprocessedIds.length} remaining`
+                                    : ""}
+                                  {" · "}
+                                  {helpBulkSummary.completedChunks}/{helpBulkSummary.totalChunks} chunk(s)
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2">
+                                  {helpBulkSummary.auditFailedIds.length > 0 && (
+                                    <AdminActionButton
+                                      type="button"
+                                      size="sm"
+                                      variant="secondary"
+                                      disabled={helpBulkAuditRetrySaving || helpBulkSaving}
+                                      onClick={handleRetryHelpBulkAuditLogs}
+                                    >
+                                      {helpBulkAuditRetrySaving
+                                        ? "Retrying audit logs…"
+                                        : `Retry failed audit logs (${helpBulkSummary.auditFailedIds.length})`}
+                                    </AdminActionButton>
+                                  )}
+                                  {helpBulkSummary.failedIds.length +
+                                    helpBulkSummary.unprocessedIds.length >
+                                    0 && (
+                                    <AdminActionButton
+                                      type="button"
+                                      size="sm"
+                                      variant="secondary"
+                                      disabled={helpBulkSaving || helpBulkAuditRetrySaving}
+                                      onClick={handleResumeHelpBulkRemaining}
+                                    >
+                                      Resume remaining (
+                                      {
+                                        Array.from(
+                                          new Set([
+                                            ...helpBulkSummary.failedIds,
+                                            ...helpBulkSummary.unprocessedIds,
+                                          ])
+                                        ).length
+                                      }
+                                      )
+                                    </AdminActionButton>
+                                  )}
+                                  <button
+                                    type="button"
+                                    onClick={() => setHelpBulkSummary(null)}
+                                    className="underline text-muted-foreground hover:text-foreground"
+                                  >
+                                    Dismiss
+                                  </button>
+                                </div>
+                              </div>
+                              <div className="flex flex-wrap gap-1.5">
+                                {helpBulkSummary.chunkResults.map((chunk) => (
+                                  <span
+                                    key={`${chunk.chunkIndex}-${chunk.idempotencyKey}`}
+                                    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] ${
+                                      chunk.status === "success"
+                                        ? "border-emerald-500/30 bg-emerald-500/10"
+                                        : "border-amber-500/40 bg-amber-500/15"
+                                    }`}
+                                  >
+                                    Chunk {chunk.chunkIndex}: {chunk.message}
+                                  </span>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                         {helpArticles.map((article, idx) => {
                           const audienceKey: HelpArticleAudience =
                             article.audience === "member" || article.audience === "webmaster"
@@ -5161,11 +5591,41 @@ export default function AdminSettings() {
                           const createdIst = formatIstTimestamp(article.createdAt);
                           const updatedIst = formatIstTimestamp(article.updatedAt);
                           const restoredIst = formatIstTimestamp(article.restoredAt);
+                          const isSelected = selectedHelpArticleIds.includes(article.id);
+                          const chunkLimitReached =
+                            !isSelected &&
+                            selectedHelpArticleIds.length >= HELP_ARTICLE_BULK_CHUNK_SIZE;
                           return (
                             <AdminRow
                               key={article.id}
                               dimmed={article.enabled === false}
                             >
+                              <div className="flex items-start gap-3 flex-1 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  aria-label={`Select Help Article ${article.id}`}
+                                  title={
+                                    chunkLimitReached
+                                      ? `Maximum ${HELP_ARTICLE_BULK_CHUNK_SIZE} articles per request chunk selected. Use "Process all" for sequential chunks.`
+                                      : undefined
+                                  }
+                                  className="w-4 h-4 mt-1 accent-primary shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                                  checked={isSelected}
+                                  disabled={helpBulkSaving || chunkLimitReached}
+                                  onChange={(e) => {
+                                    setHelpBulkScope("selected");
+                                    setSelectedHelpArticleIds((prev) => {
+                                      if (!e.target.checked) {
+                                        return prev.filter((id) => id !== article.id);
+                                      }
+                                      if (prev.includes(article.id)) return prev;
+                                      if (prev.length >= HELP_ARTICLE_BULK_CHUNK_SIZE) {
+                                        return prev;
+                                      }
+                                      return [...prev, article.id];
+                                    });
+                                  }}
+                                />
                               <div className="space-y-1.5 flex-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <AdminBadge variant="primary" className="font-mono">
@@ -5239,6 +5699,7 @@ export default function AdminSettings() {
                                     {restoredIst ? `${createdIst || updatedIst ? " · " : ""}Restored: ${restoredIst}` : ""}
                                   </p>
                                 )}
+                              </div>
                               </div>
 
                               <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
@@ -6928,6 +7389,63 @@ export default function AdminSettings() {
         cancelText="Cancel"
         variant={pendingFaqBulkAction === "publish" ? "default" : "warning"}
         onConfirm={handleConfirmFaqBulkAction}
+      />
+      <ConfirmDialog
+        open={Boolean(pendingHelpBulkAction)}
+        onOpenChange={(open) => {
+          if (!open) setPendingHelpBulkAction(null);
+        }}
+        title={(() => {
+          const count =
+            helpBulkScope === "all"
+              ? Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)
+              : selectedHelpArticleIds.length;
+          return pendingHelpBulkAction === "publish"
+            ? `Publish ${count} Help Center article(s)?`
+            : pendingHelpBulkAction === "unpublish"
+            ? `Set ${count} Help Center article(s) to Draft?`
+            : pendingHelpBulkAction === "enable"
+            ? `Enable ${count} Help Center article(s)?`
+            : `Disable ${count} Help Center article(s)?`;
+        })()}
+        description={(() => {
+          const count =
+            helpBulkScope === "all"
+              ? Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)
+              : selectedHelpArticleIds.length;
+          const chunks = Math.ceil(count / HELP_ARTICLE_BULK_CHUNK_SIZE);
+          const chunkNote =
+            chunks > 1
+              ? ` Processed sequentially in ${chunks} chunks of up to ${HELP_ARTICLE_BULK_CHUNK_SIZE} articles per request.`
+              : ` Processed in a single chunk of up to ${HELP_ARTICLE_BULK_CHUNK_SIZE} articles.`;
+          return pendingHelpBulkAction === "publish"
+            ? `This will set ${count} article(s) to Published.${chunkNote} Each article's existing Enabled/Disabled status is preserved — Disabled articles remain Disabled and hidden until explicitly enabled. Every changed article is individually audit logged.`
+            : pendingHelpBulkAction === "unpublish"
+            ? `This will return ${count} article(s) to Draft (Webmaster-only).${chunkNote} Each article's existing Enabled/Disabled status is preserved. Every changed article is individually audit logged.`
+            : pendingHelpBulkAction === "enable"
+            ? `This will enable ${count} article(s).${chunkNote} Each article's existing Draft/Published status is preserved — Draft articles are never automatically published. Every changed article is individually audit logged.`
+            : `This will disable ${count} article(s) and hide them from viewers even if published.${chunkNote} Each article's existing Draft/Published status is preserved. Every changed article is individually audit logged.`;
+        })()}
+        confirmText={
+          pendingHelpBulkAction === "publish"
+            ? helpBulkScope === "all"
+              ? "Publish all"
+              : "Publish selected"
+            : pendingHelpBulkAction === "unpublish"
+            ? helpBulkScope === "all"
+              ? "Set all Draft"
+              : "Set Draft"
+            : pendingHelpBulkAction === "enable"
+            ? helpBulkScope === "all"
+              ? "Enable all"
+              : "Enable selected"
+            : helpBulkScope === "all"
+            ? "Disable all"
+            : "Disable selected"
+        }
+        cancelText="Cancel"
+        variant={pendingHelpBulkAction === "disable" || pendingHelpBulkAction === "unpublish" ? "warning" : "default"}
+        onConfirm={handleConfirmHelpBulkAction}
       />
       <RestoreDefaultSettingsDialog
         open={restoreDialogOpen}

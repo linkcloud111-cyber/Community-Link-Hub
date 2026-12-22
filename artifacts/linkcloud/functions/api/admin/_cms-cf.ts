@@ -26,8 +26,13 @@ export function createCloudflareCmsStorage(env: Env): CmsStorageAdapter {
       return firestoreListCollection(collectionPath, env, limit);
     },
     async addAuditLog(entry: CmsAuditEntry) {
-      const auditId = `audit_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      await firestoreSetDoc(`audit_logs/${auditId}`, entry, env, false);
+      const { auditId, ...docBody } = entry;
+      if (auditId && /^[A-Za-z0-9_-]{1,160}$/.test(auditId)) {
+        await firestoreCreateDocIfAbsent(`audit_logs/${auditId}`, docBody, env);
+        return;
+      }
+      const fallbackId = `audit_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+      await firestoreSetDoc(`audit_logs/${fallbackId}`, docBody, env, false);
     },
   };
 }

@@ -178,7 +178,21 @@ export function createFirebaseAdminCmsAdapter(): CmsStorageAdapter | null {
       return snap.docs.map((d) => ({ id: d.id, ...(d.data() || {}) }));
     },
     async addAuditLog(entry: CmsAuditEntry) {
-      await firestore.collection("audit_logs").add(entry);
+      const { auditId, ...docBody } = entry;
+      if (auditId && /^[A-Za-z0-9_-]{1,160}$/.test(auditId)) {
+        try {
+          await firestore.doc(`audit_logs/${auditId}`).create(docBody);
+        } catch (err: any) {
+          const code = Number(err?.code);
+          const msg = String(err?.message || "");
+          if (code === 6 || msg.includes("ALREADY_EXISTS") || msg.includes("already exists")) {
+            return;
+          }
+          throw err;
+        }
+        return;
+      }
+      await firestore.collection("audit_logs").add(docBody);
     },
   };
 }

@@ -3,6 +3,7 @@ import { handleAdminFirestoreError, requireWebmasterAuth } from "./_admin-common
 import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "./_cms-cf";
 import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
 import {
+  HELP_ARTICLE_BULK_CHUNK_SIZE,
   handleAdminCreateHelpArticle,
   handleAdminDeleteHelpArticle,
   handleAdminListHelpArticles,
@@ -71,7 +72,8 @@ async function handlePutPatch(context: { request: Request; env: Env }): Promise<
       await handleAdminUpdateHelpArticle(
         createCloudflareCmsStorage(context.env),
         { uid: auth.uid || "webmaster", email: resolveWebmasterActorEmail(auth.email) },
-        body
+        body,
+        { maxBulkIds: HELP_ARTICLE_BULK_CHUNK_SIZE }
       ),
       context.request,
       context.env

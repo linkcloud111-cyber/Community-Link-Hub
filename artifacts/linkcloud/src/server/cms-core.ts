@@ -46,6 +46,7 @@ export interface CmsAuthActor {
 }
 
 export interface CmsAuditEntry {
+  auditId?: string;
   action: string;
   details: string;
   adminEmail: string;
@@ -2240,12 +2241,397 @@ export async function handleAdminCreateHelpArticle(
   };
 }
 
+export const HELP_ARTICLE_BULK_MAX_IDS = 100;
+export const HELP_ARTICLE_BULK_CHUNK_SIZE = 10;
+const HELP_ARTICLE_ID_RE = /^[A-Za-z0-9_-]{1,128}$/;
+const HELP_BULK_IDEMPOTENCY_KEY_RE = /^[A-Za-z0-9_-]{1,48}$/;
+export type HelpArticleBulkAction = "publish" | "unpublish" | "enable" | "disable";
+
+const HELP_ARTICLE_BULK_ACTIONS: readonly HelpArticleBulkAction[] = [
+  "publish",
+  "unpublish",
+  "enable",
+  "disable",
+] as const;
+
+export interface HandleAdminUpdateHelpArticleOptions {
+  /** Overrides max unique IDs accepted in a single invocation (e.g. 10 on Cloudflare Workers Free tier). */
+  maxBulkIds?: number;
+}
+
+function buildDeterministicHelpBulkAuditId(
+  action: HelpArticleBulkAction,
+  articleId: string,
+  idempotencyKey: string
+): string {
+  return `help_bulk_${action}_${articleId}_${idempotencyKey}`.slice(0, 160);
+}
+
 export async function handleAdminUpdateHelpArticle(
   storage: CmsStorageAdapter,
   actor: CmsAuthActor,
-  body: any
+  body: any,
+  options?: HandleAdminUpdateHelpArticleOptions
 ): Promise<CmsHandlerResponse> {
   const nowIso = new Date().toISOString();
+
+  // Batch status/enable support: { bulkAction: { ids, action, idempotencyKey?, retryAuditOnly? } }
+  // Independent semantics: "publish" & "unpublish" NEVER alter "enabled";
+  // "enable" & "disable" NEVER alter "status".
+  if (body?.bulkAction !== undefined) {
+    if (!actor || typeof actor.uid !== "string" || !actor.uid.trim()) {
+      return {
+        status: 403,
+        body: { success: false, error: "Forbidden: authenticated Webmaster actor required." },
+      };
+    }
+    if (
+      !body.bulkAction ||
+      typeof body.bulkAction !== "object" ||
+      Array.isArray(body.bulkAction)
+    ) {
+      return {
+        status: 400,
+        body: { success: false, error: "Invalid bulkAction payload." },
+      };
+    }
+
+    const rawAction =
+      typeof body.bulkAction.action === "string"
+        ? body.bulkAction.action.trim().toLowerCase()
+        : "";
+    if (!HELP_ARTICLE_BULK_ACTIONS.includes(rawAction as HelpArticleBulkAction)) {
+      return {
+        status: 400,
+        body: {
+          success: false,
+          error: "Invalid bulk action. Allowed: publish, unpublish, enable, disable.",
+        },
+      };
+    }
+    const action = rawAction as HelpArticleBulkAction;
+
+    const rawIdemKey =
+      typeof body.bulkAction.idempotencyKey === "string"
+        ? body.bulkAction.idempotencyKey.trim()
+        : "";
+    if (rawIdemKey && !HELP_BULK_IDEMPOTENCY_KEY_RE.test(rawIdemKey)) {
+      return {
+        status: 400,
+        body: { success: false, error: "Invalid idempotencyKey format." },
+      };
+    }
+    const idempotencyKey = rawIdemKey || "";
+    const retryAuditOnly = body.bulkAction.retryAuditOnly === true;
+    if (retryAuditOnly && !idempotencyKey) {
+      return {
+        status: 400,
+        body: {
+          success: false,
+          error: "idempotencyKey is required when retrying audit logs.",
+        },
+      };
+    }
+
+    if (!Array.isArray(body.bulkAction.ids) || body.bulkAction.ids.length === 0) {
+      return {
+        status: 400,
+        body: { success: false, error: "Select at least one Help Center article." },
+      };
+    }
+
+    const uniqueIds: string[] = [];
+    const seen = new Set<string>();
+    const invalidIds: string[] = [];
+    for (const raw of body.bulkAction.ids) {
+      if (typeof raw !== "string") {
+        invalidIds.push(String(raw ?? ""));
+        continue;
+      }
+      const trimmed = raw.trim();
+      if (!trimmed || !HELP_ARTICLE_ID_RE.test(trimmed)) {
+        invalidIds.push(trimmed.slice(0, 64));
+        continue;
+      }
+      if (!seen.has(trimmed)) {
+        seen.add(trimmed);
+        uniqueIds.push(trimmed);
+      }
+    }
+
+    if (invalidIds.length > 0) {
+      return {
+        status: 400,
+        body: {
+          success: false,
+          error: "One or more Help Center article IDs are invalid.",
+          invalidCount: invalidIds.length,
+        },
+      };
+    }
+
+    if (uniqueIds.length === 0) {
+      return {
+        status: 400,
+        body: { success: false, error: "Select at least one valid Help Center article." },
+      };
+    }
+
+    const requestedMax =
+      typeof options?.maxBulkIds === "number" &&
+      Number.isInteger(options.maxBulkIds) &&
+      options.maxBulkIds > 0
+        ? Math.min(options.maxBulkIds, HELP_ARTICLE_BULK_MAX_IDS)
+        : HELP_ARTICLE_BULK_MAX_IDS;
+
+    if (uniqueIds.length > requestedMax) {
+      return {
+        status: 400,
+        body: {
+          success: false,
+          error: `Maximum ${requestedMax} unique articles allowed per request invocation.`,
+          maxBulkIds: requestedMax,
+        },
+      };
+    }
+
+    const auditActionLabel =
+      action === "publish"
+        ? "Help Article Published"
+        : action === "unpublish"
+        ? "Help Article Returned to Draft"
+        : action === "enable"
+        ? "Help Article Enabled"
+        : "Help Article Disabled";
+
+    const updatedIds: string[] = [];
+    const unchangedIds: string[] = [];
+    const skippedIds: string[] = [];
+    const failedIds: string[] = [];
+    const auditFailedIds: string[] = [];
+    const auditRecoveredIds: string[] = [];
+    const errors: Array<{ id: string; stage: "read" | "write" | "audit"; error: string }> = [];
+
+    for (const id of uniqueIds) {
+      let existing: Record<string, any> | null;
+      try {
+        existing = await storage.getDoc(`help_articles/${id}`);
+      } catch (err: any) {
+        failedIds.push(id);
+        errors.push({
+          id,
+          stage: "read",
+          error: err?.message ? String(err.message).slice(0, 160) : "Failed to read article.",
+        });
+        continue;
+      }
+
+      if (!existing) {
+        skippedIds.push(id);
+        continue;
+      }
+
+      const prevEnabled = existing.enabled !== false;
+      const prevStatus = existing.status === "draft" ? "draft" : "published";
+      const safeTitle = String(existing.title || id).slice(0, 80);
+      const safeAudience =
+        existing.audience === "member" || existing.audience === "webmaster"
+          ? existing.audience
+          : "public";
+      const safeLang =
+        existing.language === "hi" || existing.language === "bilingual"
+          ? existing.language
+          : "en";
+
+      // Retry-audit-only mode: NEVER re-writes the article document.
+      // Writes only the deterministic audit entry (create-if-absent) to prevent duplicates.
+      if (retryAuditOnly) {
+        const expectedMatches =
+          (action === "publish" && prevStatus === "published") ||
+          (action === "unpublish" && prevStatus === "draft") ||
+          (action === "enable" && prevEnabled) ||
+          (action === "disable" && !prevEnabled);
+        if (!expectedMatches) {
+          skippedIds.push(id);
+          continue;
+        }
+        const auditId = buildDeterministicHelpBulkAuditId(action, id, idempotencyKey);
+        try {
+          await storage.addAuditLog({
+            auditId,
+            action: auditActionLabel,
+            details: `[Bulk: ${action}] ${auditActionLabel} "${safeTitle}" [${id}] (status: ${prevStatus}, enabled: ${prevEnabled}, audience: ${safeAudience}, language: ${safeLang})`,
+            adminEmail: actor.email,
+            adminUid: actor.uid,
+            actorEmail: actor.email,
+            actorUid: actor.uid,
+            target: `help_articles/${id}`,
+            outcome: "success",
+            createdAt: nowIso,
+            timestamp: nowIso,
+          });
+          auditRecoveredIds.push(id);
+        } catch (err: any) {
+          auditFailedIds.push(id);
+          errors.push({
+            id,
+            stage: "audit",
+            error: err?.message
+              ? String(err.message).slice(0, 160)
+              : "Article already updated, but audit log retry failed.",
+          });
+        }
+        continue;
+      }
+
+      let patch: Record<string, any> | null = null;
+      let nextEnabled = prevEnabled;
+      let nextStatus = prevStatus;
+
+      if (action === "publish") {
+        if (prevStatus === "published") {
+          unchangedIds.push(id);
+          continue;
+        }
+        patch = { status: "published" };
+        nextStatus = "published";
+      } else if (action === "unpublish") {
+        if (prevStatus === "draft") {
+          unchangedIds.push(id);
+          continue;
+        }
+        patch = { status: "draft" };
+        nextStatus = "draft";
+      } else if (action === "enable") {
+        if (prevEnabled) {
+          unchangedIds.push(id);
+          continue;
+        }
+        patch = { enabled: true };
+        nextEnabled = true;
+      } else {
+        if (!prevEnabled) {
+          unchangedIds.push(id);
+          continue;
+        }
+        patch = { enabled: false };
+        nextEnabled = false;
+      }
+
+      // Merge strictly the single target field + server-side update metadata.
+      // Preserves all content, audience, language, seedKey, seedVersion, createdAt/By, restoredAt/By.
+      try {
+        await storage.setDoc(
+          `help_articles/${id}`,
+          {
+            ...patch,
+            updatedAt: nowIso,
+            updatedBy: actor.uid,
+          },
+          true
+        );
+      } catch (err: any) {
+        failedIds.push(id);
+        errors.push({
+          id,
+          stage: "write",
+          error: err?.message ? String(err.message).slice(0, 160) : "Failed to update article.",
+        });
+        continue;
+      }
+
+      updatedIds.push(id);
+
+      const deterministicAuditId = idempotencyKey
+        ? buildDeterministicHelpBulkAuditId(action, id, idempotencyKey)
+        : undefined;
+      try {
+        await storage.addAuditLog({
+          ...(deterministicAuditId ? { auditId: deterministicAuditId } : {}),
+          action: auditActionLabel,
+          details: `[Bulk: ${action}] ${auditActionLabel} "${safeTitle}" [${id}] (status: ${nextStatus}, enabled: ${nextEnabled}, audience: ${safeAudience}, language: ${safeLang})`,
+          adminEmail: actor.email,
+          adminUid: actor.uid,
+          actorEmail: actor.email,
+          actorUid: actor.uid,
+          target: `help_articles/${id}`,
+          outcome: "success",
+          createdAt: nowIso,
+          timestamp: nowIso,
+        });
+      } catch (err: any) {
+        auditFailedIds.push(id);
+        errors.push({
+          id,
+          stage: "audit",
+          error: err?.message
+            ? String(err.message).slice(0, 160)
+            : "Article updated, but audit log write failed.",
+        });
+      }
+    }
+
+    const hasUpdateFailures = failedIds.length > 0;
+    const hasAuditFailures = auditFailedIds.length > 0;
+    const hasAnyIssues = hasUpdateFailures || hasAuditFailures;
+    const allFailed =
+      hasUpdateFailures &&
+      updatedIds.length === 0 &&
+      unchangedIds.length === 0 &&
+      skippedIds.length === 0 &&
+      auditRecoveredIds.length === 0;
+    const status = allFailed ? 500 : hasAnyIssues ? 207 : 200;
+
+    const messageParts: string[] = [];
+    if (retryAuditOnly) {
+      messageParts.push(`${auditRecoveredIds.length} audit log(s) recovered`);
+      if (skippedIds.length > 0) messageParts.push(`${skippedIds.length} skipped`);
+      if (auditFailedIds.length > 0) {
+        messageParts.push(`${auditFailedIds.length} audit log(s) still failed`);
+      }
+      if (failedIds.length > 0) messageParts.push(`${failedIds.length} failed to read`);
+    } else {
+      if (hasAuditFailures) {
+        const cleanUpdated = Math.max(0, updatedIds.length - auditFailedIds.length);
+        if (cleanUpdated > 0) messageParts.push(`${cleanUpdated} updated`);
+        messageParts.push(
+          `${auditFailedIds.length} updated but audit logging failed`
+        );
+      } else {
+        messageParts.push(`${updatedIds.length} updated`);
+      }
+      if (unchangedIds.length > 0) messageParts.push(`${unchangedIds.length} unchanged`);
+      if (skippedIds.length > 0) messageParts.push(`${skippedIds.length} missing`);
+      if (failedIds.length > 0) messageParts.push(`${failedIds.length} failed`);
+    }
+
+    return {
+      status,
+      body: {
+        success: !hasAnyIssues,
+        partialFailure: hasAnyIssues && !allFailed,
+        auditWarning: hasAuditFailures,
+        retryAuditOnly,
+        ...(idempotencyKey ? { idempotencyKey } : {}),
+        action,
+        requestedCount: uniqueIds.length,
+        updatedCount: updatedIds.length,
+        unchangedCount: unchangedIds.length,
+        skippedCount: skippedIds.length,
+        failedCount: failedIds.length,
+        auditFailedCount: auditFailedIds.length,
+        auditRecoveredCount: auditRecoveredIds.length,
+        updatedIds,
+        unchangedIds,
+        skippedIds,
+        failedIds,
+        auditFailedIds,
+        ...(retryAuditOnly ? { auditRecoveredIds } : {}),
+        ...(errors.length > 0 ? { errors } : {}),
+        message: messageParts.join(", ") + ".",
+      },
+    };
+  }
 
   if (Array.isArray(body?.reorder)) {
     const updates = body.reorder.filter(
