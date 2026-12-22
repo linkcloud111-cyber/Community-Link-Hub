@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from "react";
+import { useLocation } from "wouter";
 import {
   getContactMessages,
   updateContactMessage,
@@ -129,7 +130,15 @@ function formatComplaintTimestamp(ts: any): string {
 }
 
 export default function AdminContacts() {
-  const [activeTab, setActiveTab] = useState<"contacts" | "complaints">("contacts");
+  const [location] = useLocation();
+  const resolveTabFromPath = (path: string): "contacts" | "complaints" =>
+    path.includes("/complaints") || path.includes("/grievances") ? "complaints" : "contacts";
+  const [activeTab, setActiveTab] = useState<"contacts" | "complaints">(() =>
+    resolveTabFromPath(location)
+  );
+  useEffect(() => {
+    setActiveTab(resolveTabFromPath(location));
+  }, [location]);
   const [messages, setMessages] = useState<ContactMessage[]>([]);
   const [complaints, setComplaints] = useState<Complaint[]>([]);
   const [loading, setLoading] = useState(true);

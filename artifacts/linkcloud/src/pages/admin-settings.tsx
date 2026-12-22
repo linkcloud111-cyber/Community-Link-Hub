@@ -293,7 +293,8 @@ export default function AdminSettings() {
       const p = window.location.pathname;
       if (
         p.includes("/webmaster/security") ||
-        p.includes("/webmaster/change-password")
+        p.includes("/webmaster/change-password") ||
+        p.includes("/admin/security")
       )
         return "security";
       if (p.includes("/webmaster/announcements")) return "announcements";

@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import { useFreshList } from "@/hooks/useFreshList";
 import { ListFreshnessBar } from "@/components/ListFreshnessBar";
 import {
@@ -60,7 +60,15 @@ const REPORT_EMPTY_COPY: Record<ReportFilter, string> = {
 };
 
 export default function AdminReports() {
-  const [tab, setTab] = useState<"reports" | "linkHealth">("reports");
+  const [location] = useLocation();
+  const resolveTabFromPath = (path: string): "reports" | "linkHealth" =>
+    path.includes("/links") ? "linkHealth" : "reports";
+  const [tab, setTab] = useState<"reports" | "linkHealth">(() =>
+    resolveTabFromPath(location)
+  );
+  useEffect(() => {
+    setTab(resolveTabFromPath(location));
+  }, [location]);
   const [reports, setReports] = useState<Report[]>([]);
   const [groups, setGroups] = useState<Group[]>([]);
   const [loading, setLoading] = useState(true);

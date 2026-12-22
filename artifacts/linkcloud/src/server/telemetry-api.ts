@@ -2,6 +2,11 @@ import type { IncomingMessage, ServerResponse } from "http";
 import { FieldValue, getFirestore } from "firebase-admin/firestore";
 import { getFirebaseAdminApp } from "./admin-api";
 import { buildCorsHeaders } from "../lib/cors-config";
+import {
+  TURNSTILE_DIAGNOSTICS_DOC_PATH,
+  buildNextTurnstileDiagnosticsDoc,
+  turnstileWidgetErrorOutcomeKey,
+} from "../lib/submission-availability";
 
 // ─── Rate Limiting & Abuse Prevention ─────────────────────────────────────────
 
@@ -12,6 +17,7 @@ interface RateLimitBucket {
 
 const visitorIpLimiter = new Map<string, RateLimitBucket>();
 const searchIpLimiter = new Map<string, RateLimitBucket>();
+const turnstileErrorIpLimiter = new Map<string, RateLimitBucket>();
 
 function checkRateLimit(
   map: Map<string, RateLimitBucket>,
@@ -43,6 +49,9 @@ setInterval(() => {
   }
   for (const [ip, bucket] of searchIpLimiter.entries()) {
     if (now > bucket.resetAt) searchIpLimiter.delete(ip);
+  }
+  for (const [ip, bucket] of turnstileErrorIpLimiter.entries()) {
+    if (now > bucket.resetAt) turnstileErrorIpLimiter.delete(ip);
   }
 }, 10 * 60 * 1000).unref?.();
 
@@ -253,5 +262,96 @@ export async function handleTelemetrySearchQuery(
       { error: isTransient ? "Telemetry service temporarily busy" : "Failed to record search telemetry" },
       isTransient ? 503 : 500
     );
+  }
+}
+
+/**
+ * Node dev-server parity for POST /api/telemetry/turnstile-error.
+ * Accepts ONLY `{ code: <allowlisted numeric Turnstile widget code> }`.
+ */
+export async function handleTelemetryTurnstileError(
+  req: IncomingMessage,
+  res: ServerResponse
+): Promise<void> {
+  if (req.method === "OPTIONS") {
+    return sendJson(res, { ok: true }, 204, req);
+  }
+  if (req.method !== "POST") {
+    return sendJson(res, { error: "Method Not Allowed" }, 405, req);
+  }
+  res.setHeader("Cache-Control", "no-store");
+
+  const clientIp = getClientIp(req);
+  if (!checkRateLimit(turnstileErrorIpLimiter, clientIp, 10, 60 * 1000)) {
+    return sendJson(res, { error: "Too many error reports. Please wait." }, 429, req);
+  }
+
+  const MAX_BODY_BYTES = 256;
+  const contentLength = Number(req.headers["content-length"] || "0");
+  if (contentLength > MAX_BODY_BYTES) {
+    return sendJson(res, { error: "Payload too large." }, 413, req);
+  }
+
+  const rawText = await new Promise<string>((resolve) => {
+    let acc = "";
+    let exceeded = false;
+    req.on("data", (chunk) => {
+      acc += chunk;
+      if (acc.length > MAX_BODY_BYTES) {
+        exceeded = true;
+        req.destroy();
+        resolve("");
+      }
+    });
+    req.on("end", () => resolve(exceeded ? "" : acc));
+    req.on("error", () => resolve(""));
+  });
+
+  if (!rawText || rawText.length > MAX_BODY_BYTES) {
+    return sendJson(res, { error: "Invalid or oversized payload." }, 400, req);
+  }
+
+  let body: any = null;
+  try {
+    body = JSON.parse(rawText);
+  } catch {
+    return sendJson(res, { error: "Invalid JSON payload." }, 400, req);
+  }
+
+  if (!body || typeof body !== "object" || Array.isArray(body)) {
+    return sendJson(res, { error: "Invalid JSON payload." }, 400, req);
+  }
+
+  for (const key of Object.keys(body)) {
+    if (key !== "code") {
+      return sendJson(res, { error: "Only numeric Turnstile error code is accepted." }, 400, req);
+    }
+  }
+
+  const outcomeKey = turnstileWidgetErrorOutcomeKey(body.code);
+  if (!outcomeKey) {
+    return sendJson(
+      res,
+      { error: "Error code is not an allowlisted numeric Turnstile widget code." },
+      400,
+      req
+    );
+  }
+
+  const adminApp = getFirebaseAdminApp();
+  if (!adminApp) {
+    return sendJson(res, { success: true, recorded: outcomeKey, mode: "unconfigured" }, 200, req);
+  }
+
+  try {
+    const firestore = getFirestore(adminApp);
+    const ref = firestore.doc(TURNSTILE_DIAGNOSTICS_DOC_PATH);
+    const snap = await ref.get().catch(() => null);
+    const existing = snap?.exists ? snap.data() : null;
+    const nextDoc = buildNextTurnstileDiagnosticsDoc(existing, outcomeKey, Date.now());
+    await ref.set(nextDoc, { merge: false });
+    return sendJson(res, { success: true, recorded: outcomeKey }, 200, req);
+  } catch {
+    return sendJson(res, { error: "Diagnostics counter temporarily unavailable." }, 503, req);
   }
 }

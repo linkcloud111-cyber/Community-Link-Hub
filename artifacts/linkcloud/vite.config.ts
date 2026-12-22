@@ -182,6 +182,7 @@ function adminApiPlugin(): Plugin {
             handleComplaintSubmitRequest: groupsMod.handleComplaintSubmitRequest,
             handleTelemetryVisitorHit: telemetryMod.handleTelemetryVisitorHit,
             handleTelemetrySearchQuery: telemetryMod.handleTelemetrySearchQuery,
+            handleTelemetryTurnstileError: telemetryMod.handleTelemetryTurnstileError,
             handlePublicCmsPagesGetRequest: cmsMod.handlePublicCmsPagesGetRequest,
             handlePublicFaqsGetRequest: cmsMod.handlePublicFaqsGetRequest,
             handlePublicHelpArticlesGetRequest: cmsMod.handlePublicHelpArticlesGetRequest,
@@ -490,6 +491,9 @@ function adminApiPlugin(): Plugin {
             }
             if (url === '/api/telemetry/search-query') {
               return h.handleTelemetrySearchQuery(req, res);
+            }
+            if (url === '/api/telemetry/turnstile-error') {
+              return h.handleTelemetryTurnstileError(req, res);
             }
             return next();
           })

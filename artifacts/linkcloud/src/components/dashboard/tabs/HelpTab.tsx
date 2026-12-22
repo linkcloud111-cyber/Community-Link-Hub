@@ -12,17 +12,22 @@ interface HelpTabProps {
 export function HelpTab({ onNavigate }: HelpTabProps) {
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
 
   useEffect(() => {
     let active = true;
     setLoading(true);
+    setLoadError(null);
     fetchPublicFaqs()
       .then((items) => {
         if (!active) return;
         setFaqs(items.filter((f) => f.enabled !== false && f.status !== "draft"));
       })
       .catch(() => {
-        if (active) setFaqs([]);
+        if (!active) return;
+        setFaqs([]);
+        setLoadError("Unable to load FAQs right now. Please check your connection and retry.");
       })
       .finally(() => {
         if (active) setLoading(false);
@@ -30,7 +35,7 @@ export function HelpTab({ onNavigate }: HelpTabProps) {
     return () => {
       active = false;
     };
-  }, []);
+  }, [reloadTick]);
 
   return (
     <div className="space-y-6">
@@ -73,6 +78,20 @@ export function HelpTab({ onNavigate }: HelpTabProps) {
           <div className="py-8 flex flex-col items-center gap-2 text-slate-500 dark:text-slate-400">
             <Loader2 className="w-5 h-5 animate-spin text-purple-600" />
             <span className="text-xs">Loading live FAQs...</span>
+          </div>
+        ) : loadError ? (
+          <div
+            role="alert"
+            className="p-6 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-800/50 text-center space-y-2.5"
+          >
+            <p className="text-xs font-semibold text-rose-700 dark:text-rose-300">{loadError}</p>
+            <button
+              type="button"
+              onClick={() => setReloadTick((n) => n + 1)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-rose-600 text-white text-xs font-semibold hover:bg-rose-700 transition cursor-pointer"
+            >
+              Retry
+            </button>
           </div>
         ) : faqs.length === 0 ? (
           <div className="p-6 rounded-xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-700/60 text-center space-y-1.5">

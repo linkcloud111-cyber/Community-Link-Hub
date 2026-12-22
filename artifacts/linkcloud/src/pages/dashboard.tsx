@@ -327,20 +327,29 @@ export default function Dashboard() {
   };
 
   // Submit Grievance
-  const handleSubmitComplaint = async (type: string, subject: string, description: string) => {
+  const handleSubmitComplaint = async (payload: {
+    category: string;
+    subject: string;
+    description: string;
+    listingRef?: string;
+    evidenceLinks?: string[];
+  }) => {
     if (!user) return;
     if (settings?.complaintSystemEnabled === false) {
       throw new Error("The grievance & complaint portal is currently paused by the webmaster.");
     }
-    if (description.trim().length < 20) {
+    if (payload.description.trim().length < 20) {
       throw new Error("Detailed description must be at least 20 characters long.");
     }
     await createComplaint({
       name: profile?.displayName || user?.displayName || "User",
       email: profile?.email || user?.email || "",
       phone: profile?.phone || "",
-      subject: `[${type}] ${subject}`,
-      message: description,
+      category: payload.category,
+      listingRef: payload.listingRef || "",
+      evidenceLinks: payload.evidenceLinks || [],
+      subject: payload.subject.trim(),
+      message: payload.description.trim(),
     });
     toast.success("Grievance report submitted successfully!");
     if (user?.email) {
