@@ -130,6 +130,7 @@ export default function CmsPageEditorModal({
   const [subTab, setSubTab] = useState<EditorSubTab>("content");
   useScrollLock(Boolean(open && overview));
   const [previewDevice, setPreviewDevice] = useState<"desktop" | "mobile">("desktop");
+  const [previewLang, setPreviewLang] = useState<"en" | "hi">("en");
   const [form, setForm] = useState<CmsPageDocument | null>(null);
   const [saving, setSaving] = useState(false);
   const [publishing, setPublishing] = useState(false);
@@ -141,6 +142,7 @@ export default function CmsPageEditorModal({
     | { type: "unpublish" }
     | { type: "delete"; isPublished: boolean }
     | { type: "restore"; version: CmsVersionRecord }
+    | { type: "load_clean_template" }
     | null
   >(null);
 
@@ -180,6 +182,49 @@ export default function CmsPageEditorModal({
     requireSubstantiveBlocks: false,
   });
   const claimWarnings = detectUnverifiedClaims(form);
+  const publishedWarnings = Array.isArray(overview.publishedWarnings)
+    ? overview.publishedWarnings
+    : [];
+  const hasHindiPreview = Boolean(Array.isArray(form.blocksHi) && form.blocksHi.length > 0);
+
+  const handleLoadCleanTemplate = () => {
+    const cleanEmail =
+      supportEmail.trim() && !/linkcloud\.in|@example\.(com|org|net)/i.test(supportEmail)
+        ? supportEmail.trim()
+        : "";
+    const tpl = buildDefaultCmsSeedTemplate(overview.slug, cleanEmail);
+    setForm((prev) => {
+      if (!prev) return tpl;
+      return {
+        ...tpl,
+        version: prev.version,
+        createdAt: prev.createdAt,
+        lastPublishedAt: prev.lastPublishedAt,
+        lastPublishedByUid: prev.lastPublishedByUid,
+        lastPublishedByEmail: prev.lastPublishedByEmail,
+        enabled: prev.enabled !== false,
+        publicVisible: prev.publicVisible !== false,
+        footerVisible: prev.footerVisible !== false,
+        navVisible: Boolean(prev.navVisible),
+        displayOrder: Number.isFinite(Number(prev.displayOrder))
+          ? Number(prev.displayOrder)
+          : CMS_PAGE_DEFAULT_ORDER[overview.slug],
+        seo: {
+          ...tpl.seo,
+          canonicalUrl: prev.seo?.canonicalUrl || tpl.seo.canonicalUrl,
+          ogImage: prev.seo?.ogImage,
+        },
+        // Safety: always require explicit owner review & never set fake effective date
+        reviewStatus: "owner_review_required",
+        effectiveDate: null,
+      };
+    });
+    setConfirmAction(null);
+    setSubTab("content");
+    toast.info(
+      "Clean EN/HI starter template loaded into the editor draft. Review carefully, verify contact details, then Save Draft. Live page is unchanged until you explicitly publish."
+    );
+  };
 
   const reloadVersions = async () => {
     setLoadingVersions(true);
@@ -431,10 +476,24 @@ export default function CmsPageEditorModal({
               <span>{liveValidation.error}</span>
             </div>
           )}
+          {form.isLegalPage && publishedWarnings.length > 0 && (
+            <div className="p-3 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-xs text-rose-700 dark:text-rose-300 space-y-1">
+              <p className="font-bold flex items-center gap-1.5">
+                <AlertTriangle className="w-4 h-4 shrink-0" />
+                Currently Live Published Copy (v{overview.published?.version}) Warnings
+              </p>
+              {publishedWarnings.map((w, idx) => (
+                <p key={idx}>• {w}</p>
+              ))}
+              <p className="text-[11px] opacity-90 pt-0.5">
+                These warnings reflect the currently published Firestore document. Saving a draft will NOT change the live page until you explicitly review and publish.
+              </p>
+            </div>
+          )}
           {claimWarnings.length > 0 && (
             <div className="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-600 dark:text-amber-400 space-y-1">
               <p className="font-bold flex items-center gap-1.5">
-                <ShieldAlert className="w-4 h-4 shrink-0" /> Accuracy Review Notice
+                <ShieldAlert className="w-4 h-4 shrink-0" /> Current Editor Draft Accuracy Warnings
               </p>
               {claimWarnings.map((w, idx) => (
                 <p key={idx}>• {w}</p>
@@ -448,8 +507,8 @@ export default function CmsPageEditorModal({
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
                   {!supportEmail.trim()
-                    ? "No active contact email is configured in Contact Settings. Set a monitored email before publishing legal pages."
-                    : `Configured contact email (${supportEmail}) uses an unverified placeholder or inactive legacy domain (linkcloud.in). Replace it before publishing.`}
+                    ? "No active monitored contact email is configured in Contact Settings. Please confirm and enter a real monitored email before approving or publishing legal pages."
+                    : `Configured contact email (${supportEmail}) uses an unverified placeholder or inactive legacy domain (linkcloud.in). Please confirm a real monitored contact email in Contact Settings before publishing.`}
                 </span>
               </div>
             )}
@@ -466,21 +525,30 @@ export default function CmsPageEditorModal({
                     Review status, draft notes, and verification reminders stay strictly inside the Webmaster Dashboard and are stripped from public API responses.
                   </p>
                 </div>
-                <span
-                  className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-md border ${
-                    form.reviewStatus === "approved"
-                      ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setConfirmAction({ type: "load_clean_template" })}
+                    className="px-2.5 py-1 rounded-lg bg-primary/10 text-primary hover:bg-primary/20 border border-primary/25 text-[11px] font-semibold transition"
+                  >
+                    Load Clean Template into Draft
+                  </button>
+                  <span
+                    className={`text-[10px] font-bold uppercase px-2.5 py-0.5 rounded-md border ${
+                      form.reviewStatus === "approved"
+                        ? "bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border-emerald-500/30"
+                        : form.reviewStatus === "reviewed"
+                        ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30"
+                        : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
+                    }`}
+                  >
+                    {form.reviewStatus === "approved"
+                      ? "Owner Approved"
                       : form.reviewStatus === "reviewed"
-                      ? "bg-blue-500/10 text-blue-600 dark:text-blue-400 border-blue-500/30"
-                      : "bg-amber-500/10 text-amber-700 dark:text-amber-300 border-amber-500/30"
-                  }`}
-                >
-                  {form.reviewStatus === "approved"
-                    ? "Owner Approved"
-                    : form.reviewStatus === "reviewed"
-                    ? "Reviewed"
-                    : "Owner Review Required"}
-                </span>
+                      ? "Reviewed"
+                      : "Owner Review Required"}
+                  </span>
+                </div>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
@@ -1087,50 +1155,91 @@ export default function CmsPageEditorModal({
 
           {subTab === "preview" && (
             <div className="space-y-4">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-xs font-bold text-muted-foreground uppercase tracking-wider">
                   Safe JSX Render Preview (Zero HTML Execution)
                 </span>
-                <div className="flex items-center gap-1 bg-muted p-1 rounded-xl border border-border text-xs">
-                  <button
-                    type="button"
-                    onClick={() => setPreviewDevice("desktop")}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium ${
-                      previewDevice === "desktop" ? "bg-card shadow-sm" : "text-muted-foreground"
-                    }`}
-                  >
-                    <Monitor className="w-3.5 h-3.5" /> Desktop
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewDevice("mobile")}
-                    className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium ${
-                      previewDevice === "mobile" ? "bg-card shadow-sm" : "text-muted-foreground"
-                    }`}
-                  >
-                    <Smartphone className="w-3.5 h-3.5" /> Mobile (375px)
-                  </button>
+                <div className="flex flex-wrap items-center gap-2">
+                  <div className="flex items-center gap-1 bg-muted p-1 rounded-xl border border-border text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewLang("en")}
+                      className={`px-2.5 py-1 rounded-lg font-medium ${
+                        previewLang === "en" ? "bg-card shadow-sm" : "text-muted-foreground"
+                      }`}
+                    >
+                      English
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewLang("hi")}
+                      className={`px-2.5 py-1 rounded-lg font-medium ${
+                        previewLang === "hi" ? "bg-card shadow-sm" : "text-muted-foreground"
+                      }`}
+                    >
+                      हिन्दी
+                    </button>
+                  </div>
+                  <div className="flex items-center gap-1 bg-muted p-1 rounded-xl border border-border text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setPreviewDevice("desktop")}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium ${
+                        previewDevice === "desktop" ? "bg-card shadow-sm" : "text-muted-foreground"
+                      }`}
+                    >
+                      <Monitor className="w-3.5 h-3.5" /> Desktop
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setPreviewDevice("mobile")}
+                      className={`flex items-center gap-1 px-2.5 py-1 rounded-lg font-medium ${
+                        previewDevice === "mobile" ? "bg-card shadow-sm" : "text-muted-foreground"
+                      }`}
+                    >
+                      <Smartphone className="w-3.5 h-3.5" /> Mobile (375px)
+                    </button>
+                  </div>
                 </div>
               </div>
 
-              <div
-                className={`mx-auto rounded-3xl border border-border bg-background p-6 sm:p-8 space-y-6 transition-all ${
-                  previewDevice === "mobile" ? "max-w-[375px] shadow-xl" : "w-full"
-                }`}
-              >
-                <div className="space-y-2 border-b border-border pb-4">
-                  {form.subtitle && (
-                    <span className="inline-block px-3 py-1 rounded-md bg-primary/10 text-primary text-[10px] font-bold uppercase tracking-wider">
-                      {form.subtitle}
-                    </span>
-                  )}
-                  <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                    {form.title}
-                  </h1>
-                  <p className="text-xs sm:text-sm text-muted-foreground">{form.description}</p>
+              {previewLang === "hi" && !hasHindiPreview ? (
+                <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300">
+                  No Hindi (Devanagari) translation blocks exist on this draft yet. Load the clean starter template into draft (legal pages) to include bilingual EN + HI copy.
                 </div>
-                <CmsBlockRenderer blocks={form.blocks} />
-              </div>
+              ) : (
+                <div
+                  lang={previewLang === "hi" && hasHindiPreview ? "hi" : "en"}
+                  className={`mx-auto rounded-3xl border border-border bg-background p-6 sm:p-8 space-y-6 transition-all ${
+                    previewDevice === "mobile" ? "max-w-[375px] shadow-xl" : "w-full"
+                  }`}
+                >
+                  <div className="space-y-2 border-b border-border pb-4">
+                    {(previewLang === "hi" && hasHindiPreview ? form.subtitleHi : form.subtitle) && (
+                      <span className="inline-block px-3 py-1 rounded-md bg-primary/10 text-primary text-[10px] font-bold uppercase tracking-wider">
+                        {previewLang === "hi" && hasHindiPreview ? form.subtitleHi : form.subtitle}
+                      </span>
+                    )}
+                    <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                      {previewLang === "hi" && hasHindiPreview && form.titleHi
+                        ? form.titleHi
+                        : form.title}
+                    </h1>
+                    <p className="text-xs sm:text-sm text-muted-foreground">
+                      {previewLang === "hi" && hasHindiPreview && form.descriptionHi
+                        ? form.descriptionHi
+                        : form.description}
+                    </p>
+                  </div>
+                  <CmsBlockRenderer
+                    blocks={
+                      previewLang === "hi" && hasHindiPreview && form.blocksHi
+                        ? form.blocksHi
+                        : form.blocks
+                    }
+                  />
+                </div>
+              )}
             </div>
           )}
 
@@ -1363,6 +1472,15 @@ export default function CmsPageEditorModal({
             void executeRestore(confirmAction.version);
           }
         }}
+      />
+
+      <ConfirmDialog
+        open={confirmAction?.type === "load_clean_template"}
+        onOpenChange={(o) => !o && setConfirmAction(null)}
+        title={`Load Clean Starter Copy into Draft (${overview.route})?`}
+        description="This replaces only the unsaved editor fields with the clean bilingual (English + Hindi) starter template and resets review status to 'Owner Review Required' with no effective date. Your live published page and revision history are NOT modified until you explicitly Save Draft and Publish."
+        confirmText="Load into Draft"
+        onConfirm={handleLoadCleanTemplate}
       />
     </div>
   );

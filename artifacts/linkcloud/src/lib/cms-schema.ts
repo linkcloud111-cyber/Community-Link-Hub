@@ -447,6 +447,12 @@ export function validateAndNormalizeCmsPageInput(
           ...(typeof b.url === "string" && isSafeCmsUrl(b.url.trim(), true)
             ? { url: b.url.trim() }
             : {}),
+          ...(typeof b.contactEmail === "string"
+            ? { contactEmail: sanitizeCmsText(b.contactEmail, 160) }
+            : {}),
+          ...(typeof b.contactNote === "string"
+            ? { contactNote: sanitizeCmsText(b.contactNote, 600) }
+            : {}),
           ...(Array.isArray(b.items)
             ? { items: b.items.slice(0, 30).map((it: any) => sanitizeCmsText(String(it || ""), 500)).filter(Boolean) }
             : {}),
@@ -502,31 +508,79 @@ export function validateAndNormalizeCmsPageInput(
   };
 }
 
-/**
- * Checks structured blocks for potentially unverified claims (fake office street
- * addresses, unverified telephone numbers, absolute security guarantees, etc.)
- * so Webmasters get an explicit review prompt before publishing.
- */
-export function detectUnverifiedClaims(page: Pick<CmsPageDocument, "blocks" | "description">): string[] {
-  const warnings: string[] = [];
-  const combinedText = [
+type CmsInspectableDoc = Partial<
+  Pick<
+    CmsPageDocument,
+    | "title"
+    | "subtitle"
+    | "description"
+    | "blocks"
+    | "titleHi"
+    | "subtitleHi"
+    | "descriptionHi"
+    | "blocksHi"
+  >
+>;
+
+function collectCmsBlockText(blocks?: CmsSectionBlock[] | null): string[] {
+  if (!Array.isArray(blocks)) return [];
+  return blocks.map((b) =>
+    [
+      b?.heading,
+      b?.text,
+      b?.label,
+      b?.question,
+      b?.answer,
+      b?.contactEmail,
+      b?.contactNote,
+      ...(Array.isArray(b?.items) ? b.items : []),
+      ...(Array.isArray(b?.steps) ? b.steps.map((s) => `${s?.title || ""} ${s?.description || ""}`) : []),
+    ]
+      .filter(Boolean)
+      .join(" ")
+  );
+}
+
+function collectCmsPublicText(page?: CmsInspectableDoc | null): string {
+  if (!page) return "";
+  return [
+    page.title || "",
+    page.subtitle || "",
     page.description || "",
-    ...page.blocks.map((b) =>
-      [
-        b.heading,
-        b.text,
-        b.question,
-        b.answer,
-        b.contactNote,
-        ...(b.items || []),
-        ...(b.steps?.map((s) => `${s.title} ${s.description}`) || []),
-      ]
-        .filter(Boolean)
-        .join(" ")
-    ),
+    ...collectCmsBlockText(page.blocks),
+    page.titleHi || "",
+    page.subtitleHi || "",
+    page.descriptionHi || "",
+    ...collectCmsBlockText(page.blocksHi),
   ]
+    .filter(Boolean)
     .join(" ")
     .toLowerCase();
+}
+
+const INTERNAL_DRAFT_PATTERNS: RegExp[] = [
+  /\bdraft\s+legal\b/i,
+  /\bdraft\s+privacy\s+policy\b/i,
+  /\bdraft\s+disclaimer\b/i,
+  /\bdraft\s+copyright\b/i,
+  /\bdraft\s+terms\b/i,
+  /\brequires?\s+owner\s+review\b/i,
+  /\bowner\s+review\s+required\b/i,
+  /\bnot\s+legal\s+advice\b/i,
+  /\bdraft\s*:/i,
+  /मालिक की समीक्षा आवश्यक/,
+  /ड्राफ्ट\s+(कानूनी|गोपनीयता|अस्वीकरण|कॉपीराइट)/,
+  /कानूनी सलाह नहीं/,
+];
+
+/**
+ * Checks structured blocks across BOTH English and Hindi fields for potentially
+ * unverified claims, legacy domains, placeholder emails, and unresolved internal
+ * draft/owner-review notices so Webmasters get explicit review prompts.
+ */
+export function detectUnverifiedClaims(page: CmsInspectableDoc): string[] {
+  const warnings: string[] = [];
+  const combinedText = collectCmsPublicText(page);
 
   if (/100% secure|unhackable|guaranteed forever|military-grade encryption/.test(combinedText)) {
     warnings.push("Avoid absolute security claims (e.g. '100% secure' or 'military-grade encryption') unless verified.");
@@ -538,13 +592,13 @@ export function detectUnverifiedClaims(page: Pick<CmsPageDocument, "blocks" | "d
     warnings.push("Verify any physical street address against official legal registration records before publishing.");
   }
   if (/linkcloud\.in/.test(combinedText)) {
-    warnings.push("References inactive legacy domain 'linkcloud.in'. Replace with the active domain or remove before publishing.");
+    warnings.push("References inactive legacy domain 'linkcloud.in'. Confirm a real monitored contact email or active domain before publishing.");
   }
   if (/@example\.(com|org|net)/.test(combinedText)) {
     warnings.push("Contains a placeholder email address (@example.*). Replace with a monitored contact email before publishing.");
   }
-  if (/owner review required/.test(combinedText)) {
-    warnings.push("Still contains 'OWNER REVIEW REQUIRED' placeholders. Complete owner/legal review before publishing.");
+  if (hasUnreviewedLegalDraftCopy(page)) {
+    warnings.push("Contains internal draft or 'OWNER REVIEW REQUIRED' text. Remove internal review notices from public copy before publishing.");
   }
 
   return warnings;
@@ -552,27 +606,97 @@ export function detectUnverifiedClaims(page: Pick<CmsPageDocument, "blocks" | "d
 
 /**
  * Detects whether a legal CMS document still contains unreviewed starter
- * draft notice boilerplate so the Webmaster UI flags it honestly.
+ * draft notice boilerplate across English OR Hindi public fields.
  */
 export function hasUnreviewedLegalDraftCopy(
-  page: Pick<CmsPageDocument, "subtitle" | "description" | "blocks"> | null | undefined
+  page: CmsInspectableDoc | null | undefined
 ): boolean {
   if (!page) return false;
-  const combined = [
-    page.subtitle || "",
-    page.description || "",
-    ...(Array.isArray(page.blocks)
-      ? page.blocks.map((b) => `${b.heading || ""} ${b.text || ""}`)
-      : []),
-  ]
-    .join(" ")
-    .toLowerCase();
+  const combined = collectCmsPublicText(page);
+  if (INTERNAL_DRAFT_PATTERNS.some((re) => re.test(combined))) {
+    return true;
+  }
 
+  const shortHeaders = [
+    page.title,
+    page.subtitle,
+    page.description,
+    page.titleHi,
+    page.subtitleHi,
+    page.descriptionHi,
+  ]
+    .filter((v): v is string => typeof v === "string")
+    .map((v) => v.trim().toLowerCase());
+
+  if (shortHeaders.some((h) => h.startsWith("draft "))) {
+    return true;
+  }
+
+  if (Array.isArray(page.blocks)) {
+    if (
+      page.blocks.some((b) =>
+        typeof b?.heading === "string" && b.heading.trim().toLowerCase().startsWith("draft ")
+      )
+    ) {
+      return true;
+    }
+  }
+  if (Array.isArray(page.blocksHi)) {
+    if (
+      page.blocksHi.some((b) =>
+        typeof b?.heading === "string" && b.heading.trim().toLowerCase().startsWith("draft ")
+      )
+    ) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Narrow defensive filter for public rendering: identifies ONLY internal editorial
+ * draft/owner-review `notice` callout blocks so legacy unpublished notices stored
+ * in older Firestore revisions are never exposed to public visitors.
+ * Genuine legal sections, paragraphs, lists, steps, links, and contacts are NEVER hidden.
+ */
+export function isInternalDraftEditorialNoticeBlock(
+  block: CmsSectionBlock | null | undefined
+): boolean {
+  if (!block || block.type !== "notice") return false;
+  const heading = (block.heading || "").trim().toLowerCase();
+  const text = (block.text || "").trim().toLowerCase();
+  const combined = `${heading} ${text}`;
   return (
-    combined.includes("draft legal") ||
-    combined.includes("requires owner review before publishing") ||
     combined.includes("owner review required") ||
-    combined.startsWith("draft ")
+    combined.includes("requires owner review before publishing") ||
+    combined.includes("draft legal notice") ||
+    combined.includes("draft legal agreement") ||
+    combined.includes("draft privacy policy") ||
+    combined.includes("draft disclaimer") ||
+    combined.includes("draft copyright procedure") ||
+    combined.includes("ड्राफ्ट कानूनी") ||
+    combined.includes("मालिक की समीक्षा आवश्यक")
+  );
+}
+
+/**
+ * Narrow defensive check for legacy internal draft eyebrow subtitles.
+ */
+export function isInternalDraftEditorialSubtitle(subtitle?: string | null): boolean {
+  if (typeof subtitle !== "string") return false;
+  const s = subtitle.trim().toLowerCase();
+  if (!s) return false;
+  return (
+    s === "draft legal notice" ||
+    s === "draft legal agreement" ||
+    s === "draft privacy policy" ||
+    s === "draft disclaimer" ||
+    s === "draft copyright procedure" ||
+    s === "owner review required" ||
+    s.startsWith("draft legal ") ||
+    s.includes("owner review required") ||
+    s.includes("requires owner review before publishing")
   );
 }
 

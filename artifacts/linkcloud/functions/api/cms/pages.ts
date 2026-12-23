@@ -1,6 +1,6 @@
-import type { Env } from "../email-change/_common";
+import { jsonResponse, type Env } from "../email-change/_common";
 import { handlePublicGetCmsPage } from "../../../src/server/cms-core";
-import { cfCmsOptions, cfResultResponse, createCloudflareCmsStorage } from "../admin/_cms-cf";
+import { cfCmsOptions, createCloudflareCmsStorage } from "../admin/_cms-cf";
 
 export async function onRequestOptions(context?: {
   request?: Request;
@@ -19,5 +19,11 @@ export async function onRequestGet(context: {
   const list = url.searchParams.get("list");
   const storage = createCloudflareCmsStorage(context.env);
   const result = await handlePublicGetCmsPage(storage, slug, { includeDrafts, list });
-  return cfResultResponse(result, context.request, context.env);
+  return jsonResponse(
+    result.body,
+    result.status,
+    { "Cache-Control": "no-store" },
+    context.request,
+    context.env
+  );
 }

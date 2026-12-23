@@ -966,6 +966,18 @@ export interface CmsPageAdminOverview {
   published: CmsPageDocument | null;
   versionCount: number;
   warnings: string[];
+  /** Warnings strictly detected on the actual live published document (EN + HI). */
+  publishedWarnings?: string[];
+  /** Warnings strictly detected on the working draft document (EN + HI). */
+  draftWarnings?: string[];
+  /** True only if the actual live published legal document contains draft/owner-review text. */
+  publishedHasDraftNotice?: boolean;
+  /** True if the working draft legal document contains draft/owner-review text. */
+  draftHasDraftNotice?: boolean;
+  publishedReviewStatus?: "owner_review_required" | "reviewed" | "approved" | null;
+  draftReviewStatus?: "owner_review_required" | "reviewed" | "approved" | null;
+  publishedEffectiveDate?: string | null;
+  draftEffectiveDate?: string | null;
 }
 
 export interface CmsAutoSeedPlanItem {

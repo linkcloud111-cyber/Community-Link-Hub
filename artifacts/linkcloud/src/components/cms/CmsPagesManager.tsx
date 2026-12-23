@@ -226,14 +226,45 @@ export default function CmsPagesManager({
               pg.draft && pg.published && pg.draft.version > pg.published.version
             );
             const liveHasDraftNotice = Boolean(
-              pg.isLegalPage && pg.hasPublished && hasUnreviewedLegalDraftCopy(pg.published)
+              pg.publishedHasDraftNotice ??
+                (pg.isLegalPage && pg.hasPublished && hasUnreviewedLegalDraftCopy(pg.published))
+            );
+            const draftHasDraftNotice = Boolean(
+              pg.draftHasDraftNotice ??
+                (pg.isLegalPage && pg.hasDraft && hasUnreviewedLegalDraftCopy(pg.draft))
+            );
+            const publishedWarnings = Array.isArray(pg.publishedWarnings)
+              ? pg.publishedWarnings
+              : pg.hasPublished
+              ? pg.warnings
+              : [];
+            const draftWarnings = Array.isArray(pg.draftWarnings)
+              ? pg.draftWarnings
+              : !pg.hasPublished && pg.hasDraft
+              ? pg.warnings
+              : [];
+            const activeReviewStatus =
+              pg.draftReviewStatus ??
+              pg.draft?.reviewStatus ??
+              pg.publishedReviewStatus ??
+              pg.published?.reviewStatus ??
+              null;
+            const activeEffectiveDate =
+              pg.publishedEffectiveDate ??
+              pg.published?.effectiveDate ??
+              pg.draftEffectiveDate ??
+              pg.draft?.effectiveDate ??
+              null;
+            const hasHindiCopy = Boolean(
+              (pg.draft?.blocksHi && pg.draft.blocksHi.length > 0) ||
+                (pg.published?.blocksHi && pg.published.blocksHi.length > 0)
             );
             return (
               <div
                 key={pg.slug}
                 className="p-4 rounded-xl border border-border bg-muted/20 hover:border-primary/40 transition-colors flex flex-col justify-between gap-3"
               >
-                <div className="space-y-2">
+                <div className="space-y-2.5">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="text-sm font-semibold text-foreground">
@@ -253,6 +284,77 @@ export default function CmsPagesManager({
                         : "No structured CMS page created yet.")}
                   </p>
 
+                  {pg.isLegalPage && (
+                    <div className="grid grid-cols-2 gap-x-3 gap-y-1.5 rounded-lg border border-border/70 bg-background/60 p-2.5 text-[11px]">
+                      <div>
+                        <span className="text-muted-foreground">Published: </span>
+                        <span className="font-semibold text-foreground">
+                          {pg.published ? `Live v${pg.published.version}` : "Not published"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Draft: </span>
+                        <span className="font-semibold text-foreground">
+                          {hasPendingDraft && pg.draft
+                            ? `v${pg.draft.version} pending`
+                            : pg.draft
+                            ? pg.published
+                              ? `In sync (v${pg.draft.version})`
+                              : `Draft v${pg.draft.version}`
+                            : "None"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Review: </span>
+                        <span className="font-semibold text-foreground">
+                          {activeReviewStatus === "approved"
+                            ? "Approved"
+                            : activeReviewStatus === "reviewed"
+                            ? "Reviewed (pending sign-off)"
+                            : "Owner review required"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Effective: </span>
+                        <span className="font-semibold text-foreground">
+                          {activeEffectiveDate || "Not set"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Public warnings: </span>
+                        <span
+                          className={`font-semibold ${
+                            publishedWarnings.length > 0 || liveHasDraftNotice
+                              ? "text-amber-600 dark:text-amber-400"
+                              : "text-emerald-600 dark:text-emerald-400"
+                          }`}
+                        >
+                          {pg.hasPublished
+                            ? publishedWarnings.length > 0
+                              ? `${publishedWarnings.length}`
+                              : "0"
+                            : "N/A"}
+                        </span>
+                      </div>
+                      <div>
+                        <span className="text-muted-foreground">Draft warnings: </span>
+                        <span
+                          className={`font-semibold ${
+                            draftWarnings.length > 0 || draftHasDraftNotice
+                              ? "text-amber-600 dark:text-amber-400"
+                              : "text-emerald-600 dark:text-emerald-400"
+                          }`}
+                        >
+                          {pg.hasDraft
+                            ? draftWarnings.length > 0
+                              ? `${draftWarnings.length}`
+                              : "0"
+                            : "N/A"}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                     <span>
                       Order #
@@ -262,6 +364,12 @@ export default function CmsPagesManager({
                     </span>
                     <span>•</span>
                     <span>Revisions: {pg.versionCount}</span>
+                    {pg.isLegalPage && (
+                      <>
+                        <span>•</span>
+                        <span>{hasHindiCopy ? "EN + HI" : "EN only"}</span>
+                      </>
+                    )}
                     {doc?.enabled === false && <AdminBadge variant="danger">Disabled</AdminBadge>}
                     {doc?.publicVisible === false && (
                       <AdminBadge variant="warning">Public Hidden</AdminBadge>
@@ -277,18 +385,22 @@ export default function CmsPagesManager({
                         <ShieldAlert className="w-3 h-3" /> Legal Draft Lock
                       </AdminBadge>
                     )}
-                    {pg.isLegalPage && doc?.reviewStatus === "owner_review_required" && (
-                      <AdminBadge variant="warning">
-                        Owner Review Required
-                      </AdminBadge>
+                    {pg.isLegalPage && activeReviewStatus === "owner_review_required" && (
+                      <AdminBadge variant="warning">Owner Review Required</AdminBadge>
                     )}
-                    {pg.isLegalPage && doc?.reviewStatus === "reviewed" && (
+                    {pg.isLegalPage && activeReviewStatus === "reviewed" && (
                       <AdminBadge variant="neutral">Reviewed — Pending Sign-Off</AdminBadge>
+                    )}
+                    {pg.isLegalPage && activeReviewStatus === "approved" && (
+                      <AdminBadge variant="success">Owner Approved</AdminBadge>
                     )}
                     {liveHasDraftNotice && (
                       <AdminBadge variant="warning">
                         <AlertTriangle className="w-3 h-3" /> Live Copy Contains Draft Notice
                       </AdminBadge>
+                    )}
+                    {!liveHasDraftNotice && draftHasDraftNotice && (
+                      <AdminBadge variant="neutral">Draft Contains Review Text</AdminBadge>
                     )}
                     {hasPendingDraft && pg.draft && (
                       <AdminBadge variant="warning">Draft v{pg.draft.version} pending</AdminBadge>
@@ -298,12 +410,30 @@ export default function CmsPagesManager({
                         <CheckCircle2 className="w-3 h-3" /> Live v{pg.published.version}
                       </AdminBadge>
                     )}
-                    {pg.warnings.length > 0 && (
+                    {!pg.isLegalPage && pg.warnings.length > 0 && (
                       <AdminBadge variant="warning">
                         <AlertTriangle className="w-3 h-3" /> {pg.warnings.length} notice
                       </AdminBadge>
                     )}
                   </div>
+
+                  {pg.isLegalPage && (publishedWarnings.length > 0 || draftWarnings.length > 0) && (
+                    <div className="space-y-1 text-[11px] text-amber-700 dark:text-amber-300 bg-amber-500/10 border border-amber-500/25 rounded-lg p-2.5">
+                      {publishedWarnings.slice(0, 2).map((w, idx) => (
+                        <p key={`pub-${idx}`}>
+                          <span className="font-bold">Live v{pg.published?.version}:</span> {w}
+                        </p>
+                      ))}
+                      {draftWarnings
+                        .filter((w) => !publishedWarnings.includes(w) || hasPendingDraft)
+                        .slice(0, 2)
+                        .map((w, idx) => (
+                          <p key={`drf-${idx}`}>
+                            <span className="font-bold">Draft v{pg.draft?.version}:</span> {w}
+                          </p>
+                        ))}
+                    </div>
+                  )}
                 </div>
 
                 <div className="flex items-center justify-between gap-2 pt-3 border-t border-border">

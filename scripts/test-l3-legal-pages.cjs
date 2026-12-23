@@ -229,6 +229,204 @@ check("L3-5: PublishedCmsPageView removes public OWNER REVIEW REQUIRED badge, fi
   assert.ok(fs.existsSync(path.join(ROOT, "docs/LEGAL_MATRIX.md")));
 });
 
+check("L3-6: Expanded EN/HI draft & unverified-claim detection catches all internal phrases and gives zero warnings on clean templates", () => {
+  for (const slug of ["privacy", "terms", "dmca", "disclaimer"]) {
+    const tpl = schema.buildDefaultCmsSeedTemplate(slug, "");
+    assert.strictEqual(
+      schema.hasUnreviewedLegalDraftCopy(tpl),
+      false,
+      `${slug} clean template must NOT trigger hasUnreviewedLegalDraftCopy`
+    );
+    assert.deepStrictEqual(
+      schema.detectUnverifiedClaims(tpl),
+      [],
+      `${slug} clean template must produce zero warnings`
+    );
+  }
+
+  const samples = [
+    { title: "Draft Legal Notice", blocks: [] },
+    { subtitle: "Draft Legal Agreement", blocks: [] },
+    { description: "Draft Privacy Policy awaiting edits", blocks: [] },
+    { description: "This page is a Draft Disclaimer", blocks: [] },
+    { blocks: [{ id: "1", type: "notice", heading: "Draft Copyright Procedure", text: "TBD" }] },
+    { blocks: [{ id: "1", type: "paragraph", text: "This text is not legal advice." }] },
+    { blocks: [{ id: "1", type: "bullet_list", items: ["Item requiring OWNER REVIEW REQUIRED"] }] },
+    { titleHi: "ड्राफ्ट गोपनीयता नीति", blocks: [] },
+    { blocksHi: [{ id: "1", type: "notice", heading: "समीक्षा", text: "मालिक की समीक्षा आवश्यक है" }] },
+    { subtitle: "Requires Owner Review Before Publishing", blocks: [] },
+    { blocks: [{ id: "1", type: "paragraph", text: "Draft: internal copy" }] },
+  ];
+  for (const sample of samples) {
+    assert.strictEqual(
+      schema.hasUnreviewedLegalDraftCopy(sample),
+      true,
+      `Expected draft detection on: ${JSON.stringify(sample)}`
+    );
+    const w = schema.detectUnverifiedClaims(sample);
+    assert.ok(w.length > 0, `Expected warning from detectUnverifiedClaims on: ${JSON.stringify(sample)}`);
+  }
+
+  // Narrow defensive editorial filter NEVER hides genuine policy content
+  assert.strictEqual(
+    schema.isInternalDraftEditorialNoticeBlock({
+      id: "n1",
+      type: "notice",
+      heading: "Draft Legal Notice",
+      text: "OWNER REVIEW REQUIRED before publishing.",
+    }),
+    true
+  );
+  assert.strictEqual(
+    schema.isInternalDraftEditorialNoticeBlock({
+      id: "n2",
+      type: "notice",
+      heading: "Platform Independence",
+      text: "LinkCloud is an independent directory not affiliated with WhatsApp or Telegram.",
+    }),
+    false
+  );
+  assert.strictEqual(
+    schema.isInternalDraftEditorialNoticeBlock({
+      id: "p1",
+      type: "paragraph",
+      heading: "1. Scope",
+      text: "OWNER REVIEW REQUIRED mentioned inside a paragraph must NOT hide the paragraph.",
+    }),
+    false
+  );
+  assert.strictEqual(schema.isInternalDraftEditorialSubtitle("Draft Legal Notice"), true);
+  assert.strictEqual(schema.isInternalDraftEditorialSubtitle("User Agreement & Platform Rules"), false);
+});
+
+check("L3-7: handleAdminGetCmsPages separates live v12 draft-notice warnings from clean pending v13 draft, and public API strips internal metadata for all 4 legal slugs", async () => {
+  const esbuild = require("esbuild");
+  const out = await esbuild.build({
+    entryPoints: [path.join(ROOT, "artifacts/linkcloud/src/server/cms-core.ts")],
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    write: false,
+  });
+  const cmsCoreMod = { exports: {} };
+  new Function("require", "module", "exports", out.outputFiles[0].text)(require, cmsCoreMod, cmsCoreMod.exports);
+
+  const cleanPrivacy = schema.buildDefaultCmsSeedTemplate("privacy", "");
+  const liveV12 = {
+    ...cleanPrivacy,
+    version: 12,
+    status: "published",
+    subtitle: "Draft Legal Notice",
+    reviewStatus: "owner_review_required",
+    effectiveDate: null,
+    lastPublishedAt: "2026-12-01T00:00:00.000Z",
+    updatedByUid: "uid-secret-1",
+    updatedByEmail: "owner@secret.invalid",
+    lastPublishedByUid: "uid-secret-1",
+    lastPublishedByEmail: "owner@secret.invalid",
+    blocks: [
+      {
+        id: "draft_notice",
+        type: "notice",
+        heading: "Draft Legal Notice",
+        tone: "warning",
+        text: "OWNER REVIEW REQUIRED before publishing.",
+      },
+      ...cleanPrivacy.blocks,
+    ],
+  };
+  const draftV13 = {
+    ...cleanPrivacy,
+    version: 13,
+    status: "draft",
+    reviewStatus: "reviewed",
+    effectiveDate: null,
+  };
+
+  const store = new Map([
+    ["cms_pages/privacy", liveV12],
+    ["cms_drafts/privacy", draftV13],
+  ]);
+  for (const slug of ["terms", "dmca", "disclaimer"]) {
+    const tpl = schema.buildDefaultCmsSeedTemplate(slug, "");
+    store.set(`cms_pages/${slug}`, {
+      ...tpl,
+      version: 11,
+      status: "published",
+      lastPublishedAt: "2026-12-01T00:00:00.000Z",
+      effectiveDate: "2026-12-01",
+      updatedByUid: "uid-secret-2",
+      updatedByEmail: "owner2@secret.invalid",
+      lastPublishedByUid: "uid-secret-2",
+      lastPublishedByEmail: "owner2@secret.invalid",
+    });
+  }
+
+  const fakeStorage = {
+    getDoc: async (p) => store.get(p) || null,
+    setDoc: async (p, d) => { store.set(p, d); },
+    deleteDoc: async (p) => { store.delete(p); },
+    listCollection: async () => [],
+    addAuditLog: async () => {},
+  };
+
+  const overviewRes = await cmsCoreMod.exports.handleAdminGetCmsPages(fakeStorage, "privacy");
+  assert.strictEqual(overviewRes.status, 200);
+  const pg = overviewRes.body.page;
+  assert.strictEqual(pg.published.version, 12);
+  assert.strictEqual(pg.draft.version, 13);
+  assert.strictEqual(pg.publishedHasDraftNotice, true, "Live v12 must be flagged");
+  assert.strictEqual(pg.draftHasDraftNotice, false, "Clean pending v13 draft must NOT be flagged");
+  assert.ok(pg.publishedWarnings.length >= 1, "Live v12 must expose publishedWarnings");
+  assert.strictEqual(pg.draftWarnings.length, 0, "Clean v13 draft must have zero draftWarnings");
+  assert.strictEqual(pg.publishedReviewStatus, "owner_review_required");
+  assert.strictEqual(pg.draftReviewStatus, "reviewed");
+  assert.strictEqual(pg.publishedEffectiveDate, null);
+
+  for (const slug of ["privacy", "terms", "dmca", "disclaimer"]) {
+    const pub = await cmsCoreMod.exports.handlePublicGetCmsPage(fakeStorage, slug);
+    assert.strictEqual(pub.status, 200);
+    assert.strictEqual(pub.body.published, true);
+    for (const secretKey of [
+      "reviewStatus",
+      "internalReviewNotes",
+      "updatedByUid",
+      "updatedByEmail",
+      "lastPublishedByUid",
+      "lastPublishedByEmail",
+    ]) {
+      assert.strictEqual(
+        pub.body.page[secretKey],
+        undefined,
+        `Public API for /${slug} must strip ${secretKey}`
+      );
+    }
+    assert.ok(pub.body.page.titleHi, `/${slug} must project titleHi`);
+    assert.ok(Array.isArray(pub.body.page.blocksHi), `/${slug} must project blocksHi`);
+  }
+});
+
+check("L3-8: Webmaster UI separates live vs draft diagnostics, supports bilingual preview & clean template draft loading, and public API disables stale caching", () => {
+  const manager = read("artifacts/linkcloud/src/components/cms/CmsPagesManager.tsx");
+  assert.ok(manager.includes("publishedHasDraftNotice"), "Manager must check publishedHasDraftNotice");
+  assert.ok(manager.includes("Public warnings:"), "Manager must separate Public warnings");
+  assert.ok(manager.includes("Draft warnings:"), "Manager must separate Draft warnings");
+  assert.ok(manager.includes("Effective:"), "Manager must display Effective date status");
+  assert.ok(manager.includes("EN + HI"), "Manager must display bilingual coverage");
+
+  const editor = read("artifacts/linkcloud/src/components/cms/CmsPageEditorModal.tsx");
+  assert.ok(editor.includes("previewLang"), "Editor must support EN/HI Live Preview");
+  assert.ok(editor.includes("load_clean_template"), "Editor must support Load Clean Template into Draft confirmation");
+  assert.ok(editor.includes("Currently Live Published Copy"), "Editor must distinguish Live warnings from Draft warnings");
+
+  const view = read("artifacts/linkcloud/src/components/cms/PublishedCmsPageView.tsx");
+  assert.ok(view.includes("isInternalDraftEditorialNoticeBlock"), "Public view must defensively omit legacy editorial notice blocks");
+  assert.ok(view.includes("isInternalDraftEditorialSubtitle"), "Public view must defensively omit literal draft eyebrows");
+
+  const pagesFn = read("artifacts/linkcloud/functions/api/cms/pages.ts");
+  assert.ok(pagesFn.includes('"Cache-Control": "no-store"'), "Public CMS endpoint must disable stale caching");
+});
+
 Promise.all(pendingChecks).then(() => {
   console.log(`\nL3 Summary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);

@@ -21,6 +21,7 @@ import {
   CMS_PAGE_SLUGS,
   detectUnverifiedClaims,
   getCmsRouteForSlug,
+  hasUnreviewedLegalDraftCopy,
   isIncompleteLegacyText,
   isLegalCmsSlug,
   isProtectedCoreCmsSlug,
@@ -300,10 +301,13 @@ async function computePageOverview(
   const legacyText = getLegacyTextForSlug(slug, siteSettings, staticPages);
   const legacyIncomplete = legacyText ? isIncompleteLegacyText(legacyText) : false;
 
+  const isLegalPage = isLegalCmsSlug(slug);
   const activeDoc = published || draft;
   let health: CmsPageHealthStatus = "missing";
   let isIncompletePlaceholder = false;
   const warnings: string[] = [];
+  const publishedWarnings: string[] = [];
+  const draftWarnings: string[] = [];
 
   if (published) {
     const check = validateAndNormalizeCmsPageInput(published, {
@@ -312,39 +316,64 @@ async function computePageOverview(
     if (!check.valid) {
       health = "incomplete";
       isIncompletePlaceholder = true;
-      warnings.push(check.error || "Published page failed structural validation.");
+      const msg = check.error || "Published page failed structural validation.";
+      publishedWarnings.push(msg);
+      warnings.push(msg);
     } else {
       health = "published";
-      warnings.push(...detectUnverifiedClaims(published));
+      const pubClaims = detectUnverifiedClaims(published);
+      publishedWarnings.push(...pubClaims);
+      warnings.push(...pubClaims);
     }
-  } else if (draft) {
+  }
+
+  if (draft) {
     const check = validateAndNormalizeCmsPageInput(draft, {
       requireSubstantiveBlocks: false,
     });
     if (!check.valid) {
-      health = "incomplete";
-      isIncompletePlaceholder = true;
-      warnings.push(check.error || "Draft failed validation.");
+      if (!published) {
+        health = "incomplete";
+        isIncompletePlaceholder = true;
+      }
+      const msg = check.error || "Draft failed validation.";
+      draftWarnings.push(msg);
+      if (!published) warnings.push(msg);
     } else {
-      health = "draft";
-      warnings.push(...detectUnverifiedClaims(draft));
+      if (!published) {
+        health = "draft";
+      }
+      const draftClaims = detectUnverifiedClaims(draft);
+      draftWarnings.push(...draftClaims);
+      if (!published) warnings.push(...draftClaims);
     }
-  } else if (legacyText) {
-    health = "incomplete";
-    isIncompletePlaceholder = legacyIncomplete;
-    warnings.push(
-      legacyIncomplete
-        ? "Only an incomplete 1-line legacy placeholder exists in settings. Run Auto Seed preview or create a structured CMS draft."
-        : "Legacy text exists in settings, but no structured CMS page has been created yet."
-    );
-  } else {
-    health = "missing";
   }
+
+  if (!published && !draft) {
+    if (legacyText) {
+      health = "incomplete";
+      isIncompletePlaceholder = legacyIncomplete;
+      warnings.push(
+        legacyIncomplete
+          ? "Only an incomplete 1-line legacy placeholder exists in settings. Run Auto Seed preview or create a structured CMS draft."
+          : "Legacy text exists in settings, but no structured CMS page has been created yet."
+      );
+    } else {
+      health = "missing";
+    }
+  }
+
+  const publishedHasDraftNotice = Boolean(
+    isLegalPage && published && hasUnreviewedLegalDraftCopy(published)
+  );
+  const draftHasDraftNotice = Boolean(
+    isLegalPage && draft && hasUnreviewedLegalDraftCopy(draft)
+  );
 
   return {
     slug,
     route: getCmsRouteForSlug(slug),
-    isLegalPage: isLegalCmsSlug(slug),
+    isLegalPage,
     health,
     hasDraft: Boolean(draft),
     hasPublished: Boolean(published),
@@ -357,6 +386,14 @@ async function computePageOverview(
       ? Math.max(versionsRaw.length, activeDoc.version || 0)
       : versionsRaw.length,
     warnings,
+    publishedWarnings,
+    draftWarnings,
+    publishedHasDraftNotice,
+    draftHasDraftNotice,
+    publishedReviewStatus: published?.reviewStatus || null,
+    draftReviewStatus: draft?.reviewStatus || null,
+    publishedEffectiveDate: published?.effectiveDate ?? null,
+    draftEffectiveDate: draft?.effectiveDate ?? null,
   };
 }
 

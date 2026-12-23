@@ -17,6 +17,10 @@ import { usePublishedCmsPage } from "@/lib/cms-client";
 import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
+import {
+  isInternalDraftEditorialNoticeBlock,
+  isInternalDraftEditorialSubtitle,
+} from "@/lib/cms-schema";
 import { PageBreadcrumb } from "@/components/page-breadcrumb";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 
@@ -102,12 +106,17 @@ export default function PublishedCmsPageView({
   });
 
   const hasHindi = Boolean(page && Array.isArray(page.blocksHi) && page.blocksHi.length > 0);
-  const activeBlocks =
+  const rawBlocks =
     page && lang === "hi" && hasHindi && page.blocksHi ? page.blocksHi : page?.blocks || [];
+  const activeBlocks = useMemo(
+    () => rawBlocks.filter((b) => !isInternalDraftEditorialNoticeBlock(b)),
+    [rawBlocks]
+  );
   const activeTitle =
     page && lang === "hi" && hasHindi && page.titleHi ? page.titleHi : page?.title || defaultTitle;
-  const activeSubtitle =
+  const rawSubtitle =
     page && lang === "hi" && hasHindi && page.subtitleHi ? page.subtitleHi : page?.subtitle;
+  const activeSubtitle = isInternalDraftEditorialSubtitle(rawSubtitle) ? undefined : rawSubtitle;
   const activeDescription =
     page && lang === "hi" && hasHindi && page.descriptionHi
       ? page.descriptionHi

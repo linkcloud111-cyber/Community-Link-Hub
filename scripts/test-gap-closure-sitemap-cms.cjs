@@ -1108,14 +1108,16 @@ async function runTests() {
             scrollWidth: document.documentElement.scrollWidth,
             innerWidth: window.innerWidth,
           }));
+          const expectedDateLabel =
+            s === "faq" || s === "help" ? "Last published:" : "Last updated:";
           check(
             snap.text.includes(`${s.toUpperCase()} Live Title`) &&
-              snap.text.includes("Last published:") &&
+              snap.text.includes(expectedDateLabel) &&
               snap.text.includes("Version 3") &&
               snap.robots === "index, follow" &&
               snap.canonical === `https://community-link-hub.pages.dev/${s}` &&
               !snap.overflow,
-            `Browser (${vp.name} /${s} Published): Renders content, Last published + Version 3, canonical, index,follow, zero overflow (${snap.scrollWidth}<=${snap.innerWidth})`
+            `Browser (${vp.name} /${s} Published): Renders content, ${expectedDateLabel} + Version 3, canonical, index,follow, zero overflow (${snap.scrollWidth}<=${snap.innerWidth})`
           );
         }
       }
@@ -1170,7 +1172,7 @@ async function runTests() {
       for (const [routePath, expectedPhrase] of [
         ["/faq", "Temporarily Unavailable"],
         ["/help", "How Can We Help You?"],
-        ["/privacy", "Privacy Policy Pending Review"],
+        ["/privacy", "Privacy Policy Temporarily Unavailable"],
       ]) {
         await page.goto(`${baseUrl}${routePath}`, { waitUntil: "domcontentloaded" });
         await page.waitForFunction(
