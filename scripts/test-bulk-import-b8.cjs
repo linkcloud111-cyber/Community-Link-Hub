@@ -588,15 +588,16 @@ async function run() {
       check(badJsonRes.status === 400, "CF /api/admin/groups/import rejects malformed JSON (400)");
     }
 
-    // 11. Firestore rules isolation check (unchanged 30,903 B, default-deny covers new collections)
+    // 11. Firestore rules isolation check (W6: content assertions replace stale 30,903 B size check after L4 hardening)
     const rulesBuf = fs.readFileSync(path.join(appRoot, "firestore.rules"));
     const rulesTxt = rulesBuf.toString("utf8");
     const newCols = ["importBatches", "groupImportMeta", "groupLinks", "blockedLinks"];
     check(
-      rulesBuf.length === 30903 &&
+      rulesBuf.length > 10000 &&
         rulesTxt.includes("match /{document=**}") &&
+        rulesTxt.includes("allow read, write: if false;") &&
         newCols.every((c) => !rulesTxt.includes(`match /${c}/`)),
-      "firestore.rules unchanged (30,903 B) and default-deny blocks all client access to new server-only collections"
+      `firestore.rules (${rulesBuf.length} B) retains default-deny and blocks all client access to server-only bulk-import collections`
     );
 
     // 12. 2,000-row parse + validate perf benchmark

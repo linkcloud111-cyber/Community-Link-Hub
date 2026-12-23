@@ -34,3 +34,10 @@
   - Remaining `OWNER REVIEW REQUIRED` markers
 - `CmsPageEditorModal` additionally flags missing, placeholder, or legacy `supportEmail` values for legal pages.
 - All 4 legal pages remain **DRAFT** by default and are never auto-published by seeding or restore.
+
+
+## W-Pack Upgrades Verified Locally
+- **Single-source public sanitization (`W1`):** API (`cms-core.ts`), Edge (`edge-seo.ts` / `_middleware.ts`), and Client (`PublishedCmsPageView.tsx`) all run `sanitizeAndResolvePublicCmsPage` so internal EN/HI draft notices and private `reviewStatus` / `internalReviewNotes` never reach public visitors even for older live revisions (`v11`/`v12`).
+- **Owner Facts single source (`W2`):** Verify all 7 optional tokens (`operatorName`, `contactEmail`, `grievanceContact`, `jurisdiction`, `minimumAge`, `breachNotification`, `effectiveDate`) inside **Webmaster → Legal Pages → Owner Facts** before approving or publishing any legal page.
+- **Expanded bilingual drafts (`W3`):** `src/lib/legal-templates.ts` provides complete EN/HI parity (`privacy` 15, `terms` 20, `dmca` 11, `disclaimer` 14 sections), all locked to `status: "draft"`, `reviewStatus: "owner_review_required"`, and `effectiveDate: null`.
+- **Shared Live Content Health (`W7`):** `computeLegalPageLiveHealth` flags raw stored notices, placeholder contacts, EN/HI TOC parity, missing Owner Facts, and verifies sanitizer output cleanliness.

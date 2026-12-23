@@ -43,11 +43,18 @@ import {
 import {
   adminDeleteCmsPage,
   adminFetchCmsVersions,
+  adminFetchLegalOwnerFacts,
   adminPublishCmsPage,
   adminRestoreCmsVersion,
   adminSaveCmsDraft,
   adminUnpublishCmsPage,
 } from "@/lib/cms-client";
+import {
+  buildCmsTocItems,
+  LEGAL_TOKEN_LABELS,
+  listMissingOwnerFactTokens,
+  type LegalOwnerFacts,
+} from "@/lib/legal-content";
 import CmsBlockRenderer from "./CmsBlockRenderer";
 import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 
@@ -136,6 +143,7 @@ export default function CmsPageEditorModal({
   const [publishing, setPublishing] = useState(false);
   const [versions, setVersions] = useState<CmsVersionRecord[]>([]);
   const [loadingVersions, setLoadingVersions] = useState(false);
+  const [ownerFacts, setOwnerFacts] = useState<LegalOwnerFacts | null>(null);
   const [compareVersion, setCompareVersion] = useState<CmsVersionRecord | null>(null);
   const [confirmAction, setConfirmAction] = useState<
     | { type: "publish" }
@@ -174,6 +182,14 @@ export default function CmsPageEditorModal({
       .then(setVersions)
       .catch(() => setVersions([]))
       .finally(() => setLoadingVersions(false));
+
+    if (overview.isLegalPage && user) {
+      adminFetchLegalOwnerFacts(user)
+        .then(setOwnerFacts)
+        .catch(() => setOwnerFacts(null));
+    } else {
+      setOwnerFacts(null);
+    }
   }, [open, overview, supportEmail, user]);
 
   if (!open || !overview || !form) return null;
@@ -186,6 +202,9 @@ export default function CmsPageEditorModal({
     ? overview.publishedWarnings
     : [];
   const hasHindiPreview = Boolean(Array.isArray(form.blocksHi) && form.blocksHi.length > 0);
+  const missingOwnerFacts = form.isLegalPage
+    ? listMissingOwnerFactTokens(form, ownerFacts)
+    : [];
 
   const handleLoadCleanTemplate = () => {
     const cleanEmail =
@@ -596,6 +615,23 @@ export default function CmsPageEditorModal({
                     <li key={nIdx}>{note}</li>
                   ))}
                 </ul>
+              )}
+              {missingOwnerFacts.length > 0 && (
+                <div className="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-[11px] text-amber-700 dark:text-amber-300 space-y-1">
+                  <p className="font-semibold">
+                    Missing Owner Facts ({missingOwnerFacts.length}) — sentences using these tokens are safely omitted on public pages:
+                  </p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {missingOwnerFacts.map((k) => (
+                      <span
+                        key={k}
+                        className="px-2 py-0.5 rounded bg-background/80 border border-amber-500/30 font-mono text-[10px]"
+                      >
+                        {`{{${k}}}`} ({LEGAL_TOKEN_LABELS[k]})
+                      </span>
+                    ))}
+                  </div>
+                </div>
               )}
             </div>
           )}
@@ -1207,39 +1243,51 @@ export default function CmsPageEditorModal({
                 <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-700 dark:text-amber-300">
                   No Hindi (Devanagari) translation blocks exist on this draft yet. Load the clean starter template into draft (legal pages) to include bilingual EN + HI copy.
                 </div>
-              ) : (
-                <div
-                  lang={previewLang === "hi" && hasHindiPreview ? "hi" : "en"}
-                  className={`mx-auto rounded-3xl border border-border bg-background p-6 sm:p-8 space-y-6 transition-all ${
-                    previewDevice === "mobile" ? "max-w-[375px] shadow-xl" : "w-full"
-                  }`}
-                >
-                  <div className="space-y-2 border-b border-border pb-4">
-                    {(previewLang === "hi" && hasHindiPreview ? form.subtitleHi : form.subtitle) && (
-                      <span className="inline-block px-3 py-1 rounded-md bg-primary/10 text-primary text-[10px] font-bold uppercase tracking-wider">
-                        {previewLang === "hi" && hasHindiPreview ? form.subtitleHi : form.subtitle}
-                      </span>
+              ) : (() => {
+                const isHi = previewLang === "hi" && hasHindiPreview;
+                const previewBlocks = isHi && form.blocksHi ? form.blocksHi : form.blocks;
+                const previewToc = buildCmsTocItems(previewBlocks);
+                return (
+                  <div
+                    lang={isHi ? "hi" : "en"}
+                    className={`mx-auto rounded-3xl border border-border bg-background p-5 sm:p-8 space-y-6 transition-all ${
+                      isHi ? "lc-devanagari" : ""
+                    } ${previewDevice === "mobile" ? "max-w-[375px] shadow-xl" : "w-full"}`}
+                  >
+                    <div className="space-y-2 border-b border-border pb-4">
+                      {(isHi ? form.subtitleHi : form.subtitle) && (
+                        <span className="inline-block px-3 py-1 rounded-md bg-primary/10 text-primary text-[10px] font-bold uppercase tracking-wider">
+                          {isHi ? form.subtitleHi : form.subtitle}
+                        </span>
+                      )}
+                      <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
+                        {isHi && form.titleHi ? form.titleHi : form.title}
+                      </h1>
+                      <p className="text-xs sm:text-sm text-muted-foreground">
+                        {isHi && form.descriptionHi ? form.descriptionHi : form.description}
+                      </p>
+                    </div>
+                    {previewToc.length > 0 && (
+                      <div className="rounded-xl border border-border bg-muted/20 p-3.5 space-y-2">
+                        <p className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
+                          {isHi ? "इस पृष्ठ पर" : "On this page"} ({previewToc.length})
+                        </p>
+                        <ul className="grid grid-cols-1 sm:grid-cols-2 gap-1 text-xs">
+                          {previewToc.map((item) => (
+                            <li key={item.id} className={item.level === 3 ? "pl-3 text-muted-foreground" : "text-foreground"}>
+                              • {item.label}
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
                     )}
-                    <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight">
-                      {previewLang === "hi" && hasHindiPreview && form.titleHi
-                        ? form.titleHi
-                        : form.title}
-                    </h1>
-                    <p className="text-xs sm:text-sm text-muted-foreground">
-                      {previewLang === "hi" && hasHindiPreview && form.descriptionHi
-                        ? form.descriptionHi
-                        : form.description}
-                    </p>
+                    <CmsBlockRenderer
+                      blocks={previewBlocks}
+                      sectionCards
+                    />
                   </div>
-                  <CmsBlockRenderer
-                    blocks={
-                      previewLang === "hi" && hasHindiPreview && form.blocksHi
-                        ? form.blocksHi
-                        : form.blocks
-                    }
-                  />
-                </div>
-              )}
+                );
+              })()}
             </div>
           )}
 

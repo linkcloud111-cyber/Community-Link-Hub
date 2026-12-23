@@ -978,6 +978,7 @@ export interface CmsPageAdminOverview {
   draftReviewStatus?: "owner_review_required" | "reviewed" | "approved" | null;
   publishedEffectiveDate?: string | null;
   draftEffectiveDate?: string | null;
+  liveHealth?: import("./legal-content").LegalPageLiveHealthReport | null;
 }
 
 export interface CmsAutoSeedPlanItem {

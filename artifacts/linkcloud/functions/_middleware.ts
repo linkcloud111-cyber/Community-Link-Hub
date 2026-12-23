@@ -126,6 +126,10 @@ export async function handleEdgeMiddlewareRequest(
 
   const cleanPathname = normalizeEdgePathname(parsedUrl.pathname);
 
+  if (shouldBypassEdgeMiddleware(parsedUrl.pathname)) {
+    return next();
+  }
+
   // Serve real static files cleanly; convert missing non-HTML files (e.g. /.well-known/ard.json,
   // /ai-catalog.json) into genuine HTTP 404 responses instead of Cloudflare Pages SPA index.html fallback.
   if (isNonHtmlStaticFilePath(cleanPathname)) {
@@ -155,10 +159,6 @@ export async function handleEdgeMiddlewareRequest(
       });
     }
     return assetRes;
-  }
-
-  if (shouldBypassEdgeMiddleware(parsedUrl.pathname)) {
-    return next();
   }
 
   if (!acceptsHtmlNavigation(request)) {
@@ -374,13 +374,15 @@ export async function handleEdgeMiddlewareRequest(
         readCachedJson(
           EDGE_CACHE_KEYS.cmsPage(slug),
           async () => {
-            const [pageRes, faqsRes] = await Promise.allSettled([
+            const [pageRes, faqsRes, ownerFactsRes] = await Promise.allSettled([
               storage.getDoc(`cms_pages/${slug}`),
               slug === "faq" ? storage.listCollection("faqs", 100) : Promise.resolve([]),
+              storage.getDoc("settings/legal_owner_facts"),
             ]);
             return {
               cmsPage: pageRes.status === "fulfilled" ? pageRes.value : null,
               faqs: faqsRes.status === "fulfilled" ? faqsRes.value : [],
+              ownerFacts: ownerFactsRes.status === "fulfilled" ? ownerFactsRes.value : null,
             };
           },
           useCaches
@@ -390,6 +392,7 @@ export async function handleEdgeMiddlewareRequest(
       contextInput.rawSettings = settingsRes.ok ? settingsRes.value : null;
       contextInput.cmsPage = cmsData.cmsPage;
       contextInput.faqs = cmsData.faqs;
+      contextInput.ownerFacts = cmsData.ownerFacts || null;
     } else if (route.kind === "contact" || route.kind === "complaint") {
       const slug = route.kind;
       const [settingsRes, cmsPage] = await Promise.all([

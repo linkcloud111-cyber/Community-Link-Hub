@@ -2,6 +2,11 @@ import { CMS_PAGE_LABELS, CMS_PAGE_SLUGS } from "./cms-schema";
 import { normalizeSiteSettings, DEFAULT_FILTER_SETTINGS } from "./default-site-settings";
 import { resolveHeroCopy } from "./format";
 import {
+  buildCmsBlockAnchorsAndToc,
+  sanitizeAndResolvePublicCmsPage,
+  type LegalOwnerFacts,
+} from "./legal-content";
+import {
   PUBLIC_BOOTSTRAP_ELEMENT_ID,
   PUBLIC_BOOTSTRAP_SLOT_MARKER,
   type PublicBootstrapSnapshot,
@@ -461,6 +466,7 @@ export interface EdgeSeoContextInput {
   recentGroups?: Array<{ id: string; [key: string]: any }>;
   group?: { id: string; [key: string]: any } | null;
   cmsPage?: Record<string, any> | null;
+  ownerFacts?: Partial<LegalOwnerFacts> | null;
   faqs?: Array<{ question?: string; answer?: string; enabled?: boolean; status?: string }>;
   disabledLocations?: {
     states?: Array<{ id: string; [key: string]: any }>;
@@ -1074,12 +1080,19 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
   } else if (route.kind === "cms_page" && route.slug) {
     const slug = route.slug;
     const defaultLabel = CMS_PAGE_LABELS[slug] || siteName;
-    const page = input.cmsPage;
+    const rawPage = input.cmsPage;
     const isPublished =
-      Boolean(page) &&
-      page!.status === "published" &&
-      page!.enabled !== false &&
-      page!.publicVisible !== false;
+      Boolean(rawPage) &&
+      rawPage!.status === "published" &&
+      rawPage!.enabled !== false &&
+      rawPage!.publicVisible !== false;
+    const page: Record<string, any> | null =
+      isPublished && rawPage
+        ? sanitizeAndResolvePublicCmsPage(
+            { ...(rawPage as Record<string, any>), slug },
+            input.ownerFacts
+          )
+        : null;
     const isExplicitNoIndex = !isPublished || Boolean(page?.seo?.noIndex);
 
     const publishedFaqs =
@@ -1115,7 +1128,7 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
 
     pageSeo = {
       title,
-      subtitle: isPublished ? page?.subtitle : undefined,
+      subtitle: isPublished ? page?.subtitle || undefined : undefined,
       description,
       keywords: isPublished ? page?.seo?.seoKeywords : undefined,
       canonicalPath: route.cleanPath,
@@ -1129,15 +1142,41 @@ export function buildEdgeSeoForRequest(input: EdgeSeoContextInput): EdgeSeoBuild
 
     const blockParagraphs: string[] = [];
     if (isPublished && Array.isArray(page?.blocks)) {
-      for (const blk of page!.blocks.slice(0, 12)) {
-        if (blk.heading) blockParagraphs.push(`<h2>${escapeHtmlText(blk.heading)}</h2>`);
-        if (blk.text) blockParagraphs.push(`<p>${escapeHtmlText(blk.text)}</p>`);
-        if (Array.isArray(blk.items) && blk.items.length > 0) {
+      const { anchorIds } = buildCmsBlockAnchorsAndToc(page!.blocks);
+      page!.blocks.slice(0, 24).forEach((blk: any, i: number) => {
+        const anchorId = anchorIds[i] || `section-${i + 1}`;
+        if (blk.type === "heading") {
+          const tag = blk.level === 3 ? "h3" : "h2";
           blockParagraphs.push(
-            `<ul>${blk.items.map((it: string) => `<li>${escapeHtmlText(it)}</li>`).join("")}</ul>`
+            `<${tag} id="${escapeHtmlText(anchorId)}">${escapeHtmlText(blk.text || blk.heading || "")}</${tag}>`
+          );
+          return;
+        }
+        if (blk.heading) {
+          blockParagraphs.push(
+            `<h2 id="${escapeHtmlText(anchorId)}">${escapeHtmlText(blk.heading)}</h2>`
           );
         }
-      }
+        if (blk.text) blockParagraphs.push(`<p>${escapeHtmlText(blk.text)}</p>`);
+        if (Array.isArray(blk.items) && blk.items.length > 0) {
+          const tag = blk.type === "numbered_list" ? "ol" : "ul";
+          blockParagraphs.push(
+            `<${tag}>${blk.items.map((it: string) => `<li>${escapeHtmlText(it)}</li>`).join("")}</${tag}>`
+          );
+        }
+        if (Array.isArray(blk.steps) && blk.steps.length > 0) {
+          blockParagraphs.push(
+            `<ol>${blk.steps
+              .map(
+                (st: any) =>
+                  `<li><strong>${escapeHtmlText(st?.title || "")}</strong>: ${escapeHtmlText(
+                    st?.description || ""
+                  )}</li>`
+              )
+              .join("")}</ol>`
+          );
+        }
+      });
     }
     const faqHtml =
       slug === "faq" && publishedFaqs.length > 0

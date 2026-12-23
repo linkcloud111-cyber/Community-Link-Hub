@@ -225,6 +225,28 @@ export async function adminFetchCmsOverview(user: User | null, slug?: CmsPageSlu
   return parseApiJson(res);
 }
 
+export async function adminFetchLegalOwnerFacts(user: User | null): Promise<
+  import("./legal-content").LegalOwnerFacts
+> {
+  const headers = await authHeaders(user);
+  const res = await fetch("/api/admin/cms/owner-facts", { headers });
+  const data = await parseApiJson(res);
+  return data.ownerFacts;
+}
+
+export async function adminSaveLegalOwnerFacts(
+  user: User | null,
+  payload: Partial<import("./legal-content").LegalOwnerFacts>
+): Promise<{ success: boolean; ownerFacts: import("./legal-content").LegalOwnerFacts; message?: string }> {
+  const headers = await authHeaders(user);
+  const res = await fetch("/api/admin/cms/owner-facts", {
+    method: "PUT",
+    headers,
+    body: JSON.stringify(payload),
+  });
+  return parseApiJson(res);
+}
+
 export async function adminSaveCmsDraft(
   user: User | null,
   payload: Partial<CmsPageDocument> & { slug: CmsPageSlug; note?: string }

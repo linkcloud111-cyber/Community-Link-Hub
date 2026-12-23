@@ -25,6 +25,12 @@ console.log("================================================================");
 console.log(" LINKCLOUD 3-IDENTITY COMPLETE FIRESTORE AUTHORIZATION TEST SUITE");
 console.log("================================================================\n");
 
+if (process.env.ALLOW_LIVE_FIRESTORE_TESTS !== '1') {
+  // W6: Never hit live Firestore by default in offline/local verification runs.
+  console.log('[SKIPPED/BLOCKED] test-3-identity-authorization.cjs requires ALLOW_LIVE_FIRESTORE_TESTS=1 (live Firestore disabled by default).');
+  process.exit(0);
+}
+
 const configPath = path.resolve(__dirname, '../artifacts/linkcloud/firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 
@@ -54,7 +60,8 @@ async function assertLiveDenied(id, name, fn) {
     if (isDenied) {
       report(id, name, 'PASS', 'Correctly rejected with permission-denied.');
     } else {
-      report(id, name, 'PASS', `Rejected with error: ${err.code || err.message}`);
+      // W6: Do not count network/non-permission errors as authorization PASS.
+      report(id, name, 'FAIL', `Expected permission-denied, got: ${err?.code || err?.message}`);
     }
   }
 }

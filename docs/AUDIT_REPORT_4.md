@@ -126,3 +126,13 @@
 4. **Deploy approval:** Local build and hardened `firestore.rules` have **not** been deployed.
 5. **`xlsx` dependency approval:** Pending owner decision before adding any spreadsheet parser dependency.
 
+
+
+---
+
+## W-Pack Addendum (Local-Only Legal Pages & Test-Suite Remediation)
+- **Public sanitizer (`W1`):** Fixed `BUG-02` in `cms-core.ts`, `edge-seo.ts`, and `PublishedCmsPageView.tsx` using shared `src/lib/legal-content.ts` (also fixed raw Hindi field spread leak caught by `test-wpack-legal.cjs`).
+- **Owner Facts & Live Health (`W2/W7`):** Added private `settings/legal_owner_facts` + `GET/PUT/PATCH /api/admin/cms/owner-facts` (`85/85` CF Functions bundle cleanly) + `LegalOwnerFactsPanel.tsx` + shared `computeLegalPageLiveHealth`.
+- **Expanded bilingual drafts & TOC (`W3/W4/W5`):** `src/lib/legal-templates.ts` (`privacy` 15, `terms` 20, `dmca` 11, `disclaimer` 14 sections, EN/HI parity, all `draft` with `effectiveDate: null`), unique Unicode/Devanagari anchor IDs (`buildCmsBlockAnchorsAndToc`), `.lc-devanagari` typography, and `CmsPageEditorModal` Preview parity.
+- **W6 fixes & honest gating:** Fixed `_middleware.ts` bypass order, `LocationContext.tsx:435` empty error callback, neutral `home.tsx:467` loading `<h1>`, `example.com` hints in complaint forms, `/turnstile/v0/siteverify` mock URL in `test-submission-modes.cjs`, and gated all 3 live Firestore suites behind `ALLOW_LIVE_FIRESTORE_TESTS=1`.
+- **Still Owner-Only (`BLOCKED`):** Live deploy, live Firestore rules deploy (`31,868` B unchanged), Owner Facts confirmation & legal counsel review before publishing any legal page, Turnstile `110200` / Mailjet `4390104`, and optional ESLint / `xlsx` dependency decisions.

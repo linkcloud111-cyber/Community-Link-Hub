@@ -465,7 +465,7 @@ export default function ComplaintPage() {
                 rows={3}
                 value={evidenceLinksText}
                 onChange={(e) => setEvidenceLinksText(e.target.value)}
-                placeholder={"https://example.com/original-work\nhttps://example.com/reference-proof"}
+                placeholder={"https://your-source-url/original-work\nhttps://your-source-url/reference-proof"}
                 className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm font-mono focus:ring-2 focus:ring-destructive outline-none transition resize-none"
               />
               <p className="text-[11px] text-muted-foreground leading-relaxed">

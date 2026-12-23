@@ -432,7 +432,9 @@ export function LocationProvider({ children }: { children: React.ReactNode }) {
           void reloadDistrictsAndCities(true);
         }
       },
-      () => {}
+      (err) => {
+        console.warn("[LocationContext] locations_meta snapshot error:", err?.message || err);
+      }
     );
 
     const handleSyncEvent = () => {

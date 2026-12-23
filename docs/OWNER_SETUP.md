@@ -112,3 +112,9 @@ Short reference checklist for owner-only actions requiring live accounts. For ex
 - **6. Manual Backup Routine (`L6`):** Firebase Spark (free) has **no** automated managed Firestore backups or PITR. Follow `docs/BACKUP_AND_RECOVERY.md` for manual periodic exports.
 - **7. `xlsx` Dependency Decision:** Bulk import currently supports CSV / Excel Paste / Manual entry; `.xlsx` file parsing remains pending owner dependency approval.
 
+
+
+## W-Pack Addendum (Legal Owner Facts & Local-Only Status)
+- **8. Configure Legal Owner Facts (`W2`):** In **Webmaster → Legal Pages → Owner Facts (Single Source for Legal Pages)** (stored privately in `settings/legal_owner_facts`), enter verified `operatorName`, active monitored `legalContactEmail` (and check the confirmation box — legacy `@linkcloud.in` and placeholders are blocked), optional `grievanceContact`, confirmed `jurisdiction`, `minimumAge`, `breachNotification`, and per-page `effectiveDates` **only upon owner approval**. Leaving any field blank safely omits only the sentence referencing it on public pages.
+- **9. Review Read-Only Live Content Health (`W7`):** Before replacing any live published legal copy, inspect **Live Content Health (Read-Only)** inside **Webmaster → Legal Pages** to compare raw stored revisions vs sanitized public API output, EN/HI TOC counts, and missing Owner Facts. No legal page is auto-published or auto-edited.
+- **10. ESLint Decision (Optional):** No ESLint package was installed in this run (no dependency changes permitted). Decide separately whether to add ESLint later.

@@ -167,14 +167,19 @@ function main() {
     intIssues.join("; ")
   );
 
-  // 8. group-card.tsx image attributes
+  // 8. group-card.tsx image attributes (W6: accepts spread from buildResponsiveCloudinaryImageProps returning width/height)
   const cardSrc = readRel("artifacts/linkcloud/src/components/group-card.tsx");
+  const cloudSrc = readRel("artifacts/linkcloud/src/lib/cloudinary.ts");
+  const hasDirectDims = cardSrc.includes("width={56}") && cardSrc.includes("height={56}");
+  const hasHelperDims =
+    cardSrc.includes("buildResponsiveCloudinaryImageProps(group.logoUrl, 56, 56") &&
+    /\bwidth\b/.test(cloudSrc) &&
+    /\bheight\b/.test(cloudSrc);
   check(
-    cardSrc.includes("width={56}") &&
-      cardSrc.includes("height={56}") &&
+    (hasDirectDims || hasHelperDims) &&
       cardSrc.includes('loading="lazy"') &&
       cardSrc.includes('decoding="async"'),
-    "8a. group-card.tsx sets explicit width/height, loading='lazy', and decoding='async'"
+    "8a. group-card.tsx sets explicit width/height (via buildResponsiveCloudinaryImageProps), loading='lazy', and decoding='async'"
   );
 
   // 9. index.html fonts display=swap + preconnect

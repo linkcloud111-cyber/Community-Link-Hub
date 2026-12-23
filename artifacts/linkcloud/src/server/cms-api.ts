@@ -15,6 +15,7 @@ import {
   handleAdminDeleteHelpArticle,
   handleAdminGetCmsPages,
   handleAdminGetCmsVersions,
+  handleAdminGetLegalOwnerFacts,
   handleAdminListFaqs,
   handleAdminListHelpArticles,
   handleAdminPublishCmsPage,
@@ -22,6 +23,7 @@ import {
   handleAdminRestoreMissingDefaultFaqs,
   handleAdminRestoreMissingDefaultHelpArticles,
   handleAdminSaveCmsDraft,
+  handleAdminSaveLegalOwnerFacts,
   handleAdminUnpublishCmsPage,
   handleAdminUpdateFaq,
   handleAdminUpdateHelpArticle,
@@ -543,6 +545,30 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
         return sendCmsError(res, err, "Help article request failed");
       }
     },
+
+    async handleAdminLegalOwnerFacts(req: IncomingMessage, res: ServerResponse) {
+      if (req.method === "OPTIONS") return sendJson(res, {}, 204);
+      const ctx = await requireAdmin(req, res);
+      if (!ctx) return;
+      try {
+        if (req.method === "GET") {
+          const result = await handleAdminGetLegalOwnerFacts(ctx.storage);
+          return sendJson(res, result.body, result.status, req);
+        }
+        if (req.method === "PUT" || req.method === "PATCH") {
+          const body = await parseBody(req);
+          if (!body) return sendJson(res, { success: false, error: "Invalid JSON payload." }, 400, req);
+          const result = await handleAdminSaveLegalOwnerFacts(ctx.storage, ctx.actor, body);
+          if (result.status >= 200 && result.status < 300) {
+            invalidateNodeSeoCaches();
+          }
+          return sendJson(res, result.body, result.status, req);
+        }
+        return sendJson(res, { success: false, error: "Method not allowed." }, 405, req);
+      } catch (err: any) {
+        return sendCmsError(res, err, "Legal Owner Facts request failed");
+      }
+    },
   };
 }
 
@@ -562,3 +588,4 @@ export const handleAdminCmsSeedRequest = defaultHandlers.handleAdminCmsSeed;
 export const handleAdminCmsRefreshRequest = defaultHandlers.handleAdminCmsRefresh;
 export const handleAdminFaqsRequest = defaultHandlers.handleAdminFaqs;
 export const handleAdminHelpArticlesRequest = defaultHandlers.handleAdminHelpArticles;
+export const handleAdminLegalOwnerFactsRequest = defaultHandlers.handleAdminLegalOwnerFacts;

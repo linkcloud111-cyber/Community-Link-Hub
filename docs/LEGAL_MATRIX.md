@@ -14,3 +14,6 @@
 | **Copyright Act 1957 (India) & Neutral DMCA Context** | `/dmca` draft covers scope, notice elements, temporary restriction, counter-notice, repeat infringer, abusive notices, and explicit disclaimer of no US-registered DMCA agent | Implemented in **DRAFT** template | **LEGAL REVIEW REQUIRED** |
 | **Consumer / Liability Fairness** | `/disclaimer` avoids blanket liability waiver ("nothing excludes liability that cannot legally be excluded") and adds scam-awareness guidance | Implemented in **DRAFT** template | **LEGAL REVIEW REQUIRED** |
 | **Accessibility & Bilingual Support** | EN / हिन्दी toggle on `/help` and `PublishedCmsPageView`, sticky/collapsible TOC, `@media print` styles, breadcrumb navigation | Implemented locally | Complete legal review before publishing Hindi translations |
+
+
+| **W-Pack Public Output & Owner Facts (`W1–W7`)** | Shared `src/lib/legal-content.ts` + `src/lib/legal-templates.ts` + `settings/legal_owner_facts` (Webmaster-only API) | Implemented locally; live Firestore unchanged; all 4 templates remain **DRAFT** | Owner must confirm real facts & legal counsel review before publishing |

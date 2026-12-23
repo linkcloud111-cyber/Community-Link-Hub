@@ -292,15 +292,16 @@ async function runTests() {
       );
     }
 
-    // 10. CMS 7-Page Schema, Legal Protection, Unverified Claims Detector & XSS Guard
+    // 10. CMS 9-Page Schema, Legal Protection, Unverified Claims Detector & XSS Guard
+    // W6: Updated from 7 to 9 canonical slugs because P5 added 'contact' and 'complaint'.
     {
-      const slugs = ["about", "faq", "help", "privacy", "terms", "dmca", "disclaimer"];
+      const slugs = ["about", "faq", "help", "privacy", "terms", "dmca", "disclaimer", "contact", "complaint"];
       const templates = slugs.map((s) => cmsSchemaMod.buildDefaultCmsSeedTemplate(s, "support@example.com"));
       const faqs = cmsSchemaMod.buildDefaultStarterFaqs();
       const helps = cmsSchemaMod.buildDefaultStarterHelpArticles();
       const legalDraftOnly = templates
         .filter((t) => ["privacy", "terms", "dmca", "disclaimer"].includes(t.slug))
-        .every((t) => t.status === "draft" && cmsSchemaMod.detectUnverifiedClaims(t).length === 0);
+        .every((t) => t.status === "draft" && t.effectiveDate === null && cmsSchemaMod.detectUnverifiedClaims(t).length === 0);
       const badHtml = cmsSchemaMod.validateAndNormalizeCmsPageInput({
         slug: "about",
         title: "About",
@@ -308,12 +309,12 @@ async function runTests() {
         blocks: [{ id: "b1", type: "paragraph", text: "<script>alert(1)</script>" }],
       });
       check(
-        templates.length === 7 &&
+        templates.length === 9 &&
           faqs.length === 6 &&
           helps.length === 5 &&
           legalDraftOnly &&
           !badHtml.valid,
-        "10. CMS Content & Safety: All 7 seed templates + starter FAQ/Help drafts have zero unverified claims and block <script> injection"
+        "10. CMS Content & Safety: All 9 seed templates + starter FAQ/Help drafts have zero unverified claims and block <script> injection"
       );
     }
 

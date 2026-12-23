@@ -40,6 +40,15 @@ import {
   DEFAULT_HELP_SEED_MARKER_PATH,
   DEFAULT_HELP_SEED_VERSION,
 } from "../lib/default-help-articles-seed";
+import {
+  computeLegalPageLiveHealth,
+  isPlaceholderOrLegacyEmail,
+  LEGAL_OWNER_FACTS_DOC_PATH,
+  normalizeLegalOwnerFacts,
+  sanitizeAndResolvePublicCmsPage,
+  sanitizePublicCmsSummary,
+  type LegalOwnerFacts,
+} from "../lib/legal-content";
 
 export interface CmsAuthActor {
   uid: string;
@@ -281,7 +290,8 @@ async function computePageOverview(
   storage: CmsStorageAdapter,
   slug: CmsPageSlug,
   siteSettings: Record<string, any> | null,
-  staticPages: Record<string, any> | null
+  staticPages: Record<string, any> | null,
+  ownerFacts?: Partial<LegalOwnerFacts> | null
 ): Promise<CmsPageAdminOverview> {
   const [draftRaw, publishedRaw, versionsRaw] = await Promise.all([
     storage.getDoc(`cms_drafts/${slug}`),
@@ -363,11 +373,15 @@ async function computePageOverview(
     }
   }
 
+  const liveHealth = isLegalPage
+    ? computeLegalPageLiveHealth(slug, published, draft, ownerFacts)
+    : null;
+
   const publishedHasDraftNotice = Boolean(
-    isLegalPage && published && hasUnreviewedLegalDraftCopy(published)
+    liveHealth ? liveHealth.liveHasInternalNotice : isLegalPage && published && hasUnreviewedLegalDraftCopy(published)
   );
   const draftHasDraftNotice = Boolean(
-    isLegalPage && draft && hasUnreviewedLegalDraftCopy(draft)
+    liveHealth ? liveHealth.draftHasInternalNotice : isLegalPage && draft && hasUnreviewedLegalDraftCopy(draft)
   );
 
   return {
@@ -394,6 +408,7 @@ async function computePageOverview(
     draftReviewStatus: draft?.reviewStatus || null,
     publishedEffectiveDate: published?.effectiveDate ?? null,
     draftEffectiveDate: draft?.effectiveDate ?? null,
+    liveHealth,
   };
 }
 
@@ -436,12 +451,18 @@ export async function handlePublicGetCmsPage(
       )
       .map((doc) => {
         const slug = doc.slug as CmsPageSlug;
+        const clean = sanitizePublicCmsSummary({
+          title: doc.title,
+          subtitle: doc.subtitle,
+          description: doc.description,
+          seo: doc.seo,
+        });
         return {
           slug,
           route: doc.route || getCmsRouteForSlug(slug),
-          title: doc.title,
-          subtitle: doc.subtitle || "",
-          description: doc.description || "",
+          title: clean.title || doc.title,
+          subtitle: clean.subtitle,
+          description: clean.description,
           status: "published" as const,
           isLegalPage: Boolean(doc.isLegalPage),
           enabled: true,
@@ -456,7 +477,7 @@ export async function handlePublicGetCmsPage(
             : CMS_PAGE_DEFAULT_ORDER[slug],
           lastUpdated: doc.lastUpdated || doc.lastPublishedAt || doc.updatedAt,
           lastPublishedAt: doc.lastPublishedAt || doc.updatedAt,
-          seo: doc.seo,
+          seo: clean.seo,
         };
       })
       .sort((a, b) => a.displayOrder - b.displayOrder);
@@ -513,46 +534,59 @@ export async function handlePublicGetCmsPage(
     };
   }
 
-  // Strip all internal-only audit & review metadata; project only public display fields
+  // Load Owner Facts safely (degrades gracefully to empty facts if missing/unavailable)
+  let rawOwnerFacts: Record<string, any> | null = null;
+  try {
+    rawOwnerFacts = await storage.getDoc(LEGAL_OWNER_FACTS_DOC_PATH);
+  } catch {
+    rawOwnerFacts = null;
+  }
+  const ownerFacts = normalizeLegalOwnerFacts(rawOwnerFacts);
+
+  // Strip all internal-only audit & review metadata, remove legacy editorial boilerplate,
+  // and resolve Owner Facts tokens (omitting only sentences with missing facts).
   const page = publishedDoc as unknown as CmsPageDocument;
+  const publicRaw: Record<string, any> = {
+    slug: page.slug,
+    route: page.route || getCmsRouteForSlug(page.slug),
+    title: page.title,
+    subtitle: page.subtitle || "",
+    description: page.description,
+    blocks: Array.isArray(page.blocks) ? page.blocks : [],
+    ...(page.titleHi ? { titleHi: page.titleHi } : {}),
+    ...(page.subtitleHi ? { subtitleHi: page.subtitleHi } : {}),
+    ...(page.descriptionHi ? { descriptionHi: page.descriptionHi } : {}),
+    ...(Array.isArray(page.blocksHi) && page.blocksHi.length > 0
+      ? { blocksHi: page.blocksHi }
+      : {}),
+    ...(page.effectiveDate ? { effectiveDate: page.effectiveDate } : {}),
+    seo: page.seo,
+    status: "published",
+    isLegalPage: Boolean(page.isLegalPage),
+    enabled: page.enabled !== false,
+    publicVisible: page.publicVisible !== false,
+    footerVisible: page.footerVisible !== false,
+    navVisible:
+      page.navVisible !== undefined
+        ? Boolean(page.navVisible)
+        : CMS_PAGE_DEFAULT_NAV_VISIBLE[page.slug],
+    displayOrder: Number.isFinite(Number(page.displayOrder))
+      ? Number(page.displayOrder)
+      : CMS_PAGE_DEFAULT_ORDER[page.slug],
+    lastUpdated: page.lastUpdated || page.lastPublishedAt || page.updatedAt,
+    version: page.version,
+    updatedAt: page.updatedAt,
+    lastPublishedAt: page.lastPublishedAt || page.updatedAt,
+  };
+  const sanitizedPage = sanitizeAndResolvePublicCmsPage(publicRaw, ownerFacts);
+
   return {
     status: 200,
     body: {
       success: true,
       published: true,
       disabled: false,
-      page: {
-        slug: page.slug,
-        route: page.route || getCmsRouteForSlug(page.slug),
-        title: page.title,
-        subtitle: page.subtitle || "",
-        description: page.description,
-        blocks: Array.isArray(page.blocks) ? page.blocks : [],
-        ...(page.titleHi ? { titleHi: page.titleHi } : {}),
-        ...(page.subtitleHi ? { subtitleHi: page.subtitleHi } : {}),
-        ...(page.descriptionHi ? { descriptionHi: page.descriptionHi } : {}),
-        ...(Array.isArray(page.blocksHi) && page.blocksHi.length > 0
-          ? { blocksHi: page.blocksHi }
-          : {}),
-        ...(page.effectiveDate ? { effectiveDate: page.effectiveDate } : {}),
-        seo: page.seo,
-        status: "published",
-        isLegalPage: Boolean(page.isLegalPage),
-        enabled: page.enabled !== false,
-        publicVisible: page.publicVisible !== false,
-        footerVisible: page.footerVisible !== false,
-        navVisible:
-          page.navVisible !== undefined
-            ? Boolean(page.navVisible)
-            : CMS_PAGE_DEFAULT_NAV_VISIBLE[page.slug],
-        displayOrder: Number.isFinite(Number(page.displayOrder))
-          ? Number(page.displayOrder)
-          : CMS_PAGE_DEFAULT_ORDER[page.slug],
-        lastUpdated: page.lastUpdated || page.lastPublishedAt || page.updatedAt,
-        version: page.version,
-        updatedAt: page.updatedAt,
-        lastPublishedAt: page.lastPublishedAt || page.updatedAt,
-      },
+      page: sanitizedPage,
     },
   };
 }
@@ -669,28 +703,39 @@ export async function handleAdminGetCmsPages(
         body: { success: false, error: `Invalid CMS slug '${String(slugRaw)}'.` },
       };
     }
-    const [siteSettings, staticPages] = await Promise.all([
+    const [siteSettings, staticPages, rawOwnerFacts] = await Promise.all([
       storage.getDoc("settings/site"),
       storage.getDoc("settings/staticPages"),
+      storage.getDoc(LEGAL_OWNER_FACTS_DOC_PATH).catch(() => null),
     ]);
-    const overview = await computePageOverview(storage, slugRaw, siteSettings, staticPages);
+    const ownerFacts = normalizeLegalOwnerFacts(rawOwnerFacts);
+    const overview = await computePageOverview(
+      storage,
+      slugRaw,
+      siteSettings,
+      staticPages,
+      ownerFacts
+    );
     return {
       status: 200,
       body: {
         success: true,
         page: overview,
         pages: [overview],
+        ownerFacts,
       },
     };
   }
 
-  const [siteSettings, staticPages] = await Promise.all([
+  const [siteSettings, staticPages, rawOwnerFacts] = await Promise.all([
     storage.getDoc("settings/site"),
     storage.getDoc("settings/staticPages"),
+    storage.getDoc(LEGAL_OWNER_FACTS_DOC_PATH).catch(() => null),
   ]);
+  const ownerFacts = normalizeLegalOwnerFacts(rawOwnerFacts);
   const pages = await Promise.all(
     CMS_PAGE_SLUGS.map((slug) =>
-      computePageOverview(storage, slug, siteSettings, staticPages)
+      computePageOverview(storage, slug, siteSettings, staticPages, ownerFacts)
     )
   );
   return {
@@ -698,7 +743,75 @@ export async function handleAdminGetCmsPages(
     body: {
       success: true,
       pages,
+      ownerFacts,
       timestamp: new Date().toISOString(),
+    },
+  };
+}
+
+export async function handleAdminGetLegalOwnerFacts(
+  storage: CmsStorageAdapter
+): Promise<CmsHandlerResponse> {
+  const raw = await storage.getDoc(LEGAL_OWNER_FACTS_DOC_PATH).catch(() => null);
+  return {
+    status: 200,
+    body: {
+      success: true,
+      ownerFacts: normalizeLegalOwnerFacts(raw),
+    },
+  };
+}
+
+export async function handleAdminSaveLegalOwnerFacts(
+  storage: CmsStorageAdapter,
+  actor: CmsAuthActor,
+  body: any
+): Promise<CmsHandlerResponse> {
+  const normalized = normalizeLegalOwnerFacts(body);
+  if (
+    normalized.contactEmailConfirmed &&
+    isPlaceholderOrLegacyEmail(normalized.legalContactEmail)
+  ) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        error:
+          "Cannot mark a placeholder, invalid, or legacy linkcloud.in address as a confirmed monitored inbox.",
+      },
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const payload: LegalOwnerFacts = {
+    ...normalized,
+    updatedAt: nowIso,
+    updatedByUid: actor.uid,
+    updatedByEmail: actor.email,
+  };
+
+  await storage.setDoc(LEGAL_OWNER_FACTS_DOC_PATH, payload, false);
+  await storage
+    .addAuditLog({
+      action: "Legal Owner Facts Updated",
+      details: `Updated settings/legal_owner_facts (operatorName set: ${Boolean(payload.operatorName)}, confirmedEmail: ${payload.contactEmailConfirmed}, jurisdiction set: ${Boolean(payload.jurisdiction)})`,
+      adminEmail: actor.email,
+      adminUid: actor.uid,
+      actorEmail: actor.email,
+      actorUid: actor.uid,
+      target: LEGAL_OWNER_FACTS_DOC_PATH,
+      outcome: "success",
+      createdAt: nowIso,
+      timestamp: nowIso,
+    })
+    .catch(() => {});
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      ownerFacts: payload,
+      message: "Owner Facts saved. Changes apply automatically across all legal pages.",
     },
   };
 }

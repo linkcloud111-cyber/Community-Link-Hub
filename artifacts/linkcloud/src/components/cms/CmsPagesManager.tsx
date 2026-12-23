@@ -32,6 +32,7 @@ import {
   AdminLoadingBox,
   type AdminBadgeVariant,
 } from "@/components/admin/AdminConsoleUI";
+import LegalOwnerFactsPanel from "./LegalOwnerFactsPanel";
 
 interface CmsPagesManagerProps {
   pages: CmsPageAdminOverview[];
@@ -132,7 +133,10 @@ export default function CmsPagesManager({
     }
   };
 
+  const hasLegalPages = visiblePages.some((p) => p.isLegalPage);
+
   return (
+    <div className="space-y-5">
     <AdminCard className="space-y-5">
       <AdminCardTitle
         icon={FileText}
@@ -226,11 +230,13 @@ export default function CmsPagesManager({
               pg.draft && pg.published && pg.draft.version > pg.published.version
             );
             const liveHasDraftNotice = Boolean(
-              pg.publishedHasDraftNotice ??
+              pg.liveHealth?.liveHasInternalNotice ??
+                pg.publishedHasDraftNotice ??
                 (pg.isLegalPage && pg.hasPublished && hasUnreviewedLegalDraftCopy(pg.published))
             );
             const draftHasDraftNotice = Boolean(
-              pg.draftHasDraftNotice ??
+              pg.liveHealth?.draftHasInternalNotice ??
+                pg.draftHasDraftNotice ??
                 (pg.isLegalPage && pg.hasDraft && hasUnreviewedLegalDraftCopy(pg.draft))
             );
             const publishedWarnings = Array.isArray(pg.publishedWarnings)
@@ -460,5 +466,14 @@ export default function CmsPagesManager({
         </div>
       )}
     </AdminCard>
+
+    {hasLegalPages && (
+      <LegalOwnerFactsPanel
+        user={user}
+        legalPages={visiblePages.filter((p) => p.isLegalPage)}
+        onSaved={onRefreshState}
+      />
+    )}
+    </div>
   );
 }

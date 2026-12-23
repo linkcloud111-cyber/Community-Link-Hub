@@ -280,6 +280,9 @@ function adminApiPlugin(): Plugin {
             if (url === '/api/admin/cms/refresh') {
               return h.handleAdminCmsRefreshRequest(req, res);
             }
+            if (url === '/api/admin/cms/owner-facts') {
+              return h.handleAdminLegalOwnerFactsRequest(req, res);
+            }
             if (url === '/api/admin/faqs') {
               return h.handleAdminFaqsRequest(req, res);
             }

@@ -17,6 +17,12 @@ const appRequire = (() => {
 const { initializeApp } = appRequire('firebase/app');
 const { getFirestore, doc, getDoc, setDoc, deleteDoc } = appRequire('firebase/firestore');
 
+if (process.env.ALLOW_LIVE_FIRESTORE_TESTS !== '1') {
+  // W6: Never hit live Firestore by default in offline/local verification runs.
+  console.log('[SKIPPED/BLOCKED] test-webmaster-panel-behavior.cjs requires ALLOW_LIVE_FIRESTORE_TESTS=1 (live Firestore disabled by default).');
+  process.exit(0);
+}
+
 const configPath = path.resolve(__dirname, '../artifacts/linkcloud/firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 

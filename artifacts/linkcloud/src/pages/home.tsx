@@ -464,7 +464,7 @@ export default function Home() {
                 heroCopy.headline
               ) : (
                 <>
-                  <span className="sr-only">{heroCopy.headline || settings?.siteName || "LinkCloud"}</span>
+                  <span className="sr-only">{settings?.siteName || "LinkCloud"}</span>
                   <span
                     aria-hidden="true"
                     className="block h-10 sm:h-14 w-4/5 mx-auto rounded-xl skeleton-shimmer"

@@ -533,14 +533,19 @@ async function runTests() {
       "3d-0. Public visitor mode fails closed (503) in both Node and Cloudflare when TURNSTILE_SECRET_KEY is missing"
     );
 
+    process.env.TURNSTILE_SITE_KEY = "1x00000000000000000000AA";
     process.env.TURNSTILE_SECRET_KEY = "secret_test_key";
     let turnstileShouldPass = true;
     globalThis.fetch = async (url) => {
-      if (String(url).includes("challenges.cloudflare.com/turnstile/siteverify")) {
+      if (String(url).includes("challenges.cloudflare.com/turnstile/v0/siteverify")) {
         return {
           ok: true,
           status: 200,
-          json: async () => ({ success: turnstileShouldPass }),
+          json: async () => ({
+            success: turnstileShouldPass,
+            hostname: "example.com",
+            ...(turnstileShouldPass ? {} : { "error-codes": ["invalid-input-response"] }),
+          }),
         };
       }
       if (String(url).includes("api.resend.com/emails")) {
@@ -564,7 +569,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.11" },
         body: JSON.stringify(visBase({ visitorConsent: false })),
       }),
-      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
+      env: { TURNSTILE_SITE_KEY: "1x00000000000000000000AA", TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
 
     const blockedExactReq = createNodeReq("POST", "/api/groups/submit", {}, visBase({ submitterEmail: "Banned@Spam.com" }), "203.0.113.12");
@@ -577,7 +582,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.13" },
         body: JSON.stringify(visBase({ submitterEmail: "abc@throwaway.org" })),
       }),
-      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
+      env: { TURNSTILE_SITE_KEY: "1x00000000000000000000AA", TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
 
     const disabledCatReq = createNodeReq("POST", "/api/groups/submit", {}, visBase({ categoryId: "disabled-cat" }), "203.0.113.14");
@@ -591,7 +596,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.15" },
         body: JSON.stringify(visBase({ language: "Hindi" })),
       }),
-      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
+      env: { TURNSTILE_SITE_KEY: "1x00000000000000000000AA", TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
     disabledLanguageName = "";
 
@@ -621,7 +626,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.17" },
         body: JSON.stringify(visBase({ turnstileToken: "" })),
       }),
-      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
+      env: { TURNSTILE_SITE_KEY: "1x00000000000000000000AA", TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
 
     const tsFailRes = await cfApi.onRequestPost({
@@ -630,7 +635,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.18" },
         body: JSON.stringify(visBase({ turnstileToken: "bad_ts_tok" })),
       }),
-      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
+      env: { TURNSTILE_SITE_KEY: "1x00000000000000000000AA", TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
 
     turnstileShouldPass = true;
@@ -640,7 +645,7 @@ async function runTests() {
         headers: { "Content-Type": "application/json", "CF-Connecting-IP": "203.0.113.19" },
         body: JSON.stringify(visBase({ turnstileToken: "valid_ts_tok", submitterEmail: "turnstile.ok@example.com" })),
       }),
-      env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
+      env: { TURNSTILE_SITE_KEY: "1x00000000000000000000AA", TURNSTILE_SECRET_KEY: "secret_test_key" },
     });
 
     check(
@@ -744,11 +749,12 @@ async function runTests() {
           headers: { "Content-Type": "application/json", "CF-Connecting-IP": burstIp },
           body: JSON.stringify(visBase({ submitterEmail: `ipburst_${i}@example.com` })),
         }),
-        env: { TURNSTILE_SECRET_KEY: "secret_test_key" },
+        env: { TURNSTILE_SITE_KEY: "1x00000000000000000000AA", TURNSTILE_SECRET_KEY: "secret_test_key" },
       });
       ipStatuses.push(iRes.status);
     }
 
+    delete process.env.TURNSTILE_SITE_KEY;
     delete process.env.TURNSTILE_SECRET_KEY;
 
     check(

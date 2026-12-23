@@ -14,6 +14,12 @@ const { getFirestore, doc, getDoc, setDoc, getDocs, collection, query, where, li
 
 console.log("=== FIRESTORE RULES BEHAVIORAL SECURITY TEST SUITE ===");
 
+if (process.env.ALLOW_LIVE_FIRESTORE_TESTS !== '1') {
+  // W6: Never hit live Firestore by default in offline/local verification runs.
+  console.log('[SKIPPED/BLOCKED] test-firestore-security-behavior.cjs requires ALLOW_LIVE_FIRESTORE_TESTS=1 (live Firestore disabled by default).');
+  process.exit(0);
+}
+
 const configPath = path.resolve(__dirname, '../artifacts/linkcloud/firebase-applet-config.json');
 const firebaseConfig = JSON.parse(fs.readFileSync(configPath, 'utf8'));
 
@@ -35,8 +41,9 @@ async function runSecurityTests() {
         console.log(`[PASS - SECURE] ${name}: Correctly rejected with permission-denied.`);
         passed++;
       } else {
-        console.warn(`[PASS - REJECTED] ${name}: Rejected with error: ${err.code || err.message}`);
-        passed++;
+        // W6: Non-permission errors (network/unavailable/offline) must NOT falsely pass a security assertion.
+        console.error(`[FAIL - UNEXPECTED ERROR] ${name}: Expected permission-denied, got: ${err?.code || err?.message}`);
+        failed++;
       }
     }
   }

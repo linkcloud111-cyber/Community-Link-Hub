@@ -274,7 +274,7 @@ export function ComplaintTab({ complaints, onSubmitComplaint }: ComplaintTabProp
                   rows={3}
                   value={evidenceLinksText}
                   onChange={(e) => setEvidenceLinksText(e.target.value)}
-                  placeholder={"https://example.com/original-work\nhttps://example.com/reference-proof"}
+                  placeholder={"https://your-source-url/original-work\nhttps://your-source-url/reference-proof"}
                   className="w-full px-3.5 py-2.5 rounded-xl text-xs font-mono border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-white focus:ring-2 focus:ring-purple-600 focus:outline-none resize-none"
                 />
                 <p className="text-[11px] text-slate-500 dark:text-slate-400">

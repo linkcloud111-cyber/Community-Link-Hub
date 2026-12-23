@@ -407,6 +407,10 @@
 }
 
 /* L3: Clean print layout for legal policies & Help Center documents */
+.lc-devanagari {
+  font-family: "Noto Sans Devanagari", "Kohinoor Devanagari", "Nirmala UI", "Mangal", "Plus Jakarta Sans", system-ui, sans-serif;
+}
+
 @media print {
   header,
   footer,
