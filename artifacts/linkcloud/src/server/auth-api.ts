@@ -512,8 +512,14 @@ export async function handleAuthProvisionGoogleUser(
   const body = await parseBody(req);
   const { idToken } = body;
 
-  if (!idToken || typeof idToken !== "string") {
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
     sendJson(res, { error: "Missing required idToken." }, 400);
+    return;
+  }
+
+  const normalizedIdToken = idToken.trim();
+  if (normalizedIdToken.split(".").length !== 3) {
+    sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401);
     return;
   }
 
@@ -526,8 +532,35 @@ export async function handleAuthProvisionGoogleUser(
   const auth = getAuth(app);
   const firestore = getFirestore(app);
 
+  let decoded: any;
   try {
-    const decoded = await auth.verifyIdToken(idToken);
+    decoded = await auth.verifyIdToken(normalizedIdToken);
+  } catch (verifyErr: any) {
+    const vMsg = String(verifyErr?.message ?? "");
+    const vCode = Number(verifyErr?.code);
+    const isTransientVerify =
+      vCode === 8 ||
+      vCode === 14 ||
+      vCode === 4 ||
+      vMsg.includes("RESOURCE_EXHAUSTED") ||
+      vMsg.includes("UNAVAILABLE") ||
+      vMsg.includes("DEADLINE_EXCEEDED");
+    if (isTransientVerify) {
+      sendJson(
+        res,
+        {
+          success: false,
+          error: "Authentication service is temporarily busy. Please try again in a moment.",
+        },
+        503
+      );
+      return;
+    }
+    sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401);
+    return;
+  }
+
+  try {
     const googleEmail = (decoded.email || "").trim().toLowerCase();
     const googleName = decoded.name || decoded.displayName || "Google User";
     const googlePicture = decoded.picture || "";
@@ -673,8 +706,14 @@ export async function handleAuthProvisionPhoneUser(
   const body = await parseBody(req);
   const { idToken } = body;
 
-  if (!idToken || typeof idToken !== "string") {
+  if (!idToken || typeof idToken !== "string" || !idToken.trim()) {
     sendJson(res, { error: "Missing required idToken." }, 400);
+    return;
+  }
+
+  const normalizedIdToken = idToken.trim();
+  if (normalizedIdToken.split(".").length !== 3) {
+    sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401);
     return;
   }
 
@@ -688,6 +727,35 @@ export async function handleAuthProvisionPhoneUser(
   const firestore = getFirestore(app);
   const throttleStore = createNodeThrottleStore(firestore);
 
+  let decoded: any;
+  try {
+    decoded = await auth.verifyIdToken(normalizedIdToken);
+  } catch (verifyErr: any) {
+    const vMsg = String(verifyErr?.message ?? "");
+    const vCode = Number(verifyErr?.code);
+    const isTransientVerify =
+      vCode === 8 ||
+      vCode === 14 ||
+      vCode === 4 ||
+      vMsg.includes("RESOURCE_EXHAUSTED") ||
+      vMsg.includes("Quota exceeded") ||
+      vMsg.includes("UNAVAILABLE") ||
+      vMsg.includes("DEADLINE_EXCEEDED");
+    if (isTransientVerify) {
+      sendJson(
+        res,
+        {
+          success: false,
+          error: "Authentication service is temporarily busy. Please try again in a moment.",
+        },
+        503
+      );
+      return;
+    }
+    sendJson(res, { success: false, error: "Invalid or expired authentication token." }, 401);
+    return;
+  }
+
   let createdAuthUid = "";
   let reservedUsername = "";
   let phoneNumber = "";
@@ -697,7 +765,6 @@ export async function handleAuthProvisionPhoneUser(
     "local";
 
   try {
-    const decoded = await auth.verifyIdToken(idToken);
     const rawPhone = (decoded.phone_number || "").trim();
     const phoneNorm = normalizeIndianMobileNumber(rawPhone);
     phoneNumber = phoneNorm.valid ? phoneNorm.canonical : rawPhone;
