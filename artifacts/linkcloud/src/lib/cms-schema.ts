@@ -211,6 +211,140 @@ export interface CmsValidationResult {
   };
 }
 
+function validateCmsBlockList(
+  rawList: unknown[],
+  fieldPrefix: "blocks" | "blocksHi",
+  fieldErrors: Record<string, string>
+): CmsSectionBlock[] {
+  const out: CmsSectionBlock[] = [];
+  for (let i = 0; i < Math.min(rawList.length, 60); i++) {
+    const b = rawList[i] as any;
+    if (!b || typeof b !== "object" || Array.isArray(b)) {
+      fieldErrors[`${fieldPrefix}.${i}`] = `Block #${i + 1} is malformed.`;
+      continue;
+    }
+    if (b.type === "faq_item") {
+      fieldErrors[`${fieldPrefix}.${i}`] =
+        `Block #${i + 1} uses retired type 'faq_item'. Actual FAQ questions and answers must be managed exclusively in Webmaster → FAQ Management.`;
+      continue;
+    }
+    if (!ALLOWED_BLOCK_TYPES.includes(b.type)) {
+      fieldErrors[`${fieldPrefix}.${i}`] = `Block #${i + 1} has unsupported type '${String(b.type)}'.`;
+      continue;
+    }
+
+    const id = sanitizeCmsText(b.id || generateBlockId(), 60) || generateBlockId();
+    const type = b.type as AuthorableCmsBlockType;
+    const heading = sanitizeCmsText(b.heading || "", 180);
+    const text = sanitizeCmsText(b.text || "", 4000);
+
+    if (type === "heading") {
+      const headingText = text || heading;
+      if (headingText.length < 2) {
+        fieldErrors[`${fieldPrefix}.${i}`] = `Heading block #${i + 1} requires heading text.`;
+      }
+      out.push({
+        id,
+        type,
+        level: b.level === 3 ? 3 : 2,
+        text: headingText,
+      });
+    } else if (type === "paragraph") {
+      if (text.length < 5) {
+        fieldErrors[`${fieldPrefix}.${i}`] = `Paragraph block #${i + 1} requires at least 5 characters.`;
+      }
+      out.push({
+        id,
+        type,
+        ...(heading ? { heading } : {}),
+        text,
+      });
+    } else if (type === "bullet_list" || type === "numbered_list") {
+      const items = Array.isArray(b.items)
+        ? b.items
+            .map((it: any) => sanitizeCmsText(String(it || ""), 500))
+            .filter((it: string) => it.length > 0)
+            .slice(0, 40)
+        : [];
+      if (items.length === 0) {
+        fieldErrors[`${fieldPrefix}.${i}`] = `List block #${i + 1} requires at least one non-empty item.`;
+      }
+      out.push({
+        id,
+        type,
+        ...(heading ? { heading } : {}),
+        items,
+      });
+    } else if (type === "link") {
+      const label = sanitizeCmsText(b.label || "", 120);
+      const url = typeof b.url === "string" ? b.url.trim() : "";
+      if (!label) {
+        fieldErrors[`${fieldPrefix}.${i}`] = `Link block #${i + 1} requires a link label.`;
+      }
+      if (!isSafeCmsUrl(url, true)) {
+        fieldErrors[`${fieldPrefix}.${i}`] = `Link block #${i + 1} has a disallowed or invalid URL.`;
+      }
+      out.push({
+        id,
+        type,
+        ...(heading ? { heading } : {}),
+        ...(text ? { text } : {}),
+        label,
+        url,
+      });
+    } else if (type === "notice") {
+      if (text.length < 5) {
+        fieldErrors[`${fieldPrefix}.${i}`] = `Notice block #${i + 1} requires notice text.`;
+      }
+      const tone = ["info", "warning", "important", "legal"].includes(b.tone)
+        ? b.tone
+        : "info";
+      out.push({
+        id,
+        type,
+        ...(heading ? { heading } : {}),
+        tone,
+        text,
+      });
+    } else if (type === "steps") {
+      const steps: CmsStepItem[] = Array.isArray(b.steps)
+        ? b.steps
+            .map((st: any) => ({
+              title: sanitizeCmsText(st?.title || "", 160),
+              description: sanitizeCmsText(st?.description || "", 1000),
+            }))
+            .filter((st: CmsStepItem) => st.title.length > 0 && st.description.length > 0)
+            .slice(0, 25)
+        : [];
+      if (steps.length === 0) {
+        fieldErrors[`${fieldPrefix}.${i}`] = `Steps block #${i + 1} requires at least one step with title & description.`;
+      }
+      out.push({
+        id,
+        type,
+        ...(heading ? { heading } : {}),
+        steps,
+      });
+    } else if (type === "contact_info") {
+      const contactEmail = sanitizeCmsText(b.contactEmail || "", 160);
+      const contactNote = sanitizeCmsText(b.contactNote || "", 600);
+      const isToken = contactEmail === "{{contactEmail}}";
+      const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail);
+      if (contactEmail && !isToken && !isEmail) {
+        fieldErrors[`${fieldPrefix}.${i}`] = `Contact block #${i + 1} requires a valid verified contact email (or leave blank / use {{contactEmail}}).`;
+      }
+      out.push({
+        id,
+        type,
+        ...(heading ? { heading } : {}),
+        contactEmail,
+        ...(contactNote ? { contactNote } : {}),
+      });
+    }
+  }
+  return out;
+}
+
 export function validateAndNormalizeCmsPageInput(
   raw: any,
   opts?: { requireSubstantiveBlocks?: boolean }
@@ -248,134 +382,9 @@ export function validateAndNormalizeCmsPageInput(
     fieldErrors.blocks = "Maximum 60 structured blocks allowed per CMS page.";
   }
 
-  const normalizedBlocks: CmsSectionBlock[] = [];
-  if (Array.isArray(raw.blocks)) {
-    for (let i = 0; i < Math.min(raw.blocks.length, 60); i++) {
-      const b = raw.blocks[i];
-      if (!b || typeof b !== "object") {
-        fieldErrors[`blocks.${i}`] = `Block #${i + 1} is malformed.`;
-        continue;
-      }
-      if (b.type === "faq_item") {
-        fieldErrors[`blocks.${i}`] =
-          `Block #${i + 1} uses retired type 'faq_item'. Actual FAQ questions and answers must be managed exclusively in Webmaster → FAQ Management.`;
-        continue;
-      }
-      if (!ALLOWED_BLOCK_TYPES.includes(b.type)) {
-        fieldErrors[`blocks.${i}`] = `Block #${i + 1} has unsupported type '${String(b.type)}'.`;
-        continue;
-      }
-
-      const id = sanitizeCmsText(b.id || generateBlockId(), 60) || generateBlockId();
-      const type = b.type as AuthorableCmsBlockType;
-      const heading = sanitizeCmsText(b.heading || "", 180);
-      const text = sanitizeCmsText(b.text || "", 4000);
-
-      if (type === "heading") {
-        const headingText = text || heading;
-        if (headingText.length < 2) {
-          fieldErrors[`blocks.${i}`] = `Heading block #${i + 1} requires heading text.`;
-        }
-        normalizedBlocks.push({
-          id,
-          type,
-          level: b.level === 3 ? 3 : 2,
-          text: headingText,
-        });
-      } else if (type === "paragraph") {
-        if (text.length < 5) {
-          fieldErrors[`blocks.${i}`] = `Paragraph block #${i + 1} requires at least 5 characters.`;
-        }
-        normalizedBlocks.push({
-          id,
-          type,
-          ...(heading ? { heading } : {}),
-          text,
-        });
-      } else if (type === "bullet_list" || type === "numbered_list") {
-        const items = Array.isArray(b.items)
-          ? b.items
-              .map((it: any) => sanitizeCmsText(String(it || ""), 500))
-              .filter((it: string) => it.length > 0)
-              .slice(0, 40)
-          : [];
-        if (items.length === 0) {
-          fieldErrors[`blocks.${i}`] = `List block #${i + 1} requires at least one non-empty item.`;
-        }
-        normalizedBlocks.push({
-          id,
-          type,
-          ...(heading ? { heading } : {}),
-          items,
-        });
-      } else if (type === "link") {
-        const label = sanitizeCmsText(b.label || "", 120);
-        const url = typeof b.url === "string" ? b.url.trim() : "";
-        if (!label) {
-          fieldErrors[`blocks.${i}`] = `Link block #${i + 1} requires a link label.`;
-        }
-        if (!isSafeCmsUrl(url, true)) {
-          fieldErrors[`blocks.${i}`] = `Link block #${i + 1} has a disallowed or invalid URL.`;
-        }
-        normalizedBlocks.push({
-          id,
-          type,
-          ...(heading ? { heading } : {}),
-          ...(text ? { text } : {}),
-          label,
-          url,
-        });
-      } else if (type === "notice") {
-        if (text.length < 5) {
-          fieldErrors[`blocks.${i}`] = `Notice block #${i + 1} requires notice text.`;
-        }
-        const tone = ["info", "warning", "important", "legal"].includes(b.tone)
-          ? b.tone
-          : "info";
-        normalizedBlocks.push({
-          id,
-          type,
-          ...(heading ? { heading } : {}),
-          tone,
-          text,
-        });
-      } else if (type === "steps") {
-        const steps: CmsStepItem[] = Array.isArray(b.steps)
-          ? b.steps
-              .map((st: any) => ({
-                title: sanitizeCmsText(st?.title || "", 160),
-                description: sanitizeCmsText(st?.description || "", 1000),
-              }))
-              .filter((st: CmsStepItem) => st.title.length > 0 && st.description.length > 0)
-              .slice(0, 25)
-          : [];
-        if (steps.length === 0) {
-          fieldErrors[`blocks.${i}`] = `Steps block #${i + 1} requires at least one step with title & description.`;
-        }
-        normalizedBlocks.push({
-          id,
-          type,
-          ...(heading ? { heading } : {}),
-          steps,
-        });
-      } else if (type === "contact_info") {
-        const contactEmail = sanitizeCmsText(b.contactEmail || "", 160);
-        const contactNote = sanitizeCmsText(b.contactNote || "", 600);
-        const isToken = contactEmail === "{{contactEmail}}";
-        const isEmail = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(contactEmail);
-        if (contactEmail && !isToken && !isEmail) {
-          fieldErrors[`blocks.${i}`] = `Contact block #${i + 1} requires a valid verified contact email (or leave blank / use {{contactEmail}}).`;
-        }
-        normalizedBlocks.push({
-          id,
-          type,
-          ...(heading ? { heading } : {}),
-          contactEmail,
-          ...(contactNote ? { contactNote } : {}),
-        });
-      }
-    }
-  }
+  const normalizedBlocks: CmsSectionBlock[] = Array.isArray(raw.blocks)
+    ? validateCmsBlockList(raw.blocks, "blocks", fieldErrors)
+    : [];
 
   // Publish completeness check
   if (opts?.requireSubstantiveBlocks) {
@@ -409,15 +418,6 @@ export function validateAndNormalizeCmsPageInput(
     fieldErrors["seo.ogImage"] = "Open Graph image URL must be a valid relative path or http(s) URL.";
   }
 
-  const errorKeys = Object.keys(fieldErrors);
-  if (errorKeys.length > 0) {
-    return {
-      valid: false,
-      error: fieldErrors[errorKeys[0]],
-      fieldErrors,
-    };
-  }
-
   const rawOrder = Number(raw.displayOrder);
   const displayOrder = Number.isFinite(rawOrder)
     ? Math.max(0, Math.min(999, Math.floor(rawOrder)))
@@ -442,38 +442,26 @@ export function validateAndNormalizeCmsPageInput(
         .map((n: any) => sanitizeCmsText(String(n || ""), 400))
         .filter((n: string) => n.length > 0)
     : undefined;
-  const blocksHi = Array.isArray(raw.blocksHi)
-    ? raw.blocksHi
-        .slice(0, 60)
-        .filter((b: any) => b && typeof b === "object" && ALLOWED_BLOCK_TYPES.includes(b.type))
-        .map((b: any) => ({
-          ...b,
-          id: typeof b.id === "string" && b.id.trim() ? b.id.trim().slice(0, 80) : generateBlockId(),
-          ...(typeof b.heading === "string" ? { heading: sanitizeCmsText(b.heading, 180) } : {}),
-          ...(typeof b.text === "string" ? { text: sanitizeCmsText(b.text, 4000) } : {}),
-          ...(typeof b.label === "string" ? { label: sanitizeCmsText(b.label, 80) } : {}),
-          ...(typeof b.url === "string" && isSafeCmsUrl(b.url.trim(), true)
-            ? { url: b.url.trim() }
-            : {}),
-          ...(typeof b.contactEmail === "string"
-            ? { contactEmail: sanitizeCmsText(b.contactEmail, 160) }
-            : {}),
-          ...(typeof b.contactNote === "string"
-            ? { contactNote: sanitizeCmsText(b.contactNote, 600) }
-            : {}),
-          ...(Array.isArray(b.items)
-            ? { items: b.items.slice(0, 30).map((it: any) => sanitizeCmsText(String(it || ""), 500)).filter(Boolean) }
-            : {}),
-          ...(Array.isArray(b.steps)
-            ? {
-                steps: b.steps.slice(0, 20).map((st: any) => ({
-                  title: sanitizeCmsText(String(st?.title || ""), 160),
-                  description: sanitizeCmsText(String(st?.description || ""), 800),
-                })),
-              }
-            : {}),
-        }))
-    : undefined;
+  // Validate optional Hindi blocks strictly using the same allowlisted validator as English blocks
+  let blocksHi: CmsSectionBlock[] | undefined;
+  if (raw.blocksHi !== undefined && raw.blocksHi !== null) {
+    if (!Array.isArray(raw.blocksHi)) {
+      fieldErrors.blocksHi = "Hindi content blocks must be an array.";
+    } else if (raw.blocksHi.length > 60) {
+      fieldErrors.blocksHi = "Maximum 60 structured Hindi blocks allowed per CMS page.";
+    } else if (raw.blocksHi.length > 0) {
+      blocksHi = validateCmsBlockList(raw.blocksHi, "blocksHi", fieldErrors);
+    }
+  }
+
+  const finalErrorKeys = Object.keys(fieldErrors);
+  if (finalErrorKeys.length > 0) {
+    return {
+      valid: false,
+      error: fieldErrors[finalErrorKeys[0]],
+      fieldErrors,
+    };
+  }
 
   return {
     valid: true,

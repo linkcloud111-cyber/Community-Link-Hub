@@ -131,7 +131,9 @@ export default function ComplaintPage() {
     if (!complaintRefNumber) return;
     await navigator.clipboard.writeText(complaintRefNumber);
     setCopiedRef(true);
-    toast.success("Grievance Reference Number copied to clipboard.");
+    toast.success(
+      t("Reference number copied.", "संदर्भ संख्या कॉपी हो गई।")
+    );
     setTimeout(() => setCopiedRef(false), 2500);
   };
 
@@ -142,40 +144,69 @@ export default function ComplaintPage() {
       return;
     }
     if (settings?.complaintSystemEnabled === false) {
-      toast.error("The grievance desk is currently paused by the webmaster.");
+      toast.error(
+        t(
+          "The grievance desk is currently paused by the Webmaster.",
+          "शिकायत डेस्क अभी अस्थायी रूप से बंद है।"
+        )
+      );
       return;
     }
     if (!name.trim() || !email.trim() || !phone.trim() || !category || !subject.trim() || !message.trim()) {
-      toast.error("Please fill in all required complaint fields.");
+      toast.error(
+        t("Please fill in all required fields.", "कृपया सभी आवश्यक फ़ील्ड भरें।")
+      );
       return;
     }
 
     const nameCheck = validateFullName(name);
     if (!nameCheck.valid) {
-      toast.error(nameCheck.error || "Please enter a valid full name.");
+      toast.error(
+        nameCheck.error ||
+          t("Please enter a valid full name.", "कृपया सही पूरा नाम दर्ज करें।")
+      );
       return;
     }
 
     const phoneCheck = validateIndianMobile(phone.trim());
     if (!phoneCheck.valid) {
-      toast.error("Please enter a valid 10-digit Indian mobile number.");
+      toast.error(
+        t(
+          "Please enter a valid 10-digit Indian mobile number.",
+          "कृपया सही 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें।"
+        )
+      );
       return;
     }
 
     const listingCheck = validateListingRef(listingRef);
     if (!listingCheck.valid) {
-      toast.error(listingCheck.error || "Invalid listing ID or URL.");
+      toast.error(
+        listingCheck.error ||
+          t("Invalid listing ID or URL.", "अमान्य लिस्टिंग ID या URL।")
+      );
       return;
     }
 
     const evidenceCheck = parseAndValidateEvidenceLinks(evidenceLinksText);
     if (!evidenceCheck.valid) {
-      toast.error(evidenceCheck.error || "Please provide valid https:// evidence links.");
+      toast.error(
+        evidenceCheck.error ||
+          t(
+            "Please provide valid https:// evidence links.",
+            "कृपया सही https:// साक्ष्य लिंक दर्ज करें।"
+          )
+      );
       return;
     }
 
     if (message.trim().length < 20) {
-      toast.error("Grievance description must be at least 20 characters long.");
+      toast.error(
+        t(
+          "Grievance statement must be at least 20 characters long.",
+          "शिकायत विवरण कम से कम 20 अक्षरों का होना चाहिए।"
+        )
+      );
       return;
     }
 
@@ -192,7 +223,9 @@ export default function ComplaintPage() {
         message: message.trim(),
       });
       setComplaintRefNumber(refId || `GRV-${Date.now().toString().slice(-8)}`);
-      toast.success("Complaint registered successfully.");
+      toast.success(
+        t("Grievance registered successfully.", "आपकी शिकायत सफलतापूर्वक दर्ज हो गई है।")
+      );
       setSubmitted(true);
       setCategory("");
       setListingRef("");
@@ -200,7 +233,13 @@ export default function ComplaintPage() {
       setSubject("");
       setMessage("");
     } catch (err: any) {
-      toast.error(err?.message || "Failed to submit complaint. Please try again.");
+      toast.error(
+        err?.message ||
+          t(
+            "Unable to submit grievance. Please try again.",
+            "शिकायत दर्ज नहीं हो सकी। कृपया फिर से प्रयास करें।"
+          )
+      );
     } finally {
       setSubmitting(false);
     }
@@ -250,12 +289,12 @@ export default function ComplaintPage() {
     <div className={`max-w-3xl mx-auto space-y-6 pb-20 ${isHi ? "lc-devanagari" : ""}`}>
       <PageBreadcrumb items={[{ label: t("Grievance Desk", "शिकायत डेस्क") }]} />
 
-      <div className="text-center space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-destructive/10 text-destructive text-xs font-semibold uppercase tracking-wider">
+      <div className="text-center space-y-2.5">
+        <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-destructive tracking-wide">
           <ShieldAlert className="w-3.5 h-3.5" /> {pageSubtitle}
-        </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">{pageTitle}</h1>
-        <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
+        </p>
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-balance">{pageTitle}</h1>
+        <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto leading-relaxed">
           {pageDescription}
         </p>
       </div>
@@ -286,16 +325,19 @@ export default function ComplaintPage() {
             </div>
 
             <div className="space-y-2">
-              <h2 className="text-2xl font-bold">Grievance Registered Successfully</h2>
-              <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Your report has been logged with status <strong className="text-foreground">Received</strong>. Keep your reference number below for any follow-up or counter-notice correspondence.
+              <h2 className="text-2xl font-bold">{t("Grievance Registered", "शिकायत दर्ज हो गई")}</h2>
+              <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
+                {t(
+                  "Your report has been logged with status Received. Keep the reference number below for future follow-up or counter-notice correspondence.",
+                  "आपकी शिकायत प्राप्त (Received) स्थिति के साथ दर्ज हो गई है। भविष्य के फ़ॉलो-अप या प्रत्युत्तर के लिए नीचे दी गई संदर्भ संख्या सुरक्षित रखें।"
+                )}
               </p>
             </div>
 
             {/* Official Reference Token Box */}
             <div className="p-4 bg-muted/60 border border-border rounded-2xl max-w-md mx-auto space-y-2 text-left">
-              <div className="text-[11px] font-bold uppercase tracking-wider text-muted-foreground">
-                Grievance Reference Number
+              <div className="text-[11px] font-semibold tracking-wide text-muted-foreground">
+                {t("Grievance Reference Number", "शिकायत संदर्भ संख्या")}
               </div>
               <div className="flex items-center justify-between gap-3 bg-background p-3 rounded-xl border border-border font-mono text-sm font-bold text-foreground">
                 <span className="truncate">{complaintRefNumber}</span>
@@ -303,13 +345,17 @@ export default function ComplaintPage() {
                   type="button"
                   onClick={handleCopyRef}
                   className="p-1.5 hover:bg-muted rounded-lg transition text-muted-foreground hover:text-foreground flex-shrink-0"
-                  title="Copy reference number"
+                  title={t("Copy reference number", "संदर्भ संख्या कॉपी करें")}
+                  aria-label={t("Copy reference number", "संदर्भ संख्या कॉपी करें")}
                 >
                   {copiedRef ? <Check className="w-4 h-4 text-emerald-500" /> : <Copy className="w-4 h-4" />}
                 </button>
               </div>
               <p className="text-[11px] text-muted-foreground">
-                Save this reference number for all future tracking and correspondence regarding this claim.
+                {t(
+                  "Save this reference number for tracking or follow-up regarding this claim.",
+                  "इस शिकायत की ट्रैकिंग या किसी अगले संपर्क के लिए यह संदर्भ संख्या सहेज कर रखें।"
+                )}
               </p>
             </div>
 
@@ -321,7 +367,7 @@ export default function ComplaintPage() {
               }}
               className="px-6 py-2.5 bg-primary text-primary-foreground font-semibold text-sm rounded-xl hover:bg-primary/90 transition cursor-pointer"
             >
-              Submit Another Grievance
+              {t("Submit Another Grievance", "एक और शिकायत दर्ज करें")}
             </button>
           </div>
         ) : (
@@ -343,9 +389,9 @@ export default function ComplaintPage() {
               <div className="space-y-1.5">
                 <label
                   htmlFor="complaint-full-name"
-                  className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                  className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5"
                 >
-                  <User className="w-3.5 h-3.5 text-destructive" /> Complainant Full Name *
+                  <User className="w-3.5 h-3.5 text-destructive" /> {t("Complainant Full Name *", "शिकायतकर्ता का पूरा नाम *")}
                 </label>
                 <FullNameInput
                   id="complaint-full-name"
@@ -354,14 +400,14 @@ export default function ComplaintPage() {
                   value={name}
                   onChange={setName}
                   showIcon={false}
-                  placeholder="YOUR FULL LEGAL NAME"
+                  placeholder={t("Your full legal name", "अपना पूरा नाम लिखें")}
                 />
               </div>
 
               {/* Email Address */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                  <Mail className="w-3.5 h-3.5 text-destructive" /> Official Email Address *
+                <label className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5">
+                  <Mail className="w-3.5 h-3.5 text-destructive" /> {t("Email Address *", "ईमेल पता *")}
                 </label>
                 <input
                   type="email"
@@ -369,7 +415,7 @@ export default function ComplaintPage() {
                   maxLength={150}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
-                  placeholder="Enter your email address"
+                  placeholder={t("Enter your email address", "अपना ईमेल पता दर्ज करें")}
                   className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
                 />
               </div>
@@ -378,26 +424,28 @@ export default function ComplaintPage() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
               {/* Mobile Number */}
               <div className="space-y-1.5">
-                <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                  <Phone className="w-3.5 h-3.5 text-destructive" /> Mobile Number (India) *
+                <label className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5">
+                  <Phone className="w-3.5 h-3.5 text-destructive" /> {t("Mobile Number (India) *", "मोबाइल नंबर (भारत) *")}
                 </label>
                 <PhoneInput
                   tone="danger"
                   required
                   value={phone}
                   onChange={(val) => setPhone(val)}
-                  placeholder="Enter 10-digit mobile number"
+                  placeholder={t("Enter 10-digit mobile number", "10 अंकों का मोबाइल नंबर दर्ज करें")}
                 />
-                <span className="text-[10px] text-muted-foreground">Standard 10-digit Indian mobile number</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {t("Standard 10-digit Indian mobile number", "मान्य 10 अंकों का भारतीय मोबाइल नंबर")}
+                </span>
               </div>
 
               {/* Subject */}
               <div className="space-y-1.5">
                 <label
                   htmlFor="complaint-subject"
-                  className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                  className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5"
                 >
-                  <FileText className="w-3.5 h-3.5 text-destructive" /> Subject Summary *
+                  <FileText className="w-3.5 h-3.5 text-destructive" /> {t("Subject *", "विषय *")}
                 </label>
                 <input
                   id="complaint-subject"
@@ -406,7 +454,7 @@ export default function ComplaintPage() {
                   value={subject}
                   onChange={(e) => setSubject(e.target.value)}
                   maxLength={MAX_COMPLAINT_SUBJECT_LENGTH}
-                  placeholder="Brief title of your complaint"
+                  placeholder={t("Brief summary of your complaint", "शिकायत का संक्षिप्त विषय")}
                   className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
                 />
                 <CharacterCounter current={subject.length} max={MAX_COMPLAINT_SUBJECT_LENGTH} />
@@ -414,13 +462,13 @@ export default function ComplaintPage() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
-              {/* Category (12 options) */}
+              {/* Category */}
               <div className="space-y-1.5">
                 <label
                   htmlFor="complaint-category"
-                  className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                  className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5"
                 >
-                  <Tag className="w-3.5 h-3.5 text-destructive" /> Complaint Category *
+                  <Tag className="w-3.5 h-3.5 text-destructive" /> {t("Complaint Category *", "शिकायत की श्रेणी *")}
                 </label>
                 <select
                   id="complaint-category"
@@ -429,7 +477,7 @@ export default function ComplaintPage() {
                   onChange={(e) => setCategory(e.target.value)}
                   className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
                 >
-                  <option value="">Select a category...</option>
+                  <option value="">{t("Select a category...", "श्रेणी चुनें...")}</option>
                   {COMPLAINT_CATEGORIES.map((cat) => (
                     <option key={cat} value={cat}>
                       {cat}
@@ -442,9 +490,9 @@ export default function ComplaintPage() {
               <div className="space-y-1.5">
                 <label
                   htmlFor="complaint-listing-ref"
-                  className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                  className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5"
                 >
-                  <Link2 className="w-3.5 h-3.5 text-destructive" /> Listing ID or URL (Optional)
+                  <Link2 className="w-3.5 h-3.5 text-destructive" /> {t("Listing ID or URL (Optional)", "लिस्टिंग ID या URL (वैकल्पिक)")}
                 </label>
                 <input
                   id="complaint-listing-ref"
@@ -452,11 +500,14 @@ export default function ComplaintPage() {
                   maxLength={MAX_COMPLAINT_LISTING_REF_LENGTH}
                   value={listingRef}
                   onChange={(e) => setListingRef(e.target.value)}
-                  placeholder="e.g. group ID or https://..."
+                  placeholder={t("e.g. group ID or https://...", "जैसे: ग्रुप ID या https://...")}
                   className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition"
                 />
-                <span className="text-[10px] text-muted-foreground">
-                  Reference the specific LinkCloud listing or GRV-* ID for appeals/counter-notices.
+                <span className="text-[11px] text-muted-foreground">
+                  {t(
+                    "Include the specific LinkCloud listing ID or GRV-* number for follow-ups.",
+                    "अपील या फ़ॉलो-अप के लिए संबंधित ग्रुप ID या GRV-* संदर्भ संख्या लिखें।"
+                  )}
                 </span>
               </div>
             </div>
@@ -465,9 +516,9 @@ export default function ComplaintPage() {
             <div className="space-y-1.5">
               <label
                 htmlFor="complaint-message"
-                className="text-xs font-bold text-foreground uppercase tracking-wider"
+                className="text-xs font-semibold text-foreground tracking-wide"
               >
-                Detailed Statement *
+                {t("Detailed Statement *", "विस्तृत विवरण *")}
               </label>
               <textarea
                 id="complaint-message"
@@ -476,7 +527,10 @@ export default function ComplaintPage() {
                 value={message}
                 onChange={(e) => setMessage(e.target.value)}
                 maxLength={MAX_COMPLAINT_MESSAGE_LENGTH}
-                placeholder="State specific details, timestamps, ownership or rights claim, and basis of grievance (minimum 20 characters)..."
+                placeholder={t(
+                  "Describe the issue clearly, including relevant dates, ownership claim, and supporting context (minimum 20 characters)...",
+                  "शिकायत का विवरण, संबंधित तिथियाँ और अधिकार या समस्या का कारण स्पष्ट रूप से लिखें (कम से कम 20 अक्षर)..."
+                )}
                 className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-destructive outline-none transition resize-none"
               />
               <CharacterCounter current={message.length} min={20} max={MAX_COMPLAINT_MESSAGE_LENGTH} />
@@ -486,9 +540,9 @@ export default function ComplaintPage() {
             <div className="space-y-1.5">
               <label
                 htmlFor="complaint-evidence-links"
-                className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5"
               >
-                <Link2 className="w-3.5 h-3.5 text-destructive" /> Supporting Evidence Links (Optional, HTTPS only)
+                <Link2 className="w-3.5 h-3.5 text-destructive" /> {t("Supporting Evidence Links (Optional, HTTPS only)", "सहायक साक्ष्य लिंक (वैकल्पिक, केवल HTTPS)")}
               </label>
               <textarea
                 id="complaint-evidence-links"
@@ -499,7 +553,10 @@ export default function ComplaintPage() {
                 className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm font-mono focus:ring-2 focus:ring-destructive outline-none transition resize-none"
               />
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                One <strong>https://</strong> URL per line (maximum {MAX_COMPLAINT_EVIDENCE_LINKS} links). Links are visible only to the Webmaster review team. Do not upload or link sensitive personal documents, government IDs, or passwords.
+                {t(
+                  `One https:// URL per line (maximum ${MAX_COMPLAINT_EVIDENCE_LINKS} links). Visible only to the review team. Do not link government IDs, passwords, or sensitive personal records.`,
+                  `प्रति पंक्ति एक https:// लिंक लिखें (अधिकतम ${MAX_COMPLAINT_EVIDENCE_LINKS} लिंक)। ये लिंक केवल समीक्षा टीम को दिखाई देते हैं। कृपया सरकारी पहचान पत्र, पासवर्ड या संवेदनशील निजी दस्तावेज़ साझा न करें।`
+                )}
               </p>
             </div>
 
@@ -509,9 +566,9 @@ export default function ComplaintPage() {
               className="w-full py-3.5 bg-destructive text-destructive-foreground font-bold rounded-xl text-sm hover:bg-destructive/90 transition shadow-lg shadow-destructive/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
             >
               {submitting ? (
-                <><Loader2 className="w-4 h-4 animate-spin" /> Submitting Grievance...</>
+                <><Loader2 className="w-4 h-4 animate-spin" /> {t("Submitting...", "दर्ज किया जा रहा है...")}</>
               ) : (
-                <><Send className="w-4 h-4" /> File Grievance</>
+                <><Send className="w-4 h-4" /> {t("Submit Grievance", "शिकायत दर्ज करें")}</>
               )}
             </button>
           </form>

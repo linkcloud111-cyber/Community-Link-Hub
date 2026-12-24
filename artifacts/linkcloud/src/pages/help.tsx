@@ -22,16 +22,22 @@ import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { HELP_AUDIENCE_LABELS, formatIstTimestamp } from "@/lib/cms-schema";
 import type { HelpArticle, HelpArticleAudience } from "@/lib/types";
 
-function formatCmsDate(iso?: string): string | null {
+function formatCmsDate(iso?: string, lang: "en" | "hi" = "en"): string | null {
   if (!iso) return null;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleDateString("en-IN", {
+  return parsed.toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", {
     year: "numeric",
     month: "short",
     day: "numeric",
   });
 }
+
+const HELP_AUDIENCE_LABELS_HI: Record<HelpArticleAudience, string> = {
+  public: "सभी दर्शक",
+  member: "पंजीकृत सदस्य",
+  webmaster: "केवल वेबमास्टर",
+};
 
 function getLocalizedArticle(art: HelpArticle, lang: "en" | "hi") {
   const useHi = lang === "hi";
@@ -241,23 +247,24 @@ export default function HelpPage() {
     );
   }
 
-  const lastUpdated = published && page ? formatCmsDate(page.lastPublishedAt || page.updatedAt) : null;
   const isHindi = selectedLang === "hi";
+  const lastUpdated =
+    published && page ? formatCmsDate(page.lastPublishedAt || page.updatedAt, isHindi ? "hi" : "en") : null;
 
   return (
     <div className={`max-w-5xl mx-auto space-y-8 sm:space-y-10 pb-20 px-1 sm:px-0 ${isHindi ? "lc-devanagari" : ""}`}>
-      <div className="text-center space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
+      <div className="text-center space-y-2.5">
+        <p className="text-xs font-semibold text-primary tracking-wide">
           {isHindi ? "सहायता केंद्र" : "Help Center"}
-        </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
+        </p>
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-balance">
           {isHindi
             ? (published && page?.titleHi) || "हम आपकी कैसे मदद कर सकते हैं?"
             : published && page?.title
             ? page.title
             : "How Can We Help You?"}
         </h1>
-        <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
+        <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto leading-relaxed">
           {isHindi
             ? (published && page?.descriptionHi) ||
               "कम्युनिटी खोजने, ग्रुप सबमिट करने, अकाउंट सेटिंग्स और समस्या रिपोर्ट करने के लिए चरण-दर-चरण गाइड।"
@@ -266,9 +273,10 @@ export default function HelpPage() {
             : "Guides, instructions, and assistance for discovering communities, submitting listings, and reporting issues on LinkCloud."}
         </p>
         {published && page && (lastUpdated || page.version) && (
-          <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground pt-1">
-            {lastUpdated && <span>{isHindi ? "अंतिम प्रकाशन:" : "Last published:"} {lastUpdated}</span>}
-            {page.version ? <span>• {isHindi ? "संस्करण" : "Version"} {page.version}</span> : null}
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground pt-1 tabular-nums">
+            {lastUpdated && <span>{isHindi ? "अद्यतन" : "Updated"} {lastUpdated}</span>}
+            {lastUpdated && page.version ? <span aria-hidden="true">·</span> : null}
+            {page.version ? <span>{isHindi ? "संस्करण" : "Version"} {page.version}</span> : null}
           </div>
         )}
       </div>
@@ -296,7 +304,7 @@ export default function HelpPage() {
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              aria-label="Search help articles"
+              aria-label={isHindi ? "सहायता लेख खोजें" : "Search help articles"}
               placeholder={
                 isHindi
                   ? "हेल्प गाइड, कैटेगरी या समस्या निवारण खोजें..."
@@ -340,7 +348,7 @@ export default function HelpPage() {
         </div>
 
         {permittedAudiences.length > 1 && (
-          <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Filter by audience">
+          <div className="flex flex-wrap items-center gap-2" role="group" aria-label={isHindi ? "दर्शक के अनुसार फ़िल्टर करें" : "Filter by audience"}>
             <button
               type="button"
               onClick={() => setSelectedAudience("ALL")}
@@ -350,7 +358,7 @@ export default function HelpPage() {
                   : "bg-card text-muted-foreground border-border hover:text-foreground"
               }`}
             >
-              {isHindi ? "सभी दर्शक" : "All Guides"}
+              {isHindi ? "सभी गाइड" : "All Guides"}
             </button>
             {permittedAudiences.map((aud) => (
               <button
@@ -363,14 +371,14 @@ export default function HelpPage() {
                     : "bg-card text-muted-foreground border-border hover:text-foreground"
                 }`}
               >
-                {HELP_AUDIENCE_LABELS[aud]}
+                {isHindi ? HELP_AUDIENCE_LABELS_HI[aud] : HELP_AUDIENCE_LABELS[aud]}
               </button>
             ))}
           </div>
         )}
 
         {categories.length > 2 && (
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Filter by category">
+          <div className="flex flex-wrap gap-2" role="group" aria-label={isHindi ? "विषय के अनुसार फ़िल्टर करें" : "Filter by category"}>
             {categories.map((cat) => (
               <button
                 key={cat}
@@ -449,7 +457,7 @@ export default function HelpPage() {
                               : "border-border bg-muted text-muted-foreground"
                           }`}
                         >
-                          {HELP_AUDIENCE_LABELS[audKey]}
+                          {isHindi ? HELP_AUDIENCE_LABELS_HI[audKey] : HELP_AUDIENCE_LABELS[audKey]}
                         </span>
                       )}
                       {art.outdatedFlag && (
@@ -567,7 +575,7 @@ export default function HelpPage() {
                   : "Help Center articles are not yet published."
                 : isHindi
                 ? "आपकी खोज से कोई सहायता लेख मेल नहीं खाया।"
-                : "No Help Center articles matched your search."}
+                : "No Help Center articles match your search."}
             </p>
             <p className="text-xs text-muted-foreground max-w-md mx-auto">
               {articles.length === 0
@@ -584,21 +592,21 @@ export default function HelpPage() {
               href="/groups"
               className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
             >
-              Browse Communities
+              {isHindi ? "कम्युनिटी देखें" : "Browse Communities"}
             </Link>
             {canSubmit && (
               <Link
                 href="/submit"
                 className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
               >
-                Submit a Group
+                {isHindi ? "ग्रुप जोड़ें" : "Submit a Group"}
               </Link>
             )}
             <Link
               href="/complaint"
               className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
             >
-              Report / Complaint
+              {isHindi ? "शिकायत दर्ज करें" : "Report / Complaint"}
             </Link>
           </div>
         </div>
@@ -606,25 +614,27 @@ export default function HelpPage() {
 
       <div className="bg-card border border-border/80 rounded-3xl p-6 sm:p-8 text-center space-y-4">
         <h2 className="text-xl font-bold">
-          {isHindi ? "व्यक्तिगत सहायता चाहिए?" : "Need Personal Assistance?"}
+          {isHindi ? "और सहायता चाहिए?" : "Need more help?"}
         </h2>
-        <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
+        <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
           {isHindi
-            ? "हमारी सपोर्ट डेस्क आपके प्रश्नों और कम्युनिटी लिस्टिंग में सहायता के लिए तैयार है।"
-            : "Our support desk is ready to answer your questions and assist with community listings."}
+            ? "यदि आपका सवाल ऊपर शामिल नहीं है, तो हमें संदेश भेजें या सामान्य प्रश्न देखें।"
+            : "Send us a message if you need help with a listing, account, or question not covered above."}
         </p>
         <div className="flex flex-wrap justify-center gap-3 pt-2">
           <Link
             href="/contact"
             className="inline-flex items-center gap-2 px-6 py-3 bg-primary text-primary-foreground font-bold text-sm rounded-xl hover:bg-primary/90 transition"
           >
-            <MessageSquare className="w-4 h-4" /> Contact Webmaster Desk
+            <MessageSquare className="w-4 h-4" />{" "}
+            {isHindi ? "हमसे संपर्क करें" : "Contact Us"}
           </Link>
           <Link
             href="/faq"
             className="inline-flex items-center gap-2 px-6 py-3 bg-muted text-foreground border border-border font-bold text-sm rounded-xl hover:bg-muted/80 transition"
           >
-            <HelpCircle className="w-4 h-4" /> Browse FAQs
+            <HelpCircle className="w-4 h-4" />{" "}
+            {isHindi ? "सामान्य प्रश्न (FAQ) देखें" : "Browse FAQs"}
           </Link>
         </div>
       </div>

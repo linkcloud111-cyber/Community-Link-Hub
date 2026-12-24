@@ -225,10 +225,22 @@ export default function CmsPagesManager({
     }
   };
 
+  const CORE_RESTORE_SLUGS: CmsPageSlug[] = [
+    "about",
+    "help",
+    "privacy",
+    "terms",
+    "dmca",
+    "disclaimer",
+  ];
+
   const handlePreviewAutoSeed = async () => {
     setSeeding(true);
     try {
-      const plan = await adminRunCmsAutoSeed(user, true);
+      const plan = await adminRunCmsAutoSeed(user, true, {
+        targetSlugs: CORE_RESTORE_SLUGS,
+        includeStarterCollections: false,
+      });
       setDryRunPlan(plan);
       toast.info("Preview ready. No changes have been saved yet.");
     } catch (err: any) {
@@ -241,7 +253,10 @@ export default function CmsPagesManager({
   const handleExecuteAutoSeed = async () => {
     setSeeding(true);
     try {
-      const result = await adminRunCmsAutoSeed(user, false);
+      const result = await adminRunCmsAutoSeed(user, false, {
+        targetSlugs: CORE_RESTORE_SLUGS,
+        includeStarterCollections: false,
+      });
       toast.success(
         `Created ${result.createdCount} draft(s); ${result.skippedCount} existing page(s) preserved.`
       );

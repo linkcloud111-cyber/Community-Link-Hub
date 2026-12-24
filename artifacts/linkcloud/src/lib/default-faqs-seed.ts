@@ -110,7 +110,7 @@ export const DEFAULT_HINDI_FAQS: DefaultFaqSeedItem[] = [
     seedVersion: DEFAULT_FAQ_SEED_VERSION,
     question: "अगर किसी ग्रुप का इनवाइट लिंक काम नहीं कर रहा हो तो क्या करें?",
     answer:
-      "कई बार ग्रुप एडमिन इनवाइट लिंक रीसेट कर देते हैं या ग्रुप भर जाता है। कृपया उस ग्रुप के पेज पर मौजूद 'Report' बटन का उपयोग करके टूटे लिंक की सूचना दें ताकि समीक्षा टीम उसे जांच सके।",
+      "कई बार ग्रुप एडमिन इनवाइट लिंक रीसेट कर देते हैं या ग्रुप भर जाता है। कृपया उस ग्रुप के पेज पर मौजूद 'Report' बटन का उपयोग करके टूटे लिंक की सूचना दें ताकि समीक्षा टीम उसकी जाँच कर सके।",
     category: "खोज और फ़िल्टर (Discovery)",
     sortOrder: 8,
     enabled: true,
@@ -144,7 +144,7 @@ export const DEFAULT_HINDI_FAQS: DefaultFaqSeedItem[] = [
     id: "default-faq-011",
     seedKey: "default_faq_011",
     seedVersion: DEFAULT_FAQ_SEED_VERSION,
-    question: "अकाउंट कैसे बनाएं और ईमेल सत्यापित (Verify) कैसे करें?",
+    question: "अकाउंट कैसे बनाएँ और ईमेल सत्यापित (Verify) कैसे करें?",
     answer:
       "नया अकाउंट बनाने के लिए Register (/register) पेज पर जाएँ और अपनी जानकारी भरें। साइन अप करने के बाद आपको एक सत्यापन ईमेल प्राप्त होगा; अपने ईमेल इनबॉक्स या स्पैम फ़ोल्डर में लिंक खोलकर अकाउंट सत्यापित करें।",
     category: "अकाउंट (Account)",
@@ -206,7 +206,7 @@ export const DEFAULT_HINDI_FAQS: DefaultFaqSeedItem[] = [
     seedVersion: DEFAULT_FAQ_SEED_VERSION,
     question: "सबमिट किए गए ग्रुप की समीक्षा (Review) में कितना समय लगता है?",
     answer:
-      "समीक्षा का कोई निश्चित समय निर्धारित नहीं है। यह इस बात पर निर्भर करता है कि कितने सबमिशन कतार (Queue) में हैं और लिंक व विवरण की जांच में कितना समय लगता है। साइन-इन सदस्य अपने डैशबोर्ड (/dashboard) या My Groups (/my-groups) में स्टेटस देख सकते हैं।",
+      "समीक्षा का कोई निश्चित समय निर्धारित नहीं है। यह इस बात पर निर्भर करता है कि कितने सबमिशन कतार (Queue) में हैं और लिंक व विवरण की जाँच में कितना समय लगता है। साइन-इन सदस्य अपने डैशबोर्ड (/dashboard) या My Groups (/my-groups) में स्टेटस देख सकते हैं।",
     category: "ग्रुप सबमिशन (Submissions)",
     sortOrder: 16,
     enabled: true,
@@ -278,7 +278,7 @@ export const DEFAULT_HINDI_FAQS: DefaultFaqSeedItem[] = [
     seedVersion: DEFAULT_FAQ_SEED_VERSION,
     question: "क्या LinkCloud ग्रुप एडमिन या ओनर की पहचान की पुष्टि करता है?",
     answer:
-      "नहीं। LinkCloud किसी ग्रुप के एडमिन या ओनर की वास्तविक पहचान का सत्यापन नहीं करता। किसी भी बाहरी ग्रुप में दिए गए दावों या ऑफ़र पर भरोसा करने से पहले स्वयं जांच करें।",
+      "नहीं। LinkCloud किसी ग्रुप के एडमिन या ओनर की वास्तविक पहचान का सत्यापन नहीं करता। किसी भी बाहरी ग्रुप में दिए गए दावों या ऑफ़र पर भरोसा करने से पहले स्वयं जाँच करें।",
     category: "सुरक्षा और रिपोर्ट (Safety & Reports)",
     sortOrder: 22,
     enabled: true,

@@ -74,7 +74,7 @@ export default function CmsBlockRenderer({
         onClick={() => copySectionLink(anchorId, lang)}
         aria-label={
           lang === "hi"
-            ? `${headingText} के लिंक की प्रतिलिपि बनाएँ`
+            ? `${headingText} का लिंक कॉपी करें`
             : `Copy link to section: ${headingText}`
         }
         className="lc-print-hide inline-flex items-center justify-center min-w-[36px] min-h-[36px] sm:min-w-[32px] sm:min-h-[32px] rounded-lg text-muted-foreground hover:text-primary hover:bg-primary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 transition shrink-0"
@@ -250,7 +250,7 @@ export default function CmsBlockRenderer({
                     href={url}
                     className="lc-print-hide inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 transition"
                   >
-                    <span>{block.label || "Open Link"}</span>
+                    <span>{block.label || (lang === "hi" ? "लिंक खोलें" : "Open link")}</span>
                     <ArrowRight className="w-3.5 h-3.5" />
                   </Link>
                 ) : (
@@ -260,7 +260,7 @@ export default function CmsBlockRenderer({
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-2 min-h-[44px] px-4 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-bold hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/50 transition"
                   >
-                    <span>{block.label || "Open Link"}</span>
+                    <span>{block.label || (lang === "hi" ? "लिंक खोलें" : "Open link")}</span>
                     <ExternalLink className="w-3.5 h-3.5" />
                   </a>
                 ))}

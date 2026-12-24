@@ -14,7 +14,6 @@ import {
   Scale,
   Shield,
   ShieldAlert,
-  Sparkles,
 } from "lucide-react";
 import type { CmsPageSlug, CmsSectionBlock } from "@/lib/types";
 import { usePublishedCmsPage } from "@/lib/cms-client";
@@ -87,11 +86,11 @@ const RELATED_LEGAL_LINKS: Array<{
   },
 ];
 
-function formatCmsDate(iso?: string | null): string | null {
+function formatCmsDate(iso?: string | null, lang: "en" | "hi" = "en"): string | null {
   if (!iso) return null;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleDateString("en-IN", {
+  return parsed.toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -265,7 +264,9 @@ export default function PublishedCmsPageView({
     return (
       <div className="max-w-4xl mx-auto py-16 flex flex-col items-center justify-center gap-3 text-muted-foreground">
         <Loader2 className="w-7 h-7 animate-spin text-primary" />
-        <p className="text-xs font-medium">Loading {defaultTitle}...</p>
+        <p className="text-xs font-medium">
+          {t(`Loading ${defaultTitle}...`, `${defaultTitle} लोड हो रहा है...`)}
+        </p>
       </div>
     );
   }
@@ -290,11 +291,16 @@ export default function PublishedCmsPageView({
             </div>
             <div className="space-y-1.5">
               <h2 className="text-lg font-bold text-foreground">
-                {disabled ? `${defaultTitle} Temporarily Unavailable` : unavailableTitle}
+                {disabled
+                  ? t(`${defaultTitle} Temporarily Unavailable`, `${defaultTitle} अस्थायी रूप से अनुपलब्ध है`)
+                  : unavailableTitle}
               </h2>
               <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
                 {disabled
-                  ? "This page has been temporarily disabled by the Webmaster. Please browse public communities or reach out via Contact if you need help."
+                  ? t(
+                      "This page has been temporarily disabled by the Webmaster. Please browse public communities or reach out via Contact if you need help.",
+                      "यह पृष्ठ वेबमास्टर द्वारा अस्थायी रूप से बंद किया गया है। कृपया सार्वजनिक ग्रुप देखें या सहायता के लिए संपर्क करें।"
+                    )
                   : unavailableMessage}
               </p>
             </div>
@@ -333,8 +339,8 @@ export default function PublishedCmsPageView({
     );
   }
 
-  const lastUpdated = formatCmsDate(page.lastPublishedAt || page.updatedAt);
-  const effectiveDate = formatCmsDate(page.effectiveDate);
+  const lastUpdated = formatCmsDate(page.lastPublishedAt || page.updatedAt, isHi ? "hi" : "en");
+  const effectiveDate = formatCmsDate(page.effectiveDate, isHi ? "hi" : "en");
   const isLegal = Boolean(page.isLegalPage);
 
   return (
@@ -375,12 +381,10 @@ export default function PublishedCmsPageView({
               <HeroIcon className="w-5 h-5 sm:w-6 sm:h-6" />
             </div>
             <div className="space-y-1.5 min-w-0">
-              <span
-                className={`inline-flex items-center px-2.5 py-0.5 rounded-md text-[11px] font-semibold uppercase tracking-wider ${badgeClass}`}
-              >
+              <p className="text-xs font-semibold text-primary tracking-wide">
                 {badgeLabel}
-              </span>
-              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-foreground leading-tight">
+              </p>
+              <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-foreground leading-tight text-balance">
                 {activeTitle}
               </h1>
               {activeSubtitle && (
@@ -520,8 +524,7 @@ export default function PublishedCmsPageView({
           {/* Real-content Key Points summary */}
           {isLegal && keyPoints.length >= 2 && (
             <div className="rounded-2xl border border-primary/20 bg-primary/5 p-4 sm:p-5 space-y-2.5">
-              <p className="text-xs font-bold uppercase tracking-wider text-primary flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5" />
+              <p className="text-xs font-bold text-primary">
                 {isHi ? "मुख्य बिंदु" : "Key points"}
               </p>
               <ul className="space-y-1.5 text-xs sm:text-sm text-foreground/90 leading-relaxed list-disc pl-5">
@@ -599,7 +602,7 @@ export default function PublishedCmsPageView({
                       item.level === 3 ? "pl-5 text-[11px]" : ""
                     } ${
                       isActive
-                        ? "bg-primary/10 text-primary font-semibold border-l-2 border-primary"
+                        ? "bg-primary/10 text-primary font-semibold"
                         : "text-muted-foreground hover:text-primary hover:bg-muted/50"
                     }`}
                   >

@@ -400,7 +400,7 @@ export default function Footer() {
             )}
             <span className="flex items-center gap-1 whitespace-nowrap">
               <span className={isHi ? "lc-devanagari" : ""}>
-                {t("For Indian communities only", "केवल भारतीय समुदायों के लिए")}
+                {t("Built for Indian communities", "भारतीय समुदायों के लिए")}
               </span>
               <span aria-hidden="true">🇮🇳</span>
             </span>

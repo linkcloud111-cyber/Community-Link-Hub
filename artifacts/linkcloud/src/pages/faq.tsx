@@ -10,11 +10,11 @@ import { useLanguage } from "@/contexts/LanguageContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import type { FAQItem } from "@/lib/types";
 
-function formatCmsDate(iso?: string): string | null {
+function formatCmsDate(iso?: string, lang: "en" | "hi" = "en"): string | null {
   if (!iso) return null;
   const parsed = new Date(iso);
   if (Number.isNaN(parsed.getTime())) return null;
-  return parsed.toLocaleDateString("en-IN", {
+  return parsed.toLocaleDateString(lang === "hi" ? "hi-IN" : "en-IN", {
     year: "numeric",
     month: "short",
     day: "numeric",
@@ -180,20 +180,20 @@ export default function FAQPage() {
     );
   }
 
-  const lastUpdated = published && page ? formatCmsDate(page.lastPublishedAt || page.updatedAt) : null;
+  const lastUpdated = published && page ? formatCmsDate(page.lastPublishedAt || page.updatedAt, isHi ? "hi" : "en") : null;
 
   return (
     <div className={`max-w-3xl mx-auto space-y-8 pb-20 ${isHi ? "lc-devanagari" : ""}`}>
-      <div className="text-center space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
-          {t("Got Questions?", "कोई सवाल है?")}
-        </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
+      <div className="text-center space-y-2.5">
+        <p className="text-xs font-semibold text-primary tracking-wide">
+          {t("Questions & Answers", "सामान्य प्रश्न")}
+        </p>
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-balance">
           {published && page
             ? (isHi && page.titleHi) || page.title
             : t("Frequently Asked Questions", "अक्सर पूछे जाने वाले सवाल")}
         </h1>
-        <p className="text-sm sm:text-base text-muted-foreground">
+        <p className="text-sm sm:text-base text-muted-foreground leading-relaxed max-w-xl mx-auto">
           {published && page
             ? (isHi && page.descriptionHi) || page.description
             : t(
@@ -202,9 +202,10 @@ export default function FAQPage() {
               )}
         </p>
         {published && page && (lastUpdated || page.version) && (
-          <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground pt-1">
-            {lastUpdated && <span>{t("Last published:", "अंतिम प्रकाशन:")} {lastUpdated}</span>}
-            {page.version ? <span>• {t("Version", "संस्करण")} {page.version}</span> : null}
+          <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-muted-foreground pt-1 tabular-nums">
+            {lastUpdated && <span>{t("Updated", "अद्यतन")} {lastUpdated}</span>}
+            {lastUpdated && page.version ? <span aria-hidden="true">·</span> : null}
+            {page.version ? <span>{t("Version", "संस्करण")} {page.version}</span> : null}
           </div>
         )}
       </div>
@@ -294,7 +295,7 @@ export default function FAQPage() {
         ) : filteredFaqs.length === 0 ? (
           <div className="text-center py-10 bg-card border border-border rounded-3xl p-6">
             <HelpCircle className="w-10 h-10 text-muted-foreground mx-auto mb-2" />
-            <p className="text-sm font-semibold">{t("No questions matched your search query.", "आपकी खोज से कोई सवाल नहीं मिला।")}</p>
+            <p className="text-sm font-semibold">{t("No questions match your search.", "आपकी खोज से कोई सवाल मेल नहीं खाया।")}</p>
           </div>
         ) : (
           filteredFaqs.map((faq, idx) => {
@@ -337,9 +338,9 @@ export default function FAQPage() {
       {/* Contact Card */}
       <div className="bg-card border border-border/80 rounded-3xl p-6 sm:p-8 text-center space-y-4">
         <h2 className="text-lg font-bold">{t("Still have questions?", "अभी भी कोई सवाल है?")}</h2>
-        <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
+        <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
           {t(
-            "If you couldn't find the answer to your question, feel free to contact our webmaster support desk.",
+            "If you couldn't find the answer you need, reach out to our support team.",
             "अगर आपको अपना जवाब नहीं मिला, तो हमारी सहायता टीम से संपर्क करें।"
           )}
         </p>
@@ -348,7 +349,7 @@ export default function FAQPage() {
             href="/contact"
             className="px-5 py-2.5 bg-primary text-primary-foreground font-semibold text-xs rounded-xl hover:bg-primary/90 transition flex items-center gap-2"
           >
-            <MessageSquare className="w-4 h-4" /> {t("Contact Webmaster", "संपर्क करें")}
+            <MessageSquare className="w-4 h-4" /> {t("Contact Us", "संपर्क करें")}
           </Link>
           <Link
             href="/complaint"

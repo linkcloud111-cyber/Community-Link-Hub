@@ -164,9 +164,18 @@ export default function CmsPageEditorModal({
     | null
   >(null);
   const lastUndoPushRef = useRef<number>(0);
+  const initializedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!open || !overview) return;
+    if (!open || !overview) {
+      initializedKeyRef.current = null;
+      return;
+    }
+    const initKey = `${overview.slug}:${initialSubTab}`;
+    if (initializedKeyRef.current === initKey) {
+      return;
+    }
+    initializedKeyRef.current = initKey;
     setSubTab(initialSubTab);
     setEditLang("en");
     setCompareVersion(null);
@@ -400,6 +409,7 @@ export default function CmsPageEditorModal({
   };
 
   const executeUnpublish = async () => {
+    if (publishing || saving) return;
     setPublishing(true);
     try {
       const res = await adminUnpublishCmsPage(user, overview.slug);
@@ -419,6 +429,7 @@ export default function CmsPageEditorModal({
   };
 
   const executeDelete = async (isPublished: boolean) => {
+    if (publishing || saving) return;
     setPublishing(true);
     try {
       const res = await adminDeleteCmsPage(user, overview.slug, isPublished);
@@ -434,6 +445,7 @@ export default function CmsPageEditorModal({
   };
 
   const executeRestore = async (ver: CmsVersionRecord) => {
+    if (publishing || saving) return;
     setSaving(true);
     try {
       const res = await adminRestoreCmsVersion(user, overview.slug, ver.versionId);
@@ -522,6 +534,11 @@ export default function CmsPageEditorModal({
               </h2>
               <span className="text-xs text-muted-foreground">
                 · {overview.hasPublished ? "Published" : "Draft"}
+                {overview.draft &&
+                overview.published &&
+                (overview.draft.version || 0) > (overview.published.version || 0)
+                  ? " · Draft pending"
+                  : ""}
                 {isDirty ? " · Unsaved changes" : ""}
               </span>
             </div>
@@ -1528,7 +1545,11 @@ export default function CmsPageEditorModal({
                         </ul>
                       </div>
                     )}
-                    <CmsBlockRenderer blocks={previewBlocks} sectionCards />
+                    <CmsBlockRenderer
+                      blocks={previewBlocks}
+                      sectionCards
+                      lang={isHi ? "hi" : "en"}
+                    />
                   </div>
                 );
               })()}
@@ -1565,6 +1586,10 @@ export default function CmsPageEditorModal({
                               ? "Restored"
                               : ver.action === "seeded"
                               ? "Initial Draft"
+                              : ver.action === "deleted"
+                              ? "Deleted (Archived)"
+                              : ver.action === "archived_legacy"
+                              ? "Legacy Archive"
                               : "Draft Saved"}
                           </p>
                           <p className="text-[11px] text-muted-foreground truncate tabular-nums">
@@ -1596,15 +1621,45 @@ export default function CmsPageEditorModal({
                         Select “View” on a revision from the left to inspect its details.
                       </p>
                     ) : (
-                      <div className="space-y-2">
-                        <p className="font-semibold text-foreground">
-                          Version v{compareVersion.version} ({compareVersion.snapshot.status})
-                        </p>
-                        <p className="font-medium text-foreground">{compareVersion.snapshot.title}</p>
-                        <p className="text-muted-foreground">{compareVersion.snapshot.description}</p>
-                        <p className="text-[11px] text-muted-foreground pt-2 border-t border-border/60 tabular-nums">
-                          Sections: {compareVersion.snapshot.blocks.length}
-                        </p>
+                      <div className="space-y-3">
+                        <div className="space-y-1.5">
+                          <p className="font-semibold text-foreground">
+                            Version v{compareVersion.version} ({compareVersion.snapshot.status})
+                          </p>
+                          <p className="font-medium text-foreground">{compareVersion.snapshot.title}</p>
+                          <p className="text-muted-foreground">{compareVersion.snapshot.description}</p>
+                          <p className="text-[11px] text-muted-foreground pt-2 border-t border-border/60 tabular-nums">
+                            EN Sections: {compareVersion.snapshot.blocks.length} · HI Sections:{" "}
+                            {Array.isArray(compareVersion.snapshot.blocksHi)
+                              ? compareVersion.snapshot.blocksHi.length
+                              : 0}
+                          </p>
+                        </div>
+                        {overview.published && (
+                          <div className="pt-2 border-t border-border/60 space-y-1">
+                            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                              Compare with Current Live (v{overview.published.version})
+                            </p>
+                            <p className="text-[11px] text-foreground">
+                              Title:{" "}
+                              {compareVersion.snapshot.title === overview.published.title
+                                ? "Same"
+                                : "Different"}
+                            </p>
+                            <p className="text-[11px] text-foreground tabular-nums">
+                              EN Sections: {compareVersion.snapshot.blocks.length} vs{" "}
+                              {overview.published.blocks.length} live · HI Sections:{" "}
+                              {Array.isArray(compareVersion.snapshot.blocksHi)
+                                ? compareVersion.snapshot.blocksHi.length
+                                : 0}{" "}
+                              vs{" "}
+                              {Array.isArray(overview.published.blocksHi)
+                                ? overview.published.blocksHi.length
+                                : 0}{" "}
+                              live
+                            </p>
+                          </div>
+                        )}
                       </div>
                     )}
                   </div>

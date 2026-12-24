@@ -51,8 +51,8 @@ export default function ContactPage() {
     runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
   });
   const pageTitle = hasPublishedCms
-    ? (isHi && cmsPage?.titleHi) || cmsPage?.title || t("Contact Webmaster", "संपर्क करें")
-    : t("Contact Webmaster", "संपर्क करें");
+    ? (isHi && cmsPage?.titleHi) || cmsPage?.title || t("Contact Us", "संपर्क करें")
+    : t("Contact Us", "संपर्क करें");
   const pageSubtitle = hasPublishedCms
     ? (isHi && cmsPage?.subtitleHi) || cmsPage?.subtitle || t("Support & Inquiries", "सहायता व पूछताछ")
     : t("Support & Inquiries", "सहायता व पूछताछ");
@@ -160,17 +160,27 @@ export default function ContactPage() {
       return;
     }
     if (settings?.contactFormEnabled === false) {
-      toast.error("Contact form is currently paused by the webmaster.");
+      toast.error(
+        t(
+          "The contact form is currently paused by the Webmaster.",
+          "संपर्क फ़ॉर्म अभी अस्थायी रूप से बंद है।"
+        )
+      );
       return;
     }
     if (!name.trim() || !email.trim() || !subject.trim() || !message.trim()) {
-      toast.error("Please fill in all required fields.");
+      toast.error(
+        t("Please fill in all required fields.", "कृपया सभी आवश्यक फ़ील्ड भरें।")
+      );
       return;
     }
 
     const nameCheck = validateFullName(name);
     if (!nameCheck.valid) {
-      toast.error(nameCheck.error || "Please enter a valid full name.");
+      toast.error(
+        nameCheck.error ||
+          t("Please enter a valid full name.", "कृपया सही पूरा नाम दर्ज करें।")
+      );
       return;
     }
 
@@ -178,14 +188,24 @@ export default function ContactPage() {
     if (phone.trim()) {
       const mobileCheck = validateIndianMobile(phone.trim());
       if (!mobileCheck.valid) {
-        toast.error("Please enter a valid 10-digit Indian mobile number (6000000000 - 9999999999).");
+        toast.error(
+          t(
+            "Please enter a valid 10-digit Indian mobile number.",
+            "कृपया सही 10 अंकों का भारतीय मोबाइल नंबर दर्ज करें।"
+          )
+        );
         return;
       }
       canonicalPhone = mobileCheck.formatted;
     }
 
     if (message.trim().length < 20) {
-      toast.error("Message must be at least 20 characters long.");
+      toast.error(
+        t(
+          "Message must be at least 20 characters long.",
+          "संदेश कम से कम 20 अक्षरों का होना चाहिए।"
+        )
+      );
       return;
     }
 
@@ -198,12 +218,23 @@ export default function ContactPage() {
         subject: subject.trim(),
         message: message.trim(),
       });
-      toast.success("Your message has been sent to the webmaster!");
+      toast.success(
+        t(
+          "Your message has been sent successfully.",
+          "आपका संदेश सफलतापूर्वक भेज दिया गया है।"
+        )
+      );
       setSubmitted(true);
       setSubject("");
       setMessage("");
     } catch (err: any) {
-      toast.error(err?.message || "Failed to send message. Please try again.");
+      toast.error(
+        err?.message ||
+          t(
+            "Unable to send message. Please try again.",
+            "संदेश भेजा नहीं जा सका। कृपया फिर से प्रयास करें।"
+          )
+      );
     } finally {
       setSubmitting(false);
     }
@@ -211,14 +242,14 @@ export default function ContactPage() {
 
   return (
     <div className={`max-w-4xl mx-auto space-y-8 pb-20 ${isHi ? "lc-devanagari" : ""}`}>
-      <PageBreadcrumb items={[{ label: t("Contact Webmaster", "संपर्क करें") }]} />
+      <PageBreadcrumb items={[{ label: t("Contact Us", "संपर्क करें") }]} />
 
-      <div className="text-center space-y-3">
-        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
+      <div className="text-center space-y-2.5">
+        <p className="text-xs font-semibold text-primary tracking-wide">
           {pageSubtitle}
-        </span>
-        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">{pageTitle}</h1>
-        <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
+        </p>
+        <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight text-balance">{pageTitle}</h1>
+        <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto leading-relaxed">
           {pageDescription}
         </p>
       </div>
@@ -245,7 +276,7 @@ export default function ContactPage() {
               <div className="w-8 h-8 rounded-xl bg-primary/10 text-primary flex items-center justify-center mb-2">
                 <Mail className="w-4 h-4" />
               </div>
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Contact Email</p>
+              <p className="text-[11px] font-semibold text-muted-foreground tracking-wide">{t("Contact Email", "संपर्क ईमेल")}</p>
               <a
                 href={`mailto:${officialContactEmail}`}
                 className="text-xs font-semibold text-foreground hover:text-primary transition-colors block truncate"
@@ -261,7 +292,7 @@ export default function ContactPage() {
               <div className="w-8 h-8 rounded-xl bg-indigo-500/10 text-indigo-500 flex items-center justify-center mb-2">
                 <Mail className="w-4 h-4" />
               </div>
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Support Email</p>
+              <p className="text-[11px] font-semibold text-muted-foreground tracking-wide">{t("Support Email", "सहायता ईमेल")}</p>
               <a
                 href={`mailto:${supportEmail}`}
                 className="text-xs font-semibold text-foreground hover:text-primary transition-colors block truncate"
@@ -277,7 +308,7 @@ export default function ContactPage() {
               <div className="w-8 h-8 rounded-xl bg-emerald-500/10 text-emerald-500 flex items-center justify-center mb-2">
                 <Phone className="w-4 h-4" />
               </div>
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Helpline</p>
+              <p className="text-[11px] font-semibold text-muted-foreground tracking-wide">{t("Helpline", "हेल्पलाइन")}</p>
               <a
                 href={`tel:${normalizeIndianPhoneOnRead(supportMobile).replace(/\s+/g, "")}`}
                 className="text-xs font-semibold text-foreground hover:text-emerald-500 transition-colors block"
@@ -292,7 +323,7 @@ export default function ContactPage() {
               <div className="w-8 h-8 rounded-xl bg-green-500/10 text-green-500 flex items-center justify-center mb-2">
                 <MessageSquare className="w-4 h-4" />
               </div>
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">WhatsApp Desk</p>
+              <p className="text-[11px] font-semibold text-muted-foreground tracking-wide">{t("WhatsApp Desk", "WhatsApp सहायता")}</p>
               {whatsappDigits.length >= 10 ? (
                 <a
                   href={`https://wa.me/${whatsappDigits}`}
@@ -313,7 +344,7 @@ export default function ContactPage() {
               <div className="w-8 h-8 rounded-xl bg-blue-500/10 text-blue-500 flex items-center justify-center mb-2">
                 <Clock className="w-4 h-4" />
               </div>
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Desk Hours</p>
+              <p className="text-[11px] font-semibold text-muted-foreground tracking-wide">{t("Desk Hours", "संपर्क समय")}</p>
               <p className="text-xs text-foreground font-medium leading-relaxed">{officeHours}</p>
             </div>
           )}
@@ -323,7 +354,7 @@ export default function ContactPage() {
               <div className="w-8 h-8 rounded-xl bg-purple-500/10 text-purple-500 flex items-center justify-center mb-2">
                 <MapPin className="w-4 h-4" />
               </div>
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Office Address</p>
+              <p className="text-[11px] font-semibold text-muted-foreground tracking-wide">{t("Office Address", "कार्यालय पता")}</p>
               <p className="text-xs text-foreground font-medium leading-relaxed" title={formattedAddress}>
                 {formattedAddress}
               </p>
@@ -335,7 +366,7 @@ export default function ContactPage() {
               <div className="w-8 h-8 rounded-xl bg-cyan-500/10 text-cyan-500 flex items-center justify-center mb-2">
                 <ShieldCheck className="w-4 h-4" />
               </div>
-              <p className="text-[11px] font-bold text-muted-foreground uppercase tracking-wider">Official Website</p>
+              <p className="text-[11px] font-semibold text-muted-foreground tracking-wide">{t("Official Website", "आधिकारिक वेबसाइट")}</p>
               <a
                 href={officialWebsiteUrl}
                 target="_blank"
@@ -355,12 +386,12 @@ export default function ContactPage() {
           <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20">
             <Mail className="w-8 h-8" />
           </div>
-          <h2 className="text-2xl font-bold">Contact Form Temporarily Closed</h2>
+          <h2 className="text-2xl font-bold">{t("Contact Form Temporarily Closed", "संपर्क फ़ॉर्म अस्थायी रूप से बंद है")}</h2>
           <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
-            Direct web submissions are currently paused.
+            {t("Direct web submissions are currently paused.", "वेब फ़ॉर्म के माध्यम से संदेश भेजना अभी अस्थायी रूप से बंद है।")}
             {fallbackEmail
-              ? " You can reach the webmaster team directly via email:"
-              : " Please check back later when public inquiries reopen."}
+              ? t(" You can reach our team directly via email:", " आप सीधे इस ईमेल पर हमसे संपर्क कर सकते हैं:")
+              : t(" Please check back later once inquiries reopen.", " कृपया कुछ समय बाद पुनः प्रयास करें।")}
           </p>
           {fallbackEmail && (
             <div className="pt-2">
@@ -384,16 +415,19 @@ export default function ContactPage() {
               <div className="w-16 h-16 bg-emerald-500/10 text-emerald-500 rounded-full flex items-center justify-center mx-auto">
                 <CheckCircle2 className="w-10 h-10" />
               </div>
-              <h2 className="text-2xl font-bold">Message Sent Successfully</h2>
-              <p className="text-sm text-muted-foreground max-w-md mx-auto">
-                Thank you for reaching out. The webmaster team will review your message and respond via email as soon as possible.
+              <h2 className="text-2xl font-bold">{t("Message Sent", "संदेश भेजा गया")}</h2>
+              <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
+                {t(
+                  "Thank you for reaching out. Our team will review your message and respond by email as soon as possible.",
+                  "संपर्क करने के लिए धन्यवाद। हमारी टीम आपके संदेश की समीक्षा कर जल्द ही ईमेल द्वारा जवाब देगी।"
+                )}
               </p>
               <button
                 type="button"
                 onClick={() => setSubmitted(false)}
                 className="px-6 py-2.5 bg-primary text-primary-foreground font-semibold text-sm rounded-xl hover:bg-primary/90 transition"
               >
-                Send Another Message
+                {t("Send Another Message", "एक और संदेश भेजें")}
               </button>
             </div>
           ) : (
@@ -415,9 +449,9 @@ export default function ContactPage() {
                 <div className="space-y-1.5">
                   <label
                     htmlFor="contact-full-name"
-                    className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5"
+                    className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5"
                   >
-                    <User className="w-3.5 h-3.5 text-primary" /> Full Name *
+                    <User className="w-3.5 h-3.5 text-primary" /> {t("Full Name *", "पूरा नाम *")}
                   </label>
                   <FullNameInput
                     id="contact-full-name"
@@ -425,14 +459,14 @@ export default function ContactPage() {
                     value={name}
                     onChange={setName}
                     showIcon={false}
-                    placeholder="YOUR FULL NAME"
+                    placeholder={t("Your full name", "अपना पूरा नाम लिखें")}
                   />
                 </div>
 
                 {/* Email Address */}
                 <div className="space-y-1.5">
-                  <label htmlFor="contact-email" className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                    <Mail className="w-3.5 h-3.5 text-primary" /> Email Address *
+                  <label htmlFor="contact-email" className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5">
+                    <Mail className="w-3.5 h-3.5 text-primary" /> {t("Email Address *", "ईमेल पता *")}
                   </label>
                   <input
                     id="contact-email"
@@ -441,7 +475,7 @@ export default function ContactPage() {
                     maxLength={150}
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
-                    placeholder="Enter your email address"
+                    placeholder={t("Enter your email address", "अपना ईमेल पता दर्ज करें")}
                     className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-primary outline-none transition"
                   />
                 </div>
@@ -450,21 +484,21 @@ export default function ContactPage() {
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-5">
                 {/* Mobile Number */}
                 <div className="space-y-1.5">
-                  <label className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                    <Phone className="w-3.5 h-3.5 text-primary" /> Mobile Number (Optional)
+                  <label className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5">
+                    <Phone className="w-3.5 h-3.5 text-primary" /> {t("Mobile Number (Optional)", "मोबाइल नंबर (वैकल्पिक)")}
                   </label>
                   <PhoneInput
                     value={phone}
                     onChange={(val) => setPhone(val)}
                     required={false}
-                    placeholder="Enter 10-digit mobile number"
+                    placeholder={t("Enter 10-digit mobile number", "10 अंकों का मोबाइल नंबर दर्ज करें")}
                   />
                 </div>
 
                 {/* Subject */}
                 <div className="space-y-1.5">
-                  <label htmlFor="contact-subject" className="text-xs font-bold text-foreground uppercase tracking-wider flex items-center gap-1.5">
-                    <MessageSquare className="w-3.5 h-3.5 text-primary" /> Subject *
+                  <label htmlFor="contact-subject" className="text-xs font-semibold text-foreground tracking-wide flex items-center gap-1.5">
+                    <MessageSquare className="w-3.5 h-3.5 text-primary" /> {t("Subject *", "विषय *")}
                   </label>
                   <input
                     id="contact-subject"
@@ -473,7 +507,7 @@ export default function ContactPage() {
                     value={subject}
                     onChange={(e) => setSubject(e.target.value)}
                     maxLength={100}
-                    placeholder="e.g. Listing Inquiry, Support, Bug Report"
+                    placeholder={t("e.g. Listing Inquiry, Support, Feedback", "जैसे: लिस्टिंग सहायता, सुझाव, तकनीकी समस्या")}
                     className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-primary outline-none transition"
                   />
                   <CharacterCounter current={subject.length} max={100} />
@@ -482,8 +516,8 @@ export default function ContactPage() {
 
               {/* Message */}
               <div className="space-y-1.5">
-                <label htmlFor="contact-message" className="text-xs font-bold text-foreground uppercase tracking-wider">
-                  Message Content *
+                <label htmlFor="contact-message" className="text-xs font-semibold text-foreground tracking-wide">
+                  {t("Message *", "संदेश *")}
                 </label>
                 <textarea
                   id="contact-message"
@@ -492,7 +526,10 @@ export default function ContactPage() {
                   value={message}
                   onChange={(e) => setMessage(e.target.value)}
                   maxLength={1000}
-                  placeholder="Describe your message or request in detail (minimum 20 characters)..."
+                  placeholder={t(
+                    "Share your question or request clearly (minimum 20 characters)...",
+                    "अपना प्रश्न या अनुरोध स्पष्ट रूप से लिखें (कम से कम 20 अक्षर)..."
+                  )}
                   className="w-full px-4 py-3 bg-background border border-border rounded-xl text-sm focus:ring-2 focus:ring-primary outline-none transition resize-none"
                 />
                 <CharacterCounter current={message.length} min={20} max={1000} />
@@ -504,9 +541,9 @@ export default function ContactPage() {
                 className="w-full py-3.5 bg-primary text-primary-foreground font-bold rounded-xl text-sm hover:bg-primary/90 transition shadow-lg shadow-primary/20 flex items-center justify-center gap-2 cursor-pointer disabled:opacity-70"
               >
                 {submitting ? (
-                  <><Loader2 className="w-4 h-4 animate-spin" /> Sending Message...</>
+                  <><Loader2 className="w-4 h-4 animate-spin" /> {t("Sending...", "भेजा जा रहा है...")}</>
                 ) : (
-                  <><Send className="w-4 h-4" /> Send Message</>
+                  <><Send className="w-4 h-4" /> {t("Send Message", "संदेश भेजें")}</>
                 )}
               </button>
             </form>
@@ -516,7 +553,7 @@ export default function ContactPage() {
 
       <OfficialChannelsBlock
         settings={settings}
-        heading="Official Channels"
+        heading={t("Official Channels", "आधिकारिक चैनल")}
         variant="card"
       />
     </div>

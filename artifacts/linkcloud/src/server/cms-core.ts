@@ -55,6 +55,10 @@ export interface CmsAuthActor {
   email: string;
 }
 
+const SAFE_DOC_ID_RE = /^[A-Za-z0-9_-]{1,160}$/;
+const MAX_FAQ_BULK_IDS = 100;
+const MAX_SORT_ORDER = 9999;
+
 export interface CmsAuditEntry {
   auditId?: string;
   action: string;
@@ -1443,8 +1447,8 @@ export async function handleAdminRestoreCmsVersion(
   if (!isValidCmsSlug(slug)) {
     return { status: 400, body: { success: false, error: "Valid CMS slug is required." } };
   }
-  if (!versionId) {
-    return { status: 400, body: { success: false, error: "versionId is required." } };
+  if (!versionId || !SAFE_DOC_ID_RE.test(versionId)) {
+    return { status: 400, body: { success: false, error: "Valid versionId is required." } };
   }
   if (body?.confirmRestore !== true) {
     return {
@@ -1470,13 +1474,27 @@ export async function handleAdminRestoreCmsVersion(
     };
   }
 
+  const snapCheck = validateAndNormalizeCmsPageInput({
+    ...(targetVersion.snapshot as Record<string, any>),
+    slug,
+  });
+  if (!snapCheck.valid || !snapCheck.normalized) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        error: snapCheck.error || "Stored revision snapshot is invalid and cannot be restored.",
+      },
+    };
+  }
+
   const nowIso = new Date().toISOString();
   const maxVer = existingVersions.reduce(
     (m, v) => Math.max(m, Number(v.version) || 0),
     0
   );
   const nextVersion = maxVer + 1;
-  const snap = targetVersion.snapshot as CmsPageDocument;
+  const snap = snapCheck.normalized;
 
   // Restore into cms_drafts as draft (never pushes directly over published without review)
   const restoredDraft: CmsPageDocument = {
@@ -1496,6 +1514,7 @@ export async function handleAdminRestoreCmsVersion(
       : CMS_PAGE_DEFAULT_ORDER[slug],
     lastUpdated: nowIso,
     version: nextVersion,
+    createdAt: (targetVersion.snapshot as any)?.createdAt || nowIso,
     updatedAt: nowIso,
     updatedByUid: actor.uid,
     updatedByEmail: actor.email,
@@ -1738,7 +1757,7 @@ export async function handleAdminCmsAutoSeed(
     }
   }
 
-  if (!dryRun && body?.includeSeoDrafts === true) {
+  if (!dryRun && includeStarterCollections && body?.includeSeoDrafts === true) {
     const seoFaqDrafts = buildSeoBilingualFaqDrafts();
     await Promise.all(
       seoFaqDrafts.map(async (faq) => {
@@ -1819,16 +1838,18 @@ export async function handleAdminCmsRefresh(
   actor: CmsAuthActor
 ): Promise<CmsHandlerResponse<CmsRefreshResponse>> {
   const nowIso = new Date().toISOString();
-  const [siteSettings, staticPages, faqs, helpArticles] = await Promise.all([
+  const [siteSettings, staticPages, rawOwnerFacts, faqs, helpArticles] = await Promise.all([
     storage.getDoc("settings/site"),
     storage.getDoc("settings/staticPages"),
+    storage.getDoc(LEGAL_OWNER_FACTS_DOC_PATH),
     storage.listCollection("faqs", 500),
     storage.listCollection("help_articles", 500),
   ]);
+  const ownerFacts = normalizeLegalOwnerFacts(rawOwnerFacts);
 
   const pages = await Promise.all(
     CMS_PAGE_SLUGS.map((slug) =>
-      computePageOverview(storage, slug, siteSettings, staticPages)
+      computePageOverview(storage, slug, siteSettings, staticPages, ownerFacts)
     )
   );
 
@@ -2151,28 +2172,51 @@ export async function handleAdminUpdateFaq(
 
   // Batch reorder support: { reorder: [{ id, sortOrder }] }
   if (Array.isArray(body?.reorder)) {
-    const updates = body.reorder.filter(
+    const rawItems = body.reorder.filter(
       (r: any) => typeof r?.id === "string" && Number.isFinite(Number(r?.sortOrder))
     );
-    if (updates.length === 0) {
+    if (rawItems.length === 0) {
       return { status: 400, body: { success: false, error: "Valid reorder items required." } };
     }
-    await Promise.all(
-      updates.map((u: any) =>
-        storage.setDoc(
-          `faqs/${u.id}`,
-          {
-            sortOrder: Math.max(0, Math.floor(Number(u.sortOrder))),
-            updatedAt: nowIso,
-            updatedBy: actor.uid,
-          },
-          true
-        )
-      )
-    );
+    const invalidIds = rawItems
+      .map((r: any) => r.id.trim())
+      .filter((id: string) => !SAFE_DOC_ID_RE.test(id));
+    if (invalidIds.length > 0) {
+      return { status: 400, body: { success: false, error: "Invalid FAQ ID format in reorder list." } };
+    }
+    const seen = new Set<string>();
+    const updates: Array<{ id: string; sortOrder: number }> = [];
+    for (const item of rawItems) {
+      const cleanId = item.id.trim();
+      if (seen.has(cleanId)) continue;
+      seen.add(cleanId);
+      updates.push({
+        id: cleanId,
+        sortOrder: Math.max(0, Math.min(MAX_SORT_ORDER, Math.floor(Number(item.sortOrder)))),
+      });
+    }
+    let updatedCount = 0;
+    const skippedIds: string[] = [];
+    for (const u of updates) {
+      const existing = await storage.getDoc(`faqs/${u.id}`).catch(() => null);
+      if (!existing) {
+        skippedIds.push(u.id);
+        continue;
+      }
+      await storage.setDoc(
+        `faqs/${u.id}`,
+        {
+          sortOrder: u.sortOrder,
+          updatedAt: nowIso,
+          updatedBy: actor.uid,
+        },
+        true
+      );
+      updatedCount++;
+    }
     await storage.addAuditLog({
       action: "FAQ Updated",
-      details: `Reordered ${updates.length} FAQ items`,
+      details: `Reordered ${updatedCount} FAQ items${skippedIds.length ? ` (skipped ${skippedIds.length} missing)` : ""}`,
       adminEmail: actor.email,
       adminUid: actor.uid,
       actorEmail: actor.email,
@@ -2182,13 +2226,21 @@ export async function handleAdminUpdateFaq(
       createdAt: nowIso,
       timestamp: nowIso,
     });
-    return { status: 200, body: { success: true, message: "FAQ order updated." } };
+    return {
+      status: 200,
+      body: {
+        success: true,
+        updatedCount,
+        ...(skippedIds.length ? { skippedIds } : {}),
+        message: "FAQ order updated.",
+      },
+    };
   }
 
   // Batch status/enable support: { bulkAction: { ids, action } }
   if (body?.bulkAction && typeof body.bulkAction === "object") {
     const rawIds = Array.isArray(body.bulkAction.ids) ? body.bulkAction.ids : [];
-    const ids = Array.from(
+    const trimmedIds = Array.from(
       new Set(
         rawIds
           .map((id: unknown) => (typeof id === "string" ? id.trim() : ""))
@@ -2196,9 +2248,19 @@ export async function handleAdminUpdateFaq(
       )
     ) as string[];
     const action = String(body.bulkAction.action || "").trim().toLowerCase();
-    if (ids.length === 0) {
+    if (trimmedIds.length === 0) {
       return { status: 400, body: { success: false, error: "Select at least one FAQ item." } };
     }
+    if (trimmedIds.length > MAX_FAQ_BULK_IDS) {
+      return {
+        status: 400,
+        body: { success: false, error: `Maximum ${MAX_FAQ_BULK_IDS} FAQ items allowed per bulk request.` },
+      };
+    }
+    if (trimmedIds.some((id) => !SAFE_DOC_ID_RE.test(id))) {
+      return { status: 400, body: { success: false, error: "Invalid FAQ ID format in bulk action." } };
+    }
+    const ids = trimmedIds;
     if (!["publish", "unpublish", "enable", "disable"].includes(action)) {
       return { status: 400, body: { success: false, error: "Invalid FAQ bulk action." } };
     }
@@ -2213,33 +2275,38 @@ export async function handleAdminUpdateFaq(
 
     let updatedCount = 0;
     let skippedCount = 0;
+    const failedIds: string[] = [];
     for (const id of ids) {
-      const existing = await storage.getDoc(`faqs/${id}`).catch(() => null);
-      if (!existing) {
-        skippedCount++;
-        continue;
+      try {
+        const existing = await storage.getDoc(`faqs/${id}`);
+        if (!existing) {
+          skippedCount++;
+          continue;
+        }
+        await storage.setDoc(
+          `faqs/${id}`,
+          {
+            ...patch,
+            updatedAt: nowIso,
+            updatedBy: actor.uid,
+          },
+          true
+        );
+        updatedCount++;
+      } catch {
+        failedIds.push(id);
       }
-      await storage.setDoc(
-        `faqs/${id}`,
-        {
-          ...patch,
-          updatedAt: nowIso,
-          updatedBy: actor.uid,
-        },
-        true
-      );
-      updatedCount++;
     }
 
     await storage.addAuditLog({
       action: "FAQ Bulk Updated",
-      details: `Bulk action "${action}" applied to ${updatedCount} FAQ items (skipped ${skippedCount}).`,
+      details: `Bulk action "${action}" applied to ${updatedCount} FAQ items (skipped ${skippedCount}, failed ${failedIds.length}).`,
       adminEmail: actor.email,
       adminUid: actor.uid,
       actorEmail: actor.email,
       actorUid: actor.uid,
       target: "faqs",
-      outcome: "success",
+      outcome: failedIds.length > 0 ? "failure" : "success",
       createdAt: nowIso,
       timestamp: nowIso,
     });
@@ -2247,18 +2314,19 @@ export async function handleAdminUpdateFaq(
     return {
       status: 200,
       body: {
-        success: true,
+        success: failedIds.length === 0,
         action,
         updatedCount,
         skippedCount,
+        ...(failedIds.length > 0 ? { failedIds } : {}),
         message: `Updated ${updatedCount} FAQ item(s).`,
       },
     };
   }
 
   const id = typeof body?.id === "string" ? body.id.trim() : "";
-  if (!id) {
-    return { status: 400, body: { success: false, error: "FAQ ID is required." } };
+  if (!id || !SAFE_DOC_ID_RE.test(id)) {
+    return { status: 400, body: { success: false, error: "Valid FAQ ID is required." } };
   }
 
   const existing = await storage.getDoc(`faqs/${id}`);
@@ -2322,8 +2390,8 @@ export async function handleAdminDeleteFaq(
   idRaw: unknown
 ): Promise<CmsHandlerResponse> {
   const id = typeof idRaw === "string" ? idRaw.trim() : "";
-  if (!id) {
-    return { status: 400, body: { success: false, error: "FAQ ID is required." } };
+  if (!id || !SAFE_DOC_ID_RE.test(id)) {
+    return { status: 400, body: { success: false, error: "Valid FAQ ID is required." } };
   }
 
   const existing = await storage.getDoc(`faqs/${id}`);
@@ -3039,28 +3107,51 @@ export async function handleAdminUpdateHelpArticle(
   }
 
   if (Array.isArray(body?.reorder)) {
-    const updates = body.reorder.filter(
+    const rawItems = body.reorder.filter(
       (r: any) => typeof r?.id === "string" && Number.isFinite(Number(r?.sortOrder))
     );
-    if (updates.length === 0) {
+    if (rawItems.length === 0) {
       return { status: 400, body: { success: false, error: "Valid reorder items required." } };
     }
-    await Promise.all(
-      updates.map((u: any) =>
-        storage.setDoc(
-          `help_articles/${u.id}`,
-          {
-            sortOrder: Math.max(0, Math.floor(Number(u.sortOrder))),
-            updatedAt: nowIso,
-            updatedBy: actor.uid,
-          },
-          true
-        )
-      )
-    );
+    const invalidIds = rawItems
+      .map((r: any) => r.id.trim())
+      .filter((id: string) => !HELP_ARTICLE_ID_RE.test(id));
+    if (invalidIds.length > 0) {
+      return { status: 400, body: { success: false, error: "Invalid Help Article ID format in reorder list." } };
+    }
+    const seen = new Set<string>();
+    const updates: Array<{ id: string; sortOrder: number }> = [];
+    for (const item of rawItems) {
+      const cleanId = item.id.trim();
+      if (seen.has(cleanId)) continue;
+      seen.add(cleanId);
+      updates.push({
+        id: cleanId,
+        sortOrder: Math.max(0, Math.min(MAX_SORT_ORDER, Math.floor(Number(item.sortOrder)))),
+      });
+    }
+    let updatedCount = 0;
+    const skippedIds: string[] = [];
+    for (const u of updates) {
+      const existing = await storage.getDoc(`help_articles/${u.id}`).catch(() => null);
+      if (!existing) {
+        skippedIds.push(u.id);
+        continue;
+      }
+      await storage.setDoc(
+        `help_articles/${u.id}`,
+        {
+          sortOrder: u.sortOrder,
+          updatedAt: nowIso,
+          updatedBy: actor.uid,
+        },
+        true
+      );
+      updatedCount++;
+    }
     await storage.addAuditLog({
       action: "Help Article Updated",
-      details: `Reordered ${updates.length} Help Center articles`,
+      details: `Reordered ${updatedCount} Help Center articles${skippedIds.length ? ` (skipped ${skippedIds.length} missing)` : ""}`,
       adminEmail: actor.email,
       adminUid: actor.uid,
       actorEmail: actor.email,
@@ -3070,12 +3161,20 @@ export async function handleAdminUpdateHelpArticle(
       createdAt: nowIso,
       timestamp: nowIso,
     });
-    return { status: 200, body: { success: true, message: "Help article order updated." } };
+    return {
+      status: 200,
+      body: {
+        success: true,
+        updatedCount,
+        ...(skippedIds.length ? { skippedIds } : {}),
+        message: "Help article order updated.",
+      },
+    };
   }
 
   const id = typeof body?.id === "string" ? body.id.trim() : "";
-  if (!id) {
-    return { status: 400, body: { success: false, error: "Help Article ID is required." } };
+  if (!id || !HELP_ARTICLE_ID_RE.test(id)) {
+    return { status: 400, body: { success: false, error: "Valid Help Article ID is required." } };
   }
 
   const existing = await storage.getDoc(`help_articles/${id}`);
@@ -3199,8 +3298,8 @@ export async function handleAdminDeleteHelpArticle(
   idRaw: unknown
 ): Promise<CmsHandlerResponse> {
   const id = typeof idRaw === "string" ? idRaw.trim() : "";
-  if (!id) {
-    return { status: 400, body: { success: false, error: "Help Article ID is required." } };
+  if (!id || !HELP_ARTICLE_ID_RE.test(id)) {
+    return { status: 400, body: { success: false, error: "Valid Help Article ID is required." } };
   }
 
   const existing = await storage.getDoc(`help_articles/${id}`);
