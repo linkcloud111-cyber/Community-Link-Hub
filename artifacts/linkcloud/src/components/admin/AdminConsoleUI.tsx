@@ -794,7 +794,7 @@ export function AdminSubTabs<T extends string>({
             type="button"
             onClick={() => onSelect(item.key)}
             className={cn(
-              "h-10 px-3 rounded-lg text-xs font-semibold inline-flex items-center gap-2 whitespace-nowrap transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              "min-h-[40px] max-w-full px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-2 whitespace-normal sm:whitespace-nowrap text-left transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               isActive
                 ? "bg-primary text-primary-foreground"
                 : "bg-muted text-muted-foreground hover:text-foreground hover:bg-muted/80"

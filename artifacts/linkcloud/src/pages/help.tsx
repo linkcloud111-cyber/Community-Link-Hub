@@ -209,26 +209,31 @@ export default function HelpPage() {
   const isLoading = pageLoading || articlesLoading;
 
   if (!pageLoading && disabled) {
+    const isHiDisabled = selectedLang === "hi";
     return (
-      <div className="max-w-3xl mx-auto space-y-6 pb-20">
+      <div className={`max-w-3xl mx-auto space-y-6 pb-20 ${isHiDisabled ? "lc-devanagari" : ""}`}>
         <div className="bg-card border border-border/80 rounded-3xl p-8 text-center space-y-4 shadow-sm">
           <BookOpen className="w-10 h-10 text-amber-500 mx-auto" />
-          <h1 className="text-2xl font-extrabold tracking-tight">Help Center Temporarily Unavailable</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight">
+            {isHiDisabled ? "सहायता केंद्र अभी उपलब्ध नहीं है" : "Help Center Temporarily Unavailable"}
+          </h1>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            The Help Center is currently disabled by the Webmaster. Please reach out via Contact Support if you need assistance.
+            {isHiDisabled
+              ? "सहायता केंद्र वेबमास्टर द्वारा अस्थायी रूप से बंद किया गया है। सहायता के लिए कृपया संपर्क पेज का उपयोग करें।"
+              : "The Help Center is currently disabled by the Webmaster. Please reach out via Contact Us if you need assistance."}
           </p>
           <div className="flex flex-wrap justify-center gap-3 pt-2">
             <Link
               href="/contact"
               className="px-5 py-2.5 bg-primary text-primary-foreground font-semibold text-xs rounded-xl hover:bg-primary/90 transition"
             >
-              Contact Webmaster
+              {isHiDisabled ? "संपर्क करें" : "Contact Us"}
             </Link>
             <Link
               href="/"
               className="px-5 py-2.5 bg-muted text-foreground font-semibold text-xs rounded-xl border border-border hover:bg-muted/80 transition"
             >
-              Return Home
+              {isHiDisabled ? "होम पेज पर जाएँ" : "Return Home"}
             </Link>
           </div>
         </div>

@@ -24,6 +24,7 @@ import {
   adminListHelpArticles,
   adminRestoreMissingDefaultFaqs,
   adminRestoreMissingDefaultHelpArticles,
+  adminRunCmsAutoSeed,
   adminUpdateFaq,
   adminUpdateHelpArticle,
   HELP_ARTICLE_BULK_CHUNK_SIZE,
@@ -47,7 +48,9 @@ import type {
   Announcement,
   AnnouncementType,
   AnnouncementDisplayMode,
+  CmsAutoSeedResponse,
   CmsPageAdminOverview,
+  CmsPageSlug,
 } from "@/lib/types";
 import { HELP_AUDIENCE_LABELS, formatIstTimestamp } from "@/lib/cms-schema";
 import { clearSiteSettingsCache } from "@/lib/page-meta";
@@ -104,6 +107,7 @@ import {
   Layout,
   Info,
   HelpCircle,
+  BookOpen,
   Phone,
   Share2,
   Lock,
@@ -180,10 +184,10 @@ type SettingsTab =
   | "homepage"
   | "announcements"
   | "security"
-  | "aboutHelp"
+  | "contentManagement"
   | "faq"
+  | "helpArticles"
   | "contactSocial"
-  | "legal"
   | "seo"
   | "system"
   | "filters"
@@ -197,10 +201,10 @@ const VALID_SETTINGS_TABS: ReadonlySet<SettingsTab> = new Set([
   "homepage",
   "announcements",
   "security",
-  "aboutHelp",
+  "contentManagement",
   "faq",
+  "helpArticles",
   "contactSocial",
-  "legal",
   "seo",
   "system",
   "filters",
@@ -209,6 +213,15 @@ const VALID_SETTINGS_TABS: ReadonlySet<SettingsTab> = new Set([
   "cloudinary",
   "email",
 ]);
+
+const CONTENT_MANAGEMENT_RESTORE_SLUGS: CmsPageSlug[] = [
+  "about",
+  "help",
+  "privacy",
+  "terms",
+  "dmca",
+  "disclaimer",
+];
 
 interface MediaUsageSnapshot {
   configured: boolean;
@@ -283,10 +296,30 @@ export default function AdminSettings() {
   } = useSiteSettings();
   const [location] = useLocation();
 
+  const resolveContentSectionFromUrl = (): "aboutHelp" | "supportGrievance" | "legal" => {
+    if (typeof window !== "undefined") {
+      const params = new URLSearchParams(window.location.search);
+      const queryTab = (params.get("tab") || "").trim();
+      const querySection = (params.get("section") || "").trim();
+      if (queryTab === "legal" || querySection === "legal") return "legal";
+      if (queryTab === "supportGrievance" || querySection === "supportGrievance") {
+        return "supportGrievance";
+      }
+    }
+    return "aboutHelp";
+  };
+
   const resolveTabFromUrl = (): SettingsTab => {
     if (typeof window !== "undefined") {
       const params = new URLSearchParams(window.location.search);
-      const queryTab = (params.get("tab") || "").trim() as SettingsTab;
+      const rawTab = (params.get("tab") || "").trim();
+      if (rawTab === "aboutHelp" || rawTab === "supportGrievance" || rawTab === "legal") {
+        return "contentManagement";
+      }
+      if (rawTab === "help") {
+        return "helpArticles";
+      }
+      const queryTab = rawTab as SettingsTab;
       if (VALID_SETTINGS_TABS.has(queryTab)) {
         return queryTab;
       }
@@ -303,6 +336,9 @@ export default function AdminSettings() {
   };
 
   const [tab, setTab] = useState<SettingsTab>(resolveTabFromUrl);
+  const [contentSection, setContentSection] = useState<
+    "aboutHelp" | "supportGrievance" | "legal"
+  >(resolveContentSectionFromUrl);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -322,11 +358,15 @@ export default function AdminSettings() {
   // Sync tab with route location & browser history changes
   useEffect(() => {
     setTab(resolveTabFromUrl());
+    setContentSection(resolveContentSectionFromUrl());
   }, [location]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
-    const onPopState = () => setTab(resolveTabFromUrl());
+    const onPopState = () => {
+      setTab(resolveTabFromUrl());
+      setContentSection(resolveContentSectionFromUrl());
+    };
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
   }, []);
@@ -609,6 +649,58 @@ export default function AdminSettings() {
   const [editingCmsPage, setEditingCmsPage] =
     useState<CmsPageAdminOverview | null>(null);
   const [cmsEditorInitialTab, setCmsEditorInitialTab] = useState<"content" | "preview">("content");
+  const [globalRestoreLoading, setGlobalRestoreLoading] = useState(false);
+  const [globalRestorePlan, setGlobalRestorePlan] = useState<CmsAutoSeedResponse | null>(null);
+  const [globalRestoreOpen, setGlobalRestoreOpen] = useState(false);
+
+  const openContentManagement = (
+    section: "aboutHelp" | "supportGrievance" | "legal"
+  ) => {
+    setContentSection(section);
+    setTab("contentManagement");
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", "contentManagement");
+      url.searchParams.set("section", section);
+      window.history.replaceState({}, "", `${url.pathname}${url.search}${url.hash}`);
+    }
+  };
+
+  const handlePreviewGlobalRestore = async () => {
+    setGlobalRestoreLoading(true);
+    try {
+      const plan = await adminRunCmsAutoSeed(user, true, {
+        targetSlugs: CONTENT_MANAGEMENT_RESTORE_SLUGS,
+        includeStarterCollections: false,
+      });
+      setGlobalRestorePlan(plan);
+      setGlobalRestoreOpen(true);
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to inspect missing default pages.");
+    } finally {
+      setGlobalRestoreLoading(false);
+    }
+  };
+
+  const handleConfirmGlobalRestore = async () => {
+    setGlobalRestoreLoading(true);
+    try {
+      const res = await adminRunCmsAutoSeed(user, false, {
+        targetSlugs: CONTENT_MANAGEMENT_RESTORE_SLUGS,
+        includeStarterCollections: false,
+      });
+      toast.success(
+        `Restored ${res.createdCount} missing default draft(s); ${res.skippedCount} existing page(s) preserved untouched.`
+      );
+      setGlobalRestoreOpen(false);
+      setGlobalRestorePlan(null);
+      await refreshCmsAndContent();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to restore default content pages.");
+    } finally {
+      setGlobalRestoreLoading(false);
+    }
+  };
 
   // FAQ Modal / Input
   const [faqModalOpen, setFaqModalOpen] = useState(false);
@@ -1632,10 +1724,10 @@ export default function AdminSettings() {
     { key: "homepage", label: "Homepage Layout", icon: Layout },
     { key: "announcements", label: "Announcements", icon: Megaphone },
     { key: "security", label: "Security & Password", icon: Lock },
-    { key: "aboutHelp", label: "About & Help", icon: Info },
+    { key: "contentManagement", label: "Content Management", icon: FileText },
     { key: "faq", label: "FAQ Management", icon: HelpCircle },
+    { key: "helpArticles", label: "Help Center Article Management", icon: BookOpen },
     { key: "contactSocial", label: "Contact & Social", icon: Phone },
-    { key: "legal", label: "Legal Pages", icon: FileText },
     { key: "seo", label: "SEO & Metadata", icon: Search },
     { key: "system", label: "System Toggles", icon: Sliders },
     { key: "filters", label: "Filter Management", icon: Filter },
@@ -2727,14 +2819,21 @@ export default function AdminSettings() {
                       <AdminActionButton
                         variant="secondary"
                         size="sm"
-                        onClick={() => setTab("aboutHelp")}
+                        onClick={() => openContentManagement("aboutHelp")}
                       >
-                        About / Help / FAQ SEO
+                        About &amp; Help SEO
                       </AdminActionButton>
                       <AdminActionButton
                         variant="secondary"
                         size="sm"
-                        onClick={() => setTab("legal")}
+                        onClick={() => openContentManagement("supportGrievance")}
+                      >
+                        Support &amp; Grievance SEO
+                      </AdminActionButton>
+                      <AdminActionButton
+                        variant="secondary"
+                        size="sm"
+                        onClick={() => openContentManagement("legal")}
                       >
                         Legal Pages SEO
                       </AdminActionButton>
@@ -4836,6 +4935,32 @@ export default function AdminSettings() {
             </div>
           )}
 
+          {isSiteSettingsTab && tab === "contactSocial" && (
+            <AdminCard compact className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="space-y-0.5 min-w-0">
+                <p className="text-sm font-semibold text-foreground">
+                  Contact &amp; Grievance Page Intro Content
+                </p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Edit the bilingual headings, intro copy, and SEO metadata for{" "}
+                  <code className="font-mono text-foreground">/contact</code> and{" "}
+                  <code className="font-mono text-foreground">/complaint</code>{" "}
+                  inside Content Management → Support &amp; Grievance. Contact
+                  channels and social links stay managed here; form toggles stay
+                  in System Toggles.
+                </p>
+              </div>
+              <AdminActionButton
+                variant="secondary"
+                size="sm"
+                onClick={() => openContentManagement("supportGrievance")}
+                className="shrink-0 self-start sm:self-center"
+              >
+                Open Support &amp; Grievance
+              </AdminActionButton>
+            </AdminCard>
+          )}
+
           {!isSiteSettingsTab && (
             <div className="space-y-6">
               {/* TAB: ANNOUNCEMENTS */}
@@ -5391,632 +5516,177 @@ export default function AdminSettings() {
                 </div>
               )}
 
-              {/* TAB 3: ABOUT & HELP ARTICLES */}
-              {tab === "aboutHelp" && (
+              {/* TAB: UNIFIED CONTENT MANAGEMENT (About & Help + Support & Grievance + Legal Pages) */}
+              {tab === "contentManagement" && (
                 <div className="space-y-6">
-                  <CmsPagesManager
-                    pages={cmsPages}
-                    loading={cmsLoading}
-                    user={user}
-                    filterSlugs={["about", "help", "faq", "contact", "complaint"]}
-                    title="Public Info & Support Pages CMS (/about, /help, /faq, /contact, /complaint)"
-                    subtitle="Edit structured content blocks, intro copy, SEO metadata, live previews, and revision history for public information and support pages."
-                    onEditPage={(pg) => {
-                      setCmsEditorInitialTab("content");
-                      setEditingCmsPage(pg);
-                    }}
-                    onPreviewPage={(pg) => {
-                      setCmsEditorInitialTab("preview");
-                      setEditingCmsPage(pg);
-                    }}
-                    onRefreshState={refreshCmsAndContent}
-                  />
+                  <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 rounded-2xl border border-border bg-card p-3.5 sm:p-4">
+                    <div className="min-w-0">
+                      <h2 className="text-sm sm:text-base font-semibold text-foreground">
+                        Content Management
+                      </h2>
+                      <p className="text-xs text-muted-foreground">
+                        Manage public page headings, introductions, content, and SEO in English and Hindi across three sections.
+                      </p>
+                    </div>
+                    <div
+                      role="tablist"
+                      aria-label="Content Management sections"
+                      className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-muted border border-border self-start lg:self-center"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={contentSection === "aboutHelp"}
+                        onClick={() => openContentManagement("aboutHelp")}
+                        className={`px-3.5 min-h-[40px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          contentSection === "aboutHelp"
+                            ? "bg-card text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        About &amp; Help (3)
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={contentSection === "supportGrievance"}
+                        onClick={() => openContentManagement("supportGrievance")}
+                        className={`px-3.5 min-h-[40px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          contentSection === "supportGrievance"
+                            ? "bg-card text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Support &amp; Grievance (2)
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={contentSection === "legal"}
+                        onClick={() => openContentManagement("legal")}
+                        className={`px-3.5 min-h-[40px] rounded-lg text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                          contentSection === "legal"
+                            ? "bg-card text-foreground shadow-sm"
+                            : "text-muted-foreground hover:text-foreground"
+                        }`}
+                      >
+                        Legal Pages (4)
+                      </button>
+                    </div>
+                  </div>
 
+                  {contentSection === "aboutHelp" && (
+                    <div className="space-y-6">
+                      <CmsPagesManager
+                        pages={cmsPages}
+                        loading={cmsLoading}
+                        user={user}
+                        filterSlugs={["about", "help", "faq"]}
+                        title="About & Help"
+                        subtitle="Manage About LinkCloud, the Help Center main page, and FAQ Page Content & SEO. Individual FAQ records stay in FAQ Management, and Help Center articles stay in Help Center Article Management."
+                        showSeedButton={false}
+                        onEditPage={(pg) => {
+                          setCmsEditorInitialTab("content");
+                          setEditingCmsPage(pg);
+                        }}
+                        onPreviewPage={(pg) => {
+                          setCmsEditorInitialTab("preview");
+                          setEditingCmsPage(pg);
+                        }}
+                        onRefreshState={refreshCmsAndContent}
+                      />
+                    </div>
+                  )}
+
+                  {contentSection === "supportGrievance" && (
+                    <div className="space-y-6">
+                      <CmsPagesManager
+                        pages={cmsPages}
+                        loading={cmsLoading}
+                        user={user}
+                        filterSlugs={["contact", "complaint"]}
+                        title="Support & Grievance"
+                        subtitle="Manage introductory copy, headings, and SEO metadata shown above the live Contact Us and Grievance Desk forms. Channels and social links remain in Contact & Social; master form toggles remain in System Toggles."
+                        showSeedButton={false}
+                        onEditPage={(pg) => {
+                          setCmsEditorInitialTab("content");
+                          setEditingCmsPage(pg);
+                        }}
+                        onPreviewPage={(pg) => {
+                          setCmsEditorInitialTab("preview");
+                          setEditingCmsPage(pg);
+                        }}
+                        onRefreshState={refreshCmsAndContent}
+                      />
+                    </div>
+                  )}
+
+                  {contentSection === "legal" && (
+                    <div className="space-y-6">
+                      <CmsPagesManager
+                        pages={cmsPages}
+                        loading={cmsLoading}
+                        user={user}
+                        filterSlugs={["privacy", "terms", "dmca", "disclaimer"]}
+                        title="Legal Pages"
+                        subtitle="Manage Privacy Policy, Terms & Conditions, DMCA & Copyright Takedown Policy, and Legal Disclaimer. Templates always load as drafts and require owner review."
+                        showSeedButton={false}
+                        defaultExpandLegalTools={true}
+                        onEditPage={(pg) => {
+                          setCmsEditorInitialTab("content");
+                          setEditingCmsPage(pg);
+                        }}
+                        onPreviewPage={(pg) => {
+                          setCmsEditorInitialTab("preview");
+                          setEditingCmsPage(pg);
+                        }}
+                        onRefreshState={refreshCmsAndContent}
+                      />
+                    </div>
+                  )}
+
+                  {/* Single Global Restore Defaults at the bottom of Content Management */}
                   <AdminCard
                     compact
-                    className="flex items-start gap-3 text-xs text-muted-foreground"
+                    className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-dashed"
                   >
-                    <Info className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                    <p>
-                      The <strong className="text-foreground">/about</strong>,{" "}
-                      <strong className="text-foreground">/help</strong>,{" "}
-                      <strong className="text-foreground">/faq</strong>,{" "}
-                      <strong className="text-foreground">/contact</strong>, and{" "}
-                      <strong className="text-foreground">/complaint</strong>{" "}
-                      page wrappers and per-page SEO are managed authoritatively
-                      through the CMS Pages Manager above. For{" "}
-                      <code className="font-mono text-foreground">/contact</code>{" "}
-                      and{" "}
-                      <code className="font-mono text-foreground">/complaint</code>,
-                      published CMS copy appears above the live intake form while
-                      contact channels and master form toggles stay governed by{" "}
-                      <strong className="text-foreground">Contact &amp; Social</strong>{" "}
-                      and <strong className="text-foreground">System &amp; Features</strong>.
-                      Legacy Firestore summary fields are preserved untouched and sync
-                      automatically only when publishing{" "}
-                      <code className="font-mono text-foreground">/about</code>.
-                    </p>
-                  </AdminCard>
-
-                  {/* Help Center Articles */}
-                  <AdminCard className="space-y-4">
-                    <AdminCardTitle
-                      icon={HelpCircle}
-                      title="Help Center Articles"
-                      helper='Manage bilingual Help Center guides. Deleted default articles stay deleted across reloads — use "Restore Missing Defaults" to recreate only missing default IDs as Draft + Enabled. Existing edited and custom articles are never overwritten. Automatic code-change detection is not enabled; use the Outdated flag when features change.'
-                      right={
-                        <div className="flex flex-wrap items-center gap-2">
-                          <AdminActionButton
-                            variant="secondary"
-                            size="card"
-                            icon={RotateCcw}
-                            disabled={helpRestoring}
-                            onClick={() => setHelpRestoreOpen(true)}
-                          >
-                            Restore Missing Defaults
-                          </AdminActionButton>
-                          <AdminActionButton
-                            variant="primary"
-                            size="card"
-                            icon={Plus}
-                            onClick={handleOpenCreateArticle}
-                          >
-                            Add Article
-                          </AdminActionButton>
-                        </div>
-                      }
-                    />
-
-                    {helpArticles.length === 0 ? (
-                      <AdminEmptyState
-                        icon={HelpCircle}
-                        message="No Help Center articles created yet."
-                        helper='Click "Restore Missing Defaults" to install default articles as Draft + Enabled, or "Add Article" to create a custom guide.'
-                        action={
-                          <div className="flex flex-wrap items-center justify-center gap-2">
-                            <AdminActionButton
-                              variant="secondary"
-                              size="sm"
-                              icon={RotateCcw}
-                              disabled={helpRestoring}
-                              onClick={() => setHelpRestoreOpen(true)}
-                            >
-                              Restore Missing Defaults
-                            </AdminActionButton>
-                            <AdminActionButton
-                              variant="primary"
-                              size="sm"
-                              icon={Plus}
-                              onClick={handleOpenCreateArticle}
-                            >
-                              Add Article
-                            </AdminActionButton>
-                          </div>
-                        }
-                      />
-                    ) : (
-                      <div className="space-y-3">
-                        {/* Help Articles Filter Bar */}
-                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
-                          <input
-                            type="search"
-                            value={helpSearch}
-                            onChange={(e) => setHelpSearch(e.target.value)}
-                            placeholder="Search title, ID, or category..."
-                            aria-label="Search Help Center articles"
-                            className={ADMIN_INPUT_CLASS}
-                          />
-                          <select
-                            value={helpCategoryFilter}
-                            onChange={(e) => setHelpCategoryFilter(e.target.value)}
-                            aria-label="Filter Help Center by category"
-                            className={ADMIN_SELECT_CLASS}
-                          >
-                            {helpCategories.map((cat) => (
-                              <option key={cat} value={cat}>
-                                {cat === "ALL" ? "All Categories" : cat}
-                              </option>
-                            ))}
-                          </select>
-                          <select
-                            value={helpAudienceFilter}
-                            onChange={(e) =>
-                              setHelpAudienceFilter(e.target.value as "ALL" | HelpArticleAudience)
-                            }
-                            aria-label="Filter Help Center by audience"
-                            className={ADMIN_SELECT_CLASS}
-                          >
-                            <option value="ALL">All Audiences</option>
-                            <option value="public">Public Visitor</option>
-                            <option value="member">Registered Member</option>
-                            <option value="webmaster">Webmaster Only</option>
-                          </select>
-                          <select
-                            value={helpStatusFilter}
-                            onChange={(e) =>
-                              setHelpStatusFilter(
-                                e.target.value as "ALL" | "published" | "draft" | "disabled" | "outdated"
-                              )
-                            }
-                            aria-label="Filter Help Center by status"
-                            className={ADMIN_SELECT_CLASS}
-                          >
-                            <option value="ALL">All Statuses</option>
-                            <option value="published">Published</option>
-                            <option value="draft">Draft</option>
-                            <option value="disabled">Disabled</option>
-                            <option value="outdated">Flagged Outdated</option>
-                          </select>
-                        </div>
-
-                        <div className="space-y-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs">
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex flex-wrap items-center gap-2.5">
-                              <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer">
-                                <input
-                                  type="checkbox"
-                                  aria-label="Select Help Center articles (max 10 per chunk)"
-                                  className="w-4 h-4 accent-primary"
-                                  disabled={helpBulkSaving}
-                                  checked={
-                                    helpArticles.length > 0 &&
-                                    selectedHelpArticleIds.length ===
-                                      Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)
-                                  }
-                                  onChange={(e) => {
-                                    setHelpBulkScope("selected");
-                                    setSelectedHelpArticleIds(
-                                      e.target.checked
-                                        ? helpArticles
-                                            .slice(0, HELP_ARTICLE_BULK_CHUNK_SIZE)
-                                            .map((item) => item.id)
-                                        : []
-                                    );
-                                  }}
-                                />
-                                <span>
-                                  {selectedHelpArticleIds.length > 0
-                                    ? `${selectedHelpArticleIds.length} / ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)} selected`
-                                    : `Select chunk (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)})`}
-                                </span>
-                              </label>
-                              <span className="text-[11px] text-muted-foreground">
-                                Max {HELP_ARTICLE_BULK_CHUNK_SIZE} per request chunk
-                              </span>
-                              {selectedHelpArticleIds.length > 0 && (
-                                <button
-                                  type="button"
-                                  disabled={helpBulkSaving}
-                                  onClick={() => {
-                                    setSelectedHelpArticleIds([]);
-                                    setHelpBulkScope("selected");
-                                  }}
-                                  className="text-[11px] underline text-muted-foreground hover:text-foreground disabled:opacity-50"
-                                >
-                                  Clear
-                                </button>
-                              )}
-                              {helpArticles.length > HELP_ARTICLE_BULK_CHUNK_SIZE && (
-                                <button
-                                  type="button"
-                                  disabled={helpBulkSaving}
-                                  onClick={() =>
-                                    setHelpBulkScope((prev) => (prev === "all" ? "selected" : "all"))
-                                  }
-                                  className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
-                                    helpBulkScope === "all"
-                                      ? "border-primary bg-primary/10 text-primary"
-                                      : "border-border bg-background text-muted-foreground hover:text-foreground"
-                                  }`}
-                                >
-                                  {helpBulkScope === "all"
-                                    ? `Queued: All ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)} (chunks of ${HELP_ARTICLE_BULK_CHUNK_SIZE})`
-                                    : `Process all ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)} in chunks of ${HELP_ARTICLE_BULK_CHUNK_SIZE}`}
-                                </button>
-                              )}
-                            </div>
-                            <div className="flex flex-wrap items-center gap-2">
-                              <AdminActionButton
-                                type="button"
-                                size="sm"
-                                variant="primary"
-                                disabled={
-                                  helpBulkSaving ||
-                                  (helpBulkScope === "selected" &&
-                                    selectedHelpArticleIds.length === 0)
-                                }
-                                onClick={() => setPendingHelpBulkAction("publish")}
-                              >
-                                {helpBulkScope === "all"
-                                  ? `Publish all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
-                                  : "Publish selected"}
-                              </AdminActionButton>
-                              <AdminActionButton
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                disabled={
-                                  helpBulkSaving ||
-                                  (helpBulkScope === "selected" &&
-                                    selectedHelpArticleIds.length === 0)
-                                }
-                                onClick={() => setPendingHelpBulkAction("unpublish")}
-                              >
-                                {helpBulkScope === "all" ? "Set all Draft" : "Set Draft"}
-                              </AdminActionButton>
-                              <AdminActionButton
-                                type="button"
-                                size="sm"
-                                variant="success-ghost"
-                                disabled={
-                                  helpBulkSaving ||
-                                  (helpBulkScope === "selected" &&
-                                    selectedHelpArticleIds.length === 0)
-                                }
-                                onClick={() => setPendingHelpBulkAction("enable")}
-                              >
-                                {helpBulkScope === "all"
-                                  ? `Enable all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
-                                  : "Enable selected"}
-                              </AdminActionButton>
-                              <AdminActionButton
-                                type="button"
-                                size="sm"
-                                variant="secondary"
-                                disabled={
-                                  helpBulkSaving ||
-                                  (helpBulkScope === "selected" &&
-                                    selectedHelpArticleIds.length === 0)
-                                }
-                                onClick={() => setPendingHelpBulkAction("disable")}
-                              >
-                                {helpBulkScope === "all"
-                                  ? `Disable all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
-                                  : "Disable selected"}
-                              </AdminActionButton>
-                            </div>
-                          </div>
-
-                          {helpBulkProgress && (
-                            <div
-                              role="status"
-                              aria-live="polite"
-                              className="space-y-1.5 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2"
-                            >
-                              <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">
-                                <span>
-                                  Processing chunk {Math.min(helpBulkProgress.completedChunks + 1, helpBulkProgress.totalChunks)} / {helpBulkProgress.totalChunks} ({helpBulkProgress.processedCount} / {helpBulkProgress.totalCount} articles)
-                                </span>
-                                <span>
-                                  {Math.round(
-                                    (helpBulkProgress.processedCount /
-                                      Math.max(1, helpBulkProgress.totalCount)) *
-                                      100
-                                  )}
-                                  %
-                                </span>
-                              </div>
-                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
-                                <div
-                                  className="h-full bg-primary transition-all duration-200"
-                                  style={{
-                                    width: `${Math.min(
-                                      100,
-                                      Math.round(
-                                        (helpBulkProgress.processedCount /
-                                          Math.max(1, helpBulkProgress.totalCount)) *
-                                          100
-                                      )
-                                    )}%`,
-                                  }}
-                                />
-                              </div>
-                            </div>
-                          )}
-
-                          {!helpBulkSaving && helpBulkSummary && (
-                            <div
-                              role="status"
-                              className={`space-y-2 rounded-lg border px-3 py-2 text-[11px] ${
-                                helpBulkSummary.auditFailedIds.length > 0 ||
-                                helpBulkSummary.failedIds.length > 0 ||
-                                helpBulkSummary.interrupted
-                                  ? "border-amber-500/40 bg-amber-500/10 text-foreground"
-                                  : "border-emerald-500/30 bg-emerald-500/10 text-foreground"
-                              }`}
-                            >
-                              <div className="flex flex-wrap items-center justify-between gap-2">
-                                <div className="font-semibold">
-                                  Last bulk {helpBulkLabel(helpBulkSummary.action)}:{" "}
-                                  {helpBulkSummary.auditFailedIds.length > 0
-                                    ? `${Math.max(0, helpBulkSummary.updatedIds.length - helpBulkSummary.auditFailedIds.length)} updated, ${helpBulkSummary.auditFailedIds.length} updated but audit logging failed`
-                                    : `${helpBulkSummary.updatedIds.length} updated`}
-                                  {helpBulkSummary.unchangedIds.length > 0
-                                    ? `, ${helpBulkSummary.unchangedIds.length} unchanged`
-                                    : ""}
-                                  {helpBulkSummary.skippedIds.length > 0
-                                    ? `, ${helpBulkSummary.skippedIds.length} missing`
-                                    : ""}
-                                  {helpBulkSummary.failedIds.length > 0
-                                    ? `, ${helpBulkSummary.failedIds.length} failed`
-                                    : ""}
-                                  {helpBulkSummary.unprocessedIds.length > 0
-                                    ? `, ${helpBulkSummary.unprocessedIds.length} remaining`
-                                    : ""}
-                                  {" · "}
-                                  {helpBulkSummary.completedChunks}/{helpBulkSummary.totalChunks} chunk(s)
-                                </div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  {helpBulkSummary.auditFailedIds.length > 0 && (
-                                    <AdminActionButton
-                                      type="button"
-                                      size="sm"
-                                      variant="secondary"
-                                      disabled={helpBulkAuditRetrySaving || helpBulkSaving}
-                                      onClick={handleRetryHelpBulkAuditLogs}
-                                    >
-                                      {helpBulkAuditRetrySaving
-                                        ? "Retrying audit logs…"
-                                        : `Retry failed audit logs (${helpBulkSummary.auditFailedIds.length})`}
-                                    </AdminActionButton>
-                                  )}
-                                  {helpBulkSummary.failedIds.length +
-                                    helpBulkSummary.unprocessedIds.length >
-                                    0 && (
-                                    <AdminActionButton
-                                      type="button"
-                                      size="sm"
-                                      variant="secondary"
-                                      disabled={helpBulkSaving || helpBulkAuditRetrySaving}
-                                      onClick={handleResumeHelpBulkRemaining}
-                                    >
-                                      Resume remaining (
-                                      {
-                                        Array.from(
-                                          new Set([
-                                            ...helpBulkSummary.failedIds,
-                                            ...helpBulkSummary.unprocessedIds,
-                                          ])
-                                        ).length
-                                      }
-                                      )
-                                    </AdminActionButton>
-                                  )}
-                                  <button
-                                    type="button"
-                                    onClick={() => setHelpBulkSummary(null)}
-                                    className="underline text-muted-foreground hover:text-foreground"
-                                  >
-                                    Dismiss
-                                  </button>
-                                </div>
-                              </div>
-                              <div className="flex flex-wrap gap-1.5">
-                                {helpBulkSummary.chunkResults.map((chunk) => (
-                                  <span
-                                    key={`${chunk.chunkIndex}-${chunk.idempotencyKey}`}
-                                    className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] ${
-                                      chunk.status === "success"
-                                        ? "border-emerald-500/30 bg-emerald-500/10"
-                                        : "border-amber-500/40 bg-amber-500/15"
-                                    }`}
-                                  >
-                                    Chunk {chunk.chunkIndex}: {chunk.message}
-                                  </span>
-                                ))}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                        {filteredHelpArticles.length === 0 ? (
-                          <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground space-y-2">
-                            <p>No Help Center articles match the active filters.</p>
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setHelpSearch("");
-                                setHelpCategoryFilter("ALL");
-                                setHelpAudienceFilter("ALL");
-                                setHelpStatusFilter("ALL");
-                              }}
-                              className="text-primary font-semibold underline cursor-pointer"
-                            >
-                              Clear filters
-                            </button>
-                          </div>
-                        ) : (
-                        filteredHelpArticles.map((article, idx) => {
-                          const audienceKey: HelpArticleAudience =
-                            article.audience === "member" || article.audience === "webmaster"
-                              ? article.audience
-                              : "public";
-                          const createdIst = formatIstTimestamp(article.createdAt);
-                          const updatedIst = formatIstTimestamp(article.updatedAt);
-                          const restoredIst = formatIstTimestamp(article.restoredAt);
-                          const isSelected = selectedHelpArticleIds.includes(article.id);
-                          const chunkLimitReached =
-                            !isSelected &&
-                            selectedHelpArticleIds.length >= HELP_ARTICLE_BULK_CHUNK_SIZE;
-                          const langLabel =
-                            article.language === "hi"
-                              ? "HI"
-                              : article.language === "bilingual"
-                              ? "EN/HI"
-                              : "EN";
-                          const stepCount = Array.isArray(article.steps) ? article.steps.length : 0;
-                          return (
-                            <AdminRow
-                              key={article.id}
-                              dimmed={article.enabled === false}
-                            >
-                              <div className="flex items-start gap-3 flex-1 min-w-0">
-                                <input
-                                  type="checkbox"
-                                  aria-label={`Select Help Article ${article.id}`}
-                                  title={
-                                    chunkLimitReached
-                                      ? `Maximum ${HELP_ARTICLE_BULK_CHUNK_SIZE} articles per request chunk selected. Use "Process all" for sequential chunks.`
-                                      : undefined
-                                  }
-                                  className="w-4 h-4 mt-1 accent-primary shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
-                                  checked={isSelected}
-                                  disabled={helpBulkSaving || chunkLimitReached}
-                                  onChange={(e) => {
-                                    setHelpBulkScope("selected");
-                                    setSelectedHelpArticleIds((prev) => {
-                                      if (!e.target.checked) {
-                                        return prev.filter((id) => id !== article.id);
-                                      }
-                                      if (prev.includes(article.id)) return prev;
-                                      if (prev.length >= HELP_ARTICLE_BULK_CHUNK_SIZE) {
-                                        return prev;
-                                      }
-                                      return [...prev, article.id];
-                                    });
-                                  }}
-                                />
-                              <div className="space-y-1 flex-1 min-w-0">
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <AdminBadge
-                                    variant={
-                                      article.status === "draft"
-                                        ? "warning"
-                                        : "success"
-                                    }
-                                  >
-                                    {article.status === "draft"
-                                      ? "Draft"
-                                      : "Published"}
-                                  </AdminBadge>
-                                  {article.enabled === false && (
-                                    <AdminBadge variant="danger">
-                                      Disabled
-                                    </AdminBadge>
-                                  )}
-                                  {article.outdatedFlag && (
-                                    <AdminBadge variant="warning">
-                                      Outdated
-                                    </AdminBadge>
-                                  )}
-                                  <span className="text-[11px] text-muted-foreground">
-                                    #{article.sortOrder || idx + 1} · {article.category} · {HELP_AUDIENCE_LABELS[audienceKey]} · {langLabel}
-                                    {stepCount > 0 ? ` · ${stepCount} steps` : ""}
-                                  </span>
-                                </div>
-                                <h3 className="font-semibold text-sm text-foreground">
-                                  {article.title}
-                                </h3>
-                                <p className="text-xs text-muted-foreground line-clamp-1">
-                                  {article.summary || article.content}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground font-mono truncate">
-                                  {article.id}
-                                  {updatedIst
-                                    ? ` · Updated: ${updatedIst}`
-                                    : createdIst
-                                    ? ` · Created: ${createdIst}`
-                                    : ""}
-                                  {restoredIst ? ` · Restored: ${restoredIst}` : ""}
-                                </p>
-                              </div>
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
-                                <AdminActionButton
-                                  variant="secondary"
-                                  size="icon"
-                                  icon={MoveUp}
-                                  disabled={idx === 0 || helpFiltersActive}
-                                  onClick={() => handleMoveArticle(idx, -1)}
-                                  title={helpFiltersActive ? "Clear filters to reorder" : "Move Up"}
-                                  aria-label="Move article up"
-                                />
-                                <AdminActionButton
-                                  variant="secondary"
-                                  size="icon"
-                                  icon={MoveDown}
-                                  disabled={idx === helpArticles.length - 1 || helpFiltersActive}
-                                  onClick={() => handleMoveArticle(idx, 1)}
-                                  title={helpFiltersActive ? "Clear filters to reorder" : "Move Down"}
-                                  aria-label="Move article down"
-                                />
-                                <AdminActionButton
-                                  variant={
-                                    article.enabled !== false
-                                      ? "success-ghost"
-                                      : "secondary"
-                                  }
-                                  size="sm"
-                                  onClick={() =>
-                                    handleToggleArticleEnabled(article)
-                                  }
-                                >
-                                  {article.enabled !== false
-                                    ? "Enabled"
-                                    : "Disabled"}
-                                </AdminActionButton>
-                                <AdminActionButton
-                                  variant={
-                                    article.status === "draft"
-                                      ? "primary"
-                                      : "secondary"
-                                  }
-                                  size="sm"
-                                  onClick={() =>
-                                    handleToggleArticleStatus(article)
-                                  }
-                                >
-                                  {article.status === "draft"
-                                    ? "Publish"
-                                    : "Set Draft"}
-                                </AdminActionButton>
-                                <AdminActionButton
-                                  variant="secondary"
-                                  size="icon"
-                                  icon={Eye}
-                                  onClick={() => handleOpenPreviewArticle(article)}
-                                  title="Preview Article"
-                                  aria-label={`Preview ${article.title}`}
-                                />
-                                <AdminActionButton
-                                  variant="secondary"
-                                  size="icon"
-                                  icon={Edit2}
-                                  onClick={() => handleOpenEditArticle(article)}
-                                  title="Edit Article"
-                                  aria-label={`Edit ${article.title}`}
-                                />
-                                <AdminActionButton
-                                  variant="danger-ghost"
-                                  size="icon"
-                                  icon={Trash2}
-                                  onClick={() => handleDeleteArticle(article.id)}
-                                  title="Delete Article"
-                                  aria-label={`Delete ${article.title}`}
-                                />
-                              </div>
-                            </AdminRow>
-                          );
-                        })
-                        )}
-                      </div>
-                    )}
+                    <div className="space-y-0.5 min-w-0">
+                      <p className="text-sm font-semibold text-foreground">
+                        Restore Defaults
+                      </p>
+                      <p className="text-xs text-muted-foreground leading-relaxed">
+                        Safely restores only missing default drafts for the 6 core pages: About LinkCloud, Help Center, and the four Legal Pages. Existing pages, revisions, publication states, FAQ Page Content &amp; SEO, Contact Us, Grievance Desk, FAQ records, Help Center Articles, and Contact &amp; Social settings are never modified.
+                      </p>
+                    </div>
+                    <AdminActionButton
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      icon={RotateCcw}
+                      loading={globalRestoreLoading}
+                      onClick={handlePreviewGlobalRestore}
+                      className="min-h-[44px] sm:min-h-[38px] shrink-0 self-start sm:self-center"
+                    >
+                      Restore Defaults
+                    </AdminActionButton>
                   </AdminCard>
                 </div>
               )}
 
               {/* TAB 4: FAQ MANAGEMENT */}
               {tab === "faq" && (
+                <div className="space-y-6">
                 <AdminCard className="space-y-4">
                   <AdminCardTitle
                     icon={HelpCircle}
                     title="FAQ Management"
                     helper={
                       <>
-                        Create, edit, preview, enable/disable, and reorder FAQs
-                        (duplicate questions rejected server-side). Page wrapper
-                        SEO for <code className="font-mono">/faq</code> lives in
-                        About &amp; Help CMS.
+                        Create, edit, preview, enable/disable, and reorder FAQ
+                        records (duplicate questions rejected server-side). Edit
+                        the <code className="font-mono">/faq</code> page heading,
+                        intro copy, and SEO in Content Management → About &amp;
+                        Help.
                       </>
                     }
                     right={
@@ -6310,45 +5980,598 @@ export default function AdminSettings() {
                     </div>
                   )}
                 </AdminCard>
+
+                <AdminCard compact className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-0.5 min-w-0">
+                    <p className="text-sm font-semibold text-foreground">
+                      FAQ Page Content &amp; SEO
+                    </p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      Edit the <code className="font-mono text-foreground">/faq</code>{" "}
+                      heading, bilingual introduction, and SEO metadata inside
+                      Content Management → About &amp; Help. FAQ questions and
+                      answers stay exclusively in this tab.
+                    </p>
+                  </div>
+                  <AdminActionButton
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => openContentManagement("aboutHelp")}
+                    className="shrink-0 self-start sm:self-center"
+                  >
+                    Open About &amp; Help
+                  </AdminActionButton>
+                </AdminCard>
+                </div>
               )}
 
-              {/* TAB 6: LEGAL PAGES */}
-              {tab === "legal" && (
-                <div className="space-y-5">
-                  <CmsPagesManager
-                    pages={cmsPages}
-                    loading={cmsLoading}
-                    user={user}
-                    filterSlugs={["privacy", "terms", "dmca", "disclaimer"]}
-                    title="Legal & Compliance Pages CMS"
-                    subtitle="Single authoritative source for /privacy, /terms, /dmca, and /disclaimer. Legal pages remain unpublished drafts until explicitly reviewed and published by the Website Owner."
-                    onEditPage={(pg) => {
-                      setCmsEditorInitialTab("content");
-                      setEditingCmsPage(pg);
-                    }}
-                    onPreviewPage={(pg) => {
-                      setCmsEditorInitialTab("preview");
-                      setEditingCmsPage(pg);
-                    }}
-                    onRefreshState={refreshCmsAndContent}
+              {/* TAB: HELP CENTER ARTICLE MANAGEMENT */}
+              {tab === "helpArticles" && (
+                <div className="space-y-6">
+                {/* Help Center Articles */}
+                <AdminCard className="space-y-4">
+                  <AdminCardTitle
+                    icon={HelpCircle}
+                    title="Help Center Articles"
+                    helper='Manage bilingual Help Center guides. Deleted default articles stay deleted across reloads — use "Restore Missing Defaults" to recreate only missing default IDs as Draft + Enabled. Existing edited and custom articles are never overwritten. Automatic code-change detection is not enabled; use the Outdated flag when features change.'
+                    right={
+                      <div className="flex flex-wrap items-center gap-2">
+                        <AdminActionButton
+                          variant="secondary"
+                          size="card"
+                          icon={RotateCcw}
+                          disabled={helpRestoring}
+                          onClick={() => setHelpRestoreOpen(true)}
+                        >
+                          Restore Missing Defaults
+                        </AdminActionButton>
+                        <AdminActionButton
+                          variant="primary"
+                          size="card"
+                          icon={Plus}
+                          onClick={handleOpenCreateArticle}
+                        >
+                          Add Article
+                        </AdminActionButton>
+                      </div>
+                    }
                   />
 
-                  <AdminCard
-                    compact
-                    className="flex items-start gap-3 text-xs text-muted-foreground"
-                  >
-                    <ShieldAlert className="w-4 h-4 text-primary shrink-0 mt-0.5" />
-                    <p>
-                      <strong className="text-foreground">
-                        Single Authoritative Legal Source:
-                      </strong>{" "}
-                      All legal copy, publication status, version history, and
-                      per-page SEO for Legal routes are managed strictly inside
-                      the CMS Pages Manager above. Legacy compatibility fields
-                      in Firestore are preserved untouched and update
-                      automatically only on explicit CMS Publish.
-                    </p>
-                  </AdminCard>
+                  {helpArticles.length === 0 ? (
+                    <AdminEmptyState
+                      icon={HelpCircle}
+                      message="No Help Center articles created yet."
+                      helper='Click "Restore Missing Defaults" to install default articles as Draft + Enabled, or "Add Article" to create a custom guide.'
+                      action={
+                        <div className="flex flex-wrap items-center justify-center gap-2">
+                          <AdminActionButton
+                            variant="secondary"
+                            size="sm"
+                            icon={RotateCcw}
+                            disabled={helpRestoring}
+                            onClick={() => setHelpRestoreOpen(true)}
+                          >
+                            Restore Missing Defaults
+                          </AdminActionButton>
+                          <AdminActionButton
+                            variant="primary"
+                            size="sm"
+                            icon={Plus}
+                            onClick={handleOpenCreateArticle}
+                          >
+                            Add Article
+                          </AdminActionButton>
+                        </div>
+                      }
+                    />
+                  ) : (
+                    <div className="space-y-3">
+                      {/* Help Articles Filter Bar */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                        <input
+                          type="search"
+                          value={helpSearch}
+                          onChange={(e) => setHelpSearch(e.target.value)}
+                          placeholder="Search title, ID, or category..."
+                          aria-label="Search Help Center articles"
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                        <select
+                          value={helpCategoryFilter}
+                          onChange={(e) => setHelpCategoryFilter(e.target.value)}
+                          aria-label="Filter Help Center by category"
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          {helpCategories.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat === "ALL" ? "All Categories" : cat}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={helpAudienceFilter}
+                          onChange={(e) =>
+                            setHelpAudienceFilter(e.target.value as "ALL" | HelpArticleAudience)
+                          }
+                          aria-label="Filter Help Center by audience"
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          <option value="ALL">All Audiences</option>
+                          <option value="public">Public Visitor</option>
+                          <option value="member">Registered Member</option>
+                          <option value="webmaster">Webmaster Only</option>
+                        </select>
+                        <select
+                          value={helpStatusFilter}
+                          onChange={(e) =>
+                            setHelpStatusFilter(
+                              e.target.value as "ALL" | "published" | "draft" | "disabled" | "outdated"
+                            )
+                          }
+                          aria-label="Filter Help Center by status"
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          <option value="ALL">All Statuses</option>
+                          <option value="published">Published</option>
+                          <option value="draft">Draft</option>
+                          <option value="disabled">Disabled</option>
+                          <option value="outdated">Flagged Outdated</option>
+                        </select>
+                      </div>
+
+                      <div className="space-y-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2.5">
+                            <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer">
+                              <input
+                                type="checkbox"
+                                aria-label="Select Help Center articles (max 10 per chunk)"
+                                className="w-4 h-4 accent-primary"
+                                disabled={helpBulkSaving}
+                                checked={
+                                  helpArticles.length > 0 &&
+                                  selectedHelpArticleIds.length ===
+                                    Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)
+                                }
+                                onChange={(e) => {
+                                  setHelpBulkScope("selected");
+                                  setSelectedHelpArticleIds(
+                                    e.target.checked
+                                      ? helpArticles
+                                          .slice(0, HELP_ARTICLE_BULK_CHUNK_SIZE)
+                                          .map((item) => item.id)
+                                      : []
+                                  );
+                                }}
+                              />
+                              <span>
+                                {selectedHelpArticleIds.length > 0
+                                  ? `${selectedHelpArticleIds.length} / ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)} selected`
+                                  : `Select chunk (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_CHUNK_SIZE)})`}
+                              </span>
+                            </label>
+                            <span className="text-[11px] text-muted-foreground">
+                              Max {HELP_ARTICLE_BULK_CHUNK_SIZE} per request chunk
+                            </span>
+                            {selectedHelpArticleIds.length > 0 && (
+                              <button
+                                type="button"
+                                disabled={helpBulkSaving}
+                                onClick={() => {
+                                  setSelectedHelpArticleIds([]);
+                                  setHelpBulkScope("selected");
+                                }}
+                                className="text-[11px] underline text-muted-foreground hover:text-foreground disabled:opacity-50"
+                              >
+                                Clear
+                              </button>
+                            )}
+                            {helpArticles.length > HELP_ARTICLE_BULK_CHUNK_SIZE && (
+                              <button
+                                type="button"
+                                disabled={helpBulkSaving}
+                                onClick={() =>
+                                  setHelpBulkScope((prev) => (prev === "all" ? "selected" : "all"))
+                                }
+                                className={`rounded-md border px-2 py-0.5 text-[11px] font-medium transition-colors ${
+                                  helpBulkScope === "all"
+                                    ? "border-primary bg-primary/10 text-primary"
+                                    : "border-border bg-background text-muted-foreground hover:text-foreground"
+                                }`}
+                              >
+                                {helpBulkScope === "all"
+                                  ? `Queued: All ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)} (chunks of ${HELP_ARTICLE_BULK_CHUNK_SIZE})`
+                                  : `Process all ${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)} in chunks of ${HELP_ARTICLE_BULK_CHUNK_SIZE}`}
+                              </button>
+                            )}
+                          </div>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <AdminActionButton
+                              type="button"
+                              size="sm"
+                              variant="primary"
+                              disabled={
+                                helpBulkSaving ||
+                                (helpBulkScope === "selected" &&
+                                  selectedHelpArticleIds.length === 0)
+                              }
+                              onClick={() => setPendingHelpBulkAction("publish")}
+                            >
+                              {helpBulkScope === "all"
+                                ? `Publish all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
+                                : "Publish selected"}
+                            </AdminActionButton>
+                            <AdminActionButton
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={
+                                helpBulkSaving ||
+                                (helpBulkScope === "selected" &&
+                                  selectedHelpArticleIds.length === 0)
+                              }
+                              onClick={() => setPendingHelpBulkAction("unpublish")}
+                            >
+                              {helpBulkScope === "all" ? "Set all Draft" : "Set Draft"}
+                            </AdminActionButton>
+                            <AdminActionButton
+                              type="button"
+                              size="sm"
+                              variant="success-ghost"
+                              disabled={
+                                helpBulkSaving ||
+                                (helpBulkScope === "selected" &&
+                                  selectedHelpArticleIds.length === 0)
+                              }
+                              onClick={() => setPendingHelpBulkAction("enable")}
+                            >
+                              {helpBulkScope === "all"
+                                ? `Enable all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
+                                : "Enable selected"}
+                            </AdminActionButton>
+                            <AdminActionButton
+                              type="button"
+                              size="sm"
+                              variant="secondary"
+                              disabled={
+                                helpBulkSaving ||
+                                (helpBulkScope === "selected" &&
+                                  selectedHelpArticleIds.length === 0)
+                              }
+                              onClick={() => setPendingHelpBulkAction("disable")}
+                            >
+                              {helpBulkScope === "all"
+                                ? `Disable all (${Math.min(helpArticles.length, HELP_ARTICLE_BULK_MAX_IDS)})`
+                                : "Disable selected"}
+                            </AdminActionButton>
+                          </div>
+                        </div>
+
+                        {helpBulkProgress && (
+                          <div
+                            role="status"
+                            aria-live="polite"
+                            className="space-y-1.5 rounded-lg border border-primary/25 bg-primary/5 px-3 py-2"
+                          >
+                            <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-foreground">
+                              <span>
+                                Processing chunk {Math.min(helpBulkProgress.completedChunks + 1, helpBulkProgress.totalChunks)} / {helpBulkProgress.totalChunks} ({helpBulkProgress.processedCount} / {helpBulkProgress.totalCount} articles)
+                              </span>
+                              <span>
+                                {Math.round(
+                                  (helpBulkProgress.processedCount /
+                                    Math.max(1, helpBulkProgress.totalCount)) *
+                                    100
+                                )}
+                                %
+                              </span>
+                            </div>
+                            <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted">
+                              <div
+                                className="h-full bg-primary transition-all duration-200"
+                                style={{
+                                  width: `${Math.min(
+                                    100,
+                                    Math.round(
+                                      (helpBulkProgress.processedCount /
+                                        Math.max(1, helpBulkProgress.totalCount)) *
+                                        100
+                                    )
+                                  )}%`,
+                                }}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {!helpBulkSaving && helpBulkSummary && (
+                          <div
+                            role="status"
+                            className={`space-y-2 rounded-lg border px-3 py-2 text-[11px] ${
+                              helpBulkSummary.auditFailedIds.length > 0 ||
+                              helpBulkSummary.failedIds.length > 0 ||
+                              helpBulkSummary.interrupted
+                                ? "border-amber-500/40 bg-amber-500/10 text-foreground"
+                                : "border-emerald-500/30 bg-emerald-500/10 text-foreground"
+                            }`}
+                          >
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="font-semibold">
+                                Last bulk {helpBulkLabel(helpBulkSummary.action)}:{" "}
+                                {helpBulkSummary.auditFailedIds.length > 0
+                                  ? `${Math.max(0, helpBulkSummary.updatedIds.length - helpBulkSummary.auditFailedIds.length)} updated, ${helpBulkSummary.auditFailedIds.length} updated but audit logging failed`
+                                  : `${helpBulkSummary.updatedIds.length} updated`}
+                                {helpBulkSummary.unchangedIds.length > 0
+                                  ? `, ${helpBulkSummary.unchangedIds.length} unchanged`
+                                  : ""}
+                                {helpBulkSummary.skippedIds.length > 0
+                                  ? `, ${helpBulkSummary.skippedIds.length} missing`
+                                  : ""}
+                                {helpBulkSummary.failedIds.length > 0
+                                  ? `, ${helpBulkSummary.failedIds.length} failed`
+                                  : ""}
+                                {helpBulkSummary.unprocessedIds.length > 0
+                                  ? `, ${helpBulkSummary.unprocessedIds.length} remaining`
+                                  : ""}
+                                {" · "}
+                                {helpBulkSummary.completedChunks}/{helpBulkSummary.totalChunks} chunk(s)
+                              </div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                {helpBulkSummary.auditFailedIds.length > 0 && (
+                                  <AdminActionButton
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={helpBulkAuditRetrySaving || helpBulkSaving}
+                                    onClick={handleRetryHelpBulkAuditLogs}
+                                  >
+                                    {helpBulkAuditRetrySaving
+                                      ? "Retrying audit logs…"
+                                      : `Retry failed audit logs (${helpBulkSummary.auditFailedIds.length})`}
+                                  </AdminActionButton>
+                                )}
+                                {helpBulkSummary.failedIds.length +
+                                  helpBulkSummary.unprocessedIds.length >
+                                  0 && (
+                                  <AdminActionButton
+                                    type="button"
+                                    size="sm"
+                                    variant="secondary"
+                                    disabled={helpBulkSaving || helpBulkAuditRetrySaving}
+                                    onClick={handleResumeHelpBulkRemaining}
+                                  >
+                                    Resume remaining (
+                                    {
+                                      Array.from(
+                                        new Set([
+                                          ...helpBulkSummary.failedIds,
+                                          ...helpBulkSummary.unprocessedIds,
+                                        ])
+                                      ).length
+                                    }
+                                    )
+                                  </AdminActionButton>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setHelpBulkSummary(null)}
+                                  className="underline text-muted-foreground hover:text-foreground"
+                                >
+                                  Dismiss
+                                </button>
+                              </div>
+                            </div>
+                            <div className="flex flex-wrap gap-1.5">
+                              {helpBulkSummary.chunkResults.map((chunk) => (
+                                <span
+                                  key={`${chunk.chunkIndex}-${chunk.idempotencyKey}`}
+                                  className={`inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] ${
+                                    chunk.status === "success"
+                                      ? "border-emerald-500/30 bg-emerald-500/10"
+                                      : "border-amber-500/40 bg-amber-500/15"
+                                  }`}
+                                >
+                                  Chunk {chunk.chunkIndex}: {chunk.message}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                      {filteredHelpArticles.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground space-y-2">
+                          <p>No Help Center articles match the active filters.</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setHelpSearch("");
+                              setHelpCategoryFilter("ALL");
+                              setHelpAudienceFilter("ALL");
+                              setHelpStatusFilter("ALL");
+                            }}
+                            className="text-primary font-semibold underline cursor-pointer"
+                          >
+                            Clear filters
+                          </button>
+                        </div>
+                      ) : (
+                      filteredHelpArticles.map((article, idx) => {
+                        const audienceKey: HelpArticleAudience =
+                          article.audience === "member" || article.audience === "webmaster"
+                            ? article.audience
+                            : "public";
+                        const createdIst = formatIstTimestamp(article.createdAt);
+                        const updatedIst = formatIstTimestamp(article.updatedAt);
+                        const restoredIst = formatIstTimestamp(article.restoredAt);
+                        const isSelected = selectedHelpArticleIds.includes(article.id);
+                        const chunkLimitReached =
+                          !isSelected &&
+                          selectedHelpArticleIds.length >= HELP_ARTICLE_BULK_CHUNK_SIZE;
+                        const langLabel =
+                          article.language === "hi"
+                            ? "HI"
+                            : article.language === "bilingual"
+                            ? "EN/HI"
+                            : "EN";
+                        const stepCount = Array.isArray(article.steps) ? article.steps.length : 0;
+                        return (
+                          <AdminRow
+                            key={article.id}
+                            dimmed={article.enabled === false}
+                          >
+                            <div className="flex items-start gap-3 flex-1 min-w-0">
+                              <input
+                                type="checkbox"
+                                aria-label={`Select Help Article ${article.id}`}
+                                title={
+                                  chunkLimitReached
+                                    ? `Maximum ${HELP_ARTICLE_BULK_CHUNK_SIZE} articles per request chunk selected. Use "Process all" for sequential chunks.`
+                                    : undefined
+                                }
+                                className="w-4 h-4 mt-1 accent-primary shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                                checked={isSelected}
+                                disabled={helpBulkSaving || chunkLimitReached}
+                                onChange={(e) => {
+                                  setHelpBulkScope("selected");
+                                  setSelectedHelpArticleIds((prev) => {
+                                    if (!e.target.checked) {
+                                      return prev.filter((id) => id !== article.id);
+                                    }
+                                    if (prev.includes(article.id)) return prev;
+                                    if (prev.length >= HELP_ARTICLE_BULK_CHUNK_SIZE) {
+                                      return prev;
+                                    }
+                                    return [...prev, article.id];
+                                  });
+                                }}
+                              />
+                            <div className="space-y-1 flex-1 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <AdminBadge
+                                  variant={
+                                    article.status === "draft"
+                                      ? "warning"
+                                      : "success"
+                                  }
+                                >
+                                  {article.status === "draft"
+                                    ? "Draft"
+                                    : "Published"}
+                                </AdminBadge>
+                                {article.enabled === false && (
+                                  <AdminBadge variant="danger">
+                                    Disabled
+                                  </AdminBadge>
+                                )}
+                                {article.outdatedFlag && (
+                                  <AdminBadge variant="warning">
+                                    Outdated
+                                  </AdminBadge>
+                                )}
+                                <span className="text-[11px] text-muted-foreground">
+                                  #{article.sortOrder || idx + 1} · {article.category} · {HELP_AUDIENCE_LABELS[audienceKey]} · {langLabel}
+                                  {stepCount > 0 ? ` · ${stepCount} steps` : ""}
+                                </span>
+                              </div>
+                              <h3 className="font-semibold text-sm text-foreground">
+                                {article.title}
+                              </h3>
+                              <p className="text-xs text-muted-foreground line-clamp-1">
+                                {article.summary || article.content}
+                              </p>
+                              <p className="text-[11px] text-muted-foreground font-mono truncate">
+                                {article.id}
+                                {updatedIst
+                                  ? ` · Updated: ${updatedIst}`
+                                  : createdIst
+                                  ? ` · Created: ${createdIst}`
+                                  : ""}
+                                {restoredIst ? ` · Restored: ${restoredIst}` : ""}
+                              </p>
+                            </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
+                              <AdminActionButton
+                                variant="secondary"
+                                size="icon"
+                                icon={MoveUp}
+                                disabled={idx === 0 || helpFiltersActive}
+                                onClick={() => handleMoveArticle(idx, -1)}
+                                title={helpFiltersActive ? "Clear filters to reorder" : "Move Up"}
+                                aria-label="Move article up"
+                              />
+                              <AdminActionButton
+                                variant="secondary"
+                                size="icon"
+                                icon={MoveDown}
+                                disabled={idx === helpArticles.length - 1 || helpFiltersActive}
+                                onClick={() => handleMoveArticle(idx, 1)}
+                                title={helpFiltersActive ? "Clear filters to reorder" : "Move Down"}
+                                aria-label="Move article down"
+                              />
+                              <AdminActionButton
+                                variant={
+                                  article.enabled !== false
+                                    ? "success-ghost"
+                                    : "secondary"
+                                }
+                                size="sm"
+                                onClick={() =>
+                                  handleToggleArticleEnabled(article)
+                                }
+                              >
+                                {article.enabled !== false
+                                  ? "Enabled"
+                                  : "Disabled"}
+                              </AdminActionButton>
+                              <AdminActionButton
+                                variant={
+                                  article.status === "draft"
+                                    ? "primary"
+                                    : "secondary"
+                                }
+                                size="sm"
+                                onClick={() =>
+                                  handleToggleArticleStatus(article)
+                                }
+                              >
+                                {article.status === "draft"
+                                  ? "Publish"
+                                  : "Set Draft"}
+                              </AdminActionButton>
+                              <AdminActionButton
+                                variant="secondary"
+                                size="icon"
+                                icon={Eye}
+                                onClick={() => handleOpenPreviewArticle(article)}
+                                title="Preview Article"
+                                aria-label={`Preview ${article.title}`}
+                              />
+                              <AdminActionButton
+                                variant="secondary"
+                                size="icon"
+                                icon={Edit2}
+                                onClick={() => handleOpenEditArticle(article)}
+                                title="Edit Article"
+                                aria-label={`Edit ${article.title}`}
+                              />
+                              <AdminActionButton
+                                variant="danger-ghost"
+                                size="icon"
+                                icon={Trash2}
+                                onClick={() => handleDeleteArticle(article.id)}
+                                title="Delete Article"
+                                aria-label={`Delete ${article.title}`}
+                              />
+                            </div>
+                          </AdminRow>
+                        );
+                      })
+                      )}
+                    </div>
+                  )}
+                </AdminCard>
                 </div>
               )}
 
@@ -6946,7 +7169,7 @@ export default function AdminSettings() {
                     size="sm"
                     onClick={() => setArticlePreviewLang("hi")}
                   >
-                    हिन्दी
+                    Hindi
                   </AdminActionButton>
                 </div>
               )}
@@ -7047,13 +7270,13 @@ export default function AdminSettings() {
               role="tab"
               aria-selected={articleEditLang === "hi"}
               onClick={() => setArticleEditLang("hi")}
-              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition cursor-pointer lc-devanagari ${
+              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition cursor-pointer ${
                 articleEditLang === "hi"
                   ? "bg-card text-foreground shadow-sm"
                   : "text-muted-foreground hover:text-foreground"
               }`}
             >
-              हिन्दी
+              Hindi
             </button>
           </div>
 
@@ -7191,7 +7414,7 @@ export default function AdminSettings() {
             </div>
           ) : (
             <div className="space-y-4 lc-devanagari">
-              <AdminField label="शीर्षक / Title (Hindi)">
+              <AdminField label="Title (Hindi)">
                 <input
                   value={articleForm.titleHi}
                   onChange={(e) =>
@@ -7200,7 +7423,7 @@ export default function AdminSettings() {
                   className={ADMIN_INPUT_CLASS}
                 />
               </AdminField>
-              <AdminField label="संक्षेप / Summary (Hindi)">
+              <AdminField label="Summary (Hindi)">
                 <input
                   value={articleForm.summaryHi}
                   onChange={(e) =>
@@ -7209,7 +7432,7 @@ export default function AdminSettings() {
                   className={ADMIN_INPUT_CLASS}
                 />
               </AdminField>
-              <AdminField label="विवरण / Body (Hindi)">
+              <AdminField label="Body (Hindi)">
                 <textarea
                   value={articleForm.contentHi}
                   onChange={(e) =>
@@ -7219,7 +7442,7 @@ export default function AdminSettings() {
                   className={ADMIN_TEXTAREA_CLASS}
                 />
               </AdminField>
-              <AdminField label="चरण-दर-चरण निर्देश / Steps (Hindi, 1 per line)">
+              <AdminField label="Steps (Hindi, 1 per line)">
                 <textarea
                   value={articleForm.stepsHi.join("\n")}
                   onChange={(e) =>
@@ -7232,7 +7455,7 @@ export default function AdminSettings() {
                   className={ADMIN_TEXTAREA_MONO_CLASS}
                 />
               </AdminField>
-              <AdminField label="समस्या निवारण / Troubleshooting (Hindi, 1 per line)">
+              <AdminField label="Troubleshooting (Hindi, 1 per line)">
                 <textarea
                   value={articleForm.troubleshootingHi.join("\n")}
                   onChange={(e) =>
@@ -7838,6 +8061,48 @@ export default function AdminSettings() {
         cancelText="Cancel"
         variant="default"
         onConfirm={handleConfirmRestoreDefaultHelpArticles}
+      />
+      <ConfirmDialog
+        open={globalRestoreOpen}
+        onOpenChange={(open) => {
+          setGlobalRestoreOpen(open);
+          if (!open) setGlobalRestorePlan(null);
+        }}
+        title="Restore missing Content Management defaults?"
+        description={(() => {
+          if (!globalRestorePlan) {
+            return "Checks About Us, Help Center, and the four Legal Pages and recreates only missing default records as Draft.";
+          }
+          const toCreate = globalRestorePlan.plan.filter((p) => p.action === "create_draft");
+          const toPreserve = globalRestorePlan.plan.filter((p) => p.action === "skip_existing");
+          if (toCreate.length === 0) {
+            return `All ${toPreserve.length} Content Management pages already exist. Nothing will be created, overwritten, reset, or unpublished. FAQs, Contact, Complaint, Contact & Social settings, and Help Articles are never touched.`;
+          }
+          return `${toCreate.length} missing page(s) will be created as Draft (${toCreate
+            .map((p) => p.route)
+            .join(", ")}). ${toPreserve.length} existing page(s) will be preserved untouched with their current content, enabled state, publication state, and revision history. FAQs, Contact, Complaint, Contact & Social settings, and Help Articles are never touched.`;
+        })()}
+        confirmText={
+          globalRestoreLoading
+            ? "Restoring..."
+            : globalRestorePlan &&
+              globalRestorePlan.plan.filter((p) => p.action === "create_draft").length === 0
+            ? "Close (Nothing Missing)"
+            : "Restore Missing Drafts"
+        }
+        cancelText="Cancel"
+        variant="default"
+        onConfirm={() => {
+          if (
+            globalRestorePlan &&
+            globalRestorePlan.plan.filter((p) => p.action === "create_draft").length === 0
+          ) {
+            setGlobalRestoreOpen(false);
+            setGlobalRestorePlan(null);
+            return;
+          }
+          void handleConfirmGlobalRestore();
+        }}
       />
       <ConfirmDialog
         open={Boolean(pendingHelpBulkAction)}

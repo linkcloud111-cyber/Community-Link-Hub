@@ -263,6 +263,22 @@ export async function adminSaveCmsDraft(
   return data;
 }
 
+export async function adminToggleCmsPageEnabled(
+  user: User | null,
+  slug: CmsPageSlug,
+  enabled: boolean
+) {
+  const headers = await authHeaders(user);
+  const res = await fetch("/api/admin/cms/draft", {
+    method: "PUT",
+    headers,
+    body: JSON.stringify({ slug, enabled, toggleEnabledOnly: true }),
+  });
+  const data = await parseApiJson(res);
+  invalidateExplorePagesCache();
+  return data;
+}
+
 export async function adminPublishCmsPage(
   user: User | null,
   payload: (Partial<CmsPageDocument> & { slug: CmsPageSlug; note?: string }) | { slug: CmsPageSlug }
@@ -330,13 +346,23 @@ export async function adminRestoreCmsVersion(
 
 export async function adminRunCmsAutoSeed(
   user: User | null,
-  dryRun: boolean
+  dryRun: boolean,
+  options?: {
+    targetSlugs?: CmsPageSlug[];
+    includeStarterCollections?: boolean;
+  }
 ): Promise<CmsAutoSeedResponse> {
   const headers = await authHeaders(user);
   const res = await fetch("/api/admin/cms/seed", {
     method: "POST",
     headers,
-    body: JSON.stringify({ dryRun }),
+    body: JSON.stringify({
+      dryRun,
+      ...(options?.targetSlugs ? { targetSlugs: options.targetSlugs } : {}),
+      ...(options?.includeStarterCollections !== undefined
+        ? { includeStarterCollections: options.includeStarterCollections }
+        : {}),
+    }),
   });
   return parseApiJson(res);
 }

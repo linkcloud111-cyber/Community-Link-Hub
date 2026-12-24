@@ -3,28 +3,25 @@ import { Link, useLocation } from "wouter";
 import { SiWhatsapp } from "react-icons/si";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
-import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { buildResponsiveCloudinaryImageProps } from "@/lib/cloudinary";
-import { PlatformIcon } from "@/components/platform-icon";
 import { OfficialChannelsBlock } from "@/components/OfficialChannelsBlock";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
 import { usePublishedExplorePages } from "@/lib/cms-client";
-import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
 import {
   buildFormattedAddress,
   cleanContactValue,
   cleanPublicUrl,
 } from "@/lib/contact-utils";
 import { formatIndianMobileDisplay, normalizeIndianPhoneOnRead } from "@/lib/utils";
-import { slugifySeoSegment } from "@/lib/seo-builder";
 import { shouldShowPublicSubmitCta } from "@/lib/submission-availability";
+import type { CmsPageSlug } from "@/lib/types";
 
 export default function Footer() {
   const [location] = useLocation();
   const { settings, settingsReady } = useSiteSettings();
   const { availability: submissionAvailability } = useSubmissionMode();
   const { user, isWebmaster } = useAuth();
-  const { activePlatforms: enabledPlatforms } = useTaxonomy();
   const { t, isHi } = useLanguage();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
@@ -74,14 +71,60 @@ export default function Footer() {
       `© ${year} ${siteName}. सर्वाधिकार सुरक्षित।`
     );
 
+  // Respect CMS footerVisible flag once explorePages resolves (fail-open during load/error)
+  const isCmsFooterLinkVisible = (slug: CmsPageSlug): boolean => {
+    if (exploreLoading || exploreError || explorePages.length === 0) {
+      return true;
+    }
+    const found = explorePages.find((p) => p.slug === slug);
+    if (!found) {
+      return true;
+    }
+    return found.footerVisible !== false;
+  };
+
+  const getCmsFooterLabel = (
+    slug: CmsPageSlug,
+    enFallback: string,
+    hiFallback: string
+  ): string => {
+    const found = !exploreLoading && !exploreError
+      ? explorePages.find((p) => p.slug === slug)
+      : undefined;
+    if (isHi) {
+      return found?.titleHi?.trim() || hiFallback;
+    }
+    return enFallback;
+  };
+
+  const showSubmitLink = shouldShowPublicSubmitCta(
+    submissionAvailability,
+    Boolean(user),
+    Boolean(isWebmaster)
+  );
+  const showContactLink = settings?.contactFormEnabled !== false;
+  const showComplaintLink = settings?.complaintSystemEnabled !== false;
+  const showAbout = isCmsFooterLinkVisible("about");
+  const showFaq = isCmsFooterLinkVisible("faq");
+  const showHelp = isCmsFooterLinkVisible("help");
+  const showPrivacy = isCmsFooterLinkVisible("privacy");
+  const showTerms = isCmsFooterLinkVisible("terms");
+  const showDmca = isCmsFooterLinkVisible("dmca");
+  const showDisclaimer = isCmsFooterLinkVisible("disclaimer");
+
+  const linkClass =
+    "inline-block py-0.5 text-sm text-muted-foreground hover:text-primary transition-colors leading-snug break-words focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-sm";
+  const headingClass =
+    "font-semibold text-xs uppercase tracking-wider text-foreground mb-3.5";
+
   return (
-    <footer className="border-t border-border bg-card mt-auto">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-14">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-10">
-          {/* Brand */}
-          <div className="lg:col-span-1 space-y-4">
-            <Link href="/" className="flex items-center gap-2.5 group w-fit">
-              <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground shadow-sm">
+    <footer className="border-t border-border bg-card mt-auto overflow-x-clip">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-12 sm:py-14">
+        <div className="grid grid-cols-1 xl:grid-cols-12 gap-10 xl:gap-8">
+          {/* Brand & Legitimate Configured Details */}
+          <div className="xl:col-span-4 space-y-4 min-w-0">
+            <Link href="/" className="flex items-center gap-2.5 group w-fit focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring rounded-lg">
+              <div className="w-8 h-8 rounded-lg bg-primary flex items-center justify-center text-primary-foreground shadow-sm shrink-0">
                 {settings?.logoUrl ? (
                   <img
                     {...buildResponsiveCloudinaryImageProps(settings.logoUrl, 20, 20, { mode: "limit", sizes: "20px" })}
@@ -96,12 +139,13 @@ export default function Footer() {
               </div>
               <span className="font-bold text-lg tracking-tight text-foreground">{siteName}</span>
             </Link>
+
             {settingsReady ? (
-              <p className="text-sm text-muted-foreground leading-relaxed max-w-xs">
+              <p className={`text-sm text-muted-foreground leading-relaxed max-w-sm ${isHi ? "lc-devanagari" : ""}`}>
                 {footerDesc}
               </p>
             ) : (
-              <div className="space-y-2 max-w-xs" aria-label="Loading site description">
+              <div className="space-y-2 max-w-sm" aria-label="Loading site description">
                 <div className="h-3.5 w-full rounded skeleton-shimmer" />
                 <div className="h-3.5 w-4/5 rounded skeleton-shimmer" />
               </div>
@@ -115,7 +159,7 @@ export default function Footer() {
                     className="flex items-center gap-2 text-muted-foreground hover:text-primary transition-colors text-xs"
                     title="Official Contact Email"
                   >
-                    <Mail className="w-3.5 h-3.5 flex-shrink-0" />
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{officialContactEmail}</span>
                   </a>
                 )}
@@ -126,7 +170,7 @@ export default function Footer() {
                     className="flex items-center gap-2 text-muted-foreground hover:text-primary transition-colors text-xs"
                     title="Support Email"
                   >
-                    <Mail className="w-3.5 h-3.5 flex-shrink-0" />
+                    <Mail className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{supportEmail}</span>
                   </a>
                 )}
@@ -137,7 +181,7 @@ export default function Footer() {
                     className="flex items-center gap-2 text-muted-foreground hover:text-primary transition-colors text-xs"
                     title="Official Helpline"
                   >
-                    <Phone className="w-3.5 h-3.5 flex-shrink-0" />
+                    <Phone className="w-3.5 h-3.5 shrink-0" />
                     <span>{formatIndianMobileDisplay(supportMobile)}</span>
                   </a>
                 )}
@@ -151,12 +195,12 @@ export default function Footer() {
                       className="flex items-center gap-2 text-muted-foreground hover:text-green-600 dark:hover:text-green-400 transition-colors text-xs"
                       title="WhatsApp Support"
                     >
-                      <SiWhatsapp className="w-3.5 h-3.5 flex-shrink-0" />
+                      <SiWhatsapp className="w-3.5 h-3.5 shrink-0" />
                       <span>{formatIndianMobileDisplay(whatsappContactNumber)}</span>
                     </a>
                   ) : (
                     <div className="flex items-center gap-2 text-muted-foreground text-xs">
-                      <SiWhatsapp className="w-3.5 h-3.5 flex-shrink-0" />
+                      <SiWhatsapp className="w-3.5 h-3.5 shrink-0" />
                       <span>{formatIndianMobileDisplay(whatsappContactNumber)}</span>
                     </div>
                   )
@@ -164,14 +208,14 @@ export default function Footer() {
 
                 {canShowAddress && (
                   <div className="flex items-start gap-2 text-muted-foreground text-xs leading-relaxed">
-                    <MapPin className="w-3.5 h-3.5 flex-shrink-0 mt-0.5" />
+                    <MapPin className="w-3.5 h-3.5 shrink-0 mt-0.5" />
                     <span>{formattedAddress}</span>
                   </div>
                 )}
 
                 {canShowHours && (
                   <div className="flex items-center gap-2 text-muted-foreground text-xs">
-                    <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+                    <Clock className="w-3.5 h-3.5 shrink-0" />
                     <span>{officeHours}</span>
                   </div>
                 )}
@@ -184,7 +228,7 @@ export default function Footer() {
                     className="flex items-center gap-2 text-muted-foreground hover:text-primary transition-colors text-xs"
                     title="Official Website"
                   >
-                    <ExternalLink className="w-3.5 h-3.5 flex-shrink-0" />
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" />
                     <span className="truncate">{officialWebsiteUrl}</span>
                   </a>
                 )}
@@ -196,211 +240,168 @@ export default function Footer() {
               settings={settings}
               heading={t("Official Channels", "आधिकारिक चैनल")}
               variant="footer"
-              className="pt-2"
+              className="pt-1"
             />
           </div>
 
-          {/* Explore */}
-          <div className={isHi ? "lc-devanagari" : ""}>
-            <h2 className="font-semibold text-sm uppercase tracking-wider text-foreground mb-4">
-              {t("Explore", "खोजें")}
-            </h2>
-            <ul className="space-y-2.5 text-sm text-muted-foreground">
-              <li>
-                <Link href="/groups" className="hover:text-primary transition-colors">
-                  {t("Browse Communities", "ग्रुप देखें")}
-                </Link>
-              </li>
-              {shouldShowPublicSubmitCta(
-                submissionAvailability,
-                Boolean(user),
-                Boolean(isWebmaster)
-              ) && (
+          {/* Exactly Four Public Footer Navigation Groups */}
+          <nav
+            aria-label={t("Footer Navigation", "फ़ूटर नेविगेशन")}
+            className={`xl:col-span-8 grid grid-cols-2 lg:grid-cols-4 gap-x-6 gap-y-8 min-w-0 ${isHi ? "lc-devanagari" : ""}`}
+          >
+            {/* Group 1 — EXPLORE */}
+            <div className="min-w-0">
+              <h2 className={headingClass}>
+                {t("Explore", "खोजें")}
+              </h2>
+              <ul className="space-y-2.5">
                 <li>
-                  <Link href="/submit" rel="nofollow" className="hover:text-primary transition-colors">
-                    {t("Submit a Community", "अपना ग्रुप जोड़ें")}
+                  <Link href="/groups" className={linkClass}>
+                    {t("Browse Communities", "ग्रुप देखें")}
                   </Link>
                 </li>
-              )}
-              {!user && (
-                <li>
-                  <Link href="/login" rel="nofollow" className="hover:text-primary transition-colors">
-                    {t("Sign In", "लॉगिन")}
-                  </Link>
-                </li>
-              )}
-              {!user && settings?.userRegistrationEnabled !== false && (
-                <li>
-                  <Link href="/register" rel="nofollow" className="hover:text-primary transition-colors">
-                    {t("Create Account", "खाता बनाएँ")}
-                  </Link>
-                </li>
-              )}
-              {exploreLoading || exploreError ? (
-                <>
+                {showSubmitLink && (
                   <li>
-                    <Link href="/about" className="hover:text-primary transition-colors">
-                      {t(`About ${siteName}`, `${siteName} के बारे में`)}
+                    <Link href="/submit" rel="nofollow" className={linkClass}>
+                      {t("Submit a Community", "कम्युनिटी जोड़ें")}
                     </Link>
                   </li>
-                  <li>
-                    <Link href="/faq" className="hover:text-primary transition-colors">
-                      {t("FAQ", "सामान्य प्रश्न")}
-                    </Link>
-                  </li>
-                </>
-              ) : (
-                explorePages
-                  .filter(
-                    (p) =>
-                      p.footerVisible !== false &&
-                      (p.slug === "about" || p.slug === "faq")
-                  )
-                  .map((p) => (
-                    <li key={p.slug}>
-                      <Link href={p.route} className="hover:text-primary transition-colors">
-                        {p.slug === "about"
-                          ? (isHi && p.titleHi) || p.title || t(`About ${siteName}`, `${siteName} के बारे में`)
-                          : (isHi && p.titleHi) || p.title || t(CMS_PAGE_LABELS[p.slug], "सामान्य प्रश्न")}
-                      </Link>
-                    </li>
-                  ))
-              )}
-            </ul>
-          </div>
+                )}
+              </ul>
+            </div>
 
-          {/* Legal & Support */}
-          <div className={isHi ? "lc-devanagari" : ""}>
-            <h2 className="font-semibold text-sm uppercase tracking-wider text-foreground mb-4">
-              {t("Support & Legal", "सहायता व नीतियाँ")}
-            </h2>
-            <ul className="space-y-2.5 text-sm text-muted-foreground">
-              {settings?.contactFormEnabled !== false && (
-                <li>
-                  <Link href="/contact" className="hover:text-primary transition-colors">
-                    {t("Contact Us", "संपर्क करें")}
-                  </Link>
-                </li>
-              )}
-              {settings?.complaintSystemEnabled !== false && (
-                <li>
-                  <Link href="/complaint" className="hover:text-primary transition-colors text-destructive font-semibold">
-                    {t("Submit Complaint", "शिकायत दर्ज करें")}
-                  </Link>
-                </li>
-              )}
-              {exploreLoading || exploreError ? (
-                <>
+            {/* Group 2 — LINKCLOUD */}
+            <div className="min-w-0">
+              <h2 className={headingClass}>
+                {siteName}
+              </h2>
+              <ul className="space-y-2.5">
+                {showAbout && (
                   <li>
-                    <Link href="/help" className="hover:text-primary transition-colors">
-                      {t("Help Center", "सहायता केंद्र")}
+                    <Link href="/about" className={linkClass}>
+                      {getCmsFooterLabel(
+                        "about",
+                        `About ${siteName}`,
+                        `${siteName} के बारे में`
+                      )}
                     </Link>
                   </li>
+                )}
+                {showFaq && (
                   <li>
-                    <Link href="/privacy" className="hover:text-primary transition-colors">
-                      {t("Privacy Policy", "गोपनीयता नीति")}
+                    <Link href="/faq" className={linkClass}>
+                      {getCmsFooterLabel(
+                        "faq",
+                        "Frequently Asked Questions",
+                        "अक्सर पूछे जाने वाले सवाल"
+                      )}
                     </Link>
                   </li>
-                  <li>
-                    <Link href="/terms" className="hover:text-primary transition-colors">
-                      {t("Terms of Service", "सेवा की शर्तें")}
-                    </Link>
-                  </li>
-                  <li>
-                    <Link href="/dmca" className="hover:text-primary transition-colors">
-                      {t("DMCA", "कॉपीराइट (DMCA)")}
-                    </Link>
-                  </li>
-                  <li>
-                    <Link href="/disclaimer" className="hover:text-primary transition-colors">
-                      {t("Disclaimer", "अस्वीकरण")}
-                    </Link>
-                  </li>
-                </>
-              ) : (
-                explorePages
-                  .filter(
-                    (p) =>
-                      p.footerVisible !== false &&
-                      (p.slug === "help" || p.isLegalPage)
-                  )
-                  .map((p) => {
-                    const hiFallback: Partial<Record<string, string>> = {
-                      help: "सहायता केंद्र",
-                      privacy: "गोपनीयता नीति",
-                      terms: "सेवा की शर्तें",
-                      dmca: "कॉपीराइट (DMCA)",
-                      disclaimer: "अस्वीकरण",
-                    };
-                    return (
-                      <li key={p.slug}>
-                        <Link href={p.route} className="hover:text-primary transition-colors">
-                          {isHi
-                            ? p.titleHi || hiFallback[p.slug] || p.title || CMS_PAGE_LABELS[p.slug]
-                            : p.title || CMS_PAGE_LABELS[p.slug]}
-                        </Link>
-                      </li>
-                    );
-                  })
-              )}
-            </ul>
-          </div>
+                )}
+              </ul>
+            </div>
 
-          {/* Platforms */}
-          <div className={isHi ? "lc-devanagari" : ""}>
-            <h2 className="font-semibold text-sm uppercase tracking-wider text-foreground mb-4">
-              {t("Platforms", "प्लेटफॉर्म")}
-            </h2>
-            <ul className="space-y-2 text-sm text-muted-foreground">
-              {enabledPlatforms.map((p) => {
-                const platSlug = slugifySeoSegment((p as any).slug || p.name || p.id);
-                const platformHref =
-                  settings?.filterSettings?.platformFilterEnabled !== false && platSlug
-                    ? `/platform/${encodeURIComponent(platSlug)}`
-                    : "/groups";
-                return (
-                  <li key={p.id || p.name}>
+            {/* Group 3 — SUPPORT */}
+            <div className="min-w-0">
+              <h2 className={headingClass}>
+                {t("Support", "सहायता")}
+              </h2>
+              <ul className="space-y-2.5">
+                {showContactLink && (
+                  <li>
+                    <Link href="/contact" className={linkClass}>
+                      {t("Contact Us", "संपर्क करें")}
+                    </Link>
+                  </li>
+                )}
+                {showComplaintLink && (
+                  <li>
                     <Link
-                      href={platformHref}
-                      className="flex items-center gap-2 hover:text-primary transition-colors group"
+                      href="/complaint"
+                      className={`${linkClass} text-destructive/90 hover:text-destructive font-medium`}
                     >
-                      <PlatformIcon
-                        platform={p.name}
-                        color={p.themeColor}
-                        icon={p.icon}
-                        className="w-4 h-4 flex-shrink-0"
-                      />
-                      <span>{p.name}</span>
+                      {t("Submit a Complaint", "शिकायत दर्ज करें")}
                     </Link>
                   </li>
-                );
-              })}
-            </ul>
-          </div>
+                )}
+                {showHelp && (
+                  <li>
+                    <Link href="/help" className={linkClass}>
+                      {getCmsFooterLabel("help", "Help Center", "सहायता केंद्र")}
+                    </Link>
+                  </li>
+                )}
+              </ul>
+            </div>
+
+            {/* Group 4 — LEGAL */}
+            <div className="min-w-0">
+              <h2 className={headingClass}>
+                {t("Legal", "कानूनी नीतियाँ")}
+              </h2>
+              <ul className="space-y-2.5">
+                {showPrivacy && (
+                  <li>
+                    <Link href="/privacy" className={linkClass}>
+                      {getCmsFooterLabel("privacy", "Privacy Policy", "गोपनीयता नीति")}
+                    </Link>
+                  </li>
+                )}
+                {showTerms && (
+                  <li>
+                    <Link href="/terms" className={linkClass}>
+                      {getCmsFooterLabel("terms", "Terms & Conditions", "नियम एवं शर्तें")}
+                    </Link>
+                  </li>
+                )}
+                {showDmca && (
+                  <li>
+                    <Link href="/dmca" className={linkClass}>
+                      {getCmsFooterLabel(
+                        "dmca",
+                        "DMCA & Copyright Takedown Policy",
+                        "DMCA एवं कॉपीराइट नीति"
+                      )}
+                    </Link>
+                  </li>
+                )}
+                {showDisclaimer && (
+                  <li>
+                    <Link href="/disclaimer" className={linkClass}>
+                      {getCmsFooterLabel("disclaimer", "Legal Disclaimer", "कानूनी अस्वीकरण")}
+                    </Link>
+                  </li>
+                )}
+              </ul>
+            </div>
+          </nav>
         </div>
 
-        {/* Bottom bar */}
-        <div className="border-t border-border mt-12 pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
+        {/* Bottom bar: Copyright, Language Switch, Webmaster Login */}
+        <div className="border-t border-border mt-10 pt-6 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
           {settingsReady ? (
-            <p className="text-center sm:text-left break-words min-w-0">{copyright}</p>
+            <p className={`text-center md:text-left break-words min-w-0 ${isHi ? "lc-devanagari" : ""}`}>
+              {copyright}
+            </p>
           ) : (
             <div className="h-3.5 w-52 rounded skeleton-shimmer" aria-label="Loading copyright" />
           )}
-          <div className="flex flex-wrap items-center justify-center gap-3 text-xs font-sans">
+
+          <div className="flex flex-wrap items-center justify-center md:justify-end gap-x-4 gap-y-2.5">
+            <LanguageSwitcher />
             {!isWebmaster && (
-              <>
-                <Link
-                  href="/webmaster/login"
-                  rel="nofollow"
-                  className="font-sans hover:text-primary transition-colors"
-                >
-                  {t("Webmaster Login", "वेबमास्टर लॉगिन")}
-                </Link>
-                <span aria-hidden="true">•</span>
-              </>
+              <Link
+                href="/webmaster/login"
+                rel="nofollow"
+                className="font-sans hover:text-primary transition-colors whitespace-nowrap"
+              >
+                {t("Webmaster Login", "वेबमास्टर लॉगिन")}
+              </Link>
             )}
-            <span className="flex items-center gap-1">
-              <span>{t("For Indian communities only", "केवल भारतीय समुदायों के लिए")}</span>
+            <span className="flex items-center gap-1 whitespace-nowrap">
+              <span className={isHi ? "lc-devanagari" : ""}>
+                {t("For Indian communities only", "केवल भारतीय समुदायों के लिए")}
+              </span>
               <span aria-hidden="true">🇮🇳</span>
             </span>
           </div>
@@ -409,4 +410,3 @@ export default function Footer() {
     </footer>
   );
 }
-

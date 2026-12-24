@@ -210,18 +210,27 @@ export default function ComplaintPage() {
     const rawSupport = (settings?.supportEmail || "").trim();
     const supportEmail = settings?.showSupportEmail !== false ? rawSupport : "";
     return (
-      <div className="max-w-2xl mx-auto py-16 px-4 text-center space-y-5">
+      <div className={`max-w-2xl mx-auto py-16 px-4 text-center space-y-5 ${isHi ? "lc-devanagari" : ""}`}>
         <div className="w-16 h-16 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center mx-auto border border-amber-500/20 shadow-lg">
           <ShieldAlert className="w-8 h-8" />
         </div>
         <h1 className="text-2xl sm:text-3xl font-extrabold text-foreground">
-          Grievance Desk Currently Offline
+          {t("Grievance Desk Currently Offline", "शिकायत डेस्क अभी अस्थायी रूप से बंद है")}
         </h1>
         <p className="text-sm text-muted-foreground max-w-md mx-auto leading-relaxed">
-          The public grievance desk form is temporarily paused.
+          {t(
+            "The public grievance desk form is temporarily paused.",
+            "सार्वजनिक शिकायत फ़ॉर्म अस्थायी रूप से बंद है।"
+          )}
           {supportEmail
-            ? " If you have an urgent grievance or DMCA notice, please email our compliance team directly at:"
-            : " Please check back later once the grievance desk reopens."}
+            ? t(
+                " If you have an urgent grievance or DMCA notice, please email our team directly at:",
+                " यदि कोई आवश्यक शिकायत या कॉपीराइट (DMCA) सूचना है, तो कृपया सीधे इस ईमेल पर लिखें:"
+              )
+            : t(
+                " Please check back later once the grievance desk reopens.",
+                " कृपया शिकायत डेस्क दोबारा खुलने पर प्रयास करें।"
+              )}
         </p>
         {supportEmail && (
           <div className="pt-2">

@@ -36,9 +36,15 @@ export default function FAQPage() {
 
   // Render only non-Q&A CMS layout blocks (intro, notices, contact CTA) on /faq
   const pageLayoutBlocks = useMemo(() => {
-    if (!published || !page?.blocks) return [];
-    return page.blocks.filter((b) => b.type !== "faq_item");
-  }, [published, page]);
+    if (!published || !page) return [];
+    const sourceBlocks =
+      isHi && Array.isArray(page.blocksHi) && page.blocksHi.length > 0
+        ? page.blocksHi
+        : Array.isArray(page.blocks)
+        ? page.blocks
+        : [];
+    return sourceBlocks.filter((b) => b.type !== "faq_item");
+  }, [published, page, isHi]);
 
   const canonicalBase = resolveActiveCanonicalOrigin({
     configuredCanonicalUrl: settings?.canonicalUrl,
@@ -143,25 +149,30 @@ export default function FAQPage() {
 
   if (!pageLoading && disabled) {
     return (
-      <div className="max-w-3xl mx-auto space-y-6 pb-20">
+      <div className={`max-w-3xl mx-auto space-y-6 pb-20 ${isHi ? "lc-devanagari" : ""}`}>
         <div className="bg-card border border-border/80 rounded-3xl p-8 text-center space-y-4 shadow-sm">
           <HelpCircle className="w-10 h-10 text-amber-500 mx-auto" />
-          <h1 className="text-2xl font-extrabold tracking-tight">FAQ Temporarily Unavailable</h1>
+          <h1 className="text-2xl font-extrabold tracking-tight">
+            {t("FAQ Temporarily Unavailable", "सामान्य प्रश्न पृष्ठ अभी उपलब्ध नहीं है")}
+          </h1>
           <p className="text-sm text-muted-foreground max-w-md mx-auto">
-            This page has been temporarily disabled by the Webmaster. Please browse public communities or reach out through Contact Support.
+            {t(
+              "This page has been temporarily disabled by the Webmaster. Please browse public communities or reach out through Contact Us.",
+              "यह पृष्ठ वेबमास्टर द्वारा अस्थायी रूप से बंद किया गया है। कृपया सार्वजनिक ग्रुप देखें या संपर्क करें।"
+            )}
           </p>
           <div className="flex flex-wrap justify-center gap-3 pt-2">
             <Link
               href="/contact"
               className="px-5 py-2.5 bg-primary text-primary-foreground font-semibold text-xs rounded-xl hover:bg-primary/90 transition"
             >
-              Contact Webmaster
+              {t("Contact Us", "संपर्क करें")}
             </Link>
             <Link
               href="/"
               className="px-5 py-2.5 bg-muted text-foreground font-semibold text-xs rounded-xl border border-border hover:bg-muted/80 transition"
             >
-              Return Home
+              {t("Return Home", "होम पेज पर जाएँ")}
             </Link>
           </div>
         </div>
@@ -200,7 +211,7 @@ export default function FAQPage() {
 
       {pageLayoutBlocks.length > 0 && (
         <div className="bg-card border border-border/80 rounded-3xl p-6 shadow-sm">
-          <CmsBlockRenderer blocks={pageLayoutBlocks} compact />
+          <CmsBlockRenderer blocks={pageLayoutBlocks} compact lang={isHi ? "hi" : "en"} />
         </div>
       )}
 
@@ -343,7 +354,7 @@ export default function FAQPage() {
             href="/complaint"
             className="px-5 py-2.5 bg-muted text-foreground font-semibold text-xs rounded-xl hover:bg-muted/80 transition flex items-center gap-2 border border-border"
           >
-            {t("Submit Complaint", "शिकायत दर्ज करें")} <ArrowRight className="w-4 h-4" />
+            {t("Submit a Complaint", "शिकायत दर्ज करें")} <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
       </div>

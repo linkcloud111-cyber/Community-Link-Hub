@@ -821,6 +821,126 @@ export async function handleAdminSaveCmsDraft(
   actor: CmsAuthActor,
   body: any
 ): Promise<CmsHandlerResponse> {
+  // Safe fast-path: toggle page enabled/disabled flag directly without touching
+  // draft/published copy, pending revisions, reviewStatus, or publication status.
+  if (body && typeof body === "object" && body.toggleEnabledOnly === true) {
+    if (!isValidCmsSlug(body.slug) || typeof body.enabled !== "boolean") {
+      return {
+        status: 400,
+        body: {
+          success: false,
+          error: "Valid CMS page slug and boolean 'enabled' flag are required.",
+        },
+      };
+    }
+
+    const slug = body.slug as CmsPageSlug;
+    const nextEnabled = body.enabled;
+    const nowIso = new Date().toISOString();
+
+    const [existingDraft, existingPublished, existingVersions] = await Promise.all([
+      storage.getDoc(`cms_drafts/${slug}`),
+      storage.getDoc(`cms_pages/${slug}`),
+      storage.listCollection(`cms_pages/${slug}/versions`, 200),
+    ]);
+
+    if (!existingDraft && !existingPublished) {
+      return {
+        status: 404,
+        body: {
+          success: false,
+          error: `No draft or published record found for '${getCmsRouteForSlug(slug)}'. Create a draft first before toggling availability.`,
+        },
+      };
+    }
+
+    const maxVersion = Math.max(
+      Number(existingDraft?.version) || 0,
+      Number(existingPublished?.version) || 0,
+      existingVersions.reduce((m, v) => Math.max(m, Number(v.version) || 0), 0)
+    );
+    const nextVersion = maxVersion + 1;
+
+    const updatedDraft: CmsPageDocument | null = existingDraft
+      ? {
+          ...(existingDraft as CmsPageDocument),
+          slug,
+          route: getCmsRouteForSlug(slug),
+          enabled: nextEnabled,
+          version: nextVersion,
+          lastUpdated: nowIso,
+          updatedAt: nowIso,
+          updatedByUid: actor.uid,
+          updatedByEmail: actor.email,
+        }
+      : null;
+
+    const updatedPublished: CmsPageDocument | null = existingPublished
+      ? {
+          ...(existingPublished as CmsPageDocument),
+          slug,
+          route: getCmsRouteForSlug(slug),
+          enabled: nextEnabled,
+          lastUpdated: nowIso,
+          updatedAt: nowIso,
+          updatedByUid: actor.uid,
+          updatedByEmail: actor.email,
+        }
+      : null;
+
+    const snapshotDoc = (updatedDraft || updatedPublished) as CmsPageDocument;
+    const versionId = makeVersionId(nextVersion);
+    const versionRecord: CmsVersionRecord = {
+      versionId,
+      slug,
+      version: nextVersion,
+      statusAtSnapshot: existingPublished?.status === "published" ? "published" : "draft",
+      snapshot: snapshotDoc,
+      action: "draft_saved",
+      note: nextEnabled ? "Enabled page visibility" : "Disabled page visibility",
+      restoredFromVersion: null,
+      actorUid: actor.uid,
+      actorEmail: actor.email,
+      createdAt: nowIso,
+    };
+
+    const writes: Promise<any>[] = [
+      storage.setDoc(`cms_pages/${slug}/versions/${versionId}`, versionRecord, false),
+      storage.addAuditLog({
+        action: nextEnabled ? "CMS Page Enabled" : "CMS Page Disabled",
+        details: `${nextEnabled ? "Enabled" : "Disabled"} CMS page '${slug}' (${getCmsRouteForSlug(slug)}) without altering content [v${nextVersion}]`,
+        adminEmail: actor.email,
+        adminUid: actor.uid,
+        actorEmail: actor.email,
+        actorUid: actor.uid,
+        target: existingPublished ? `cms_pages/${slug}` : `cms_drafts/${slug}`,
+        outcome: "success",
+        createdAt: nowIso,
+        timestamp: nowIso,
+      }),
+    ];
+    if (updatedDraft) {
+      writes.push(storage.setDoc(`cms_drafts/${slug}`, updatedDraft, false));
+    }
+    if (updatedPublished) {
+      writes.push(storage.setDoc(`cms_pages/${slug}`, updatedPublished, false));
+    }
+    await Promise.all(writes);
+
+    return {
+      status: 200,
+      body: {
+        success: true,
+        slug,
+        enabled: nextEnabled,
+        draft: updatedDraft,
+        page: updatedPublished,
+        versionId,
+        message: `${getCmsRouteForSlug(slug)} is now ${nextEnabled ? "enabled" : "disabled"}.`,
+      },
+    };
+  }
+
   const validation = validateAndNormalizeCmsPageInput(body, {
     requireSubstantiveBlocks: false,
   });
@@ -1444,12 +1564,44 @@ export async function handleAdminCmsAutoSeed(
     siteSettings?.officialContactEmail ||
     "";
 
+  const hasTargetSlugs = Array.isArray(body?.targetSlugs);
+  const targetSlugs: CmsPageSlug[] = hasTargetSlugs
+    ? Array.from(
+        new Set(
+          body.targetSlugs.filter((s: unknown): s is CmsPageSlug => isValidCmsSlug(s))
+        )
+      )
+    : [...CMS_PAGE_SLUGS];
+
+  if (hasTargetSlugs && targetSlugs.length === 0) {
+    return {
+      status: 400,
+      body: {
+        success: false,
+        dryRun,
+        createdCount: 0,
+        skippedCount: 0,
+        archivedLegacyCount: 0,
+        starterFaqsCreated: 0,
+        starterHelpArticlesCreated: 0,
+        plan: [],
+        timestamp: nowIso,
+        error: "At least one valid CMS page slug is required when targetSlugs is specified.",
+      } as CmsAutoSeedResponse & { error: string },
+    };
+  }
+
+  const includeStarterCollections =
+    body?.includeStarterCollections !== undefined
+      ? body.includeStarterCollections === true
+      : !hasTargetSlugs;
+
   const plan: CmsAutoSeedPlanItem[] = [];
   let createdCount = 0;
   let skippedCount = 0;
   let archivedLegacyCount = 0;
 
-  for (const slug of CMS_PAGE_SLUGS) {
+  for (const slug of targetSlugs) {
     const [existingDraft, existingPublished, existingVersions] = await Promise.all([
       storage.getDoc(`cms_drafts/${slug}`),
       storage.getDoc(`cms_pages/${slug}`),
@@ -1529,58 +1681,61 @@ export async function handleAdminCmsAutoSeed(
   }
 
   // Non-destructive starter FAQ & Help Center seeding ONLY when collections are completely empty
+  // and caller did not restrict restore strictly to Content Management pages.
   let starterFaqsCreated = 0;
   let starterHelpArticlesCreated = 0;
-  const [existingFaqs, existingHelpArticles] = await Promise.all([
-    storage.listCollection("faqs", 5),
-    storage.listCollection("help_articles", 5),
-  ]);
+  if (includeStarterCollections) {
+    const [existingFaqs, existingHelpArticles] = await Promise.all([
+      storage.listCollection("faqs", 5),
+      storage.listCollection("help_articles", 5),
+    ]);
 
-  if (!dryRun && existingFaqs.length === 0) {
-    const starterFaqs = buildDefaultStarterFaqs();
-    await Promise.all(
-      starterFaqs.map((faq, idx) => {
-        const faqId = `faq_seed_${idx + 1}`;
-        return storage.setDoc(
-          `faqs/${faqId}`,
-          {
-            id: faqId,
-            ...faq,
-            status: "draft",
-            createdAt: nowIso,
-            updatedAt: nowIso,
-            createdBy: actor.uid,
-            updatedBy: actor.uid,
-          },
-          false
-        );
-      })
-    );
-    starterFaqsCreated = starterFaqs.length;
-  }
+    if (!dryRun && existingFaqs.length === 0) {
+      const starterFaqs = buildDefaultStarterFaqs();
+      await Promise.all(
+        starterFaqs.map((faq, idx) => {
+          const faqId = `faq_seed_${idx + 1}`;
+          return storage.setDoc(
+            `faqs/${faqId}`,
+            {
+              id: faqId,
+              ...faq,
+              status: "draft",
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              createdBy: actor.uid,
+              updatedBy: actor.uid,
+            },
+            false
+          );
+        })
+      );
+      starterFaqsCreated = starterFaqs.length;
+    }
 
-  if (!dryRun && existingHelpArticles.length === 0) {
-    const starterArticles = buildDefaultStarterHelpArticles();
-    await Promise.all(
-      starterArticles.map((art, idx) => {
-        const artId = `help_seed_${idx + 1}`;
-        return storage.setDoc(
-          `help_articles/${artId}`,
-          {
-            id: artId,
-            ...art,
-            status: "draft",
-            views: 0,
-            createdAt: nowIso,
-            updatedAt: nowIso,
-            createdBy: actor.uid,
-            updatedBy: actor.uid,
-          },
-          false
-        );
-      })
-    );
-    starterHelpArticlesCreated = starterArticles.length;
+    if (!dryRun && existingHelpArticles.length === 0) {
+      const starterArticles = buildDefaultStarterHelpArticles();
+      await Promise.all(
+        starterArticles.map((art, idx) => {
+          const artId = `help_seed_${idx + 1}`;
+          return storage.setDoc(
+            `help_articles/${artId}`,
+            {
+              id: artId,
+              ...art,
+              status: "draft",
+              views: 0,
+              createdAt: nowIso,
+              updatedAt: nowIso,
+              createdBy: actor.uid,
+              updatedBy: actor.uid,
+            },
+            false
+          );
+        })
+      );
+      starterHelpArticlesCreated = starterArticles.length;
+    }
   }
 
   if (!dryRun && body?.includeSeoDrafts === true) {
@@ -1631,8 +1786,8 @@ export async function handleAdminCmsAutoSeed(
   await storage.addAuditLog({
     action: dryRun ? "CMS Auto Seed Preview" : "CMS Auto Seed Executed",
     details: dryRun
-      ? `Dry-run Auto Seed evaluated 7 CMS pages (${plan.filter((p) => p.action === "create_draft").length} eligible drafts, ${skippedCount} preserved)`
-      : `Executed Auto Seed: created ${createdCount} missing page drafts, ${starterFaqsCreated} starter FAQ drafts, ${starterHelpArticlesCreated} starter Help drafts, preserved ${skippedCount} existing pages, archived ${archivedLegacyCount} legacy placeholders`,
+      ? `Dry-run Auto Seed evaluated ${targetSlugs.length} CMS page(s) (${plan.filter((p) => p.action === "create_draft").length} eligible drafts, ${skippedCount} preserved)`
+      : `Executed Auto Seed for [${targetSlugs.join(", ")}]: created ${createdCount} missing page drafts, ${starterFaqsCreated} starter FAQ drafts, ${starterHelpArticlesCreated} starter Help drafts, preserved ${skippedCount} existing pages, archived ${archivedLegacyCount} legacy placeholders`,
     adminEmail: actor.email,
     adminUid: actor.uid,
     actorEmail: actor.email,

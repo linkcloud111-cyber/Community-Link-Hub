@@ -874,17 +874,17 @@ export const DEFAULT_HELP_ARTICLES: DefaultHelpArticleSeedItem[] = [
     summary: "Manage the 25 default Hindi FAQs, bulk Publish/Disable actions, and explicit restore of missing defaults.",
     summaryHi: "25 डिफ़ॉल्ट हिंदी FAQs, बल्क Publish/Disable और हटाए गए डिफ़ॉल्ट को मैन्युअल रूप से रीस्टोर करने की प्रक्रिया।",
     content:
-      "Opening Settings > FAQs never automatically recreates deleted default FAQs. An authorized Webmaster can click Restore Missing Defaults and confirm to run create-if-absent restore against all 25 stable default FAQ IDs. Missing defaults are recreated as Draft + Enabled with an audit log entry (FAQ Default Restored). Existing edited FAQs and custom FAQs are never overwritten. Only Published + Enabled FAQs appear on /faq, /, JSON-LD, and edge SSR.",
+      "Opening Settings & SEO > FAQ Management never automatically recreates deleted default FAQs. An authorized Webmaster can click Restore Missing Defaults and confirm to run create-if-absent restore against all 25 stable default FAQ IDs. Missing defaults are recreated as Draft + Enabled with an audit log entry (FAQ Default Restored). Existing edited FAQs and custom FAQs are never overwritten. Only Published + Enabled FAQs appear on /faq, /, JSON-LD, and edge SSR.",
     contentHi:
-      "Settings > FAQs खोलने पर हटाए गए डिफ़ॉल्ट FAQ अपने आप दोबारा नहीं बनते। अधिकृत Webmaster Restore Missing Defaults बटन पर क्लिक और पुष्टि करके सभी 25 स्थिर डिफ़ॉल्ट FAQ IDs में से केवल लापता आइटम को Draft + Enabled रूप में रीस्टोर कर सकते हैं और यह audit_logs में दर्ज होता है। संपादित और कस्टम FAQ सुरक्षित रहते हैं। केवल Published + Enabled FAQ ही सार्वजनिक रूप से दिखते हैं।",
+      "Settings & SEO > FAQ Management खोलने पर हटाए गए डिफ़ॉल्ट FAQ अपने आप दोबारा नहीं बनते। अधिकृत Webmaster Restore Missing Defaults बटन पर क्लिक और पुष्टि करके सभी 25 स्थिर डिफ़ॉल्ट FAQ IDs में से केवल लापता आइटम को Draft + Enabled रूप में रीस्टोर कर सकते हैं और यह audit_logs में दर्ज होता है। संपादित और कस्टम FAQ सुरक्षित रहते हैं। केवल Published + Enabled FAQ ही सार्वजनिक रूप से दिखते हैं।",
     steps: [
-      "Open Settings > FAQs to view existing FAQs and whether any of the 25 default Hindi FAQs are missing.",
+      "Open Settings & SEO > FAQ Management to view existing FAQs and whether any of the 25 default Hindi FAQs are missing.",
       "Review wording before publishing; drafts remain hidden from visitors.",
       "Use checkboxes with Publish selected / Disable selected for batch updates.",
       "Click Restore Missing Defaults and confirm only when you want deleted default FAQs recreated as Draft + Enabled.",
     ],
     stepsHi: [
-      "मौजूदा FAQ और लापता डिफ़ॉल्ट संख्या देखने के लिए Settings > FAQs खोलें।",
+      "मौजूदा FAQ और लापता डिफ़ॉल्ट संख्या देखने के लिए Settings & SEO > FAQ Management खोलें।",
       "प्रकाशित करने से पहले भाषा और जानकारी जांचें; ड्राफ़्ट विज़िटर को नहीं दिखते।",
       "एक साथ बदलाव के लिए चेकबॉक्स और Publish selected / Disable selected का उपयोग करें।",
       "हटाए गए डिफ़ॉल्ट FAQ को Draft + Enabled रूप में वापस लाने के लिए केवल ज़रूरत पड़ने पर Restore Missing Defaults चुनकर पुष्टि करें।",
@@ -915,9 +915,9 @@ export const DEFAULT_HELP_ARTICLES: DefaultHelpArticleSeedItem[] = [
     summary: "Control Enable/Disable, Draft/Published, audience permissions, manual restore, and outdated doc flags.",
     summaryHi: "Enable/Disable, Draft/Published, दर्शक अनुमति (Audience), मैन्युअल रीस्टोर और Outdated फ़्लैग नियंत्रित करें।",
     content:
-      "Opening Settings > Help Center never auto-recreates deleted default articles. A Webmaster can explicitly click Restore Missing Defaults and confirm to check all 24 default stable IDs (default-help-001 to default-help-024) and recreate only missing defaults as Draft + Enabled using atomic create-if-absent without overwriting edits or re-enabling Disabled articles. Each article supports Audience (Public Visitor, Registered Member, Webmaster Only), Language (English/Hindi/Bilingual), troubleshooting notes, related article IDs, and an Outdated Documentation flag for future feature changes. Note: automatic code-change detection is not enabled; Webmasters manually flag or prepare new Draft articles when features change.",
+      "Opening Settings & SEO > Help Center Article Management never auto-recreates deleted default articles. A Webmaster can explicitly click Restore Missing Defaults and confirm to check all 24 default stable IDs (default-help-001 to default-help-024) and recreate only missing defaults as Draft + Enabled using atomic create-if-absent without overwriting edits or re-enabling Disabled articles. Each article supports Audience (Public Visitor, Registered Member, Webmaster Only), Language (English/Hindi/Bilingual), troubleshooting notes, related article IDs, and an Outdated Documentation flag for future feature changes. Note: automatic code-change detection is not enabled; Webmasters manually flag or prepare new Draft articles when features change.",
     contentHi:
-      "Settings > Help Center खोलने पर हटाए गए डिफ़ॉल्ट लेख अपने आप दोबारा नहीं बनते। Webmaster Restore Missing Defaults बटन पर क्लिक और पुष्टि करके सभी 24 डिफ़ॉल्ट IDs (default-help-001 से 024) में से केवल लापता डिफ़ॉल्ट को Draft + Enabled रूप में रीस्टोर कर सकते हैं। पहले से संपादित या Disabled लेख कभी नहीं बदलते। हर लेख में Audience (Public/Member/Webmaster), Language, Troubleshooting, Related IDs और Outdated फ़्लैग उपलब्ध है। नए फ़ीचर आने पर Draft लेख तैयार करके समीक्षा के बाद प्रकाशित करें।",
+      "Settings & SEO > Help Center Article Management खोलने पर हटाए गए डिफ़ॉल्ट लेख अपने आप दोबारा नहीं बनते। Webmaster Restore Missing Defaults बटन पर क्लिक और पुष्टि करके सभी 24 डिफ़ॉल्ट IDs (default-help-001 से 024) में से केवल लापता डिफ़ॉल्ट को Draft + Enabled रूप में रीस्टोर कर सकते हैं। पहले से संपादित या Disabled लेख कभी नहीं बदलते। हर लेख में Audience (Public/Member/Webmaster), Language, Troubleshooting, Related IDs और Outdated फ़्लैग उपलब्ध है। नए फ़ीचर आने पर Draft लेख तैयार करके समीक्षा के बाद प्रकाशित करें।",
     steps: [
       "Use Enable/Disable toggle to hide or show an article without deleting it (Disabled stays Disabled across reloads).",
       "Use Draft/Published to control review state; restored defaults never auto-publish.",
@@ -956,18 +956,18 @@ export const DEFAULT_HELP_ARTICLES: DefaultHelpArticleSeedItem[] = [
     summary: "Check google-site-verification readiness, Turnstile Widget/Secret checks, robots.txt, and sitemap.xml.",
     summaryHi: "Google सत्यापन, Turnstile Widget/Secret चेक, robots.txt और sitemap.xml की जांच करें।",
     content:
-      "Inside Settings > SEO, check masked googleSiteVerification status and edge emission source (settings, env, or none). In Settings > Submissions > Turnstile check, confirm all 3 variable names (TURNSTILE_SITE_KEY, VITE_TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY), run Widget test (discards token), run Secret check (POST /api/admin/turnstile/check-secret), and inspect 24h sanitized outcome counts. Dynamic /robots.txt, /sitemap.xml, and /llms.txt remain decoupled from client Firebase failures.",
+      "Inside Settings & SEO > SEO & Metadata, check masked googleSiteVerification status and edge emission source (settings, env, or none). In Settings & SEO > System Toggles > Turnstile check, confirm all 3 variable names (TURNSTILE_SITE_KEY, VITE_TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY), run Widget test (discards token), run Secret check (POST /api/admin/turnstile/check-secret), and inspect 24h sanitized outcome counts. Dynamic /robots.txt, /sitemap.xml, and /llms.txt remain decoupled from client Firebase failures.",
     contentHi:
-      "Settings > SEO में मास्क किए गए googleSiteVerification टोकन और एमिशन स्रोत की जांच करें। Settings > Submissions > Turnstile check में तीनों वेरिएबल नाम (TURNSTILE_SITE_KEY, VITE_TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY), Widget test, Secret check और 24 घंटे के परिणाम देखें। /robots.txt, /sitemap.xml और /llms.txt सर्वर स्तर पर स्वतंत्र रूप से काम करते हैं।",
+      "Settings & SEO > SEO & Metadata में मास्क किए गए googleSiteVerification टोकन और एमिशन स्रोत की जांच करें। Settings & SEO > System Toggles > Turnstile check में तीनों वेरिएबल नाम (TURNSTILE_SITE_KEY, VITE_TURNSTILE_SITE_KEY, TURNSTILE_SECRET_KEY), Widget test, Secret check और 24 घंटे के परिणाम देखें। /robots.txt, /sitemap.xml और /llms.txt सर्वर स्तर पर स्वतंत्र रूप से काम करते हैं।",
     steps: [
       "After updating VITE_TURNSTILE_SITE_KEY in Cloudflare Pages, trigger a full redeploy.",
-      "Run Widget test first, then Secret check inside Settings > Submissions.",
+      "Run Widget test first, then Secret check inside Settings & SEO > System Toggles.",
       "Verify /google5e0c132c682138aa.html resolves cleanly (308 -> 200 exact single line) after deploy.",
       "Keep metaKeywords empty if unused so no legacy <meta name='keywords'> tag is emitted.",
     ],
     stepsHi: [
       "Cloudflare Pages में VITE_TURNSTILE_SITE_KEY बदलने के बाद पूरा redeploy करें।",
-      "Settings > Submissions में पहले Widget test, फिर Secret check चलाएँ।",
+      "Settings & SEO > System Toggles में पहले Widget test, फिर Secret check चलाएँ।",
       "डिप्लॉय के बाद /google5e0c132c682138aa.html के 308 -> 200 रिज़ॉल्व होने की पुष्टि करें।",
       "यदि आवश्यक न हो तो metaKeywords खाली रखें ताकि अनावश्यक टैग न निकले।",
     ],

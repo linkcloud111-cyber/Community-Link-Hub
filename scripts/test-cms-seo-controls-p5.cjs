@@ -193,10 +193,11 @@ async function main() {
     "3b. complaint.tsx reads usePublishedCmsPage('complaint') and renders CmsBlockRenderer"
   );
   check(
-    /filterSlugs=\{\[\s*"about"\s*,\s*"help"\s*,\s*"faq"\s*,\s*"contact"\s*,\s*"complaint"\s*\]\}/.test(
-      adminSettingsSrc
-    ),
-    "3c. admin-settings.tsx exposes contact and complaint in CmsPagesManager"
+    adminSettingsSrc.includes('filterSlugs={["about", "help", "faq"]}') &&
+      adminSettingsSrc.includes('filterSlugs={["contact", "complaint"]}') &&
+      adminSettingsSrc.includes('filterSlugs={["privacy", "terms", "dmca", "disclaimer"]}') &&
+      !adminSettingsSrc.includes("<CmsPageWrapperCard"),
+    "3c. admin-settings.tsx consolidates about/help/faq, contact/complaint, and legal strictly inside Content Management's three sections with zero duplicate wrappers"
   );
 
   // 4. edge-seo.ts classification & CMS override handling

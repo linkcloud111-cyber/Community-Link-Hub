@@ -195,6 +195,7 @@ function adminApiPlugin(): Plugin {
             handleAdminCmsRestoreRequest: cmsMod.handleAdminCmsRestoreRequest,
             handleAdminCmsSeedRequest: cmsMod.handleAdminCmsSeedRequest,
             handleAdminCmsRefreshRequest: cmsMod.handleAdminCmsRefreshRequest,
+            handleAdminLegalOwnerFactsRequest: cmsMod.handleAdminLegalOwnerFactsRequest,
             handleAdminFaqsRequest: cmsMod.handleAdminFaqsRequest,
             handleAdminHelpArticlesRequest: cmsMod.handleAdminHelpArticlesRequest,
             handleDynamicRobotsRequest: seoMod.handleDynamicRobotsRequest,
@@ -217,6 +218,9 @@ function adminApiPlugin(): Plugin {
             handleAdminGroupsBulkActionRequest: bulkImportMod.handleAdminGroupsBulkActionRequest,
             handleAdminGroupsImportBatchesRequest: bulkImportMod.handleAdminGroupsImportBatchesRequest,
             handleAdminGroupsImportRollbackRequest: bulkImportMod.handleAdminGroupsImportRollbackRequest,
+            handleAdminTurnstileCheckSecretRequest: adminMod.handleAdminTurnstileCheckSecretRequest,
+            handleAdminNotificationsDedupRequest: adminMod.handleAdminNotificationsDedupRequest,
+            handleAdminRetentionRunRequest: adminMod.handleAdminRetentionRunRequest,
           })).catch((err) => {
             handlersPromise = null;
             throw err;

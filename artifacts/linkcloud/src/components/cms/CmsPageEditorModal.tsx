@@ -73,14 +73,14 @@ interface CmsPageEditorModalProps {
 }
 
 const BLOCK_TYPE_LABELS: Record<AuthorableCmsBlockType, string> = {
-  heading: "शीर्षक (Heading)",
-  paragraph: "पैराग्राफ़",
-  bullet_list: "बुलेट सूची",
-  numbered_list: "क्रमित सूची",
-  link: "लिंक कार्ड",
-  notice: "महत्वपूर्ण सूचना",
-  steps: "चरण-दर-चरण",
-  contact_info: "संपर्क विवरण",
+  heading: "Heading",
+  paragraph: "Paragraph",
+  bullet_list: "Bullet List",
+  numbered_list: "Numbered List",
+  link: "Link Card",
+  notice: "Notice Callout",
+  steps: "Step-by-Step",
+  contact_info: "Contact Details",
 };
 
 function createEmptyBlock(type: AuthorableCmsBlockType): CmsSectionBlock {
@@ -323,7 +323,7 @@ export default function CmsPageEditorModal({
     setConfirmAction(null);
     setSubTab("content");
     toast.info(
-      "साफ़ EN/HI टेम्पलेट ड्राफ्ट में लोड हुआ। लाइव पेज अभी नहीं बदला है—जांचकर ड्राफ्ट सुरक्षित करें।"
+      "Clean EN/HI template loaded into draft. Live page is unchanged — review and save the draft."
     );
   };
 
@@ -337,7 +337,7 @@ export default function CmsPageEditorModal({
       descriptionHi: prev.descriptionHi || prev.description,
       blocksHi: copied,
     }));
-    toast.info("अंग्रेज़ी ब्लॉक संरचना कॉपी की गई — अब हिन्दी में अनुवाद करें।");
+    toast.info("English block structure copied — translate each section into Hindi.");
   };
 
   const reloadVersions = async () => {
@@ -356,7 +356,7 @@ export default function CmsPageEditorModal({
     if (saving || publishing) return;
     const check = validateAndNormalizeCmsPageInput(form, { requireSubstantiveBlocks: false });
     if (!check.valid) {
-      toast.error(check.error || "ड्राफ्ट सुरक्षित करने से पहले कृपया त्रुटियाँ ठीक करें।");
+      toast.error(check.error || "Please fix the validation errors before saving the draft.");
       return;
     }
     setSaving(true);
@@ -365,11 +365,11 @@ export default function CmsPageEditorModal({
       const savedDoc = res?.draft || form;
       setForm(savedDoc);
       setInitialSnapshot(JSON.stringify(savedDoc));
-      toast.success(res?.message || "ड्राफ्ट सुरक्षित हो गया");
+      toast.success(res?.message || "Draft saved");
       await reloadVersions();
       await onChanged();
     } catch (err: any) {
-      toast.error(err?.message || "ड्राफ्ट सुरक्षित नहीं हो सका");
+      toast.error(err?.message || "Failed to save draft");
     } finally {
       setSaving(false);
     }
@@ -379,7 +379,7 @@ export default function CmsPageEditorModal({
     if (publishing || saving) return;
     const check = validateAndNormalizeCmsPageInput(form, { requireSubstantiveBlocks: true });
     if (!check.valid) {
-      toast.error(check.error || "प्रकाशन से पहले कम से कम एक मुख्य अनुभाग जोड़ें।");
+      toast.error(check.error || "Add at least one substantive section before publishing.");
       return;
     }
     setPublishing(true);
@@ -388,11 +388,11 @@ export default function CmsPageEditorModal({
       const pubDoc = res?.page || form;
       setForm(pubDoc);
       setInitialSnapshot(JSON.stringify(pubDoc));
-      toast.success(res?.message || "बदलाव लाइव प्रकाशित हो गए");
+      toast.success(res?.message || "Changes published live");
       await reloadVersions();
       await onChanged();
     } catch (err: any) {
-      toast.error(err?.message || "प्रकाशन असफल रहा");
+      toast.error(err?.message || "Failed to publish changes");
     } finally {
       setPublishing(false);
       setConfirmAction(null);
@@ -407,11 +407,11 @@ export default function CmsPageEditorModal({
         setForm(res.draft);
         setInitialSnapshot(JSON.stringify(res.draft));
       }
-      toast.success(res?.message || "पेज हटाकर वापस ड्राफ्ट में रखा गया");
+      toast.success(res?.message || "Page unpublished and moved back to draft");
       await reloadVersions();
       await onChanged();
     } catch (err: any) {
-      toast.error(err?.message || "अनपब्लिश नहीं हो सका");
+      toast.error(err?.message || "Failed to unpublish page");
     } finally {
       setPublishing(false);
       setConfirmAction(null);
@@ -422,12 +422,12 @@ export default function CmsPageEditorModal({
     setPublishing(true);
     try {
       const res = await adminDeleteCmsPage(user, overview.slug, isPublished);
-      toast.success(res?.message || "CMS पेज हटाया गया");
+      toast.success(res?.message || "CMS page deleted");
       setConfirmAction(null);
       await onChanged();
       onClose();
     } catch (err: any) {
-      toast.error(err?.message || "हटाया नहीं जा सका");
+      toast.error(err?.message || "Failed to delete page");
     } finally {
       setPublishing(false);
     }
@@ -441,12 +441,12 @@ export default function CmsPageEditorModal({
         setForm(res.draft);
         setInitialSnapshot(JSON.stringify(res.draft));
       }
-      toast.success(res?.message || `संस्करण v${ver.version} ड्राफ्ट में वापस आ गया`);
+      toast.success(res?.message || `Version v${ver.version} restored to draft`);
       setSubTab("content");
       await reloadVersions();
       await onChanged();
     } catch (err: any) {
-      toast.error(err?.message || "संस्करण वापस नहीं हो सका");
+      toast.error(err?.message || "Failed to restore version");
     } finally {
       setSaving(false);
       setConfirmAction(null);
@@ -521,13 +521,13 @@ export default function CmsPageEditorModal({
                 {CMS_PAGE_LABELS[overview.slug]}
               </h2>
               <span className="text-xs text-muted-foreground">
-                · {overview.hasPublished ? "प्रकाशित" : "ड्राफ्ट"}
-                {isDirty ? " · बदलाव सुरक्षित नहीं हुए" : ""}
+                · {overview.hasPublished ? "Published" : "Draft"}
+                {isDirty ? " · Unsaved changes" : ""}
               </span>
             </div>
             <p className="text-[11px] text-muted-foreground tabular-nums truncate">
-              {overview.route} · संस्करण v{form.version || 1}
-              {overview.isLegalPage ? " · कानूनी पेज (स्वीकृति आवश्यक)" : ""}
+              {overview.route} · Version v{form.version || 1}
+              {overview.isLegalPage ? " · Legal Page (Owner Review Required)" : ""}
             </p>
           </div>
           <button
@@ -548,28 +548,28 @@ export default function CmsPageEditorModal({
               onClick={() => setSubTab("content")}
               className={tabClass(subTab === "content")}
             >
-              <FileText className="w-3.5 h-3.5" /> सामग्री
+              <FileText className="w-3.5 h-3.5" /> Content
             </button>
             <button
               type="button"
               onClick={() => setSubTab("preview")}
               className={tabClass(subTab === "preview")}
             >
-              <Eye className="w-3.5 h-3.5" /> पूर्वावलोकन
+              <Eye className="w-3.5 h-3.5" /> Preview
             </button>
             <button
               type="button"
               onClick={() => setSubTab("advanced")}
               className={tabClass(subTab === "advanced")}
             >
-              <Settings2 className="w-3.5 h-3.5" /> उन्नत सेटिंग्स
+              <Settings2 className="w-3.5 h-3.5" /> Advanced Settings
             </button>
             <button
               type="button"
               onClick={() => setSubTab("history")}
               className={tabClass(subTab === "history")}
             >
-              <History className="w-3.5 h-3.5" /> इतिहास ({versions.length})
+              <History className="w-3.5 h-3.5" /> History ({versions.length})
             </button>
           </div>
 
@@ -624,7 +624,7 @@ export default function CmsPageEditorModal({
           {claimWarnings.length > 0 && subTab === "content" && (
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-800 dark:text-amber-300 space-y-1">
               <p className="font-semibold flex items-center gap-1.5">
-                <ShieldAlert className="w-4 h-4 shrink-0" /> ड्राफ्ट में जांच योग्य बातें ({claimWarnings.length})
+                <ShieldAlert className="w-4 h-4 shrink-0" /> Draft Review Warnings ({claimWarnings.length})
               </p>
               {claimWarnings.slice(0, 3).map((w, idx) => (
                 <p key={idx}>· {w}</p>
@@ -640,8 +640,8 @@ export default function CmsPageEditorModal({
                 <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                 <span>
                   {!supportEmail.trim()
-                    ? "Contact & Social सेटिंग्स में सक्रिय ईमेल सेट नहीं है। कानूनी पेज स्वीकृत करने से पहले वास्तविक मॉनिटर ईमेल जोड़ें।"
-                    : `कॉन्फ़िगर किया गया ईमेल (${supportEmail}) पुराना या अस्थायी (linkcloud.in / example) लगता है। प्रकाशन से पहले वास्तविक ईमेल सत्यापित करें।`}
+                    ? "No active contact email is configured in Contact & Social settings. Add a real monitored email before approving a legal page."
+                    : `The configured email (${supportEmail}) appears to be a legacy or placeholder address (linkcloud.in / example). Verify a real monitored email before publishing.`}
                 </span>
               </div>
             )}
@@ -649,7 +649,7 @@ export default function CmsPageEditorModal({
           {/* CONTENT TAB */}
           {subTab === "content" && (
             <div className="space-y-5">
-              {/* Language Switcher (English | हिन्दी) — preserves both languages independently */}
+              {/* Language Switcher (English | Hindi) — preserves both languages independently */}
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-muted border border-border">
                   <button
@@ -672,7 +672,7 @@ export default function CmsPageEditorModal({
                         : "text-muted-foreground hover:text-foreground"
                     }`}
                   >
-                    हिन्दी {!hasHindiPreview && <span className="text-amber-600 dark:text-amber-400">· बाकी</span>}
+                    Hindi {!hasHindiPreview && <span className="text-amber-600 dark:text-amber-400">· Pending</span>}
                   </button>
                 </div>
 
@@ -682,7 +682,7 @@ export default function CmsPageEditorModal({
                     onClick={() => setConfirmAction({ type: "load_clean_template" })}
                     className="px-3 min-h-[40px] rounded-xl bg-primary/10 text-primary hover:bg-primary/20 border border-primary/25 text-xs font-semibold transition"
                   >
-                    साफ़ EN/HI टेम्पलेट लोड करें
+                    Load Clean EN/HI Template
                   </button>
                 )}
               </div>
@@ -692,7 +692,7 @@ export default function CmsPageEditorModal({
                 <div>
                   <div className="flex justify-between mb-1">
                     <label className="text-xs font-semibold text-foreground">
-                      {editLang === "hi" ? "पेज शीर्षक (हिन्दी)" : "पेज शीर्षक (English) *"}
+                      {editLang === "hi" ? "Page Title (Hindi)" : "Page Title (English) *"}
                     </label>
                     <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
                       {(editLang === "hi" ? form.titleHi || "" : form.title).length}/140
@@ -708,7 +708,7 @@ export default function CmsPageEditorModal({
                       )
                     }
                     placeholder={
-                      editLang === "hi" ? "हिन्दी शीर्षक लिखें..." : "Enter page title..."
+                      editLang === "hi" ? "Enter Hindi page title..." : "Enter page title..."
                     }
                     maxLength={140}
                     className={proseInputClass}
@@ -717,7 +717,7 @@ export default function CmsPageEditorModal({
                 <div>
                   <div className="flex justify-between mb-1">
                     <label className="text-xs font-semibold text-foreground">
-                      {editLang === "hi" ? "संक्षिप्त विवरण (हिन्दी)" : "संक्षिप्त विवरण (English) *"}
+                      {editLang === "hi" ? "Short Description (Hindi)" : "Short Description (English) *"}
                     </label>
                     <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
                       {(editLang === "hi" ? form.descriptionHi || "" : form.description).length}/400
@@ -734,7 +734,7 @@ export default function CmsPageEditorModal({
                     }
                     placeholder={
                       editLang === "hi"
-                        ? "इस पेज का छोटा हिन्दी परिचय लिखें..."
+                        ? "Enter short Hindi page summary..."
                         : "Enter short page summary..."
                     }
                     maxLength={400}
@@ -748,14 +748,14 @@ export default function CmsPageEditorModal({
               {editLang === "hi" && activeBlocks.length === 0 && (
                 <div className="p-4 rounded-2xl border border-dashed border-border bg-muted/15 text-center space-y-2.5">
                   <p className="text-xs text-muted-foreground">
-                    अभी कोई हिन्दी सामग्री ब्लॉक नहीं है। अंग्रेज़ी अनुभागों की संरचना कॉपी करके शुरुआत करें या नीचे नए ब्लॉक जोड़ें।
+                    No Hindi content blocks yet. Copy the English section structure to get started, or add new blocks below.
                   </p>
                   <button
                     type="button"
                     onClick={handleCopyEnglishStructureToHindi}
                     className="px-4 min-h-[44px] rounded-xl bg-primary text-primary-foreground text-xs font-semibold hover:bg-primary/90 transition"
                   >
-                    अंग्रेज़ी संरचना कॉपी करें (हिन्दी अनुवाद के लिए)
+                    Copy English Structure for Hindi Translation
                   </button>
                 </div>
               )}
@@ -764,7 +764,7 @@ export default function CmsPageEditorModal({
               <div className="space-y-3">
                 <div className="space-y-2">
                   <p className="text-xs font-semibold text-foreground">
-                    सामग्री अनुभाग जोड़ें ({editLang === "hi" ? "हिन्दी" : "English"} · {activeBlocks.length})
+                    Add Content Section ({editLang === "hi" ? "Hindi" : "English"} · {activeBlocks.length})
                   </p>
                   <div className="flex flex-wrap gap-1.5">
                     {ALLOWED_BLOCK_TYPES.map((bType) => (
@@ -789,7 +789,7 @@ export default function CmsPageEditorModal({
                       <span className="text-xs font-semibold text-foreground">
                         {idx + 1}.{" "}
                         {block.type === "faq_item"
-                          ? "पुराना FAQ ब्लॉक (केवल पढ़ने हेतु)"
+                          ? "Legacy FAQ Block (Read-Only)"
                           : BLOCK_TYPE_LABELS[block.type]}
                       </span>
                       <div className="flex items-center gap-1">
@@ -829,7 +829,7 @@ export default function CmsPageEditorModal({
                       <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
                         <div>
                           <label className="text-[11px] font-medium text-muted-foreground block mb-1">
-                            आकार
+                            Level
                           </label>
                           <select
                             value={block.level === 3 ? 3 : 2}
@@ -838,13 +838,13 @@ export default function CmsPageEditorModal({
                             }
                             className={proseInputClass}
                           >
-                            <option value={2}>मुख्य शीर्षक (H2)</option>
-                            <option value={3}>उप-शीर्षक (H3)</option>
+                            <option value={2}>Main Heading (H2)</option>
+                            <option value={3}>Sub-heading (H3)</option>
                           </select>
                         </div>
                         <div className="sm:col-span-3">
                           <label className="text-[11px] font-medium text-muted-foreground block mb-1">
-                            शीर्षक पाठ
+                            Heading Text
                           </label>
                           <input
                             value={block.text || ""}
@@ -860,7 +860,7 @@ export default function CmsPageEditorModal({
                         <input
                           value={block.heading || ""}
                           onChange={(e) => updateBlock(idx, { heading: e.target.value })}
-                          placeholder={editLang === "hi" ? "अनुभाग शीर्षक (वैकल्पिक)" : "Section heading (optional)"}
+                          placeholder={editLang === "hi" ? "Section heading in Hindi (optional)" : "Section heading (optional)"}
                           className={proseInputClass}
                         />
                         <div className="flex items-center gap-1.5">
@@ -881,14 +881,14 @@ export default function CmsPageEditorModal({
                             I
                           </button>
                           <span className="text-[11px] text-muted-foreground ml-1">
-                            सुरक्षित टेक्स्ट प्रारूप (HTML निष्पादन बंद)
+                            Safe plain-text formatting (HTML execution disabled)
                           </span>
                         </div>
                         <textarea
                           value={block.text || ""}
                           onChange={(e) => updateBlock(idx, { text: e.target.value })}
                           rows={3}
-                          placeholder={editLang === "hi" ? "पैराग्राफ़ लिखें..." : "Paragraph text..."}
+                          placeholder={editLang === "hi" ? "Enter Hindi paragraph text..." : "Paragraph text..."}
                           className={proseInputClass}
                         />
                       </div>
@@ -899,7 +899,7 @@ export default function CmsPageEditorModal({
                         <input
                           value={block.heading || ""}
                           onChange={(e) => updateBlock(idx, { heading: e.target.value })}
-                          placeholder={editLang === "hi" ? "सूची शीर्षक (वैकल्पिक)" : "List heading (optional)"}
+                          placeholder={editLang === "hi" ? "List heading in Hindi (optional)" : "List heading (optional)"}
                           className={proseInputClass}
                         />
                         <textarea
@@ -910,7 +910,7 @@ export default function CmsPageEditorModal({
                             })
                           }
                           rows={4}
-                          placeholder={editLang === "hi" ? "हर पंक्ति में एक बिंदु लिखें" : "One list item per line"}
+                          placeholder={editLang === "hi" ? "One Hindi list item per line" : "One list item per line"}
                           className={proseInputClass}
                         />
                       </div>
@@ -953,16 +953,16 @@ export default function CmsPageEditorModal({
                             onChange={(e) => updateBlock(idx, { tone: e.target.value as any })}
                             className={proseInputClass}
                           >
-                            <option value="info">जानकारी (Info)</option>
-                            <option value="important">महत्वपूर्ण (Important)</option>
-                            <option value="warning">चेतावनी (Warning)</option>
-                            <option value="legal">कानूनी सूचना (Legal)</option>
+                            <option value="info">Info</option>
+                            <option value="important">Important</option>
+                            <option value="warning">Warning</option>
+                            <option value="legal">Legal Notice</option>
                           </select>
                           <div className="sm:col-span-2">
                             <input
                               value={block.heading || ""}
                               onChange={(e) => updateBlock(idx, { heading: e.target.value })}
-                              placeholder="सूचना शीर्षक"
+                              placeholder="Notice heading"
                               className={proseInputClass}
                             />
                           </div>
@@ -971,7 +971,7 @@ export default function CmsPageEditorModal({
                           value={block.text || ""}
                           onChange={(e) => updateBlock(idx, { text: e.target.value })}
                           rows={2}
-                          placeholder="सूचना सामग्री..."
+                          placeholder="Notice message..."
                           className={proseInputClass}
                         />
                       </div>
@@ -980,10 +980,10 @@ export default function CmsPageEditorModal({
                     {block.type === "faq_item" && (
                       <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-xs space-y-1">
                         <p className="font-semibold text-amber-700 dark:text-amber-400">
-                          पुराना FAQ ब्लॉक (Read-Only)
+                          Legacy FAQ Block (Read-Only)
                         </p>
                         <p className="text-muted-foreground">
-                          सभी FAQ प्रश्न-उत्तर अब अलग <strong className="text-foreground">FAQ प्रबंधन</strong> टैब में रहते हैं।
+                          All FAQ questions and answers are now managed in the separate <strong className="text-foreground">FAQ Management</strong> tab.
                         </p>
                         <p className="font-semibold text-foreground pt-1">Q: {block.question || "—"}</p>
                         <p className="text-muted-foreground whitespace-pre-line">A: {block.answer || "—"}</p>
@@ -1031,7 +1031,7 @@ export default function CmsPageEditorModal({
                               }}
                               className="px-2 min-h-[44px] rounded-xl bg-destructive/10 text-destructive text-xs font-semibold"
                             >
-                              हटाएं
+                              Remove
                             </button>
                           </div>
                         ))}
@@ -1042,7 +1042,7 @@ export default function CmsPageEditorModal({
                               steps: [
                                 ...(block.steps || []),
                                 {
-                                  title: `चरण ${(block.steps || []).length + 1}`,
+                                  title: `Step ${(block.steps || []).length + 1}`,
                                   description: "",
                                 },
                               ],
@@ -1050,7 +1050,7 @@ export default function CmsPageEditorModal({
                           }
                           className="text-xs font-semibold text-primary hover:underline inline-flex items-center gap-1 min-h-[36px]"
                         >
-                          <Plus className="w-3.5 h-3.5" /> नया चरण जोड़ें
+                          <Plus className="w-3.5 h-3.5" /> Add Step
                         </button>
                       </div>
                     )}
@@ -1089,7 +1089,7 @@ export default function CmsPageEditorModal({
             <div className="space-y-4">
               {/* Subtitle */}
               <div className="rounded-2xl border border-border bg-muted/15 p-4 space-y-3">
-                <h3 className="text-sm font-semibold text-foreground">उप-शीर्षक (वैकल्पिक)</h3>
+                <h3 className="text-sm font-semibold text-foreground">Subtitle (Optional)</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div>
                     <label className="text-xs font-medium text-muted-foreground block mb-1">
@@ -1104,7 +1104,7 @@ export default function CmsPageEditorModal({
                   </div>
                   <div>
                     <label className="text-xs font-medium text-muted-foreground block mb-1">
-                      उप-शीर्षक (हिन्दी)
+                      Subtitle (Hindi)
                     </label>
                     <input
                       value={form.subtitleHi || ""}
@@ -1122,16 +1122,16 @@ export default function CmsPageEditorModal({
                   <div>
                     <p className="text-sm font-semibold text-foreground flex items-center gap-1.5">
                       <ShieldAlert className="w-4 h-4 text-amber-500" />
-                      निजी स्वामी समीक्षा — Internal Owner Review (सार्वजनिक पेज पर नहीं दिखता)
+                      Internal Owner Review (Private — never shown on public pages)
                     </p>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      समीक्षा स्थिति, प्रभावी तिथि और निजी टिप्पणियाँ केवल वेबमास्टर डैशबोर्ड में रहती हैं।
+                      Review status, effective date, and internal notes are visible only in the Webmaster dashboard.
                     </p>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="text-xs font-medium text-muted-foreground block mb-1">
-                        समीक्षा स्थिति
+                        Review Status
                       </label>
                       <select
                         value={form.reviewStatus || "owner_review_required"}
@@ -1146,14 +1146,14 @@ export default function CmsPageEditorModal({
                         }
                         className={proseInputClass}
                       >
-                        <option value="owner_review_required">समीक्षा बाकी (Owner Review Required)</option>
-                        <option value="reviewed">जाँच पूरी (अंतिम स्वीकृति बाकी)</option>
-                        <option value="approved">वेबसाइट स्वामी द्वारा स्वीकृत</option>
+                        <option value="owner_review_required">Owner Review Required</option>
+                        <option value="reviewed">Reviewed (Pending Final Approval)</option>
+                        <option value="approved">Approved by Website Owner</option>
                       </select>
                     </div>
                     <div>
                       <label className="text-xs font-medium text-muted-foreground block mb-1">
-                        प्रभावी तिथि (केवल स्वीकृति पर भरें)
+                        Effective Date (set only upon approval)
                       </label>
                       <input
                         type="date"
@@ -1178,7 +1178,7 @@ export default function CmsPageEditorModal({
                   {missingOwnerFacts.length > 0 && (
                     <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/25 text-xs text-amber-800 dark:text-amber-300 space-y-1">
                       <p className="font-medium">
-                        कानूनी स्वामी विवरण में {missingOwnerFacts.length} जानकारी बाकी हैं — जब तक नहीं भरी जातीं, वे वाक्य सार्वजनिक पेज पर स्वतः छिप जाते हैं:
+                        {missingOwnerFacts.length} Legal Owner Facts field(s) are still blank — sentences referencing them stay hidden on public pages until filled:
                       </p>
                       <p className="text-[11px]">
                         {missingOwnerFacts.map((k) => LEGAL_TOKEN_LABELS[k]).join(" · ")}
@@ -1193,14 +1193,14 @@ export default function CmsPageEditorModal({
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <h3 className="text-sm font-semibold text-foreground">
-                      दृश्यता और नेविगेशन
+                      Visibility &amp; Navigation
                     </h3>
                     <p className="text-xs text-muted-foreground">
-                      पेज को चालू/बंद करें, फ़ूटर व नेवबार में दिखना तय करें और क्रम सेट करें।
+                      Control whether this page is active, accessible publicly, listed in the footer or navbar, and its display order.
                     </p>
                   </div>
                   <div className="flex items-center gap-2">
-                    <label className="text-xs font-medium text-muted-foreground">क्रम</label>
+                    <label className="text-xs font-medium text-muted-foreground">Order</label>
                     <input
                       type="number"
                       min={0}
@@ -1219,7 +1219,7 @@ export default function CmsPageEditorModal({
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
                   <label className="flex items-center justify-between gap-2 px-3 min-h-[44px] rounded-xl bg-background border border-border cursor-pointer">
-                    <span className="text-xs font-medium">पेज सक्रिय</span>
+                    <span className="text-xs font-medium">Page Active</span>
                     <input
                       type="checkbox"
                       checked={form.enabled !== false}
@@ -1228,7 +1228,7 @@ export default function CmsPageEditorModal({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 px-3 min-h-[44px] rounded-xl bg-background border border-border cursor-pointer">
-                    <span className="text-xs font-medium">सार्वजनिक रूट</span>
+                    <span className="text-xs font-medium">Public Route</span>
                     <input
                       type="checkbox"
                       checked={form.publicVisible !== false}
@@ -1239,7 +1239,7 @@ export default function CmsPageEditorModal({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 px-3 min-h-[44px] rounded-xl bg-background border border-border cursor-pointer">
-                    <span className="text-xs font-medium">फ़ूटर में दिखाएँ</span>
+                    <span className="text-xs font-medium">Show in Footer</span>
                     <input
                       type="checkbox"
                       checked={form.footerVisible !== false}
@@ -1250,7 +1250,7 @@ export default function CmsPageEditorModal({
                     />
                   </label>
                   <label className="flex items-center justify-between gap-2 px-3 min-h-[44px] rounded-xl bg-background border border-border cursor-pointer">
-                    <span className="text-xs font-medium">नेवबार में दिखाएँ</span>
+                    <span className="text-xs font-medium">Show in Navbar</span>
                     <input
                       type="checkbox"
                       checked={Boolean(form.navVisible)}
@@ -1269,9 +1269,9 @@ export default function CmsPageEditorModal({
                   className="w-full px-4 py-3 flex items-center justify-between text-left hover:bg-muted/30 transition-colors min-h-[48px]"
                 >
                   <div>
-                    <p className="text-sm font-semibold text-foreground">SEO व सोशल शेयर सेटिंग्स</p>
+                    <p className="text-sm font-semibold text-foreground">SEO &amp; Social Share Settings</p>
                     <p className="text-xs text-muted-foreground">
-                      केवल {overview.route} के लिए (खाली छोड़ने पर पेज शीर्षक/विवरण स्वतः उपयोग होंगे)
+                      Applies only to {overview.route} (falls back to page title and description when blank)
                     </p>
                   </div>
                   <ChevronDown
@@ -1407,10 +1407,10 @@ export default function CmsPageEditorModal({
                     <label className="md:col-span-2 flex items-center justify-between gap-3 p-3 rounded-xl bg-background border border-border cursor-pointer min-h-[44px]">
                       <div>
                         <p className="text-xs font-semibold text-foreground">
-                          सर्च इंजन से छिपाएँ (noindex)
+                          Hide from search engines (noindex)
                         </p>
                         <p className="text-[11px] text-muted-foreground">
-                          चालू करने पर यह पेज Google सर्च इंडेक्स से बाहर रखा जाएगा।
+                          When enabled, search engines are instructed not to index this page.
                         </p>
                       </div>
                       <input
@@ -1436,7 +1436,7 @@ export default function CmsPageEditorModal({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-xs text-muted-foreground">
-                  यह सुरक्षित पूर्वावलोकन है — इससे लाइव पेज प्रकाशित नहीं होता।
+                  Safe preview only — this does not publish the live page.
                 </p>
                 <div className="flex flex-wrap items-center gap-2">
                   <div className="flex items-center gap-1 bg-muted p-1 rounded-xl border border-border">
@@ -1456,7 +1456,7 @@ export default function CmsPageEditorModal({
                         previewLang === "hi" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
                       }`}
                     >
-                      हिन्दी {!hasHindiPreview && "·"}
+                      Hindi {!hasHindiPreview && "·"}
                     </button>
                   </div>
                   <div className="flex items-center gap-1 bg-muted p-1 rounded-xl border border-border">
@@ -1467,7 +1467,7 @@ export default function CmsPageEditorModal({
                         previewDevice === "desktop" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
                       }`}
                     >
-                      <Monitor className="w-3.5 h-3.5" /> डेस्कटॉप
+                      <Monitor className="w-3.5 h-3.5" /> Desktop
                     </button>
                     <button
                       type="button"
@@ -1476,7 +1476,7 @@ export default function CmsPageEditorModal({
                         previewDevice === "mobile" ? "bg-card text-foreground shadow-sm" : "text-muted-foreground"
                       }`}
                     >
-                      <Smartphone className="w-3.5 h-3.5" /> मोबाइल
+                      <Smartphone className="w-3.5 h-3.5" /> Mobile
                     </button>
                   </div>
                 </div>
@@ -1484,7 +1484,7 @@ export default function CmsPageEditorModal({
 
               {previewLang === "hi" && !hasHindiPreview ? (
                 <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-500/10 text-xs text-amber-800 dark:text-amber-300">
-                  अभी हिन्दी अनुवाद खाली है — इसलिए नीचे अंग्रेज़ी सामग्री दिखाई जा रही है।
+                  Hindi translation is currently empty — showing the English fallback below.
                 </div>
               ) : null}
 
@@ -1544,7 +1544,7 @@ export default function CmsPageEditorModal({
                 </div>
               ) : versions.length === 0 ? (
                 <div className="p-8 text-center border border-dashed border-border rounded-2xl text-xs text-muted-foreground">
-                  अभी कोई पुराना संस्करण नहीं है। ड्राफ्ट सुरक्षित करने या प्रकाशित करने पर नया संस्करण सहेजा जाएगा।
+                  No previous revisions yet. Saving a draft or publishing creates a version snapshot automatically.
                 </div>
               ) : (
                 <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
@@ -1558,14 +1558,14 @@ export default function CmsPageEditorModal({
                           <p className="text-xs font-semibold text-foreground tabular-nums">
                             v{ver.version} ·{" "}
                             {ver.action === "published"
-                              ? "प्रकाशित"
+                              ? "Published"
                               : ver.action === "unpublished"
-                              ? "ड्राफ्ट में वापस"
+                              ? "Unpublished"
                               : ver.action === "restored"
-                              ? "वापस लाया गया"
+                              ? "Restored"
                               : ver.action === "seeded"
-                              ? "प्रारंभिक ड्राफ्ट"
-                              : "ड्राफ्ट सुरक्षित"}
+                              ? "Initial Draft"
+                              : "Draft Saved"}
                           </p>
                           <p className="text-[11px] text-muted-foreground truncate tabular-nums">
                             {new Date(ver.createdAt).toLocaleString()}
@@ -1577,14 +1577,14 @@ export default function CmsPageEditorModal({
                             onClick={() => setCompareVersion(ver)}
                             className="px-3 min-h-[38px] rounded-xl bg-background border border-border text-xs font-medium hover:bg-muted"
                           >
-                            देखें
+                            View
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmAction({ type: "restore", version: ver })}
                             className="px-3 min-h-[38px] rounded-xl bg-primary/10 text-primary text-xs font-semibold hover:bg-primary/20 inline-flex items-center gap-1"
                           >
-                            <RotateCcw className="w-3 h-3" /> लाएँ
+                            <RotateCcw className="w-3 h-3" /> Restore
                           </button>
                         </div>
                       </div>
@@ -1593,17 +1593,17 @@ export default function CmsPageEditorModal({
                   <div className="border border-border rounded-2xl p-4 bg-muted/10 text-xs max-h-96 overflow-y-auto">
                     {!compareVersion ? (
                       <p className="text-muted-foreground">
-                        किसी पुराने संस्करण के विवरण की तुलना करने के लिए बाईं ओर “देखें” दबाएँ।
+                        Select “View” on a revision from the left to inspect its details.
                       </p>
                     ) : (
                       <div className="space-y-2">
                         <p className="font-semibold text-foreground">
-                          संस्करण v{compareVersion.version} ({compareVersion.snapshot.status})
+                          Version v{compareVersion.version} ({compareVersion.snapshot.status})
                         </p>
                         <p className="font-medium text-foreground">{compareVersion.snapshot.title}</p>
                         <p className="text-muted-foreground">{compareVersion.snapshot.description}</p>
                         <p className="text-[11px] text-muted-foreground pt-2 border-t border-border/60 tabular-nums">
-                          अनुभाग संख्या: {compareVersion.snapshot.blocks.length}
+                          Sections: {compareVersion.snapshot.blocks.length}
                         </p>
                       </div>
                     )}
@@ -1627,7 +1627,7 @@ export default function CmsPageEditorModal({
                   }
                   className="px-3 min-h-[44px] rounded-xl border border-destructive/30 text-destructive hover:bg-destructive/10 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
                 >
-                  <Trash2 className="w-3.5 h-3.5" /> हटाएँ
+                  <Trash2 className="w-3.5 h-3.5" /> Delete
                 </button>
               )}
             {overview.hasPublished && (
@@ -1637,7 +1637,7 @@ export default function CmsPageEditorModal({
                 onClick={() => setConfirmAction({ type: "unpublish" })}
                 className="px-3 min-h-[44px] rounded-xl border border-border bg-background hover:bg-muted text-xs font-semibold text-foreground disabled:opacity-50"
               >
-                अनपब्लिश करें
+                Unpublish
               </button>
             )}
           </div>
@@ -1650,7 +1650,7 @@ export default function CmsPageEditorModal({
               className="px-4 min-h-[44px] rounded-xl bg-secondary hover:bg-secondary/80 text-foreground text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 disabled:opacity-50"
             >
               {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              ड्राफ्ट सुरक्षित करें
+              Save Draft
             </button>
             <button
               type="button"
@@ -1659,7 +1659,7 @@ export default function CmsPageEditorModal({
               className="px-4 min-h-[44px] rounded-xl bg-primary hover:bg-primary/90 text-primary-foreground text-xs sm:text-sm font-semibold inline-flex items-center gap-1.5 shadow-sm disabled:opacity-50"
             >
               {publishing ? <Loader2 className="w-4 h-4 animate-spin" /> : <Send className="w-4 h-4" />}
-              बदलाव प्रकाशित करें
+              Publish Changes
             </button>
           </div>
         </div>
@@ -1671,26 +1671,26 @@ export default function CmsPageEditorModal({
         onOpenChange={(o) => !o && setConfirmAction(null)}
         title={
           overview.isLegalPage
-            ? `कानूनी पेज प्रकाशित करें (${overview.route})?`
-            : `बदलाव प्रकाशित करें (${overview.route})?`
+            ? `Publish Legal Page (${overview.route})?`
+            : `Publish Changes (${overview.route})?`
         }
         description={
           overview.isLegalPage
-            ? "प्रकाशित करने से पहले सुनिश्चित करें कि आपने सभी कानूनी विवरण, वास्तविक संपर्क ईमेल और स्वामी समीक्षा जाँच ली है। यह पेज सभी विज़िटर को तुरंत दिखाई देगा।"
-            : "यह ड्राफ्ट सार्वजनिक रूप से लाइव हो जाएगा और पुराना संस्करण इतिहास में सुरक्षित रहेगा।"
+            ? "Before publishing, verify that all legal details, real contact email addresses, and Owner Review notes have been checked. This page will become visible to all visitors immediately."
+            : "This draft will go live publicly while preserving the previous version in revision history."
         }
-        confirmText="हाँ, प्रकाशित करें"
-        cancelText="रद्द करें"
+        confirmText="Publish Live"
+        cancelText="Cancel"
         onConfirm={executePublish}
       />
 
       <ConfirmDialog
         open={confirmAction?.type === "unpublish"}
         onOpenChange={(o) => !o && setConfirmAction(null)}
-        title={`${overview.route} को अनपब्लिश करें?`}
-        description="यह पेज सार्वजनिक विज़िटर के लिए बंद हो जाएगा, लेकिन आपका ड्राफ्ट और पूरा इतिहास सुरक्षित रहेगा।"
-        confirmText="अनपब्लिश करें"
-        cancelText="रद्द करें"
+        title={`Unpublish ${overview.route}?`}
+        description="This page will be hidden from public visitors, while your draft and full revision history remain safe."
+        confirmText="Unpublish"
+        cancelText="Cancel"
         variant="warning"
         onConfirm={executeUnpublish}
       />
@@ -1700,16 +1700,16 @@ export default function CmsPageEditorModal({
         onOpenChange={(o) => !o && setConfirmAction(null)}
         title={
           confirmAction?.type === "delete" && confirmAction.isPublished
-            ? `लाइव पेज हटाएँ (${overview.route})?`
-            : `ड्राफ्ट हटाएँ (${overview.route})?`
+            ? `Delete Live Page (${overview.route})?`
+            : `Delete Draft (${overview.route})?`
         }
         description={
           confirmAction?.type === "delete" && confirmAction.isPublished
-            ? "यह लाइव पेज और ड्राफ्ट दोनों हटा देगा।"
-            : "यह केवल मौजूदा ड्राफ्ट हटाएगा।"
+            ? "This will remove both the live published page and its draft."
+            : "This will delete only the current draft."
         }
-        confirmText="हटाएँ"
-        cancelText="रद्द करें"
+        confirmText="Delete"
+        cancelText="Cancel"
         variant="destructive"
         onConfirm={() => {
           if (confirmAction?.type === "delete") {
@@ -1721,10 +1721,10 @@ export default function CmsPageEditorModal({
       <ConfirmDialog
         open={confirmAction?.type === "restore"}
         onOpenChange={(o) => !o && setConfirmAction(null)}
-        title={`संस्करण v${confirmAction?.type === "restore" ? confirmAction.version.version : ""} ड्राफ्ट में लाएँ?`}
-        description="यह पुराना संस्करण केवल ड्राफ्ट में लोड होगा। लाइव पेज तब तक नहीं बदलेगा जब तक आप स्वयं प्रकाशित न करें।"
-        confirmText="ड्राफ्ट में लाएँ"
-        cancelText="रद्द करें"
+        title={`Restore version v${confirmAction?.type === "restore" ? confirmAction.version.version : ""} to draft?`}
+        description="This older version will load into your draft only. The live page will not change until you publish."
+        confirmText="Restore to Draft"
+        cancelText="Cancel"
         onConfirm={() => {
           if (confirmAction?.type === "restore") {
             void executeRestore(confirmAction.version);
@@ -1735,10 +1735,10 @@ export default function CmsPageEditorModal({
       <ConfirmDialog
         open={confirmAction?.type === "load_clean_template"}
         onOpenChange={(o) => !o && setConfirmAction(null)}
-        title="साफ़ EN/HI टेम्पलेट ड्राफ्ट में लोड करें?"
-        description="इससे केवल वर्तमान एडिटर ड्राफ्ट बदलेगा। आपका लाइव प्रकाशित पेज और इतिहास पूरी तरह सुरक्षित रहेगा। समीक्षा स्थिति फिर से 'समीक्षा बाकी' पर सेट होगी।"
-        confirmText="टेम्पलेट लोड करें"
-        cancelText="रद्द करें"
+        title="Load Clean EN/HI Template into Draft?"
+        description="Only the current editor draft will be replaced. Your live published page and revision history remain untouched. Review status will reset to 'Owner Review Required'."
+        confirmText="Load Template"
+        cancelText="Cancel"
         variant="warning"
         onConfirm={handleLoadCleanTemplate}
       />
@@ -1746,10 +1746,10 @@ export default function CmsPageEditorModal({
       <ConfirmDialog
         open={confirmAction?.type === "discard_close"}
         onOpenChange={(o) => !o && setConfirmAction(null)}
-        title="बिना सुरक्षित किए बंद करें?"
-        description="आपके द्वारा किए गए बदलाव अभी सुरक्षित नहीं हुए हैं। बंद करने पर वे खो जाएंगे।"
-        confirmText="बदलाव छोड़कर बंद करें"
-        cancelText="वापस जाएँ"
+        title="Close without saving?"
+        description="You have unsaved changes in this editor. Closing now will discard them."
+        confirmText="Discard & Close"
+        cancelText="Keep Editing"
         variant="warning"
         onConfirm={() => {
           setConfirmAction(null);

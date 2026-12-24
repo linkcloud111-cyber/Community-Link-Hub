@@ -40,7 +40,7 @@ export function buildExpandedLegalTemplate(
       effectiveDate: null,
       reviewStatus: "owner_review_required",
       internalReviewNotes: [
-        "Confirm Operator Name, monitored Contact Email, Grievance Contact, Minimum Age, Breach Notification text, and Effective Date in Settings > Legal Pages > Owner Facts.",
+        "Confirm Operator Name, monitored Contact Email, Grievance Contact, Minimum Age, Breach Notification text, and Effective Date in Settings & SEO > Content Management > Legal Pages > Owner Facts.",
         "Have qualified legal counsel review this document against applicable Indian data protection law (including DPDP Act, 2023) before publishing.",
       ],
       title: "Privacy Policy",

@@ -52,8 +52,12 @@ async function run() {
 
   const cmsManagerMatches = adminSettingsSrc.match(/<CmsPagesManager/g) || [];
   check(
-    cmsManagerMatches.length === 2,
-    `UI Dedup: CmsPagesManager rendered strictly twice (aboutHelp + legal), removed from seo tab (found ${cmsManagerMatches.length})`
+    cmsManagerMatches.length === 3 &&
+      adminSettingsSrc.includes('{ key: "contentManagement", label: "Content Management"') &&
+      !adminSettingsSrc.includes('{ key: "aboutHelp"') &&
+      !adminSettingsSrc.includes('{ key: "supportGrievance"') &&
+      !adminSettingsSrc.includes('{ key: "legal"'),
+    `UI Dedup: CmsPagesManager rendered strictly three times inside unified Content Management tab (aboutHelp + supportGrievance + legal sections), old top-level tabs removed (found ${cmsManagerMatches.length})`
   );
 
   const seoTabBlock = adminSettingsSrc.slice(

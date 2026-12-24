@@ -49,12 +49,12 @@ export const CMS_PAGE_ROUTES: Record<CmsPageSlug, string> = {
 };
 
 export const CMS_PAGE_LABELS: Record<CmsPageSlug, string> = {
-  about: "About Us",
-  faq: "FAQ",
+  about: "About LinkCloud",
+  faq: "FAQ Page Content & SEO",
   help: "Help Center",
   privacy: "Privacy Policy",
   terms: "Terms & Conditions",
-  dmca: "DMCA Copyright Policy",
+  dmca: "DMCA & Copyright Takedown Policy",
   disclaimer: "Legal Disclaimer",
   contact: "Contact Us",
   complaint: "Grievance Desk",
