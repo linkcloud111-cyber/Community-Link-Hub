@@ -711,6 +711,10 @@ export function buildDefaultCmsSeedTemplate(
         subtitle: "Public Community Discovery Directory & Moderation Guidelines",
         description:
           "Learn how LinkCloud helps visitors discover public community invite links, how user accounts and submissions work, and how moderation and abuse reporting protect the directory.",
+        titleHi: "LinkCloud के बारे में",
+        subtitleHi: "सार्वजनिक कम्युनिटी डायरेक्टरी और मॉडरेशन दिशानिर्देश",
+        descriptionHi:
+          "जानें कि LinkCloud कैसे सार्वजनिक कम्युनिटी इनवाइट लिंक खोजने में मदद करता है, अकाउंट व सबमिशन कैसे काम करते हैं, और रिपोर्टिंग व मॉडरेशन डायरेक्टरी को कैसे सुरक्षित रखते हैं।",
         seo: {
           seoTitle: "About Us — LinkCloud Community Directory",
           seoDescription:
@@ -793,6 +797,67 @@ export function buildDefaultCmsSeedTemplate(
                 },
               ]),
         ],
+        blocksHi: [
+          {
+            id: "about_intro",
+            type: "paragraph",
+            heading: "LinkCloud क्या है",
+            text: "LinkCloud एक सार्वजनिक कम्युनिटी डायरेक्टरी है जहाँ आप WhatsApp, Telegram, Discord और अन्य मैसेजिंग प्लेटफॉर्म के सार्वजनिक ग्रुप इनवाइट लिंक विषय, भाषा, प्लेटफॉर्म और क्षेत्र के अनुसार खोज सकते हैं।",
+          },
+          {
+            id: "about_discovery",
+            type: "bullet_list",
+            heading: "सार्वजनिक खोज और फ़िल्टर",
+            items: [
+              "विज़िटर बिना अकाउंट बनाए स्वीकृत और सक्रिय कम्युनिटी लिस्टिंग देख सकते हैं।",
+              "डायरेक्टरी में कीवर्ड, श्रेणी, प्लेटफॉर्म, भाषा तथा उपलब्ध राज्य/ज़िला/शहर फ़िल्टर दिए गए हैं।",
+              "हर ग्रुप विवरण पेज पर प्लेटफॉर्म जानकारी, श्रेणी, टैग, सबमिटर द्वारा दिए गए नियम और रिपोर्ट बटन उपलब्ध है।",
+            ],
+          },
+          {
+            id: "about_accounts_submissions",
+            type: "bullet_list",
+            heading: "अकाउंट, सबमिशन और मॉडरेशन",
+            items: [
+              "पंजीकृत उपयोगकर्ता सक्रिय वेबमास्टर सेटिंग्स के अनुसार ईमेल/पासवर्ड, Google Sign-In या मोबाइल OTP से लॉगिन कर सकते हैं।",
+              "सबमिशन खुले होने पर /submit से सार्वजनिक इनवाइट लिंक जोड़े जा सकते हैं; आम तौर पर नई लिस्टिंग वेबमास्टर समीक्षा के बाद प्रकाशित होती हैं।",
+              "सदस्य /dashboard में अपने सबमिट किए गए ग्रुप, पसंदीदा (Favorites), प्रोफ़ाइल, ईमेल बदलाव और अकाउंट हटाने का अनुरोध प्रबंधित कर सकते हैं।",
+            ],
+          },
+          {
+            id: "about_safety_reporting",
+            type: "bullet_list",
+            heading: "रिपोर्टिंग, शिकायत और सहायता",
+            items: [
+              "कोई भी विज़िटर किसी टूटे, एक्सपायर, स्पैम या नियम-विरुद्ध लिंक की रिपोर्ट सीधे ग्रुप पेज से कर सकता है।",
+              "कॉपीराइट या गंभीर शिकायत /complaint पोर्टल पर दर्ज की जा सकती है, जहाँ ट्रैकिंग संदर्भ संख्या मिलती है।",
+              "सामान्य प्रश्न और सहायता के लिए /contact पेज का उपयोग किया जा सकता है।",
+            ],
+          },
+          {
+            id: "about_independence",
+            type: "notice",
+            heading: "प्लेटफॉर्म स्वतंत्रता",
+            tone: "info",
+            text: "LinkCloud केवल सार्वजनिक रूप से सबमिट किए गए इनवाइट लिंक को सूचीबद्ध करता है। यह बाहरी चैट रूम होस्ट नहीं करता और न ही निजी बातचीत की निगरानी करता है।",
+          },
+          {
+            id: "about_links",
+            type: "link",
+            heading: "डायरेक्टरी देखें",
+            text: "कम्युनिटी खोजने या सहायता लेख पढ़ने के लिए नीचे जाएँ।",
+            label: "पब्लिक डायरेक्टरी खोलें",
+            url: "/groups",
+          },
+          {
+            id: "about_contact",
+            type: "link",
+            heading: "सहायता संपर्क",
+            text: "लिस्टिंग सहायता या सामान्य प्रश्नों के लिए हमारे संपर्क फ़ॉर्म का उपयोग करें।",
+            label: "संपर्क पेज खोलें",
+            url: "/contact",
+          },
+        ],
       };
 
     case "faq":
@@ -802,6 +867,10 @@ export function buildDefaultCmsSeedTemplate(
         subtitle: "Answers on Discovery, Accounts, Submissions & Safety",
         description:
           "Clear answers explaining how to browse communities, register or sign in, submit invite links for review, manage your account, and report unsafe or broken listings.",
+        titleHi: "अक्सर पूछे जाने वाले प्रश्न (FAQ)",
+        subtitleHi: "खोज, अकाउंट, सबमिशन और सुरक्षा से जुड़े उत्तर",
+        descriptionHi:
+          "ग्रुप खोजने, अकाउंट बनाने या लॉगिन करने, इनवाइट लिंक सबमिट करने, प्रोफ़ाइल प्रबंधित करने और गलत लिंक की रिपोर्ट करने से जुड़े सामान्य उत्तर।",
         seo: {
           seoTitle: "Frequently Asked Questions — LinkCloud",
           seoDescription:
@@ -867,6 +936,10 @@ export function buildDefaultCmsSeedTemplate(
         subtitle: "Guides for Visitors, Community Owners & Account Security",
         description:
           "Step-by-step documentation for registering and signing in, finding communities, submitting and editing listings, managing your profile, and reporting broken or abusive links.",
+        titleHi: "सहायता केंद्र (Help Center)",
+        subtitleHi: "विज़िटर, कम्युनिटी ओनर और अकाउंट सुरक्षा मार्गदर्शिका",
+        descriptionHi:
+          "लॉगिन, कम्युनिटी खोजने, ग्रुप सबमिट व एडिट करने, प्रोफ़ाइल सँभालने और टूटे या गलत लिंक की रिपोर्ट करने की चरण-दर-चरण जानकारी।",
         seo: {
           seoTitle: "Help Center — LinkCloud Guides & Support",
           seoDescription:
@@ -959,6 +1032,10 @@ export function buildDefaultCmsSeedTemplate(
         subtitle: "Support & Inquiries",
         description:
           "Reach the LinkCloud Webmaster team for directory support, community listing inquiries, or account assistance.",
+        titleHi: "वेबमास्टर से संपर्क करें",
+        subtitleHi: "सहायता और प्रश्न",
+        descriptionHi:
+          "डायरेक्टरी सहायता, कम्युनिटी लिस्टिंग प्रश्न या अकाउंट से जुड़ी मदद के लिए LinkCloud टीम से संपर्क करें।",
         seo: {
           seoTitle: "Contact Webmaster — LinkCloud",
           seoDescription:
@@ -972,7 +1049,7 @@ export function buildDefaultCmsSeedTemplate(
             id: "contact_intro",
             type: "paragraph",
             heading: "How to Reach Us",
-            text: "Use the contact form below for general questions, feedback, or assistance with a community listing. Published contact channels such as email, office hours, and address are configured separately in Settings & SEO -> Contact & Social.",
+            text: "Use the contact form below for general questions, feedback, or assistance with a community listing. Any active official contact channels published by the site appear alongside this form automatically.",
           },
           {
             id: "contact_grievance_link",
@@ -982,17 +1059,22 @@ export function buildDefaultCmsSeedTemplate(
             label: "Open Grievance Desk",
             url: "/complaint",
           },
-          ...(safeSupportEmail
-            ? [
-                {
-                  id: "contact_email_info",
-                  type: "contact_info" as const,
-                  heading: "Configured Support Address",
-                  text: "You may also email our configured support address directly.",
-                  contactEmail: safeSupportEmail,
-                },
-              ]
-            : []),
+        ],
+        blocksHi: [
+          {
+            id: "contact_intro",
+            type: "paragraph",
+            heading: "हमसे कैसे संपर्क करें",
+            text: "सामान्य प्रश्नों, सुझावों या किसी कम्युनिटी लिस्टिंग में सहायता के लिए नीचे दिए गए संपर्क फ़ॉर्म का उपयोग करें। वेबसाइट पर सक्रिय आधिकारिक संपर्क चैनल इस फ़ॉर्म के साथ स्वतः दिखाई देते हैं।",
+          },
+          {
+            id: "contact_grievance_link",
+            type: "link",
+            heading: "नीति या कॉपीराइट शिकायत दर्ज करें",
+            text: "औपचारिक हटाने के अनुरोध, कॉपीराइट दावे या दुरुपयोग की शिकायत के लिए कृपया शिकायत पोर्टल का उपयोग करें ताकि आपको ट्रैकिंग संदर्भ संख्या मिल सके।",
+            label: "शिकायत पोर्टल खोलें",
+            url: "/complaint",
+          },
         ],
       };
 
@@ -1004,6 +1086,10 @@ export function buildDefaultCmsSeedTemplate(
         subtitle: "Public Grievance Desk",
         description:
           "Report copyright infringement, unlawful content, unauthorized listings, or policy violations for Webmaster review.",
+        titleHi: "शिकायत दर्ज करें",
+        subtitleHi: "सार्वजनिक शिकायत डेस्क",
+        descriptionHi:
+          "कॉपीराइट उल्लंघन, गैर-कानूनी सामग्री, अनधिकृत लिस्टिंग या नीति उल्लंघन की समीक्षा के लिए शिकायत दर्ज करें।",
         seo: {
           seoTitle: "Submit a Grievance — LinkCloud",
           seoDescription:
@@ -1025,6 +1111,21 @@ export function buildDefaultCmsSeedTemplate(
             heading: "Tracking Reference Number",
             tone: "info",
             text: "After submitting the form below, save the generated grievance reference number for follow-up correspondence. For broken or expired invite links on a specific group, you can also use the Report action directly on that listing page.",
+          },
+        ],
+        blocksHi: [
+          {
+            id: "complaint_intro",
+            type: "paragraph",
+            heading: "शिकायत में क्या जानकारी दें",
+            text: "कृपया संबंधित कम्युनिटी लिस्टिंग का सटीक URL या नाम, समस्या का स्पष्ट विवरण और कोई भी प्रासंगिक सहायक जानकारी लिखें ताकि समीक्षा टीम जाँच कर सके।",
+          },
+          {
+            id: "complaint_notice",
+            type: "notice",
+            heading: "ट्रैकिंग संदर्भ संख्या",
+            tone: "info",
+            text: "नीचे फ़ॉर्म जमा करने के बाद प्राप्त शिकायत संदर्भ संख्या को सुरक्षित रखें। किसी ग्रुप का टूटा या एक्सपायर लिंक बताने के लिए आप सीधे उस ग्रुप पेज पर 'Report' बटन भी उपयोग कर सकते हैं।",
           },
         ],
       };

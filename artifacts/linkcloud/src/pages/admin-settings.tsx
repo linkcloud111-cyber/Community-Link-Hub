@@ -461,11 +461,22 @@ export default function AdminSettings() {
   // Additional Data Collections
   const [faqs, setFaqs] = useState<FAQItem[]>([]);
   const [selectedFaqIds, setSelectedFaqIds] = useState<string[]>([]);
-  const [pendingFaqBulkAction, setPendingFaqBulkAction] = useState<"publish" | "disable" | null>(null);
+  const [pendingFaqBulkAction, setPendingFaqBulkAction] = useState<
+    "publish" | "unpublish" | "enable" | "disable" | null
+  >(null);
   const [faqBulkSaving, setFaqBulkSaving] = useState(false);
+  const [faqSaving, setFaqSaving] = useState(false);
   const [faqRestoreOpen, setFaqRestoreOpen] = useState(false);
   const [faqRestoring, setFaqRestoring] = useState(false);
+  const [faqSearch, setFaqSearch] = useState("");
+  const [faqCategoryFilter, setFaqCategoryFilter] = useState("ALL");
+  const [faqStatusFilter, setFaqStatusFilter] = useState<"ALL" | "published" | "draft" | "disabled">("ALL");
   const [helpArticles, setHelpArticles] = useState<HelpArticle[]>([]);
+  const [articleSaving, setArticleSaving] = useState(false);
+  const [helpSearch, setHelpSearch] = useState("");
+  const [helpCategoryFilter, setHelpCategoryFilter] = useState("ALL");
+  const [helpAudienceFilter, setHelpAudienceFilter] = useState<"ALL" | HelpArticleAudience>("ALL");
+  const [helpStatusFilter, setHelpStatusFilter] = useState<"ALL" | "published" | "draft" | "disabled" | "outdated">("ALL");
   const [helpRestoreOpen, setHelpRestoreOpen] = useState(false);
   const [helpRestoring, setHelpRestoring] = useState(false);
   const [selectedHelpArticleIds, setSelectedHelpArticleIds] = useState<string[]>([]);
@@ -597,6 +608,7 @@ export default function AdminSettings() {
   const [cmsLoading, setCmsLoading] = useState(false);
   const [editingCmsPage, setEditingCmsPage] =
     useState<CmsPageAdminOverview | null>(null);
+  const [cmsEditorInitialTab, setCmsEditorInitialTab] = useState<"content" | "preview">("content");
 
   // FAQ Modal / Input
   const [faqModalOpen, setFaqModalOpen] = useState(false);
@@ -615,7 +627,7 @@ export default function AdminSettings() {
     category: "General",
     sortOrder: 1,
     enabled: true,
-    status: "published",
+    status: "draft",
   });
 
   // Help Article Modal
@@ -625,6 +637,7 @@ export default function AdminSettings() {
   );
   const [articlePreviewMode, setArticlePreviewMode] = useState(false);
   const [articlePreviewLang, setArticlePreviewLang] = useState<"en" | "hi">("en");
+  const [articleEditLang, setArticleEditLang] = useState<"en" | "hi">("en");
   const [articleForm, setArticleForm] = useState<{
     title: string;
     summary: string;
@@ -854,16 +867,85 @@ export default function AdminSettings() {
     }
   };
 
+  // Filtered FAQ & Help Article views (never mutate underlying order arrays)
+  const faqCategories = useMemo(() => {
+    const set = new Set<string>();
+    faqs.forEach((f) => {
+      if (f.category?.trim()) set.add(f.category.trim());
+    });
+    return ["ALL", ...Array.from(set).sort()];
+  }, [faqs]);
+
+  const filteredFaqs = useMemo(() => {
+    const q = faqSearch.trim().toLowerCase();
+    return faqs.filter((f) => {
+      if (faqCategoryFilter !== "ALL" && (f.category || "").trim() !== faqCategoryFilter) return false;
+      if (faqStatusFilter === "published" && f.status === "draft") return false;
+      if (faqStatusFilter === "draft" && f.status !== "draft") return false;
+      if (faqStatusFilter === "disabled" && f.enabled !== false) return false;
+      if (!q) return true;
+      return (
+        f.question.toLowerCase().includes(q) ||
+        f.answer.toLowerCase().includes(q) ||
+        (f.category || "").toLowerCase().includes(q)
+      );
+    });
+  }, [faqs, faqSearch, faqCategoryFilter, faqStatusFilter]);
+  const faqFiltersActive =
+    faqSearch.trim() !== "" || faqCategoryFilter !== "ALL" || faqStatusFilter !== "ALL";
+
+  const helpCategories = useMemo(() => {
+    const set = new Set<string>();
+    helpArticles.forEach((a) => {
+      if (a.category?.trim()) set.add(a.category.trim());
+    });
+    return ["ALL", ...Array.from(set).sort()];
+  }, [helpArticles]);
+
+  const filteredHelpArticles = useMemo(() => {
+    const q = helpSearch.trim().toLowerCase();
+    return helpArticles.filter((a) => {
+      const aud: HelpArticleAudience =
+        a.audience === "member" || a.audience === "webmaster" ? a.audience : "public";
+      if (helpCategoryFilter !== "ALL" && (a.category || "").trim() !== helpCategoryFilter) return false;
+      if (helpAudienceFilter !== "ALL" && aud !== helpAudienceFilter) return false;
+      if (helpStatusFilter === "published" && a.status === "draft") return false;
+      if (helpStatusFilter === "draft" && a.status !== "draft") return false;
+      if (helpStatusFilter === "disabled" && a.enabled !== false) return false;
+      if (helpStatusFilter === "outdated" && !a.outdatedFlag) return false;
+      if (!q) return true;
+      return (
+        a.id.toLowerCase().includes(q) ||
+        a.title.toLowerCase().includes(q) ||
+        (a.titleHi || "").toLowerCase().includes(q) ||
+        (a.summary || "").toLowerCase().includes(q) ||
+        (a.summaryHi || "").toLowerCase().includes(q) ||
+        (a.category || "").toLowerCase().includes(q)
+      );
+    });
+  }, [helpArticles, helpSearch, helpCategoryFilter, helpAudienceFilter, helpStatusFilter]);
+  const helpFiltersActive =
+    helpSearch.trim() !== "" ||
+    helpCategoryFilter !== "ALL" ||
+    helpAudienceFilter !== "ALL" ||
+    helpStatusFilter !== "ALL";
+
   // FAQ Handlers (Server-Authorized, Duplicate-Checked)
   const handleSaveFaq = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (faqSaving) return;
+    setFaqSaving(true);
     try {
       if (editingFaq) {
         await adminUpdateFaq(user, { id: editingFaq.id, ...faqForm });
         toast.success("FAQ item updated");
       } else {
         await adminCreateFaq(user, faqForm);
-        toast.success("New FAQ item created");
+        toast.success(
+          faqForm.status === "draft"
+            ? "New FAQ saved as Draft"
+            : "New FAQ item created"
+        );
       }
       setFaqModalOpen(false);
       setEditingFaq(null);
@@ -874,11 +956,13 @@ export default function AdminSettings() {
         category: "General",
         sortOrder: faqs.length + 1,
         enabled: true,
-        status: "published",
+        status: "draft",
       });
       await refreshCmsAndContent();
     } catch (err: any) {
       toast.error(err?.message || "Failed to save FAQ");
+    } finally {
+      setFaqSaving(false);
     }
   };
 
@@ -889,6 +973,19 @@ export default function AdminSettings() {
       await refreshCmsAndContent();
     } catch (err: any) {
       toast.error(err?.message || "Failed to update FAQ status");
+    }
+  };
+
+  const handleToggleFaqStatus = async (faq: FAQItem) => {
+    const nextStatus = faq.status === "draft" ? "published" : "draft";
+    try {
+      await adminUpdateFaq(user, { id: faq.id, status: nextStatus });
+      toast.success(
+        nextStatus === "published" ? "FAQ published" : "FAQ moved to Draft"
+      );
+      await refreshCmsAndContent();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to update FAQ publication status");
     }
   };
 
@@ -903,11 +1000,15 @@ export default function AdminSettings() {
         bulkAction: { ids: selectedFaqIds, action: pendingFaqBulkAction },
       });
       const updated = Number(res?.updatedCount ?? selectedFaqIds.length);
-      toast.success(
+      const label =
         pendingFaqBulkAction === "publish"
           ? `Published ${updated} selected FAQ(s).`
-          : `Disabled ${updated} selected FAQ(s).`
-      );
+          : pendingFaqBulkAction === "unpublish"
+          ? `Moved ${updated} selected FAQ(s) to Draft.`
+          : pendingFaqBulkAction === "enable"
+          ? `Enabled ${updated} selected FAQ(s).`
+          : `Disabled ${updated} selected FAQ(s).`;
+      toast.success(label);
       setSelectedFaqIds([]);
       await refreshCmsAndContent();
     } catch (err: any) {
@@ -981,6 +1082,7 @@ export default function AdminSettings() {
     setEditingArticle(null);
     setArticlePreviewMode(false);
     setArticlePreviewLang("en");
+    setArticleEditLang("en");
     setArticleForm({
       title: "",
       summary: "",
@@ -1039,6 +1141,7 @@ export default function AdminSettings() {
     setEditingArticle(art);
     setArticlePreviewMode(false);
     setArticlePreviewLang("en");
+    setArticleEditLang("en");
     setArticleForm(buildArticleFormFromDoc(art));
     setArticleModalOpen(true);
   };
@@ -1047,12 +1150,15 @@ export default function AdminSettings() {
     setEditingArticle(art);
     setArticlePreviewMode(true);
     setArticlePreviewLang("en");
+    setArticleEditLang("en");
     setArticleForm(buildArticleFormFromDoc(art));
     setArticleModalOpen(true);
   };
 
   const handleSaveArticle = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (articleSaving) return;
+    setArticleSaving(true);
     const cleanedPayload = {
       ...articleForm,
       steps: articleForm.steps.map((s) => s.trim()).filter(Boolean),
@@ -1078,6 +1184,8 @@ export default function AdminSettings() {
       await refreshCmsAndContent();
     } catch (err: any) {
       toast.error(err?.message || "Failed to save help article");
+    } finally {
+      setArticleSaving(false);
     }
   };
 
@@ -5293,7 +5401,14 @@ export default function AdminSettings() {
                     filterSlugs={["about", "help", "faq", "contact", "complaint"]}
                     title="Public Info & Support Pages CMS (/about, /help, /faq, /contact, /complaint)"
                     subtitle="Edit structured content blocks, intro copy, SEO metadata, live previews, and revision history for public information and support pages."
-                    onEditPage={(pg) => setEditingCmsPage(pg)}
+                    onEditPage={(pg) => {
+                      setCmsEditorInitialTab("content");
+                      setEditingCmsPage(pg);
+                    }}
+                    onPreviewPage={(pg) => {
+                      setCmsEditorInitialTab("preview");
+                      setEditingCmsPage(pg);
+                    }}
                     onRefreshState={refreshCmsAndContent}
                   />
 
@@ -5381,6 +5496,59 @@ export default function AdminSettings() {
                       />
                     ) : (
                       <div className="space-y-3">
+                        {/* Help Articles Filter Bar */}
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                          <input
+                            type="search"
+                            value={helpSearch}
+                            onChange={(e) => setHelpSearch(e.target.value)}
+                            placeholder="Search title, ID, or category..."
+                            aria-label="Search Help Center articles"
+                            className={ADMIN_INPUT_CLASS}
+                          />
+                          <select
+                            value={helpCategoryFilter}
+                            onChange={(e) => setHelpCategoryFilter(e.target.value)}
+                            aria-label="Filter Help Center by category"
+                            className={ADMIN_SELECT_CLASS}
+                          >
+                            {helpCategories.map((cat) => (
+                              <option key={cat} value={cat}>
+                                {cat === "ALL" ? "All Categories" : cat}
+                              </option>
+                            ))}
+                          </select>
+                          <select
+                            value={helpAudienceFilter}
+                            onChange={(e) =>
+                              setHelpAudienceFilter(e.target.value as "ALL" | HelpArticleAudience)
+                            }
+                            aria-label="Filter Help Center by audience"
+                            className={ADMIN_SELECT_CLASS}
+                          >
+                            <option value="ALL">All Audiences</option>
+                            <option value="public">Public Visitor</option>
+                            <option value="member">Registered Member</option>
+                            <option value="webmaster">Webmaster Only</option>
+                          </select>
+                          <select
+                            value={helpStatusFilter}
+                            onChange={(e) =>
+                              setHelpStatusFilter(
+                                e.target.value as "ALL" | "published" | "draft" | "disabled" | "outdated"
+                              )
+                            }
+                            aria-label="Filter Help Center by status"
+                            className={ADMIN_SELECT_CLASS}
+                          >
+                            <option value="ALL">All Statuses</option>
+                            <option value="published">Published</option>
+                            <option value="draft">Draft</option>
+                            <option value="disabled">Disabled</option>
+                            <option value="outdated">Flagged Outdated</option>
+                          </select>
+                        </div>
+
                         <div className="space-y-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs">
                           <div className="flex flex-wrap items-center justify-between gap-2">
                             <div className="flex flex-wrap items-center gap-2.5">
@@ -5640,7 +5808,24 @@ export default function AdminSettings() {
                             </div>
                           )}
                         </div>
-                        {helpArticles.map((article, idx) => {
+                        {filteredHelpArticles.length === 0 ? (
+                          <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground space-y-2">
+                            <p>No Help Center articles match the active filters.</p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setHelpSearch("");
+                                setHelpCategoryFilter("ALL");
+                                setHelpAudienceFilter("ALL");
+                                setHelpStatusFilter("ALL");
+                              }}
+                              className="text-primary font-semibold underline cursor-pointer"
+                            >
+                              Clear filters
+                            </button>
+                          </div>
+                        ) : (
+                        filteredHelpArticles.map((article, idx) => {
                           const audienceKey: HelpArticleAudience =
                             article.audience === "member" || article.audience === "webmaster"
                               ? article.audience
@@ -5652,6 +5837,13 @@ export default function AdminSettings() {
                           const chunkLimitReached =
                             !isSelected &&
                             selectedHelpArticleIds.length >= HELP_ARTICLE_BULK_CHUNK_SIZE;
+                          const langLabel =
+                            article.language === "hi"
+                              ? "HI"
+                              : article.language === "bilingual"
+                              ? "EN/HI"
+                              : "EN";
+                          const stepCount = Array.isArray(article.steps) ? article.steps.length : 0;
                           return (
                             <AdminRow
                               key={article.id}
@@ -5683,35 +5875,8 @@ export default function AdminSettings() {
                                     });
                                   }}
                                 />
-                              <div className="space-y-1.5 flex-1 min-w-0">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  <AdminBadge variant="primary" className="font-mono">
-                                    #{article.sortOrder || idx + 1}
-                                  </AdminBadge>
-                                  <AdminBadge variant="neutral" className="font-mono">
-                                    {article.id}
-                                  </AdminBadge>
-                                  <AdminBadge variant="neutral">
-                                    {article.category}
-                                  </AdminBadge>
-                                  <AdminBadge
-                                    variant={
-                                      audienceKey === "webmaster"
-                                        ? "danger"
-                                        : audienceKey === "member"
-                                        ? "warning"
-                                        : "primary"
-                                    }
-                                  >
-                                    {HELP_AUDIENCE_LABELS[audienceKey]}
-                                  </AdminBadge>
-                                  <AdminBadge variant="neutral" className="uppercase">
-                                    {article.language === "hi"
-                                      ? "HI"
-                                      : article.language === "bilingual"
-                                      ? "EN/HI"
-                                      : "EN"}
-                                  </AdminBadge>
+                              <div className="space-y-1 flex-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
                                   <AdminBadge
                                     variant={
                                       article.status === "draft"
@@ -5733,29 +5898,26 @@ export default function AdminSettings() {
                                       Outdated
                                     </AdminBadge>
                                   )}
-                                  {Array.isArray(article.steps) &&
-                                    article.steps.length > 0 && (
-                                      <AdminBadge
-                                        variant="neutral"
-                                        className="font-mono"
-                                      >
-                                        {article.steps.length} steps
-                                      </AdminBadge>
-                                    )}
+                                  <span className="text-[11px] text-muted-foreground">
+                                    #{article.sortOrder || idx + 1} · {article.category} · {HELP_AUDIENCE_LABELS[audienceKey]} · {langLabel}
+                                    {stepCount > 0 ? ` · ${stepCount} steps` : ""}
+                                  </span>
                                 </div>
                                 <h3 className="font-semibold text-sm text-foreground">
                                   {article.title}
                                 </h3>
-                                <p className="text-xs text-muted-foreground line-clamp-2">
+                                <p className="text-xs text-muted-foreground line-clamp-1">
                                   {article.summary || article.content}
                                 </p>
-                                {(createdIst || updatedIst || restoredIst) && (
-                                  <p className="text-[11px] text-muted-foreground font-mono">
-                                    {createdIst ? `Created: ${createdIst}` : ""}
-                                    {updatedIst ? `${createdIst ? " · " : ""}Updated: ${updatedIst}` : ""}
-                                    {restoredIst ? `${createdIst || updatedIst ? " · " : ""}Restored: ${restoredIst}` : ""}
-                                  </p>
-                                )}
+                                <p className="text-[11px] text-muted-foreground font-mono truncate">
+                                  {article.id}
+                                  {updatedIst
+                                    ? ` · Updated: ${updatedIst}`
+                                    : createdIst
+                                    ? ` · Created: ${createdIst}`
+                                    : ""}
+                                  {restoredIst ? ` · Restored: ${restoredIst}` : ""}
+                                </p>
                               </div>
                               </div>
 
@@ -5764,18 +5926,18 @@ export default function AdminSettings() {
                                   variant="secondary"
                                   size="icon"
                                   icon={MoveUp}
-                                  disabled={idx === 0}
+                                  disabled={idx === 0 || helpFiltersActive}
                                   onClick={() => handleMoveArticle(idx, -1)}
-                                  title="Move Up"
+                                  title={helpFiltersActive ? "Clear filters to reorder" : "Move Up"}
                                   aria-label="Move article up"
                                 />
                                 <AdminActionButton
                                   variant="secondary"
                                   size="icon"
                                   icon={MoveDown}
-                                  disabled={idx === helpArticles.length - 1}
+                                  disabled={idx === helpArticles.length - 1 || helpFiltersActive}
                                   onClick={() => handleMoveArticle(idx, 1)}
-                                  title="Move Down"
+                                  title={helpFiltersActive ? "Clear filters to reorder" : "Move Down"}
                                   aria-label="Move article down"
                                 />
                                 <AdminActionButton
@@ -5835,7 +5997,8 @@ export default function AdminSettings() {
                               </div>
                             </AdminRow>
                           );
-                        })}
+                        })
+                        )}
                       </div>
                     )}
                   </AdminCard>
@@ -5880,7 +6043,7 @@ export default function AdminSettings() {
                               category: "General",
                               sortOrder: faqs.length + 1,
                               enabled: true,
-                              status: "published",
+                              status: "draft",
                             });
                             setFaqModalOpen(true);
                           }}
@@ -5910,21 +6073,65 @@ export default function AdminSettings() {
                     />
                   ) : (
                     <div className="space-y-3">
+                      {/* FAQ Filter Bar */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                        <input
+                          type="search"
+                          value={faqSearch}
+                          onChange={(e) => setFaqSearch(e.target.value)}
+                          placeholder="Search question or answer..."
+                          aria-label="Search FAQ entries"
+                          className={ADMIN_INPUT_CLASS}
+                        />
+                        <select
+                          value={faqCategoryFilter}
+                          onChange={(e) => setFaqCategoryFilter(e.target.value)}
+                          aria-label="Filter FAQs by category"
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          {faqCategories.map((cat) => (
+                            <option key={cat} value={cat}>
+                              {cat === "ALL" ? "All Categories" : cat}
+                            </option>
+                          ))}
+                        </select>
+                        <select
+                          value={faqStatusFilter}
+                          onChange={(e) =>
+                            setFaqStatusFilter(
+                              e.target.value as "ALL" | "published" | "draft" | "disabled"
+                            )
+                          }
+                          aria-label="Filter FAQs by status"
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          <option value="ALL">All Statuses</option>
+                          <option value="published">Published</option>
+                          <option value="draft">Draft</option>
+                          <option value="disabled">Disabled</option>
+                        </select>
+                      </div>
+
                       <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border bg-muted/30 px-3 py-2 text-xs">
                         <label className="flex items-center gap-2 font-medium text-foreground cursor-pointer">
                           <input
                             type="checkbox"
                             className="w-4 h-4 accent-primary"
-                            checked={faqs.length > 0 && selectedFaqIds.length === faqs.length}
+                            checked={
+                              filteredFaqs.length > 0 &&
+                              filteredFaqs.every((item) => selectedFaqIds.includes(item.id))
+                            }
                             onChange={(e) =>
                               setSelectedFaqIds(
-                                e.target.checked ? faqs.map((item) => item.id) : []
+                                e.target.checked ? filteredFaqs.map((item) => item.id) : []
                               )
                             }
                           />
                           <span>
                             {selectedFaqIds.length > 0
                               ? `${selectedFaqIds.length} selected`
+                              : faqFiltersActive
+                              ? `Select visible (${filteredFaqs.length})`
                               : `Select all (${faqs.length})`}
                           </span>
                         </label>
@@ -5943,13 +6150,47 @@ export default function AdminSettings() {
                             size="sm"
                             variant="secondary"
                             disabled={selectedFaqIds.length === 0 || faqBulkSaving}
+                            onClick={() => setPendingFaqBulkAction("unpublish")}
+                          >
+                            Set Draft
+                          </AdminActionButton>
+                          <AdminActionButton
+                            type="button"
+                            size="sm"
+                            variant="success-ghost"
+                            disabled={selectedFaqIds.length === 0 || faqBulkSaving}
+                            onClick={() => setPendingFaqBulkAction("enable")}
+                          >
+                            Enable selected
+                          </AdminActionButton>
+                          <AdminActionButton
+                            type="button"
+                            size="sm"
+                            variant="secondary"
+                            disabled={selectedFaqIds.length === 0 || faqBulkSaving}
                             onClick={() => setPendingFaqBulkAction("disable")}
                           >
                             Disable selected
                           </AdminActionButton>
                         </div>
                       </div>
-                      {faqs.map((f, i) => (
+                      {filteredFaqs.length === 0 ? (
+                        <div className="rounded-xl border border-dashed border-border p-6 text-center text-xs text-muted-foreground space-y-2">
+                          <p>No FAQ items match the active filters.</p>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFaqSearch("");
+                              setFaqCategoryFilter("ALL");
+                              setFaqStatusFilter("ALL");
+                            }}
+                            className="text-primary font-semibold underline cursor-pointer"
+                          >
+                            Clear filters
+                          </button>
+                        </div>
+                      ) : (
+                      filteredFaqs.map((f, i) => (
                         <AdminRow key={f.id} dimmed={f.enabled === false}>
                           <div className="flex items-start gap-3 flex-1 min-w-0">
                             <input
@@ -5967,12 +6208,6 @@ export default function AdminSettings() {
                             />
                           <div className="space-y-1 flex-1 min-w-0">
                             <div className="flex flex-wrap items-center gap-2">
-                              <AdminBadge variant="primary" className="font-mono">
-                                #{f.sortOrder || i + 1}
-                              </AdminBadge>
-                              <AdminBadge variant="neutral">
-                                {f.category}
-                              </AdminBadge>
                               <AdminBadge
                                 variant={
                                   f.status === "draft" ? "warning" : "success"
@@ -5985,6 +6220,9 @@ export default function AdminSettings() {
                                   Disabled
                                 </AdminBadge>
                               )}
+                              <span className="text-[11px] text-muted-foreground">
+                                #{f.sortOrder || i + 1} · {f.category}
+                              </span>
                             </div>
                             <h3 className="font-semibold text-sm text-foreground">
                               {f.question}
@@ -5995,25 +6233,34 @@ export default function AdminSettings() {
                           </div>
                           </div>
 
-                          <div className="flex items-center gap-1.5 self-end sm:self-center shrink-0">
+                          <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
                             <AdminActionButton
                               variant="secondary"
                               size="icon"
                               icon={MoveUp}
-                              disabled={i === 0}
+                              disabled={i === 0 || faqFiltersActive}
                               onClick={() => handleMoveFaq(i, -1)}
-                              title="Move Up"
+                              title={faqFiltersActive ? "Clear filters to reorder" : "Move Up"}
                               aria-label="Move FAQ up"
                             />
                             <AdminActionButton
                               variant="secondary"
                               size="icon"
                               icon={MoveDown}
-                              disabled={i === faqs.length - 1}
+                              disabled={i === faqs.length - 1 || faqFiltersActive}
                               onClick={() => handleMoveFaq(i, 1)}
-                              title="Move Down"
+                              title={faqFiltersActive ? "Clear filters to reorder" : "Move Down"}
                               aria-label="Move FAQ down"
                             />
+                            <AdminActionButton
+                              variant={
+                                f.status === "draft" ? "primary" : "secondary"
+                              }
+                              size="sm"
+                              onClick={() => handleToggleFaqStatus(f)}
+                            >
+                              {f.status === "draft" ? "Publish" : "Set Draft"}
+                            </AdminActionButton>
                             <AdminActionButton
                               variant={
                                 f.enabled !== false
@@ -6058,7 +6305,8 @@ export default function AdminSettings() {
                             />
                           </div>
                         </AdminRow>
-                      ))}
+                      ))
+                      )}
                     </div>
                   )}
                 </AdminCard>
@@ -6074,7 +6322,14 @@ export default function AdminSettings() {
                     filterSlugs={["privacy", "terms", "dmca", "disclaimer"]}
                     title="Legal & Compliance Pages CMS"
                     subtitle="Single authoritative source for /privacy, /terms, /dmca, and /disclaimer. Legal pages remain unpublished drafts until explicitly reviewed and published by the Website Owner."
-                    onEditPage={(pg) => setEditingCmsPage(pg)}
+                    onEditPage={(pg) => {
+                      setCmsEditorInitialTab("content");
+                      setEditingCmsPage(pg);
+                    }}
+                    onPreviewPage={(pg) => {
+                      setCmsEditorInitialTab("preview");
+                      setEditingCmsPage(pg);
+                    }}
                     onRefreshState={refreshCmsAndContent}
                   />
 
@@ -6511,17 +6766,37 @@ export default function AdminSettings() {
         }
       >
         {faqPreviewMode ? (
-          <div className="space-y-2 p-4 rounded-xl border border-border bg-muted/20">
-            <AdminBadge variant="primary">{faqForm.category}</AdminBadge>
-            <h3 className="font-semibold text-base text-foreground">
-              {faqForm.question || "Untitled FAQ question"}
-            </h3>
-            <p className="text-xs text-muted-foreground whitespace-pre-line leading-relaxed">
-              {faqForm.answer || "FAQ answer preview..."}
-            </p>
+          <div className="space-y-4">
+            <div className="space-y-2 p-4 rounded-xl border border-border bg-muted/20">
+              <div className="flex flex-wrap items-center gap-2">
+                <AdminBadge variant="primary">{faqForm.category}</AdminBadge>
+                <AdminBadge variant={faqForm.status === "draft" ? "warning" : "success"}>
+                  {faqForm.status === "draft" ? "Draft" : "Published"}
+                </AdminBadge>
+              </div>
+              <h3 className="font-semibold text-base text-foreground">
+                {faqForm.question || "Untitled FAQ question"}
+              </h3>
+              <p className="text-xs text-muted-foreground whitespace-pre-line leading-relaxed">
+                {faqForm.answer || "FAQ answer preview..."}
+              </p>
+            </div>
+            <div className="flex justify-end gap-2 pt-3 border-t border-border">
+              <AdminActionButton
+                variant="secondary"
+                onClick={() => setFaqPreviewMode(false)}
+              >
+                Back to Edit
+              </AdminActionButton>
+              <AdminActionButton
+                variant="secondary"
+                onClick={() => setFaqModalOpen(false)}
+              >
+                Close
+              </AdminActionButton>
+            </div>
           </div>
-        ) : null}
-
+        ) : (
         <form onSubmit={handleSaveFaq} className="space-y-4">
           <AdminField label="Question">
             <input
@@ -6580,8 +6855,8 @@ export default function AdminSettings() {
                 }
                 className={ADMIN_SELECT_CLASS}
               >
-                <option value="published">Published</option>
                 <option value="draft">Draft</option>
+                <option value="published">Published</option>
               </select>
             </AdminField>
           </div>
@@ -6601,15 +6876,17 @@ export default function AdminSettings() {
           <div className="flex justify-end gap-2 pt-3 border-t border-border">
             <AdminActionButton
               variant="secondary"
+              disabled={faqSaving}
               onClick={() => setFaqModalOpen(false)}
             >
               Cancel
             </AdminActionButton>
-            <AdminActionButton type="submit" variant="primary">
-              {editingFaq ? "Update FAQ" : "Save FAQ"}
+            <AdminActionButton type="submit" variant="primary" disabled={faqSaving}>
+              {faqSaving ? "Saving..." : editingFaq ? "Update FAQ" : "Save FAQ"}
             </AdminActionButton>
           </div>
         </form>
+        )}
       </AdminModal>
 
       {/* Help Article Create/Edit/Preview Modal */}
@@ -6637,6 +6914,7 @@ export default function AdminSettings() {
         }
       >
         {articlePreviewMode ? (
+          <div className="space-y-4">
           <div className="space-y-3 p-4 rounded-xl border border-border bg-muted/20">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-1.5">
@@ -6728,29 +7006,56 @@ export default function AdminSettings() {
               ) : null;
             })()}
           </div>
-        ) : null}
-
+          <div className="flex justify-end gap-2 pt-3 border-t border-border">
+            <AdminActionButton
+              variant="secondary"
+              onClick={() => setArticlePreviewMode(false)}
+            >
+              Back to Edit
+            </AdminActionButton>
+            <AdminActionButton
+              variant="secondary"
+              onClick={() => setArticleModalOpen(false)}
+            >
+              Close
+            </AdminActionButton>
+          </div>
+          </div>
+        ) : (
         <form onSubmit={handleSaveArticle} className="space-y-4">
-          <AdminField label="Article Title (English)">
-            <input
-              value={articleForm.title}
-              onChange={(e) =>
-                setArticleForm((a) => ({ ...a, title: e.target.value }))
-              }
-              className={ADMIN_INPUT_CLASS}
-              required
-            />
-          </AdminField>
-
-          <AdminField label="Short Summary (English, Optional)">
-            <input
-              value={articleForm.summary}
-              onChange={(e) =>
-                setArticleForm((a) => ({ ...a, summary: e.target.value }))
-              }
-              className={ADMIN_INPUT_CLASS}
-            />
-          </AdminField>
+          {/* Language Editor Tabs (preserves both EN and HI independently) */}
+          <div
+            role="tablist"
+            aria-label="Article content language"
+            className="inline-flex items-center rounded-xl border border-border bg-muted/50 p-1 gap-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={articleEditLang === "en"}
+              onClick={() => setArticleEditLang("en")}
+              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                articleEditLang === "en"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={articleEditLang === "hi"}
+              onClick={() => setArticleEditLang("hi")}
+              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition cursor-pointer lc-devanagari ${
+                articleEditLang === "hi"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              हिन्दी
+            </button>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <AdminField label="Category">
@@ -6818,7 +7123,132 @@ export default function AdminSettings() {
             </AdminField>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {articleEditLang === "en" ? (
+            <div className="space-y-4">
+              <AdminField label="Article Title (English)">
+                <input
+                  value={articleForm.title}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({ ...a, title: e.target.value }))
+                  }
+                  className={ADMIN_INPUT_CLASS}
+                  required
+                />
+              </AdminField>
+
+              <AdminField label="Short Summary (English, Optional)">
+                <input
+                  value={articleForm.summary}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({ ...a, summary: e.target.value }))
+                  }
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
+
+              <AdminField label="Article Body (English)">
+                <textarea
+                  value={articleForm.content}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({ ...a, content: e.target.value }))
+                  }
+                  rows={4}
+                  className={ADMIN_TEXTAREA_CLASS}
+                  required
+                />
+              </AdminField>
+
+              <AdminField label="Step-by-Step Instructions (Optional, 1 step per line)">
+                <textarea
+                  value={articleForm.steps.join("\n")}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({
+                      ...a,
+                      steps: e.target.value.split("\n"),
+                    }))
+                  }
+                  rows={3}
+                  placeholder={
+                    "Step 1: Open the community page...\nStep 2: Click Submit Community..."
+                  }
+                  className={ADMIN_TEXTAREA_MONO_CLASS}
+                />
+              </AdminField>
+
+              <AdminField label="Troubleshooting (Optional, 1 item per line)">
+                <textarea
+                  value={articleForm.troubleshooting.join("\n")}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({
+                      ...a,
+                      troubleshooting: e.target.value.split("\n"),
+                    }))
+                  }
+                  rows={2}
+                  className={ADMIN_TEXTAREA_MONO_CLASS}
+                />
+              </AdminField>
+            </div>
+          ) : (
+            <div className="space-y-4 lc-devanagari">
+              <AdminField label="शीर्षक / Title (Hindi)">
+                <input
+                  value={articleForm.titleHi}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({ ...a, titleHi: e.target.value }))
+                  }
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
+              <AdminField label="संक्षेप / Summary (Hindi)">
+                <input
+                  value={articleForm.summaryHi}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({ ...a, summaryHi: e.target.value }))
+                  }
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
+              <AdminField label="विवरण / Body (Hindi)">
+                <textarea
+                  value={articleForm.contentHi}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({ ...a, contentHi: e.target.value }))
+                  }
+                  rows={4}
+                  className={ADMIN_TEXTAREA_CLASS}
+                />
+              </AdminField>
+              <AdminField label="चरण-दर-चरण निर्देश / Steps (Hindi, 1 per line)">
+                <textarea
+                  value={articleForm.stepsHi.join("\n")}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({
+                      ...a,
+                      stepsHi: e.target.value.split("\n"),
+                    }))
+                  }
+                  rows={3}
+                  className={ADMIN_TEXTAREA_MONO_CLASS}
+                />
+              </AdminField>
+              <AdminField label="समस्या निवारण / Troubleshooting (Hindi, 1 per line)">
+                <textarea
+                  value={articleForm.troubleshootingHi.join("\n")}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({
+                      ...a,
+                      troubleshootingHi: e.target.value.split("\n"),
+                    }))
+                  }
+                  rows={2}
+                  className={ADMIN_TEXTAREA_MONO_CLASS}
+                />
+              </AdminField>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border/60">
             <AdminField label="Sort Order">
               <input
                 type="number"
@@ -6846,109 +7276,6 @@ export default function AdminSettings() {
                 }
                 placeholder="default-help-001, default-help-002"
                 className={ADMIN_INPUT_CLASS}
-              />
-            </AdminField>
-          </div>
-
-          <AdminField label="Article Body (English)">
-            <textarea
-              value={articleForm.content}
-              onChange={(e) =>
-                setArticleForm((a) => ({ ...a, content: e.target.value }))
-              }
-              rows={4}
-              className={ADMIN_TEXTAREA_CLASS}
-              required
-            />
-          </AdminField>
-
-          <AdminField label="Step-by-Step Instructions (Optional, 1 step per line)">
-            <textarea
-              value={articleForm.steps.join("\n")}
-              onChange={(e) =>
-                setArticleForm((a) => ({
-                  ...a,
-                  steps: e.target.value.split("\n"),
-                }))
-              }
-              rows={3}
-              placeholder={
-                "Step 1: Open the community page...\nStep 2: Click Submit Community..."
-              }
-              className={ADMIN_TEXTAREA_MONO_CLASS}
-            />
-          </AdminField>
-
-          <AdminField label="Troubleshooting (Optional, 1 item per line)">
-            <textarea
-              value={articleForm.troubleshooting.join("\n")}
-              onChange={(e) =>
-                setArticleForm((a) => ({
-                  ...a,
-                  troubleshooting: e.target.value.split("\n"),
-                }))
-              }
-              rows={2}
-              className={ADMIN_TEXTAREA_MONO_CLASS}
-            />
-          </AdminField>
-
-          <div className="space-y-3 p-3 rounded-xl border border-border bg-muted/10">
-            <p className="text-xs font-semibold text-foreground">
-              Hindi Content (Optional — shown when Hindi language is selected)
-            </p>
-            <AdminField label="शीर्षक / Title (Hindi)">
-              <input
-                value={articleForm.titleHi}
-                onChange={(e) =>
-                  setArticleForm((a) => ({ ...a, titleHi: e.target.value }))
-                }
-                className={ADMIN_INPUT_CLASS}
-              />
-            </AdminField>
-            <AdminField label="संक्षेप / Summary (Hindi)">
-              <input
-                value={articleForm.summaryHi}
-                onChange={(e) =>
-                  setArticleForm((a) => ({ ...a, summaryHi: e.target.value }))
-                }
-                className={ADMIN_INPUT_CLASS}
-              />
-            </AdminField>
-            <AdminField label="विवरण / Body (Hindi)">
-              <textarea
-                value={articleForm.contentHi}
-                onChange={(e) =>
-                  setArticleForm((a) => ({ ...a, contentHi: e.target.value }))
-                }
-                rows={3}
-                className={ADMIN_TEXTAREA_CLASS}
-              />
-            </AdminField>
-            <AdminField label="चरण-दर-चरण निर्देश / Steps (Hindi, 1 per line)">
-              <textarea
-                value={articleForm.stepsHi.join("\n")}
-                onChange={(e) =>
-                  setArticleForm((a) => ({
-                    ...a,
-                    stepsHi: e.target.value.split("\n"),
-                  }))
-                }
-                rows={2}
-                className={ADMIN_TEXTAREA_MONO_CLASS}
-              />
-            </AdminField>
-            <AdminField label="समस्या निवारण / Troubleshooting (Hindi, 1 per line)">
-              <textarea
-                value={articleForm.troubleshootingHi.join("\n")}
-                onChange={(e) =>
-                  setArticleForm((a) => ({
-                    ...a,
-                    troubleshootingHi: e.target.value.split("\n"),
-                  }))
-                }
-                rows={2}
-                className={ADMIN_TEXTAREA_MONO_CLASS}
               />
             </AdminField>
           </div>
@@ -6998,15 +7325,21 @@ export default function AdminSettings() {
           <div className="flex justify-end gap-2 pt-3 border-t border-border">
             <AdminActionButton
               variant="secondary"
+              disabled={articleSaving}
               onClick={() => setArticleModalOpen(false)}
             >
               Cancel
             </AdminActionButton>
-            <AdminActionButton type="submit" variant="primary">
-              {editingArticle ? "Update Article" : "Save Article"}
+            <AdminActionButton type="submit" variant="primary" disabled={articleSaving}>
+              {articleSaving
+                ? "Saving..."
+                : editingArticle
+                ? "Update Article"
+                : "Save Article"}
             </AdminActionButton>
           </div>
         </form>
+        )}
       </AdminModal>
 
       {/* CMS Structured Page Editor Modal (lazy-loaded on demand) */}
@@ -7015,6 +7348,7 @@ export default function AdminSettings() {
           <CmsPageEditorModal
             open={!!editingCmsPage}
             overview={editingCmsPage}
+            initialSubTab={cmsEditorInitialTab}
             user={user}
             supportEmail={
               settings.supportEmail ||
@@ -7453,20 +7787,36 @@ export default function AdminSettings() {
         title={
           pendingFaqBulkAction === "publish"
             ? `Publish ${selectedFaqIds.length} selected FAQ(s)?`
+            : pendingFaqBulkAction === "unpublish"
+            ? `Move ${selectedFaqIds.length} selected FAQ(s) to Draft?`
+            : pendingFaqBulkAction === "enable"
+            ? `Enable ${selectedFaqIds.length} selected FAQ(s)?`
             : `Disable ${selectedFaqIds.length} selected FAQ(s)?`
         }
         description={
           pendingFaqBulkAction === "publish"
             ? `This will set ${selectedFaqIds.length} selected FAQ item(s) to Published and Enabled so they appear on /faq, the homepage, and FAQ structured data. This action is audit logged.`
+            : pendingFaqBulkAction === "unpublish"
+            ? `This will set ${selectedFaqIds.length} selected FAQ item(s) to Draft so they are hidden from public /faq, the homepage, and FAQ structured data. This action is audit logged.`
+            : pendingFaqBulkAction === "enable"
+            ? `This will enable ${selectedFaqIds.length} selected FAQ item(s). Published items will become visible on /faq and the homepage. This action is audit logged.`
             : `This will disable ${selectedFaqIds.length} selected FAQ item(s) and hide them from public /faq, the homepage, and FAQ structured data. This action is audit logged.`
         }
         confirmText={
           pendingFaqBulkAction === "publish"
             ? "Publish selected"
+            : pendingFaqBulkAction === "unpublish"
+            ? "Set Draft"
+            : pendingFaqBulkAction === "enable"
+            ? "Enable selected"
             : "Disable selected"
         }
         cancelText="Cancel"
-        variant={pendingFaqBulkAction === "publish" ? "default" : "warning"}
+        variant={
+          pendingFaqBulkAction === "publish" || pendingFaqBulkAction === "enable"
+            ? "default"
+            : "warning"
+        }
         onConfirm={handleConfirmFaqBulkAction}
       />
       <ConfirmDialog

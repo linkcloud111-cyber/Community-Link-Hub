@@ -7,6 +7,7 @@ import { AuthProvider, useAuth } from '@/contexts/AuthContext';
 import { TaxonomyProvider } from '@/contexts/TaxonomyContext';
 import { LocationProvider, useLocation as useAppLocation } from '@/contexts/LocationContext';
 import { SiteSettingsProvider, useSiteSettings } from '@/contexts/SiteSettingsContext';
+import { LanguageProvider } from '@/contexts/LanguageContext';
 import { logout } from '@/lib/auth';
 import {
   auth,
@@ -570,17 +571,19 @@ function Router() {
 function ThemedApp() {
   const { effectiveTheme } = useSiteSettings();
   return (
-    <AuthProvider>
-      <TaxonomyProvider>
-        <LocationProvider>
-          <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
-            <Router />
-          </WouterRouter>
-          <Toaster theme={effectiveTheme} />
-          <UpdateAvailableBanner />
-        </LocationProvider>
-      </TaxonomyProvider>
-    </AuthProvider>
+    <LanguageProvider>
+      <AuthProvider>
+        <TaxonomyProvider>
+          <LocationProvider>
+            <WouterRouter base={import.meta.env.BASE_URL.replace(/\/$/, '')}>
+              <Router />
+            </WouterRouter>
+            <Toaster theme={effectiveTheme} />
+            <UpdateAvailableBanner />
+          </LocationProvider>
+        </TaxonomyProvider>
+      </AuthProvider>
+    </LanguageProvider>
   );
 }
 

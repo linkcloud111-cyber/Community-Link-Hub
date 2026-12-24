@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { createContactMessage } from "@/lib/firestore";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "sonner";
 import {
   Mail,
@@ -41,6 +42,7 @@ import { OfficialChannelsBlock } from "@/components/OfficialChannelsBlock";
 export default function ContactPage() {
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  const { isHi, t } = useLanguage();
   const { page: cmsPage, published: cmsPublished } = usePublishedCmsPage("contact");
   const hasPublishedCms = Boolean(cmsPublished && cmsPage);
   const canonicalBase = resolveActiveCanonicalOrigin({
@@ -48,12 +50,23 @@ export default function ContactPage() {
     envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
     runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
   });
-  const pageTitle = hasPublishedCms && cmsPage?.title ? cmsPage.title : "Contact Webmaster";
-  const pageSubtitle = hasPublishedCms && cmsPage?.subtitle ? cmsPage.subtitle : "Support & Inquiries";
-  const pageDescription =
-    hasPublishedCms && cmsPage?.description
-      ? cmsPage.description
-      : "Have a question, feedback, partnership request, or need help with a listing? Connect directly with our team.";
+  const pageTitle = hasPublishedCms
+    ? (isHi && cmsPage?.titleHi) || cmsPage?.title || t("Contact Webmaster", "संपर्क करें")
+    : t("Contact Webmaster", "संपर्क करें");
+  const pageSubtitle = hasPublishedCms
+    ? (isHi && cmsPage?.subtitleHi) || cmsPage?.subtitle || t("Support & Inquiries", "सहायता व पूछताछ")
+    : t("Support & Inquiries", "सहायता व पूछताछ");
+  const pageDescription = hasPublishedCms
+    ? (isHi && cmsPage?.descriptionHi) ||
+      cmsPage?.description ||
+      t(
+        "Have a question, feedback, partnership request, or need help with a listing? Connect directly with our team.",
+        "कोई सवाल, सुझाव या ग्रुप से जुड़ी मदद चाहिए? सीधे हमारी टीम से संपर्क करें।"
+      )
+    : t(
+        "Have a question, feedback, partnership request, or need help with a listing? Connect directly with our team.",
+        "कोई सवाल, सुझाव या ग्रुप से जुड़ी मदद चाहिए? सीधे हमारी टीम से संपर्क करें।"
+      );
   const isNoIndex = settings?.contactFormEnabled === false || Boolean(hasPublishedCms && cmsPage?.seo?.noIndex);
   usePageSEO({
     title: hasPublishedCms && cmsPage?.seo?.seoTitle ? cmsPage.seo.seoTitle : pageTitle,
@@ -197,8 +210,8 @@ export default function ContactPage() {
   };
 
   return (
-    <div className="max-w-4xl mx-auto space-y-8 pb-20">
-      <PageBreadcrumb items={[{ label: "Contact Webmaster" }]} />
+    <div className={`max-w-4xl mx-auto space-y-8 pb-20 ${isHi ? "lc-devanagari" : ""}`}>
+      <PageBreadcrumb items={[{ label: t("Contact Webmaster", "संपर्क करें") }]} />
 
       <div className="text-center space-y-3">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
@@ -212,7 +225,15 @@ export default function ContactPage() {
 
       {hasPublishedCms && Array.isArray(cmsPage?.blocks) && cmsPage.blocks.length > 0 && (
         <div className="bg-card border border-border/80 rounded-3xl p-6 shadow-sm">
-          <CmsBlockRenderer blocks={cmsPage.blocks} compact />
+          <CmsBlockRenderer
+            blocks={
+              isHi && Array.isArray(cmsPage.blocksHi) && cmsPage.blocksHi.length > 0
+                ? cmsPage.blocksHi
+                : cmsPage.blocks
+            }
+            compact
+            lang={isHi ? "hi" : "en"}
+          />
         </div>
       )}
 

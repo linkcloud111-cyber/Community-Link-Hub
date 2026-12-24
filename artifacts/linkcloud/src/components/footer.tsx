@@ -4,6 +4,7 @@ import { SiWhatsapp } from "react-icons/si";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useAuth } from "@/contexts/AuthContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { buildResponsiveCloudinaryImageProps } from "@/lib/cloudinary";
 import { PlatformIcon } from "@/components/platform-icon";
 import { OfficialChannelsBlock } from "@/components/OfficialChannelsBlock";
@@ -24,6 +25,7 @@ export default function Footer() {
   const { availability: submissionAvailability } = useSubmissionMode();
   const { user, isWebmaster } = useAuth();
   const { activePlatforms: enabledPlatforms } = useTaxonomy();
+  const { t, isHi } = useLanguage();
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
   const year = new Date().getFullYear();
@@ -61,9 +63,16 @@ export default function Footer() {
 
   const footerDesc =
     settings?.footerDescription ||
-    "Discover and share moderated WhatsApp, Telegram, Discord, and other public community groups across India.";
+    t(
+      "Discover and share moderated WhatsApp, Telegram, Discord, and other public community groups across India.",
+      "भारत भर के जाँचे गए WhatsApp, Telegram, Discord और अन्य सार्वजनिक कम्युनिटी ग्रुप खोजें और साझा करें।"
+    );
   const copyright =
-    settings?.copyrightText || `© ${year} ${siteName}. All rights reserved.`;
+    settings?.copyrightText ||
+    t(
+      `© ${year} ${siteName}. All rights reserved.`,
+      `© ${year} ${siteName}. सर्वाधिकार सुरक्षित।`
+    );
 
   return (
     <footer className="border-t border-border bg-card mt-auto">
@@ -185,21 +194,21 @@ export default function Footer() {
             {/* Official Social Channels configured by Webmaster (renders nothing when disabled or empty) */}
             <OfficialChannelsBlock
               settings={settings}
-              heading="Official Channels"
+              heading={t("Official Channels", "आधिकारिक चैनल")}
               variant="footer"
               className="pt-2"
             />
           </div>
 
           {/* Explore */}
-          <div>
+          <div className={isHi ? "lc-devanagari" : ""}>
             <h2 className="font-semibold text-sm uppercase tracking-wider text-foreground mb-4">
-              Explore
+              {t("Explore", "खोजें")}
             </h2>
             <ul className="space-y-2.5 text-sm text-muted-foreground">
               <li>
                 <Link href="/groups" className="hover:text-primary transition-colors">
-                  Browse Communities
+                  {t("Browse Communities", "ग्रुप देखें")}
                 </Link>
               </li>
               {shouldShowPublicSubmitCta(
@@ -209,21 +218,21 @@ export default function Footer() {
               ) && (
                 <li>
                   <Link href="/submit" rel="nofollow" className="hover:text-primary transition-colors">
-                    Submit a Community
+                    {t("Submit a Community", "अपना ग्रुप जोड़ें")}
                   </Link>
                 </li>
               )}
               {!user && (
                 <li>
                   <Link href="/login" rel="nofollow" className="hover:text-primary transition-colors">
-                    Sign In
+                    {t("Sign In", "लॉगिन")}
                   </Link>
                 </li>
               )}
               {!user && settings?.userRegistrationEnabled !== false && (
                 <li>
                   <Link href="/register" rel="nofollow" className="hover:text-primary transition-colors">
-                    Create Account
+                    {t("Create Account", "खाता बनाएँ")}
                   </Link>
                 </li>
               )}
@@ -231,12 +240,12 @@ export default function Footer() {
                 <>
                   <li>
                     <Link href="/about" className="hover:text-primary transition-colors">
-                      About {siteName}
+                      {t(`About ${siteName}`, `${siteName} के बारे में`)}
                     </Link>
                   </li>
                   <li>
                     <Link href="/faq" className="hover:text-primary transition-colors">
-                      FAQ
+                      {t("FAQ", "सामान्य प्रश्न")}
                     </Link>
                   </li>
                 </>
@@ -251,8 +260,8 @@ export default function Footer() {
                     <li key={p.slug}>
                       <Link href={p.route} className="hover:text-primary transition-colors">
                         {p.slug === "about"
-                          ? p.title || `About ${siteName}`
-                          : p.title || CMS_PAGE_LABELS[p.slug]}
+                          ? (isHi && p.titleHi) || p.title || t(`About ${siteName}`, `${siteName} के बारे में`)
+                          : (isHi && p.titleHi) || p.title || t(CMS_PAGE_LABELS[p.slug], "सामान्य प्रश्न")}
                       </Link>
                     </li>
                   ))
@@ -261,22 +270,22 @@ export default function Footer() {
           </div>
 
           {/* Legal & Support */}
-          <div>
+          <div className={isHi ? "lc-devanagari" : ""}>
             <h2 className="font-semibold text-sm uppercase tracking-wider text-foreground mb-4">
-              Support &amp; Legal
+              {t("Support & Legal", "सहायता व नीतियाँ")}
             </h2>
             <ul className="space-y-2.5 text-sm text-muted-foreground">
               {settings?.contactFormEnabled !== false && (
                 <li>
                   <Link href="/contact" className="hover:text-primary transition-colors">
-                    Contact Us
+                    {t("Contact Us", "संपर्क करें")}
                   </Link>
                 </li>
               )}
               {settings?.complaintSystemEnabled !== false && (
                 <li>
                   <Link href="/complaint" className="hover:text-primary transition-colors text-destructive font-semibold">
-                    Submit Complaint
+                    {t("Submit Complaint", "शिकायत दर्ज करें")}
                   </Link>
                 </li>
               )}
@@ -284,27 +293,27 @@ export default function Footer() {
                 <>
                   <li>
                     <Link href="/help" className="hover:text-primary transition-colors">
-                      Help Center
+                      {t("Help Center", "सहायता केंद्र")}
                     </Link>
                   </li>
                   <li>
                     <Link href="/privacy" className="hover:text-primary transition-colors">
-                      Privacy Policy
+                      {t("Privacy Policy", "गोपनीयता नीति")}
                     </Link>
                   </li>
                   <li>
                     <Link href="/terms" className="hover:text-primary transition-colors">
-                      Terms of Service
+                      {t("Terms of Service", "सेवा की शर्तें")}
                     </Link>
                   </li>
                   <li>
                     <Link href="/dmca" className="hover:text-primary transition-colors">
-                      DMCA
+                      {t("DMCA", "कॉपीराइट (DMCA)")}
                     </Link>
                   </li>
                   <li>
                     <Link href="/disclaimer" className="hover:text-primary transition-colors">
-                      Disclaimer
+                      {t("Disclaimer", "अस्वीकरण")}
                     </Link>
                   </li>
                 </>
@@ -315,21 +324,32 @@ export default function Footer() {
                       p.footerVisible !== false &&
                       (p.slug === "help" || p.isLegalPage)
                   )
-                  .map((p) => (
-                    <li key={p.slug}>
-                      <Link href={p.route} className="hover:text-primary transition-colors">
-                        {p.title || CMS_PAGE_LABELS[p.slug]}
-                      </Link>
-                    </li>
-                  ))
+                  .map((p) => {
+                    const hiFallback: Partial<Record<string, string>> = {
+                      help: "सहायता केंद्र",
+                      privacy: "गोपनीयता नीति",
+                      terms: "सेवा की शर्तें",
+                      dmca: "कॉपीराइट (DMCA)",
+                      disclaimer: "अस्वीकरण",
+                    };
+                    return (
+                      <li key={p.slug}>
+                        <Link href={p.route} className="hover:text-primary transition-colors">
+                          {isHi
+                            ? p.titleHi || hiFallback[p.slug] || p.title || CMS_PAGE_LABELS[p.slug]
+                            : p.title || CMS_PAGE_LABELS[p.slug]}
+                        </Link>
+                      </li>
+                    );
+                  })
               )}
             </ul>
           </div>
 
           {/* Platforms */}
-          <div>
+          <div className={isHi ? "lc-devanagari" : ""}>
             <h2 className="font-semibold text-sm uppercase tracking-wider text-foreground mb-4">
-              Platforms
+              {t("Platforms", "प्लेटफॉर्म")}
             </h2>
             <ul className="space-y-2 text-sm text-muted-foreground">
               {enabledPlatforms.map((p) => {
@@ -374,13 +394,13 @@ export default function Footer() {
                   rel="nofollow"
                   className="font-sans hover:text-primary transition-colors"
                 >
-                  Webmaster Login
+                  {t("Webmaster Login", "वेबमास्टर लॉगिन")}
                 </Link>
                 <span aria-hidden="true">•</span>
               </>
             )}
             <span className="flex items-center gap-1">
-              <span>For Indian communities only</span>
+              <span>{t("For Indian communities only", "केवल भारतीय समुदायों के लिए")}</span>
               <span aria-hidden="true">🇮🇳</span>
             </span>
           </div>

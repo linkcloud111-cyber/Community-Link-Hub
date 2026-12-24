@@ -6,6 +6,7 @@ import { buildBreadcrumbJsonLd, buildFaqPageJsonLd, usePageSEO } from "@/lib/pag
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import type { FAQItem } from "@/lib/types";
 
@@ -24,6 +25,7 @@ export default function FAQPage() {
   const { mode: submissionMode } = useSubmissionMode();
   const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
+  const { t, isHi } = useLanguage();
   const canSubmit = Boolean(isWebmaster || submissionMode !== "closed");
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("faq");
   const [search, setSearch] = useState("");
@@ -170,23 +172,28 @@ export default function FAQPage() {
   const lastUpdated = published && page ? formatCmsDate(page.lastPublishedAt || page.updatedAt) : null;
 
   return (
-    <div className="max-w-3xl mx-auto space-y-8 pb-20">
+    <div className={`max-w-3xl mx-auto space-y-8 pb-20 ${isHi ? "lc-devanagari" : ""}`}>
       <div className="text-center space-y-3">
         <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
-          Got Questions?
+          {t("Got Questions?", "कोई सवाल है?")}
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
-          {published && page?.title ? page.title : "Frequently Asked Questions"}
+          {published && page
+            ? (isHi && page.titleHi) || page.title
+            : t("Frequently Asked Questions", "अक्सर पूछे जाने वाले सवाल")}
         </h1>
         <p className="text-sm sm:text-base text-muted-foreground">
-          {published && page?.description
-            ? page.description
-            : "Find answers to common questions about joining communities, submitting listings, and site safety."}
+          {published && page
+            ? (isHi && page.descriptionHi) || page.description
+            : t(
+                "Find answers to common questions about joining communities, submitting listings, and site safety.",
+                "ग्रुप से जुड़ने, अपना ग्रुप जोड़ने और सुरक्षा से जुड़े आम सवालों के जवाब पढ़ें।"
+              )}
         </p>
         {published && page && (lastUpdated || page.version) && (
           <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground pt-1">
-            {lastUpdated && <span>Last published: {lastUpdated}</span>}
-            {page.version ? <span>• Version {page.version}</span> : null}
+            {lastUpdated && <span>{t("Last published:", "अंतिम प्रकाशन:")} {lastUpdated}</span>}
+            {page.version ? <span>• {t("Version", "संस्करण")} {page.version}</span> : null}
           </div>
         )}
       </div>
@@ -205,8 +212,8 @@ export default function FAQPage() {
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            aria-label="Search frequently asked questions"
-            placeholder="Search questions or keywords..."
+            aria-label={t("Search frequently asked questions", "सामान्य प्रश्न खोजें")}
+            placeholder={t("Search questions or keywords...", "सवाल या शब्द खोजें...")}
             className="w-full pl-12 pr-4 py-3.5 bg-card border border-border/80 rounded-2xl text-sm focus:ring-2 focus:ring-primary outline-none transition shadow-sm"
           />
         </div>
@@ -224,7 +231,7 @@ export default function FAQPage() {
                     : "bg-card text-muted-foreground border-border hover:text-foreground"
                 }`}
               >
-                {cat === "ALL" ? "All Categories" : cat}
+                {cat === "ALL" ? t("All Categories", "सभी श्रेणियाँ") : cat}
               </button>
             ))}
           </div>
@@ -236,15 +243,18 @@ export default function FAQPage() {
         {isLoading ? (
           <div className="text-center py-12 bg-card border border-border rounded-3xl p-6 flex flex-col items-center gap-2 text-muted-foreground">
             <Loader2 className="w-6 h-6 animate-spin text-primary" />
-            <p className="text-xs font-medium">Loading published FAQs...</p>
+            <p className="text-xs font-medium">{t("Loading published FAQs...", "सवाल लोड हो रहे हैं...")}</p>
           </div>
         ) : authoritativeFaqs.length === 0 ? (
           <div className="text-center py-10 bg-card border border-border rounded-3xl p-6 space-y-4">
             <HelpCircle className="w-10 h-10 text-muted-foreground mx-auto mb-1" />
             <div className="space-y-1.5">
-              <p className="text-sm font-semibold">No FAQs are currently published.</p>
+              <p className="text-sm font-semibold">{t("No FAQs are currently published.", "अभी कोई सवाल प्रकाशित नहीं है।")}</p>
               <p className="text-xs text-muted-foreground max-w-md mx-auto">
-                Published frequently asked questions from the Webmaster CMS will appear here automatically.
+                {t(
+                  "Published frequently asked questions from the Webmaster CMS will appear here automatically.",
+                  "प्रकाशित होने पर सामान्य प्रश्न यहाँ दिखाई देंगे।"
+                )}
               </p>
             </div>
             <div className="flex flex-wrap justify-center gap-2 pt-1">
@@ -252,28 +262,28 @@ export default function FAQPage() {
                 href="/groups"
                 className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
               >
-                Browse Communities
+                {t("Browse Communities", "ग्रुप देखें")}
               </Link>
               {canSubmit && (
                 <Link
                   href="/submit"
                   className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
                 >
-                  Submit a Community
+                  {t("Submit a Community", "अपना ग्रुप जोड़ें")}
                 </Link>
               )}
               <Link
                 href="/help"
                 className="px-4 py-2 rounded-xl bg-muted text-foreground border border-border text-xs font-semibold hover:bg-muted/80 transition"
               >
-                Help Center
+                {t("Help Center", "सहायता केंद्र")}
               </Link>
             </div>
           </div>
         ) : filteredFaqs.length === 0 ? (
           <div className="text-center py-10 bg-card border border-border rounded-3xl p-6">
             <HelpCircle className="w-10 h-10 text-muted-foreground mx-auto mb-2" />
-            <p className="text-sm font-semibold">No questions matched your search query.</p>
+            <p className="text-sm font-semibold">{t("No questions matched your search query.", "आपकी खोज से कोई सवाल नहीं मिला।")}</p>
           </div>
         ) : (
           filteredFaqs.map((faq, idx) => {
@@ -315,22 +325,25 @@ export default function FAQPage() {
 
       {/* Contact Card */}
       <div className="bg-card border border-border/80 rounded-3xl p-6 sm:p-8 text-center space-y-4">
-        <h2 className="text-lg font-bold">Still have questions?</h2>
+        <h2 className="text-lg font-bold">{t("Still have questions?", "अभी भी कोई सवाल है?")}</h2>
         <p className="text-xs sm:text-sm text-muted-foreground max-w-md mx-auto">
-          If you couldn't find the answer to your question, feel free to contact our webmaster support desk.
+          {t(
+            "If you couldn't find the answer to your question, feel free to contact our webmaster support desk.",
+            "अगर आपको अपना जवाब नहीं मिला, तो हमारी सहायता टीम से संपर्क करें।"
+          )}
         </p>
         <div className="flex flex-wrap justify-center gap-3 pt-2">
           <Link
             href="/contact"
             className="px-5 py-2.5 bg-primary text-primary-foreground font-semibold text-xs rounded-xl hover:bg-primary/90 transition flex items-center gap-2"
           >
-            <MessageSquare className="w-4 h-4" /> Contact Webmaster
+            <MessageSquare className="w-4 h-4" /> {t("Contact Webmaster", "संपर्क करें")}
           </Link>
           <Link
             href="/complaint"
             className="px-5 py-2.5 bg-muted text-foreground font-semibold text-xs rounded-xl hover:bg-muted/80 transition flex items-center gap-2 border border-border"
           >
-            Submit Complaint <ArrowRight className="w-4 h-4" />
+            {t("Submit Complaint", "शिकायत दर्ज करें")} <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
       </div>

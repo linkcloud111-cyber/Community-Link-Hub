@@ -17,6 +17,7 @@ import { buildBreadcrumbJsonLd, usePageSEO } from "@/lib/page-meta";
 import CmsBlockRenderer from "@/components/cms/CmsBlockRenderer";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { HELP_AUDIENCE_LABELS, formatIstTimestamp } from "@/lib/cms-schema";
 import type { HelpArticle, HelpArticleAudience } from "@/lib/types";
@@ -56,6 +57,7 @@ export default function HelpPage() {
   const { mode: submissionMode } = useSubmissionMode();
   const { settings } = useSiteSettings();
   const { user, isWebmaster } = useAuth();
+  const { lang: selectedLang, setLang: setSelectedLang } = useLanguage();
   const canSubmit = Boolean(isWebmaster || submissionMode !== "closed");
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("help");
   const [articles, setArticles] = useState<HelpArticle[]>([]);
@@ -64,7 +66,6 @@ export default function HelpPage() {
   const [search, setSearch] = useState("");
   const [selectedCategory, setSelectedCategory] = useState("ALL");
   const [selectedAudience, setSelectedAudience] = useState<"ALL" | HelpArticleAudience>("ALL");
-  const [selectedLang, setSelectedLang] = useState<"en" | "hi">("en");
   const [highlightedId, setHighlightedId] = useState<string | null>(null);
 
   const canonicalBase = resolveActiveCanonicalOrigin({
@@ -140,17 +141,6 @@ export default function HelpPage() {
     if (viewerRole === "member") return ["public", "member"];
     return ["public"];
   }, [viewerRole]);
-
-  const hasBilingualContent = useMemo(
-    () =>
-      articles.some(
-        (a) =>
-          a.language === "hi" ||
-          a.language === "bilingual" ||
-          Boolean(a.titleHi?.trim() || a.contentHi?.trim())
-      ),
-    [articles]
-  );
 
   const articleById = useMemo(() => {
     const map = new Map<string, HelpArticle>();
@@ -250,29 +240,30 @@ export default function HelpPage() {
   const isHindi = selectedLang === "hi";
 
   return (
-    <div className="max-w-5xl mx-auto space-y-8 sm:space-y-10 pb-20 px-1 sm:px-0">
+    <div className={`max-w-5xl mx-auto space-y-8 sm:space-y-10 pb-20 px-1 sm:px-0 ${isHindi ? "lc-devanagari" : ""}`}>
       <div className="text-center space-y-3">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-primary/10 text-primary text-xs font-semibold uppercase tracking-wider">
           {isHindi ? "सहायता केंद्र" : "Help Center"}
         </span>
         <h1 className="text-3xl sm:text-4xl font-extrabold tracking-tight">
           {isHindi
-            ? "हम आपकी कैसे मदद कर सकते हैं?"
+            ? (published && page?.titleHi) || "हम आपकी कैसे मदद कर सकते हैं?"
             : published && page?.title
             ? page.title
             : "How Can We Help You?"}
         </h1>
         <p className="text-sm sm:text-base text-muted-foreground max-w-xl mx-auto">
           {isHindi
-            ? "कम्युनिटी खोजने, ग्रुप सबमिट करने, अकाउंट सेटिंग्स और समस्या रिपोर्ट करने के लिए चरण-दर-चरण गाइड।"
+            ? (published && page?.descriptionHi) ||
+              "कम्युनिटी खोजने, ग्रुप सबमिट करने, अकाउंट सेटिंग्स और समस्या रिपोर्ट करने के लिए चरण-दर-चरण गाइड।"
             : published && page?.description
             ? page.description
             : "Guides, instructions, and assistance for discovering communities, submitting listings, and reporting issues on LinkCloud."}
         </p>
         {published && page && (lastUpdated || page.version) && (
           <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-muted-foreground pt-1">
-            {lastUpdated && <span>Last published: {lastUpdated}</span>}
-            {page.version ? <span>• Version {page.version}</span> : null}
+            {lastUpdated && <span>{isHindi ? "अंतिम प्रकाशन:" : "Last published:"} {lastUpdated}</span>}
+            {page.version ? <span>• {isHindi ? "संस्करण" : "Version"} {page.version}</span> : null}
           </div>
         )}
       </div>
@@ -280,7 +271,14 @@ export default function HelpPage() {
       {/* Published CMS Overview & Walkthrough Blocks */}
       {hasCmsBlocks && page && (
         <div className="bg-card border border-border/80 rounded-3xl p-6 sm:p-8 shadow-sm">
-          <CmsBlockRenderer blocks={page.blocks} />
+          <CmsBlockRenderer
+            blocks={
+              isHindi && Array.isArray(page.blocksHi) && page.blocksHi.length > 0
+                ? page.blocksHi
+                : page.blocks
+            }
+            lang={isHindi ? "hi" : "en"}
+          />
         </div>
       )}
 
@@ -303,39 +301,37 @@ export default function HelpPage() {
             />
           </div>
 
-          {hasBilingualContent && (
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-2xl bg-card border border-border/80 shadow-sm self-start sm:self-stretch shrink-0"
-              role="group"
-              aria-label="Help Center language"
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-2xl bg-card border border-border/80 shadow-sm self-start sm:self-stretch shrink-0"
+            role="group"
+            aria-label={isHindi ? "सहायता केंद्र भाषा" : "Help Center language"}
+          >
+            <Languages className="w-4 h-4 text-muted-foreground ml-2 mr-1" />
+            <button
+              type="button"
+              onClick={() => setSelectedLang("en")}
+              aria-pressed={selectedLang === "en"}
+              className={`px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                selectedLang === "en"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
             >
-              <Languages className="w-4 h-4 text-muted-foreground ml-2 mr-1" />
-              <button
-                type="button"
-                onClick={() => setSelectedLang("en")}
-                aria-pressed={selectedLang === "en"}
-                className={`px-3 py-2 rounded-xl text-xs font-bold transition ${
-                  selectedLang === "en"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                English
-              </button>
-              <button
-                type="button"
-                onClick={() => setSelectedLang("hi")}
-                aria-pressed={selectedLang === "hi"}
-                className={`px-3 py-2 rounded-xl text-xs font-bold transition ${
-                  selectedLang === "hi"
-                    ? "bg-primary text-primary-foreground"
-                    : "text-muted-foreground hover:text-foreground"
-                }`}
-              >
-                हिन्दी
-              </button>
-            </div>
-          )}
+              English
+            </button>
+            <button
+              type="button"
+              onClick={() => setSelectedLang("hi")}
+              aria-pressed={selectedLang === "hi"}
+              className={`px-3 py-2 rounded-xl text-xs font-bold transition cursor-pointer lc-devanagari ${
+                selectedLang === "hi"
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              हिन्दी
+            </button>
+          </div>
         </div>
 
         {permittedAudiences.length > 1 && (

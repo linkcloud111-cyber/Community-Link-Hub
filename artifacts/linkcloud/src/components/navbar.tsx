@@ -30,6 +30,8 @@ import { usePublishedExplorePages } from "@/lib/cms-client";
 import { CMS_PAGE_LABELS } from "@/lib/cms-schema";
 import { formatIndianMobileDisplay } from "@/lib/utils";
 import { ThemeToggleButton } from "@/components/ThemeToggleButton";
+import { LanguageSwitcher } from "@/components/LanguageSwitcher";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { buildResponsiveCloudinaryImageProps } from "@/lib/cloudinary";
 import { shouldShowPublicSubmitCta } from "@/lib/submission-availability";
 
@@ -39,6 +41,7 @@ export default function Navbar() {
   const { pages: explorePages, loading: exploreLoading, error: exploreError } =
     usePublishedExplorePages();
   const { user, isWebmaster, profile } = useAuth();
+  const { t, isHi } = useLanguage();
   const [location, setLocation] = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
@@ -88,20 +91,34 @@ export default function Navbar() {
 
   const cmsNavLinks =
     exploreLoading || exploreError
-      ? [{ href: "/about", label: "About" }]
+      ? [{ href: "/about", label: t("About", "परिचय") }]
       : explorePages
           .filter((p) => p.navVisible === true)
           .map((p) => ({
             href: p.route,
-            label: p.slug === "about" ? "About" : p.title || CMS_PAGE_LABELS[p.slug],
+            label:
+              p.slug === "about"
+                ? t("About", "परिचय")
+                : p.slug === "contact"
+                ? t("Contact", "संपर्क")
+                : p.slug === "faq"
+                ? t("FAQ", "सामान्य प्रश्न")
+                : p.slug === "help"
+                ? t("Help", "सहायता")
+                : p.slug === "complaint"
+                ? t("Complaint", "शिकायत")
+                : p.title || CMS_PAGE_LABELS[p.slug],
           }));
 
+  const hasCmsContactLink = cmsNavLinks.some((l) => l.href === "/contact");
   const navLinks = [
-    { href: "/", label: "Home" },
-    { href: "/groups", label: "Directory" },
-    ...(canSubmitGroup ? [{ href: "/submit", label: "Submit Group" }] : []),
+    { href: "/", label: t("Home", "होम") },
+    { href: "/groups", label: t("Directory", "डायरेक्टरी") },
+    ...(canSubmitGroup ? [{ href: "/submit", label: t("Submit Group", "ग्रुप जोड़ें") }] : []),
     ...cmsNavLinks,
-    ...(settings?.contactFormEnabled !== false ? [{ href: "/contact", label: "Contact" }] : []),
+    ...(settings?.contactFormEnabled !== false && !hasCmsContactLink
+      ? [{ href: "/contact", label: t("Contact", "संपर्क") }]
+      : []),
   ];
 
   const isDashboardRoute =
@@ -122,7 +139,7 @@ export default function Navbar() {
         href="#main-content"
         className="sr-only focus:not-sr-only focus:fixed focus:top-3 focus:left-3 focus:z-[100] focus:px-4 focus:py-2 focus:bg-primary focus:text-primary-foreground focus:rounded-xl focus:shadow-2xl focus:outline-none focus:ring-2 focus:ring-ring font-semibold text-xs transition"
       >
-        Skip to main content
+        {t("Skip to main content", "मुख्य सामग्री पर जाएँ")}
       </a>
       <header className={`relative w-full bg-background ${isDashboardRoute ? "hidden lg:block" : ""}`}>
       <nav
@@ -174,7 +191,8 @@ export default function Navbar() {
             </div>
 
           {/* Right side */}
-          <div className="hidden md:flex items-center gap-3">
+          <div className="hidden md:flex items-center gap-2.5 shrink-0">
+            <LanguageSwitcher compact />
             <ThemeToggleButton />
 
             {user ? (
@@ -182,9 +200,9 @@ export default function Navbar() {
                 {canSubmitGroup && (
                   <Link
                     href="/submit"
-                    className="flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground text-sm font-semibold rounded-xl hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20"
+                    className="flex items-center gap-1.5 px-4 py-2 bg-primary text-primary-foreground text-sm font-semibold rounded-xl hover:bg-primary/90 transition-colors shadow-lg shadow-primary/20 whitespace-nowrap"
                   >
-                    <Plus className="w-4 h-4" /> Submit
+                    <Plus className="w-4 h-4" /> {t("Submit", "जोड़ें")}
                   </Link>
                 )}
 
@@ -445,7 +463,7 @@ export default function Navbar() {
                             onClick={handleSignOut}
                             className="w-full flex items-center gap-2 px-3 py-2 rounded-lg text-sm text-destructive hover:bg-destructive/10 transition-colors"
                           >
-                            <LogOut className="w-4 h-4" /> Sign out
+                            <LogOut className="w-4 h-4" /> {t("Sign out", "लॉग आउट")}
                           </button>
                         </div>
                       </div>
@@ -457,21 +475,26 @@ export default function Navbar() {
               <div className="flex items-center gap-2">
                 <Link
                   href="/login"
-                  className="px-4 py-2 text-sm font-medium text-foreground hover:bg-muted rounded-xl transition-colors"
+                  className="px-4 py-2 text-sm font-medium text-foreground hover:bg-muted rounded-xl transition-colors whitespace-nowrap"
                 >
-                  Log in
+                  {t("Log in", "लॉगिन")}
                 </Link>
               </div>
             )}
           </div>
 
           {/* Mobile buttons */}
-          <div className="md:hidden flex items-center gap-1">
+          <div className="md:hidden flex items-center gap-1 shrink-0">
+            <LanguageSwitcher compact className="mr-0.5" />
             <ThemeToggleButton className="min-h-10 min-w-10 flex items-center justify-center rounded-full text-muted-foreground hover:text-foreground transition-colors" />
             <button
               type="button"
               onClick={() => setMobileMenuOpen(!mobileMenuOpen)}
-              aria-label={mobileMenuOpen ? "Close navigation menu" : "Open navigation menu"}
+              aria-label={
+                mobileMenuOpen
+                  ? t("Close navigation menu", "नेविगेशन मेनू बंद करें")
+                  : t("Open navigation menu", "नेविगेशन मेनू खोलें")
+              }
               aria-expanded={mobileMenuOpen}
               className="min-h-10 min-w-10 flex items-center justify-center rounded-lg text-foreground hover:bg-muted transition-colors cursor-pointer"
             >
@@ -697,24 +720,24 @@ export default function Navbar() {
                     onClick={handleSignOut}
                     className="w-full text-left px-4 py-3 text-sm font-medium text-destructive rounded-xl hover:bg-destructive/10"
                   >
-                    Sign out
+                    {t("Sign out", "लॉग आउट")}
                   </button>
                 </div>
               </>
             ) : (
-              <div className="flex flex-col gap-2 pt-3 mt-3 border-t border-border">
+              <div className={`flex flex-col gap-2 pt-3 mt-3 border-t border-border ${isHi ? "lc-devanagari" : ""}`}>
                 <Link
                   href="/login"
                   className="block text-center px-4 py-3 bg-muted text-foreground font-medium rounded-xl"
                 >
-                  Log in
+                  {t("Log in", "लॉगिन करें")}
                 </Link>
                 {settings?.userRegistrationEnabled !== false && (
                   <Link
                     href="/register"
                     className="block text-center px-4 py-3 bg-primary text-primary-foreground font-medium rounded-xl"
                   >
-                    Sign up
+                    {t("Sign up", "खाता बनाएँ")}
                   </Link>
                 )}
               </div>

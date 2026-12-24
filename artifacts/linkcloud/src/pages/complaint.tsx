@@ -2,6 +2,7 @@ import { useState, useEffect } from "react";
 import { createComplaint } from "@/lib/firestore";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { toast } from "sonner";
 import {
   AlertCircle,
@@ -46,6 +47,7 @@ import {
 export default function ComplaintPage() {
   const { user, profile } = useAuth();
   const { settings } = useSiteSettings();
+  const { isHi, t } = useLanguage();
   const { page: cmsPage, published: cmsPublished } = usePublishedCmsPage("complaint");
   const hasPublishedCms = Boolean(cmsPublished && cmsPage);
   const canonicalBase = resolveActiveCanonicalOrigin({
@@ -53,12 +55,23 @@ export default function ComplaintPage() {
     envOrigin: (typeof import.meta !== "undefined" ? (import.meta as any).env?.VITE_APP_URL : "") || "",
     runtimeOrigin: typeof window !== "undefined" ? window.location.origin : "",
   });
-  const pageTitle = hasPublishedCms && cmsPage?.title ? cmsPage.title : "Submit a Grievance";
-  const pageSubtitle = hasPublishedCms && cmsPage?.subtitle ? cmsPage.subtitle : "Official Grievance Desk";
-  const pageDescription =
-    hasPublishedCms && cmsPage?.description
-      ? cmsPage.description
-      : "Report copyright infringement, unlawful content, unauthorized listings, or community violations under our Public Listing Policies.";
+  const pageTitle = hasPublishedCms
+    ? (isHi && cmsPage?.titleHi) || cmsPage?.title || t("Submit a Grievance", "शिकायत दर्ज करें")
+    : t("Submit a Grievance", "शिकायत दर्ज करें");
+  const pageSubtitle = hasPublishedCms
+    ? (isHi && cmsPage?.subtitleHi) || cmsPage?.subtitle || t("Official Grievance Desk", "शिकायत सहायता डेस्क")
+    : t("Official Grievance Desk", "शिकायत सहायता डेस्क");
+  const pageDescription = hasPublishedCms
+    ? (isHi && cmsPage?.descriptionHi) ||
+      cmsPage?.description ||
+      t(
+        "Report copyright infringement, unlawful content, unauthorized listings, or community violations under our Public Listing Policies.",
+        "कॉपीराइट उल्लंघन, आपत्तिजनक सामग्री, अनधिकृत लिस्टिंग या नीति उल्लंघन की शिकायत यहाँ दर्ज करें।"
+      )
+    : t(
+        "Report copyright infringement, unlawful content, unauthorized listings, or community violations under our Public Listing Policies.",
+        "कॉपीराइट उल्लंघन, आपत्तिजनक सामग्री, अनधिकृत लिस्टिंग या नीति उल्लंघन की शिकायत यहाँ दर्ज करें।"
+      );
   const isNoIndex = settings?.complaintSystemEnabled === false || Boolean(hasPublishedCms && cmsPage?.seo?.noIndex);
   usePageSEO({
     title: hasPublishedCms && cmsPage?.seo?.seoTitle ? cmsPage.seo.seoTitle : pageTitle,
@@ -225,8 +238,8 @@ export default function ComplaintPage() {
   }
 
   return (
-    <div className="max-w-3xl mx-auto space-y-6 pb-20">
-      <PageBreadcrumb items={[{ label: "Grievance Desk" }]} />
+    <div className={`max-w-3xl mx-auto space-y-6 pb-20 ${isHi ? "lc-devanagari" : ""}`}>
+      <PageBreadcrumb items={[{ label: t("Grievance Desk", "शिकायत डेस्क") }]} />
 
       <div className="text-center space-y-3">
         <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-md bg-destructive/10 text-destructive text-xs font-semibold uppercase tracking-wider">
@@ -240,7 +253,15 @@ export default function ComplaintPage() {
 
       {hasPublishedCms && Array.isArray(cmsPage?.blocks) && cmsPage.blocks.length > 0 && (
         <div className="bg-card border border-border/80 rounded-3xl p-6 shadow-sm">
-          <CmsBlockRenderer blocks={cmsPage.blocks} compact />
+          <CmsBlockRenderer
+            blocks={
+              isHi && Array.isArray(cmsPage.blocksHi) && cmsPage.blocksHi.length > 0
+                ? cmsPage.blocksHi
+                : cmsPage.blocks
+            }
+            compact
+            lang={isHi ? "hi" : "en"}
+          />
         </div>
       )}
 

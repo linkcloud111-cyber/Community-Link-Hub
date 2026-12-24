@@ -42,6 +42,7 @@ export interface CmsExplorePageSummary {
   slug: CmsPageSlug;
   route: string;
   title: string;
+  titleHi?: string;
   subtitle?: string;
   description?: string;
   status: "published";

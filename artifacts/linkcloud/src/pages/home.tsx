@@ -13,6 +13,7 @@ import type { Group, FAQItem } from "@/lib/types";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
+import { useLanguage } from "@/contexts/LanguageContext";
 import { useSiteStats } from "@/hooks/useSiteStats";
 import {
   formatCountLabel,
@@ -187,6 +188,7 @@ export default function Home() {
   const { user, isWebmaster } = useAuth();
   const [, setLocation] = useLocation();
   const { activeCategories: categories, categoriesReady, platformsReady } = useTaxonomy();
+  const { t, isHi } = useLanguage();
   const siteStats = useSiteStats();
 
   const initialFeedRef = useRef<ReturnType<typeof resolveInitialHomeFeed> | null>(null);
@@ -345,38 +347,38 @@ export default function Home() {
       items.push({
         key: "groups",
         value: formatIndianNumber(approved),
-        label: "Active Groups",
+        label: t("Active Groups", "सक्रिय ग्रुप"),
       });
     }
     if (siteStats.states > 0) {
       items.push({
         key: "states",
         value: formatIndianNumber(siteStats.states),
-        label: "Indian States & UTs",
+        label: t("Indian States & UTs", "राज्य व केंद्रशासित प्रदेश"),
       });
     }
     if (siteStats.platforms > 0) {
       items.push({
         key: "platforms",
         value: formatIndianNumber(siteStats.platforms),
-        label: "Platforms",
+        label: t("Platforms", "प्लेटफॉर्म"),
       });
     }
     if (joins > 0) {
       items.push({
         key: "joins",
         value: formatIndianNumber(joins),
-        label: "Join Clicks",
+        label: t("Join Clicks", "जॉइन क्लिक"),
       });
     } else if (approved > 0) {
       items.push({
         key: "verified",
         value: formatIndianNumber(approved),
-        label: "Approved Communities",
+        label: t("Approved Communities", "स्वीकृत कम्युनिटी"),
       });
     }
     return items;
-  }, [siteStats.approvedGroups, siteStats.states, siteStats.platforms, siteStats.totalJoins]);
+  }, [siteStats.approvedGroups, siteStats.states, siteStats.platforms, siteStats.totalJoins, t]);
 
   const statsGridColsClass =
     visibleStatItems.length === 1
@@ -440,7 +442,7 @@ export default function Home() {
   }
 
   return (
-    <div className="space-y-14 pb-20">
+    <div className={`space-y-14 pb-20 ${isHi ? "lc-devanagari" : ""}`}>
       {/* Hero Section */}
       {settings?.heroSectionEnabled !== false && (
         <section className="relative pt-10 sm:pt-12 pb-4 flex flex-col items-center text-center">
@@ -500,10 +502,11 @@ export default function Home() {
                       onChange={(e) => setSearch(e.target.value)}
                       onFocus={() => search.trim() && setShowSuggestions(true)}
                       placeholder={
-                        settings?.searchPlaceholder?.trim() ||
-                        "Search communities"
+                        isHi
+                          ? "ग्रुप, शहर या विषय खोजें..."
+                          : settings?.searchPlaceholder?.trim() || "Search communities"
                       }
-                      aria-label="Search communities"
+                      aria-label={t("Search communities", "कम्युनिटी खोजें")}
                       className="w-full h-12 pl-12 pr-10 bg-card border border-border rounded-xl text-sm sm:text-base text-foreground placeholder:text-muted-foreground shadow-sm focus:outline-none focus:ring-2 focus:ring-ring transition-colors"
                     />
                     {search && (
@@ -513,7 +516,7 @@ export default function Home() {
                           setSearch("");
                           setShowSuggestions(false);
                         }}
-                        aria-label="Clear search"
+                        aria-label={t("Clear search", "खोज साफ़ करें")}
                         className="absolute right-2 top-1/2 -translate-y-1/2 h-9 w-9 rounded-lg inline-flex items-center justify-center text-muted-foreground hover:text-foreground hover:bg-muted cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <X className="w-4 h-4" />
@@ -526,7 +529,7 @@ export default function Home() {
                         className="absolute top-full left-0 right-0 mt-2 bg-card border border-border rounded-xl shadow-lg overflow-hidden text-left z-50 divide-y divide-border transition-opacity duration-150"
                       >
                         <div className="px-4 py-2 text-xs font-semibold text-muted-foreground uppercase tracking-wider bg-muted/40">
-                          Top Live Matches
+                          {t("Top Live Matches", "सबसे अच्छे परिणाम")}
                         </div>
                         {suggestions.map((g) => (
                           <Link
@@ -557,7 +560,7 @@ export default function Home() {
                               </p>
                             </div>
                             <span className="text-xs font-semibold px-2.5 py-1 rounded-md bg-muted text-muted-foreground group-hover:bg-primary/10 group-hover:text-primary shrink-0">
-                              Join
+                              {t("Join", "जुड़ें")}
                             </span>
                           </Link>
                         ))}
@@ -569,7 +572,11 @@ export default function Home() {
                     type="submit"
                     className="w-full h-12 px-6 bg-primary text-primary-foreground font-semibold rounded-xl text-sm shadow-sm hover:bg-primary/90 transition-colors flex items-center justify-center gap-2 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span>{settings?.heroButtonText || "Explore Groups"}</span>
+                    <span>
+                      {isHi
+                        ? "सभी ग्रुप देखें"
+                        : settings?.heroButtonText || "Explore Groups"}
+                    </span>
                     <ChevronRight className="w-4 h-4" />
                   </button>
                 </form>
