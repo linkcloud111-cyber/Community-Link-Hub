@@ -583,6 +583,14 @@ export interface FAQItem {
   question: string;
   answer: string;
   category: string;
+  /** Optional additive English copy (backward-compatible with legacy single-language records) */
+  questionEn?: string;
+  answerEn?: string;
+  categoryEn?: string;
+  /** Optional additive Hindi (Devanagari) copy (backward-compatible with legacy single-language records) */
+  questionHi?: string;
+  answerHi?: string;
+  categoryHi?: string;
   enabled: boolean;
   sortOrder: number;
   status?: "draft" | "published";
@@ -607,6 +615,7 @@ export interface HelpArticle {
   troubleshooting?: string[];
   titleHi?: string;
   summaryHi?: string;
+  categoryHi?: string;
   contentHi?: string;
   stepsHi?: string[];
   troubleshootingHi?: string[];
@@ -879,6 +888,9 @@ export interface CmsPageSeo {
   seoTitle: string;
   seoDescription: string;
   seoKeywords: string;
+  seoTitleHi?: string;
+  seoDescriptionHi?: string;
+  seoKeywordsHi?: string;
   canonicalUrl?: string;
   ogTitle?: string;
   ogDescription?: string;

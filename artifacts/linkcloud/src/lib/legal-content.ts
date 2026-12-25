@@ -774,6 +774,9 @@ export interface LegalPageLiveHealthReport {
   hasPlaceholderOrLegacyContact: boolean;
   publicOutputCleanAfterSanitizer: boolean;
   residualPhrasesAfterSanitizer: string[];
+  missingEnFields?: string[];
+  missingHiFields?: string[];
+  hasTranslationGaps?: boolean;
 }
 
 function collectAllDocText(doc?: Partial<CmsPageDocument> | null): string {
@@ -825,6 +828,29 @@ export function computeLegalPageLiveHealth(
   const hasHindiCopy = Boolean(activeDoc && Array.isArray(activeDoc.blocksHi) && activeDoc.blocksHi.length > 0);
   const hindiCompleteMatch = hasHindiCopy && activeHiToc.length >= activeEnToc.length && activeEnToc.length > 0;
 
+  const missingEnFields: string[] = [];
+  const missingHiFields: string[] = [];
+  if (activeDoc) {
+    if (!String(activeDoc.title || "").trim()) missingEnFields.push("title");
+    if (!String(activeDoc.description || "").trim()) missingEnFields.push("description");
+    if (!String(activeDoc.titleHi || "").trim()) missingHiFields.push("titleHi");
+    if (!String(activeDoc.descriptionHi || "").trim()) missingHiFields.push("descriptionHi");
+    if (String(activeDoc.subtitle || "").trim() && !String(activeDoc.subtitleHi || "").trim()) {
+      missingHiFields.push("subtitleHi");
+    }
+    if (activeEnToc.length > 0 && activeHiToc.length < activeEnToc.length) {
+      missingHiFields.push("blocksHi.headings");
+    } else if ((activeDoc.blocks || []).length > 0 && (activeDoc.blocksHi || []).length === 0) {
+      missingHiFields.push("blocksHi");
+    }
+    if (String(activeDoc.seo?.seoTitle || "").trim() && !String(activeDoc.seo?.seoTitleHi || "").trim()) {
+      missingHiFields.push("seo.seoTitleHi");
+    }
+    if (String(activeDoc.seo?.seoDescription || "").trim() && !String(activeDoc.seo?.seoDescriptionHi || "").trim()) {
+      missingHiFields.push("seo.seoDescriptionHi");
+    }
+  }
+
   const missingOwnerFacts = listMissingOwnerFactTokens(activeDoc, ownerFacts);
 
   let residualPhrasesAfterSanitizer: string[] = [];
@@ -862,5 +888,8 @@ export function computeLegalPageLiveHealth(
     hasPlaceholderOrLegacyContact,
     publicOutputCleanAfterSanitizer: residualPhrasesAfterSanitizer.length === 0,
     residualPhrasesAfterSanitizer,
+    missingEnFields,
+    missingHiFields,
+    hasTranslationGaps: missingEnFields.length > 0 || missingHiFields.length > 0,
   };
 }

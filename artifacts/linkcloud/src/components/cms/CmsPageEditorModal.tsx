@@ -325,9 +325,13 @@ export default function CmsPageEditorModal({
         canonicalUrl: prev.seo?.canonicalUrl || tpl.seo.canonicalUrl,
         ogImage: prev.seo?.ogImage,
       },
-      // Safety: always require explicit owner review & never set fake effective date
-      reviewStatus: "owner_review_required",
-      effectiveDate: null,
+      // Safety: legal pages always require explicit owner review & never set fake effective date
+      ...(prev.isLegalPage
+        ? {
+            reviewStatus: "owner_review_required" as const,
+            effectiveDate: null,
+          }
+        : {}),
     }));
     setConfirmAction(null);
     setSubTab("content");
@@ -693,15 +697,13 @@ export default function CmsPageEditorModal({
                   </button>
                 </div>
 
-                {form.isLegalPage && (
-                  <button
-                    type="button"
-                    onClick={() => setConfirmAction({ type: "load_clean_template" })}
-                    className="px-3 min-h-[40px] rounded-xl bg-primary/10 text-primary hover:bg-primary/20 border border-primary/25 text-xs font-semibold transition"
-                  >
-                    Load Clean EN/HI Template
-                  </button>
-                )}
+                <button
+                  type="button"
+                  onClick={() => setConfirmAction({ type: "load_clean_template" })}
+                  className="px-3 min-h-[40px] rounded-xl bg-primary/10 text-primary hover:bg-primary/20 border border-primary/25 text-xs font-semibold transition"
+                >
+                  Load Clean EN/HI Template
+                </button>
               </div>
 
               {/* Basic Information: ONLY Page Title & Short Description */}
@@ -1358,7 +1360,7 @@ export default function CmsPageEditorModal({
                     </div>
                     <div className="md:col-span-2">
                       <label className="text-xs font-medium text-muted-foreground block mb-1">
-                        SEO Keywords
+                        SEO Keywords (English)
                       </label>
                       <input
                         value={form.seo.seoKeywords || ""}
@@ -1371,6 +1373,75 @@ export default function CmsPageEditorModal({
                         maxLength={400}
                         className={proseInputClass}
                       />
+                    </div>
+                    <div className="md:col-span-2 pt-3 mt-1 border-t border-border/60">
+                      <p className="text-[11px] font-semibold text-foreground mb-3">
+                        Hindi SEO Metadata (Optional — shown when visitor selects Hindi)
+                      </p>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 lc-devanagari">
+                        <div className="md:col-span-2">
+                          <div className="flex justify-between mb-1">
+                            <label className="text-xs font-medium text-muted-foreground">
+                              SEO Title (Hindi)
+                            </label>
+                            <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                              {(form.seo.seoTitleHi || "").length}/160
+                            </span>
+                          </div>
+                          <input
+                            value={form.seo.seoTitleHi || ""}
+                            onChange={(e) =>
+                              commitForm((prev) => ({
+                                ...prev,
+                                seo: { ...prev.seo, seoTitleHi: e.target.value },
+                              }))
+                            }
+                            maxLength={160}
+                            placeholder="Enter Hindi SEO title..."
+                            className={proseInputClass}
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <div className="flex justify-between mb-1">
+                            <label className="text-xs font-medium text-muted-foreground">
+                              SEO Description (Hindi)
+                            </label>
+                            <span className="text-[11px] font-mono text-muted-foreground tabular-nums">
+                              {(form.seo.seoDescriptionHi || "").length}/320
+                            </span>
+                          </div>
+                          <textarea
+                            value={form.seo.seoDescriptionHi || ""}
+                            onChange={(e) =>
+                              commitForm((prev) => ({
+                                ...prev,
+                                seo: { ...prev.seo, seoDescriptionHi: e.target.value },
+                              }))
+                            }
+                            maxLength={320}
+                            rows={2}
+                            placeholder="Enter Hindi SEO description..."
+                            className={proseInputClass}
+                          />
+                        </div>
+                        <div className="md:col-span-2">
+                          <label className="text-xs font-medium text-muted-foreground block mb-1">
+                            SEO Keywords (Hindi)
+                          </label>
+                          <input
+                            value={form.seo.seoKeywordsHi || ""}
+                            onChange={(e) =>
+                              commitForm((prev) => ({
+                                ...prev,
+                                seo: { ...prev.seo, seoKeywordsHi: e.target.value },
+                              }))
+                            }
+                            maxLength={400}
+                            placeholder="Enter Hindi SEO keywords (comma-separated)..."
+                            className={proseInputClass}
+                          />
+                        </div>
+                      </div>
                     </div>
                     <div>
                       <label className="text-xs font-medium text-muted-foreground block mb-1">
@@ -1791,7 +1862,11 @@ export default function CmsPageEditorModal({
         open={confirmAction?.type === "load_clean_template"}
         onOpenChange={(o) => !o && setConfirmAction(null)}
         title="Load Clean EN/HI Template into Draft?"
-        description="Only the current editor draft will be replaced. Your live published page and revision history remain untouched. Review status will reset to 'Owner Review Required'."
+        description={
+          form.isLegalPage
+            ? "Only the current editor draft will be replaced. Your live published page and revision history remain untouched. Review status will reset to 'Owner Review Required'."
+            : "Only the current editor draft will be replaced. Your live published page and revision history remain untouched until you review and save or publish."
+        }
         confirmText="Load Template"
         cancelText="Cancel"
         variant="warning"

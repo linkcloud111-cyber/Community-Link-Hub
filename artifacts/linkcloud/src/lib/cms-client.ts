@@ -431,6 +431,31 @@ export async function adminRestoreMissingDefaultFaqs(user: User | null) {
   return parseApiJson(res);
 }
 
+export async function adminFillMissingFaqTranslations(
+  user: User | null,
+  dryRun = true
+): Promise<{
+  success: boolean;
+  dryRun: boolean;
+  totalScanned: number;
+  eligibleCount: number;
+  eligibleIds: string[];
+  updatedCount: number;
+  updatedIds: string[];
+  alreadyCompleteIds: string[];
+  skippedEditedIds: string[];
+  skippedCustomIds: string[];
+  message: string;
+}> {
+  const headers = await authHeaders(user);
+  const res = await fetch("/api/admin/faqs", {
+    method: "POST",
+    headers,
+    body: JSON.stringify({ action: "fill-missing-translations", dryRun }),
+  });
+  return parseApiJson(res);
+}
+
 export async function adminListHelpArticles(user: User | null): Promise<HelpArticle[]> {
   const headers = await authHeaders(user);
   const res = await fetch("/api/admin/help-articles", { headers });

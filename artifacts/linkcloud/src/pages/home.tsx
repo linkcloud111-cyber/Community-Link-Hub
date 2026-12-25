@@ -54,6 +54,7 @@ import { buildHomePageJsonLd, usePageSEO } from "@/lib/page-meta";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { rankActiveCategoriesByGroupCount, slugifySeoSegment } from "@/lib/seo-builder";
 import { getSubmissionNavTarget } from "@/lib/submission-availability";
+import { getLocalizedFaqContent } from "@/lib/i18n-coverage";
 
 
 interface StoredHomeFeed {
@@ -188,7 +189,7 @@ export default function Home() {
   const { user, isWebmaster } = useAuth();
   const [, setLocation] = useLocation();
   const { activeCategories: categories, categoriesReady, platformsReady } = useTaxonomy();
-  const { t, isHi } = useLanguage();
+  const { lang, t, isHi } = useLanguage();
   const siteStats = useSiteStats();
 
   const initialFeedRef = useRef<ReturnType<typeof resolveInitialHomeFeed> | null>(null);
@@ -221,9 +222,11 @@ export default function Home() {
     const publishedFaqs =
       settings?.faqSectionEnabled === false
         ? []
-        : faqs.filter((f) => f.enabled !== false && f.status !== "draft");
+        : faqs
+            .filter((f) => f.enabled !== false && f.status !== "draft")
+            .map((f) => getLocalizedFaqContent(f, lang));
     return buildHomePageJsonLd(canonicalBase, publishedFaqs);
-  }, [canonicalBase, settings?.faqSectionEnabled, faqs]);
+  }, [canonicalBase, settings?.faqSectionEnabled, faqs, lang]);
 
   usePageSEO({
     title: "Discover & Join Public Communities",
@@ -894,18 +897,23 @@ export default function Home() {
 
       {/* Dynamic FAQ Accordion */}
       {settings?.faqSectionEnabled !== false && faqs.length > 0 && (
-        <section className="max-w-3xl mx-auto space-y-6">
+        <section className={`max-w-3xl mx-auto space-y-6 ${isHi ? "lc-devanagari" : ""}`}>
           <div className="text-center space-y-2">
             <h2 className="text-2xl font-bold tracking-tight flex items-center justify-center gap-2 text-foreground">
-              <HelpCircle className="w-6 h-6 text-primary" /> Frequently Asked Questions
+              <HelpCircle className="w-6 h-6 text-primary" />{" "}
+              {t("Frequently Asked Questions", "अक्सर पूछे जाने वाले सवाल")}
             </h2>
             <p className="text-xs text-muted-foreground">
-              Everything you need to know about {settings?.siteName || "LinkCloud"}
+              {t(
+                `Everything you need to know about ${settings?.siteName || "LinkCloud"}`,
+                `${settings?.siteName || "LinkCloud"} के बारे में जरूरी जानकारी`
+              )}
             </p>
           </div>
 
           <div className="space-y-3">
             {faqs.filter((f) => f.enabled !== false && f.status !== "draft").map((faq, idx) => {
+              const loc = getLocalizedFaqContent(faq, lang);
               const isOpen = faqOpen === idx;
               const panelId = `faq-panel-${faq.id || idx}`;
               const triggerId = `faq-trigger-${faq.id || idx}`;
@@ -922,7 +930,7 @@ export default function Home() {
                     onClick={() => setFaqOpen(isOpen ? null : idx)}
                     className="w-full min-h-[48px] p-4 text-left font-semibold text-sm flex items-center justify-between gap-4 text-foreground hover:text-primary transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    <span>{faq.question}</span>
+                    <span>{loc.question}</span>
                     <ChevronDown className={`w-4 h-4 shrink-0 transition-transform duration-200 text-muted-foreground ${isOpen ? "rotate-180 text-primary" : ""}`} />
                   </button>
                   {isOpen && (
@@ -932,7 +940,7 @@ export default function Home() {
                       aria-labelledby={triggerId}
                       className="px-4 pb-4 pt-2 text-xs text-muted-foreground leading-relaxed border-t border-border"
                     >
-                      {faq.answer}
+                      {loc.answer}
                     </div>
                   )}
                 </div>

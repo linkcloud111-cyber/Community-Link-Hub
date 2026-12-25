@@ -324,9 +324,7 @@ const ProtectedRoute = ({
           setLocation('/login');
         }
       } else if (webmasterOnly && !isWebmaster) {
-        if (profile) {
-          setLocation('/login');
-        }
+        setLocation('/login');
       } else if (!webmasterOnly && !allowBoth && isWebmaster) {
         setLocation('/webmaster/dashboard');
       } else if (!isEmailVerified && !isWebmaster) {

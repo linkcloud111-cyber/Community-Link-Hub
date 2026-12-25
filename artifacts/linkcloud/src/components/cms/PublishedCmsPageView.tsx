@@ -177,23 +177,6 @@ export default function PublishedCmsPageView({
         ])
       : undefined;
 
-  usePageSEO({
-    title: published && page ? page.seo?.seoTitle || page.title : defaultTitle,
-    subtitle: published && page ? page.subtitle || defaultSubtitle : defaultSubtitle,
-    description:
-      published && page
-        ? page.seo?.seoDescription || page.description || defaultDescription
-        : defaultDescription,
-    keywords: published && page ? page.seo?.seoKeywords : undefined,
-    canonicalPath,
-    canonicalUrl: published && page ? page.seo?.canonicalUrl : undefined,
-    ogTitle: published && page ? page.seo?.ogTitle : undefined,
-    ogDescription: published && page ? page.seo?.ogDescription : undefined,
-    ogImage: published && page ? page.seo?.ogImage : undefined,
-    noIndex: isNoIndex,
-    jsonLd: breadcrumbJsonLd,
-  });
-
   const hasHindi = Boolean(page && Array.isArray(page.blocksHi) && page.blocksHi.length > 0);
   const isHi = lang === "hi" && hasHindi;
   const missingHindiFallback = lang === "hi" && !hasHindi;
@@ -207,6 +190,37 @@ export default function PublishedCmsPageView({
     page && isHi && page.subtitleHi !== undefined ? page.subtitleHi : page?.subtitle || "";
   const activeDescription =
     page && isHi && page.descriptionHi ? page.descriptionHi : page?.description || "";
+
+  usePageSEO({
+    title:
+      published && page
+        ? isHi
+          ? page.seo?.seoTitleHi || page.titleHi || page.seo?.seoTitle || page.title
+          : page.seo?.seoTitle || page.title
+        : defaultTitle,
+    subtitle: published && page ? activeSubtitle || defaultSubtitle : defaultSubtitle,
+    description:
+      published && page
+        ? isHi
+          ? page.seo?.seoDescriptionHi ||
+            page.descriptionHi ||
+            page.seo?.seoDescription ||
+            page.description ||
+            defaultDescription
+          : page.seo?.seoDescription || page.description || defaultDescription
+        : defaultDescription,
+    keywords:
+      published && page
+        ? (isHi && page.seo?.seoKeywordsHi) || page.seo?.seoKeywords
+        : undefined,
+    canonicalPath,
+    canonicalUrl: published && page ? page.seo?.canonicalUrl : undefined,
+    ogTitle: published && page ? page.seo?.ogTitle : undefined,
+    ogDescription: published && page ? page.seo?.ogDescription : undefined,
+    ogImage: published && page ? page.seo?.ogImage : undefined,
+    noIndex: isNoIndex,
+    jsonLd: breadcrumbJsonLd,
+  });
 
   const { tocItems } = useMemo(() => buildCmsBlockAnchorsAndToc(activeBlocks), [activeBlocks]);
   const keyPoints = useMemo(

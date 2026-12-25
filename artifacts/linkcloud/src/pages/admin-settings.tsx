@@ -20,6 +20,7 @@ import {
   adminDeleteFaq,
   adminDeleteHelpArticle,
   adminFetchCmsOverview,
+  adminFillMissingFaqTranslations,
   adminListFaqs,
   adminListHelpArticles,
   adminRestoreMissingDefaultFaqs,
@@ -53,6 +54,15 @@ import type {
   CmsPageSlug,
 } from "@/lib/types";
 import { HELP_AUDIENCE_LABELS, formatIstTimestamp } from "@/lib/cms-schema";
+import {
+  FAQ_CATEGORY_MAP_EN_TO_HI,
+  getFaqTranslationCoverage,
+  getHelpArticleTranslationCoverage,
+  HELP_CATEGORY_LABELS_HI,
+  matchesCoverageFilter,
+  resolveFaqTranslations,
+  type TranslationCoverageFilter,
+} from "@/lib/i18n-coverage";
 import { clearSiteSettingsCache } from "@/lib/page-meta";
 import { TurnstileCheckPanel } from "@/components/admin/TurnstileCheckPanel";
 import {
@@ -511,12 +521,24 @@ export default function AdminSettings() {
   const [faqSearch, setFaqSearch] = useState("");
   const [faqCategoryFilter, setFaqCategoryFilter] = useState("ALL");
   const [faqStatusFilter, setFaqStatusFilter] = useState<"ALL" | "published" | "draft" | "disabled">("ALL");
+  const [faqCoverageFilter, setFaqCoverageFilter] = useState<TranslationCoverageFilter>("all");
+  const [faqFillLoading, setFaqFillLoading] = useState(false);
+  const [faqFillPlan, setFaqFillPlan] = useState<{
+    totalScanned: number;
+    eligibleCount: number;
+    eligibleIds: string[];
+    alreadyCompleteIds: string[];
+    skippedEditedIds: string[];
+    skippedCustomIds: string[];
+    message: string;
+  } | null>(null);
   const [helpArticles, setHelpArticles] = useState<HelpArticle[]>([]);
   const [articleSaving, setArticleSaving] = useState(false);
   const [helpSearch, setHelpSearch] = useState("");
   const [helpCategoryFilter, setHelpCategoryFilter] = useState("ALL");
   const [helpAudienceFilter, setHelpAudienceFilter] = useState<"ALL" | HelpArticleAudience>("ALL");
   const [helpStatusFilter, setHelpStatusFilter] = useState<"ALL" | "published" | "draft" | "disabled" | "outdated">("ALL");
+  const [helpCoverageFilter, setHelpCoverageFilter] = useState<TranslationCoverageFilter>("all");
   const [helpRestoreOpen, setHelpRestoreOpen] = useState(false);
   const [helpRestoring, setHelpRestoring] = useState(false);
   const [selectedHelpArticleIds, setSelectedHelpArticleIds] = useState<string[]>([]);
@@ -706,10 +728,17 @@ export default function AdminSettings() {
   const [faqModalOpen, setFaqModalOpen] = useState(false);
   const [editingFaq, setEditingFaq] = useState<FAQItem | null>(null);
   const [faqPreviewMode, setFaqPreviewMode] = useState(false);
+  const [faqEditLang, setFaqEditLang] = useState<"en" | "hi">("en");
   const [faqForm, setFaqForm] = useState<{
     question: string;
     answer: string;
     category: string;
+    questionEn: string;
+    answerEn: string;
+    categoryEn: string;
+    questionHi: string;
+    answerHi: string;
+    categoryHi: string;
     sortOrder: number;
     enabled: boolean;
     status: "draft" | "published";
@@ -717,6 +746,12 @@ export default function AdminSettings() {
     question: "",
     answer: "",
     category: "General",
+    questionEn: "",
+    answerEn: "",
+    categoryEn: "General",
+    questionHi: "",
+    answerHi: "",
+    categoryHi: FAQ_CATEGORY_MAP_EN_TO_HI.General,
     sortOrder: 1,
     enabled: true,
     status: "draft",
@@ -734,6 +769,7 @@ export default function AdminSettings() {
     title: string;
     summary: string;
     category: string;
+    categoryHi: string;
     content: string;
     steps: string[];
     troubleshooting: string[];
@@ -755,6 +791,7 @@ export default function AdminSettings() {
     title: "",
     summary: "",
     category: "General",
+    categoryHi: HELP_CATEGORY_LABELS_HI.General,
     content: "",
     steps: [],
     troubleshooting: [],
@@ -960,10 +997,23 @@ export default function AdminSettings() {
   };
 
   // Filtered FAQ & Help Article views (never mutate underlying order arrays)
+  const faqCoverageStats = useMemo(() => {
+    let missingHi = 0;
+    let missingEn = 0;
+    for (const f of faqs) {
+      const cov = getFaqTranslationCoverage(f);
+      if (!cov.hasHi || cov.missingHiFields.length > 0) missingHi++;
+      if (!cov.hasEn || cov.missingEnFields.length > 0) missingEn++;
+    }
+    return { missingHi, missingEn };
+  }, [faqs]);
+
   const faqCategories = useMemo(() => {
     const set = new Set<string>();
     faqs.forEach((f) => {
-      if (f.category?.trim()) set.add(f.category.trim());
+      const both = resolveFaqTranslations(f);
+      const cat = both.en.category || (f.category || "").trim();
+      if (cat) set.add(cat);
     });
     return ["ALL", ...Array.from(set).sort()];
   }, [faqs]);
@@ -971,20 +1021,52 @@ export default function AdminSettings() {
   const filteredFaqs = useMemo(() => {
     const q = faqSearch.trim().toLowerCase();
     return faqs.filter((f) => {
-      if (faqCategoryFilter !== "ALL" && (f.category || "").trim() !== faqCategoryFilter) return false;
+      const both = resolveFaqTranslations(f);
+      const catMatches =
+        faqCategoryFilter === "ALL" ||
+        both.en.category === faqCategoryFilter ||
+        (f.category || "").trim() === faqCategoryFilter;
+      if (!catMatches) return false;
       if (faqStatusFilter === "published" && f.status === "draft") return false;
       if (faqStatusFilter === "draft" && f.status !== "draft") return false;
       if (faqStatusFilter === "disabled" && f.enabled !== false) return false;
+      if (faqCoverageFilter !== "all") {
+        if (!matchesCoverageFilter(getFaqTranslationCoverage(f), faqCoverageFilter)) return false;
+      }
       if (!q) return true;
-      return (
-        f.question.toLowerCase().includes(q) ||
-        f.answer.toLowerCase().includes(q) ||
-        (f.category || "").toLowerCase().includes(q)
-      );
+      return [
+        f.question,
+        f.answer,
+        f.category,
+        both.en.question,
+        both.en.answer,
+        both.en.category,
+        both.hi.question,
+        both.hi.answer,
+        both.hi.category,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
     });
-  }, [faqs, faqSearch, faqCategoryFilter, faqStatusFilter]);
+  }, [faqs, faqSearch, faqCategoryFilter, faqStatusFilter, faqCoverageFilter]);
   const faqFiltersActive =
-    faqSearch.trim() !== "" || faqCategoryFilter !== "ALL" || faqStatusFilter !== "ALL";
+    faqSearch.trim() !== "" ||
+    faqCategoryFilter !== "ALL" ||
+    faqStatusFilter !== "ALL" ||
+    faqCoverageFilter !== "all";
+
+  const helpCoverageStats = useMemo(() => {
+    let missingHi = 0;
+    let missingEn = 0;
+    for (const a of helpArticles) {
+      const cov = getHelpArticleTranslationCoverage(a);
+      if (!cov.hasHi || cov.missingHiFields.length > 0) missingHi++;
+      if (!cov.hasEn || cov.missingEnFields.length > 0) missingEn++;
+    }
+    return { missingHi, missingEn };
+  }, [helpArticles]);
 
   const helpCategories = useMemo(() => {
     const set = new Set<string>();
@@ -1005,6 +1087,10 @@ export default function AdminSettings() {
       if (helpStatusFilter === "draft" && a.status !== "draft") return false;
       if (helpStatusFilter === "disabled" && a.enabled !== false) return false;
       if (helpStatusFilter === "outdated" && !a.outdatedFlag) return false;
+      if (helpCoverageFilter !== "all") {
+        if (!matchesCoverageFilter(getHelpArticleTranslationCoverage(a), helpCoverageFilter))
+          return false;
+      }
       if (!q) return true;
       return (
         a.id.toLowerCase().includes(q) ||
@@ -1012,27 +1098,100 @@ export default function AdminSettings() {
         (a.titleHi || "").toLowerCase().includes(q) ||
         (a.summary || "").toLowerCase().includes(q) ||
         (a.summaryHi || "").toLowerCase().includes(q) ||
-        (a.category || "").toLowerCase().includes(q)
+        (a.category || "").toLowerCase().includes(q) ||
+        (a.categoryHi || "").toLowerCase().includes(q)
       );
     });
-  }, [helpArticles, helpSearch, helpCategoryFilter, helpAudienceFilter, helpStatusFilter]);
+  }, [
+    helpArticles,
+    helpSearch,
+    helpCategoryFilter,
+    helpAudienceFilter,
+    helpStatusFilter,
+    helpCoverageFilter,
+  ]);
   const helpFiltersActive =
     helpSearch.trim() !== "" ||
     helpCategoryFilter !== "ALL" ||
     helpAudienceFilter !== "ALL" ||
-    helpStatusFilter !== "ALL";
+    helpStatusFilter !== "ALL" ||
+    helpCoverageFilter !== "all";
+
+  const handlePreviewFillFaqTranslations = async () => {
+    setFaqFillLoading(true);
+    try {
+      const res = await adminFillMissingFaqTranslations(user, true);
+      setFaqFillPlan({
+        totalScanned: res.totalScanned,
+        eligibleCount: res.eligibleCount,
+        eligibleIds: res.eligibleIds || [],
+        alreadyCompleteIds: res.alreadyCompleteIds || [],
+        skippedEditedIds: res.skippedEditedIds || [],
+        skippedCustomIds: res.skippedCustomIds || [],
+        message: res.message,
+      });
+      toast.info(res.message || "Dry-run preview ready. No FAQ records changed.");
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to run FAQ translation dry run");
+    } finally {
+      setFaqFillLoading(false);
+    }
+  };
+
+  const handleApplyFillFaqTranslations = async () => {
+    setFaqFillLoading(true);
+    try {
+      const res = await adminFillMissingFaqTranslations(user, false);
+      setFaqFillPlan(null);
+      toast.success(
+        res.message || `Updated ${res.updatedCount} unedited default FAQ item(s).`
+      );
+      await refreshCmsAndContent();
+    } catch (err: any) {
+      toast.error(err?.message || "Failed to fill missing FAQ translations");
+    } finally {
+      setFaqFillLoading(false);
+    }
+  };
 
   // FAQ Handlers (Server-Authorized, Duplicate-Checked)
   const handleSaveFaq = async (e: React.FormEvent) => {
     e.preventDefault();
     if (faqSaving) return;
+    const qEn = faqForm.questionEn.trim();
+    const aEn = faqForm.answerEn.trim();
+    const cEn = faqForm.categoryEn.trim() || "General";
+    const qHi = faqForm.questionHi.trim();
+    const aHi = faqForm.answerHi.trim();
+    const cHi = faqForm.categoryHi.trim() || FAQ_CATEGORY_MAP_EN_TO_HI[cEn] || FAQ_CATEGORY_MAP_EN_TO_HI.General;
+    const primaryQ = qEn || qHi || faqForm.question.trim();
+    const primaryA = aEn || aHi || faqForm.answer.trim();
+    const primaryC = cEn || cHi || faqForm.category.trim() || "General";
+    if (!primaryQ || !primaryA) {
+      toast.error("Enter at least one complete English or Hindi question and answer.");
+      return;
+    }
+    const payload = {
+      question: primaryQ,
+      answer: primaryA,
+      category: primaryC,
+      questionEn: qEn || undefined,
+      answerEn: aEn || undefined,
+      categoryEn: cEn || undefined,
+      questionHi: qHi || undefined,
+      answerHi: aHi || undefined,
+      categoryHi: cHi || undefined,
+      sortOrder: faqForm.sortOrder,
+      enabled: faqForm.enabled,
+      status: faqForm.status,
+    };
     setFaqSaving(true);
     try {
       if (editingFaq) {
-        await adminUpdateFaq(user, { id: editingFaq.id, ...faqForm });
+        await adminUpdateFaq(user, { id: editingFaq.id, ...payload });
         toast.success("FAQ item updated");
       } else {
-        await adminCreateFaq(user, faqForm);
+        await adminCreateFaq(user, payload);
         toast.success(
           faqForm.status === "draft"
             ? "New FAQ saved as Draft"
@@ -1042,10 +1201,17 @@ export default function AdminSettings() {
       setFaqModalOpen(false);
       setEditingFaq(null);
       setFaqPreviewMode(false);
+      setFaqEditLang("en");
       setFaqForm({
         question: "",
         answer: "",
         category: "General",
+        questionEn: "",
+        answerEn: "",
+        categoryEn: "General",
+        questionHi: "",
+        answerHi: "",
+        categoryHi: FAQ_CATEGORY_MAP_EN_TO_HI.General,
         sortOrder: faqs.length + 1,
         enabled: true,
         status: "draft",
@@ -1179,6 +1345,7 @@ export default function AdminSettings() {
       title: "",
       summary: "",
       category: "General",
+      categoryHi: HELP_CATEGORY_LABELS_HI.General,
       content: "",
       steps: [],
       troubleshooting: [],
@@ -1204,6 +1371,7 @@ export default function AdminSettings() {
     title: art.title,
     summary: art.summary || "",
     category: art.category || "General",
+    categoryHi: art.categoryHi || "",
     content: art.content,
     steps: Array.isArray(art.steps) ? art.steps : [],
     troubleshooting: Array.isArray(art.troubleshooting) ? art.troubleshooting : [],
@@ -5694,6 +5862,16 @@ export default function AdminSettings() {
                         <AdminActionButton
                           variant="secondary"
                           size="card"
+                          icon={Sparkles}
+                          loading={faqFillLoading}
+                          disabled={faqRestoring || faqs.length === 0}
+                          onClick={handlePreviewFillFaqTranslations}
+                        >
+                          Fill Missing Translations
+                        </AdminActionButton>
+                        <AdminActionButton
+                          variant="secondary"
+                          size="card"
                           icon={RotateCcw}
                           disabled={faqRestoring}
                           onClick={() => setFaqRestoreOpen(true)}
@@ -5707,10 +5885,17 @@ export default function AdminSettings() {
                           onClick={() => {
                             setEditingFaq(null);
                             setFaqPreviewMode(false);
+                            setFaqEditLang("en");
                             setFaqForm({
                               question: "",
                               answer: "",
                               category: "General",
+                              questionEn: "",
+                              answerEn: "",
+                              categoryEn: "General",
+                              questionHi: "",
+                              answerHi: "",
+                              categoryHi: FAQ_CATEGORY_MAP_EN_TO_HI.General,
                               sortOrder: faqs.length + 1,
                               enabled: true,
                               status: "draft",
@@ -5724,11 +5909,67 @@ export default function AdminSettings() {
                     }
                   />
 
+                  {faqs.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                      <span className="font-semibold text-foreground">{faqs.length} FAQs</span>
+                      <span aria-hidden="true">·</span>
+                      <AdminBadge variant={faqCoverageStats.missingHi > 0 ? "warning" : "success"}>
+                        {faqCoverageStats.missingHi > 0
+                          ? `${faqCoverageStats.missingHi} missing HI`
+                          : "All HI present"}
+                      </AdminBadge>
+                      <AdminBadge variant={faqCoverageStats.missingEn > 0 ? "warning" : "success"}>
+                        {faqCoverageStats.missingEn > 0
+                          ? `${faqCoverageStats.missingEn} missing EN`
+                          : "All EN present"}
+                      </AdminBadge>
+                    </div>
+                  )}
+
+                  {faqFillPlan && (
+                    <div className="rounded-xl border border-primary/30 bg-primary/5 p-4 space-y-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <p className="font-semibold text-primary">
+                            Translation Fill Dry-Run Preview (No Changes Saved Yet)
+                          </p>
+                          <p className="text-muted-foreground">{faqFillPlan.message}</p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <AdminActionButton
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => setFaqFillPlan(null)}
+                          >
+                            Cancel
+                          </AdminActionButton>
+                          {faqFillPlan.eligibleCount > 0 && (
+                            <AdminActionButton
+                              variant="primary"
+                              size="sm"
+                              loading={faqFillLoading}
+                              onClick={handleApplyFillFaqTranslations}
+                            >
+                              Apply to {faqFillPlan.eligibleCount} Unedited Default(s)
+                            </AdminActionButton>
+                          )}
+                        </div>
+                      </div>
+                      <div className="flex flex-wrap gap-3 text-[11px] text-muted-foreground tabular-nums">
+                        <span>Scanned: {faqFillPlan.totalScanned}</span>
+                        <span>Eligible unedited: {faqFillPlan.eligibleCount}</span>
+                        <span>Already complete: {faqFillPlan.alreadyCompleteIds.length}</span>
+                        <span>Skipped edited: {faqFillPlan.skippedEditedIds.length}</span>
+                        <span>Skipped custom: {faqFillPlan.skippedCustomIds.length}</span>
+                      </div>
+                    </div>
+                  )}
+
                   {faqs.length === 0 ? (
                     <AdminEmptyState
                       icon={HelpCircle}
                       message="No FAQ entries yet."
-                      helper='Click "Restore Missing Defaults" to install the 25 default Hindi FAQs as Draft + Enabled, or add a custom question.'
+                      helper='Click "Restore Missing Defaults" to install the 25 default bilingual (EN + HI) FAQs as Draft + Enabled, or add a custom question.'
                       action={
                         <AdminActionButton
                           variant="secondary"
@@ -5744,12 +5985,12 @@ export default function AdminSettings() {
                   ) : (
                     <div className="space-y-3">
                       {/* FAQ Filter Bar */}
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
                         <input
                           type="search"
                           value={faqSearch}
                           onChange={(e) => setFaqSearch(e.target.value)}
-                          placeholder="Search question or answer..."
+                          placeholder="Search EN/HI question or answer..."
                           aria-label="Search FAQ entries"
                           className={ADMIN_INPUT_CLASS}
                         />
@@ -5779,6 +6020,19 @@ export default function AdminSettings() {
                           <option value="published">Published</option>
                           <option value="draft">Draft</option>
                           <option value="disabled">Disabled</option>
+                        </select>
+                        <select
+                          value={faqCoverageFilter}
+                          onChange={(e) =>
+                            setFaqCoverageFilter(e.target.value as TranslationCoverageFilter)
+                          }
+                          aria-label="Filter FAQs by translation coverage"
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          <option value="all">All Languages</option>
+                          <option value="missing_hi">Missing Hindi</option>
+                          <option value="missing_en">Missing English</option>
+                          <option value="complete">EN + HI Complete</option>
                         </select>
                       </div>
 
@@ -5853,6 +6107,7 @@ export default function AdminSettings() {
                               setFaqSearch("");
                               setFaqCategoryFilter("ALL");
                               setFaqStatusFilter("ALL");
+                              setFaqCoverageFilter("all");
                             }}
                             className="text-primary font-semibold underline cursor-pointer"
                           >
@@ -5876,31 +6131,43 @@ export default function AdminSettings() {
                                 )
                               }
                             />
-                          <div className="space-y-1 flex-1 min-w-0">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <AdminBadge
-                                variant={
-                                  f.status === "draft" ? "warning" : "success"
-                                }
-                              >
-                                {f.status === "draft" ? "Draft" : "Published"}
-                              </AdminBadge>
-                              {!f.enabled && (
-                                <AdminBadge variant="danger">
-                                  Disabled
-                                </AdminBadge>
-                              )}
-                              <span className="text-[11px] text-muted-foreground">
-                                #{f.sortOrder || i + 1} · {f.category}
-                              </span>
-                            </div>
-                            <h3 className="font-semibold text-sm text-foreground">
-                              {f.question}
-                            </h3>
-                            <p className="text-xs text-muted-foreground line-clamp-2">
-                              {f.answer}
-                            </p>
-                          </div>
+                          {(() => {
+                            const faqCov = getFaqTranslationCoverage(f);
+                            const bothFaq = resolveFaqTranslations(f);
+                            return (
+                              <div className="space-y-1 flex-1 min-w-0">
+                                <div className="flex flex-wrap items-center gap-2">
+                                  <AdminBadge
+                                    variant={
+                                      f.status === "draft" ? "warning" : "success"
+                                    }
+                                  >
+                                    {f.status === "draft" ? "Draft" : "Published"}
+                                  </AdminBadge>
+                                  {!f.enabled && (
+                                    <AdminBadge variant="danger">
+                                      Disabled
+                                    </AdminBadge>
+                                  )}
+                                  <AdminBadge variant={faqCov.hasEn ? "success" : "warning"}>
+                                    EN{faqCov.hasEn ? "" : " !"}
+                                  </AdminBadge>
+                                  <AdminBadge variant={faqCov.hasHi ? "success" : "warning"}>
+                                    HI{faqCov.hasHi ? "" : " !"}
+                                  </AdminBadge>
+                                  <span className="text-[11px] text-muted-foreground">
+                                    #{f.sortOrder || i + 1} · {bothFaq.en.category || f.category}
+                                  </span>
+                                </div>
+                                <h3 className="font-semibold text-sm text-foreground">
+                                  {bothFaq.en.question || f.question}
+                                </h3>
+                                <p className="text-xs text-muted-foreground line-clamp-2">
+                                  {bothFaq.en.answer || f.answer}
+                                </p>
+                              </div>
+                            );
+                          })()}
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5 self-end sm:self-center shrink-0">
@@ -5947,12 +6214,20 @@ export default function AdminSettings() {
                               size="icon"
                               icon={Edit2}
                               onClick={() => {
+                                const bothFaq = resolveFaqTranslations(f);
                                 setEditingFaq(f);
                                 setFaqPreviewMode(false);
+                                setFaqEditLang(bothFaq.en.question ? "en" : "hi");
                                 setFaqForm({
                                   question: f.question,
                                   answer: f.answer,
                                   category: f.category || "General",
+                                  questionEn: bothFaq.en.question,
+                                  answerEn: bothFaq.en.answer,
+                                  categoryEn: bothFaq.en.category || "General",
+                                  questionHi: bothFaq.hi.question,
+                                  answerHi: bothFaq.hi.answer,
+                                  categoryHi: bothFaq.hi.category || FAQ_CATEGORY_MAP_EN_TO_HI.General,
                                   sortOrder: f.sortOrder || i + 1,
                                   enabled: f.enabled !== false,
                                   status:
@@ -6037,6 +6312,25 @@ export default function AdminSettings() {
                     }
                   />
 
+                  {helpArticles.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground tabular-nums">
+                      <span className="font-semibold text-foreground">
+                        {helpArticles.length} articles
+                      </span>
+                      <span aria-hidden="true">·</span>
+                      <AdminBadge variant={helpCoverageStats.missingHi > 0 ? "warning" : "success"}>
+                        {helpCoverageStats.missingHi > 0
+                          ? `${helpCoverageStats.missingHi} missing HI`
+                          : "All HI present"}
+                      </AdminBadge>
+                      <AdminBadge variant={helpCoverageStats.missingEn > 0 ? "warning" : "success"}>
+                        {helpCoverageStats.missingEn > 0
+                          ? `${helpCoverageStats.missingEn} missing EN`
+                          : "All EN present"}
+                      </AdminBadge>
+                    </div>
+                  )}
+
                   {helpArticles.length === 0 ? (
                     <AdminEmptyState
                       icon={HelpCircle}
@@ -6067,7 +6361,7 @@ export default function AdminSettings() {
                   ) : (
                     <div className="space-y-3">
                       {/* Help Articles Filter Bar */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">
                         <input
                           type="search"
                           value={helpSearch}
@@ -6116,6 +6410,19 @@ export default function AdminSettings() {
                           <option value="draft">Draft</option>
                           <option value="disabled">Disabled</option>
                           <option value="outdated">Flagged Outdated</option>
+                        </select>
+                        <select
+                          value={helpCoverageFilter}
+                          onChange={(e) =>
+                            setHelpCoverageFilter(e.target.value as TranslationCoverageFilter)
+                          }
+                          aria-label="Filter Help Center by translation coverage"
+                          className={ADMIN_SELECT_CLASS}
+                        >
+                          <option value="all">All Languages</option>
+                          <option value="missing_hi">Missing Hindi</option>
+                          <option value="missing_en">Missing English</option>
+                          <option value="complete">EN + HI Complete</option>
                         </select>
                       </div>
 
@@ -6388,6 +6695,7 @@ export default function AdminSettings() {
                               setHelpCategoryFilter("ALL");
                               setHelpAudienceFilter("ALL");
                               setHelpStatusFilter("ALL");
+                              setHelpCoverageFilter("all");
                             }}
                             className="text-primary font-semibold underline cursor-pointer"
                           >
@@ -6468,6 +6776,19 @@ export default function AdminSettings() {
                                     Outdated
                                   </AdminBadge>
                                 )}
+                                {(() => {
+                                  const hCov = getHelpArticleTranslationCoverage(article);
+                                  return (
+                                    <>
+                                      <AdminBadge variant={hCov.hasEn && hCov.missingEnFields.length === 0 ? "success" : "warning"}>
+                                        EN{hCov.missingEnFields.length > 0 ? " !" : ""}
+                                      </AdminBadge>
+                                      <AdminBadge variant={hCov.hasHi && hCov.missingHiFields.length === 0 ? "success" : "warning"}>
+                                        HI{hCov.missingHiFields.length > 0 || !hCov.hasHi ? " !" : ""}
+                                      </AdminBadge>
+                                    </>
+                                  );
+                                })()}
                                 <span className="text-[11px] text-muted-foreground">
                                   #{article.sortOrder || idx + 1} · {article.category} · {HELP_AUDIENCE_LABELS[audienceKey]} · {langLabel}
                                   {stepCount > 0 ? ` · ${stepCount} steps` : ""}
@@ -6990,18 +7311,25 @@ export default function AdminSettings() {
       >
         {faqPreviewMode ? (
           <div className="space-y-4">
-            <div className="space-y-2 p-4 rounded-xl border border-border bg-muted/20">
+            <div className="space-y-3 p-4 rounded-xl border border-border bg-muted/20">
               <div className="flex flex-wrap items-center gap-2">
-                <AdminBadge variant="primary">{faqForm.category}</AdminBadge>
+                <AdminBadge variant="primary">
+                  {faqEditLang === "hi"
+                    ? faqForm.categoryHi || faqForm.categoryEn
+                    : faqForm.categoryEn || faqForm.category}
+                </AdminBadge>
                 <AdminBadge variant={faqForm.status === "draft" ? "warning" : "success"}>
                   {faqForm.status === "draft" ? "Draft" : "Published"}
                 </AdminBadge>
+                <AdminBadge variant="neutral">{faqEditLang === "hi" ? "Hindi" : "English"}</AdminBadge>
               </div>
-              <h3 className="font-semibold text-base text-foreground">
-                {faqForm.question || "Untitled FAQ question"}
+              <h3 className={`font-semibold text-base text-foreground ${faqEditLang === "hi" ? "lc-devanagari" : ""}`}>
+                {(faqEditLang === "hi" ? faqForm.questionHi : faqForm.questionEn) ||
+                  "Untitled FAQ question"}
               </h3>
-              <p className="text-xs text-muted-foreground whitespace-pre-line leading-relaxed">
-                {faqForm.answer || "FAQ answer preview..."}
+              <p className={`text-xs text-muted-foreground whitespace-pre-line leading-relaxed ${faqEditLang === "hi" ? "lc-devanagari" : ""}`}>
+                {(faqEditLang === "hi" ? faqForm.answerHi : faqForm.answerEn) ||
+                  "FAQ answer preview..."}
               </p>
             </div>
             <div className="flex justify-end gap-2 pt-3 border-t border-border">
@@ -7021,39 +7349,125 @@ export default function AdminSettings() {
           </div>
         ) : (
         <form onSubmit={handleSaveFaq} className="space-y-4">
-          <AdminField label="Question">
-            <input
-              value={faqForm.question}
-              onChange={(e) =>
-                setFaqForm((f) => ({ ...f, question: e.target.value }))
-              }
-              className={ADMIN_INPUT_CLASS}
-              required
-            />
-          </AdminField>
+          <div
+            role="tablist"
+            aria-label="FAQ content language"
+            className="inline-flex items-center rounded-xl border border-border bg-muted/50 p-1 gap-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={faqEditLang === "en"}
+              onClick={() => setFaqEditLang("en")}
+              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                faqEditLang === "en"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              English
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={faqEditLang === "hi"}
+              onClick={() => setFaqEditLang("hi")}
+              className={`min-h-[38px] px-4 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                faqEditLang === "hi"
+                  ? "bg-card text-foreground shadow-sm"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Hindi
+            </button>
+          </div>
 
-          <AdminField label="Answer">
-            <textarea
-              value={faqForm.answer}
-              onChange={(e) =>
-                setFaqForm((f) => ({ ...f, answer: e.target.value }))
-              }
-              rows={4}
-              className={ADMIN_TEXTAREA_CLASS}
-              required
-            />
-          </AdminField>
+          {faqEditLang === "en" ? (
+            <div className="space-y-4">
+              <AdminField label="Question (English)">
+                <input
+                  value={faqForm.questionEn}
+                  onChange={(e) =>
+                    setFaqForm((f) => ({
+                      ...f,
+                      questionEn: e.target.value,
+                      question: e.target.value || f.questionHi,
+                    }))
+                  }
+                  placeholder="Enter English question..."
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <AdminField label="Category">
-              <input
-                value={faqForm.category}
-                onChange={(e) =>
-                  setFaqForm((f) => ({ ...f, category: e.target.value }))
-                }
-                className={ADMIN_INPUT_CLASS}
-              />
-            </AdminField>
+              <AdminField label="Answer (English)">
+                <textarea
+                  value={faqForm.answerEn}
+                  onChange={(e) =>
+                    setFaqForm((f) => ({
+                      ...f,
+                      answerEn: e.target.value,
+                      answer: e.target.value || f.answerHi,
+                    }))
+                  }
+                  placeholder="Enter English answer..."
+                  rows={4}
+                  className={ADMIN_TEXTAREA_CLASS}
+                />
+              </AdminField>
+
+              <AdminField label="Category (English)">
+                <input
+                  value={faqForm.categoryEn}
+                  onChange={(e) =>
+                    setFaqForm((f) => ({
+                      ...f,
+                      categoryEn: e.target.value,
+                      category: e.target.value || f.category,
+                    }))
+                  }
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
+            </div>
+          ) : (
+            <div className="space-y-4 lc-devanagari">
+              <AdminField label="Question (Hindi)">
+                <input
+                  value={faqForm.questionHi}
+                  onChange={(e) =>
+                    setFaqForm((f) => ({ ...f, questionHi: e.target.value }))
+                  }
+                  placeholder="Enter Hindi question..."
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
+
+              <AdminField label="Answer (Hindi)">
+                <textarea
+                  value={faqForm.answerHi}
+                  onChange={(e) =>
+                    setFaqForm((f) => ({ ...f, answerHi: e.target.value }))
+                  }
+                  placeholder="Enter Hindi answer..."
+                  rows={4}
+                  className={ADMIN_TEXTAREA_CLASS}
+                />
+              </AdminField>
+
+              <AdminField label="Category (Hindi)">
+                <input
+                  value={faqForm.categoryHi}
+                  onChange={(e) =>
+                    setFaqForm((f) => ({ ...f, categoryHi: e.target.value }))
+                  }
+                  placeholder="Enter Hindi category label..."
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 border-t border-border/60">
             <AdminField label="Sort Order">
               <input
                 type="number"
@@ -7414,6 +7828,16 @@ export default function AdminSettings() {
             </div>
           ) : (
             <div className="space-y-4 lc-devanagari">
+              <AdminField label="Category (Hindi)">
+                <input
+                  value={articleForm.categoryHi}
+                  onChange={(e) =>
+                    setArticleForm((a) => ({ ...a, categoryHi: e.target.value }))
+                  }
+                  placeholder="Enter Hindi category label..."
+                  className={ADMIN_INPUT_CLASS}
+                />
+              </AdminField>
               <AdminField label="Title (Hindi)">
                 <input
                   value={articleForm.titleHi}

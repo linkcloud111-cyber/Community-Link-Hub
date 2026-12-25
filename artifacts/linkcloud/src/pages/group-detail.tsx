@@ -19,7 +19,7 @@ import { useSiteSettings } from "@/contexts/SiteSettingsContext";
 import { useTaxonomy } from "@/contexts/TaxonomyContext";
 import { useLocation as useAppLocation } from "@/contexts/LocationContext";
 import { formatPublicGroupLocation } from "@/lib/location-utils";
-import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
+import { isSafePublicUrl, resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import {
   resolvePersonFromMaps,
   type DeletedPersonRecordLike,
@@ -265,6 +265,10 @@ export default function GroupDetail() {
     if (!group) return;
     if (!isLinkActive) {
       toast.error("This invite link is currently unavailable.");
+      return;
+    }
+    if (!group.joinUrl?.trim() || !isSafePublicUrl(group.joinUrl, false)) {
+      toast.error("This invite link is invalid or unsafe.");
       return;
     }
     setGroup((prev) => (prev ? { ...prev, joinCount: (prev.joinCount ?? 0) + 1 } : null));

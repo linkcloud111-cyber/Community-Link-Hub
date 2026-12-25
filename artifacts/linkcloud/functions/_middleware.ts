@@ -126,10 +126,6 @@ export async function handleEdgeMiddlewareRequest(
 
   const cleanPathname = normalizeEdgePathname(parsedUrl.pathname);
 
-  if (shouldBypassEdgeMiddleware(parsedUrl.pathname)) {
-    return next();
-  }
-
   // Serve real static files cleanly; convert missing non-HTML files (e.g. /.well-known/ard.json,
   // /ai-catalog.json) into genuine HTTP 404 responses instead of Cloudflare Pages SPA index.html fallback.
   if (isNonHtmlStaticFilePath(cleanPathname)) {
@@ -159,6 +155,10 @@ export async function handleEdgeMiddlewareRequest(
       });
     }
     return assetRes;
+  }
+
+  if (shouldBypassEdgeMiddleware(parsedUrl.pathname)) {
+    return next();
   }
 
   if (!acceptsHtmlNavigation(request)) {

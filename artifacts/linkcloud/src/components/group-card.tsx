@@ -25,7 +25,7 @@ import { getPlatformVisual, getCategoryVisual } from "@/lib/taxonomy-visuals";
 import ReportModal from "@/components/report-modal";
 import { GroupLocationLine } from "@/components/group-location-line";
 import { useSiteSettings } from "@/contexts/SiteSettingsContext";
-import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
+import { isSafePublicUrl, resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { formatCountLabel } from "@/lib/format";
 import { toast } from "sonner";
 
@@ -51,6 +51,10 @@ export default function GroupCard({ group, delay: _delay = 0 }: GroupCardProps) 
     e.stopPropagation();
     if (!isLinkActive) {
       toast.error("Invite Link Currently Unavailable.");
+      return;
+    }
+    if (!group.joinUrl?.trim() || !isSafePublicUrl(group.joinUrl, false)) {
+      toast.error("Invite link is invalid or unsafe.");
       return;
     }
     incrementJoinCount(group.id).catch(() => {

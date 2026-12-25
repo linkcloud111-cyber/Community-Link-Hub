@@ -167,8 +167,11 @@ export function isNonHtmlStaticFilePath(pathname: string): boolean {
   if (
     clean.startsWith("/api/") ||
     clean === "/api" ||
+    clean.startsWith("/assets/") ||
     clean === "/sitemap.xml" ||
     clean === "/robots.txt" ||
+    clean === "/favicon.svg" ||
+    clean === "/og-default.png" ||
     clean === "/health" ||
     clean === "/health.json" ||
     clean === "/_health" ||

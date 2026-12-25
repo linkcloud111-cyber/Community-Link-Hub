@@ -98,3 +98,13 @@ If any step fails, send back:
 6. **Complaint & Copyright Workflow (`L5`):** Submit one test complaint via `/complaint` with a category, optional listing ID, and one `https://` evidence link (verify `http://` or `javascript:` links are rejected). Confirm `GRV-*` receipt displays **Received** (no fake 48-hour SLA). Open **Webmaster > Inbox & Grievance Console**, filter by **Received**, open **Notes**, save Reviewer Notes + Action Taken, move status to **Resolved**, and verify `resolvedAt` date and PII-free `Complaint Updated` entry in **Audit Log**.
 7. **Data Retention Dry Run (`L6`):** Open **Settings > System > Data Retention**, run **Dry Run**, and confirm collection names show `cityRequests` and `contacts`, with `contacts`, `complaints`, and `reports` **OFF (`disabled`)** by default.
 
+---
+
+## X1–X5 Live Owner Checks (After Deploy)
+
+1. **Navbar EN/HI Switch & Localized Routes (`X1`/`X5`):** Switch between **English** and **हिन्दी** on `/`, `/about`, `/faq`, `/help`, `/contact`, `/complaint`, and a non-existent path (`/not-a-page`). Confirm copy, `<html lang>`, FAQ accordion/search, Help category chips, and SEO titles switch cleanly with zero horizontal scroll on mobile (`360px`–`430px`).
+2. **Clean EN/HI Template Loader (`X2`):** In **Settings > Content Management**, open any of the 9 CMS pages and confirm **Load Clean EN/HI Template** asks for confirmation, loads into the draft editor only (never auto-publishes), and resets `owner_review_required` only on legal pages.
+3. **FAQ Bilingual Editor & Fill Missing Translations (`X3`):** In **Settings > FAQ Management**, verify **English | Hindi** tabs appear in the modal, run **Fill Missing Translations** (**Dry Run** first), confirm edited/custom FAQs are skipped, and verify live `/faq` JSON-LD matches the selected language.
+4. **Coverage Chips & Filters (`X4`):** In **Content Management**, **FAQ Management**, and **Help Center Article Management**, test `Missing Hindi`, `Missing English`, and `EN + HI Complete` filters and confirm all Webmaster UI labels remain in English.
+
+

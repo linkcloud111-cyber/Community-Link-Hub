@@ -28,6 +28,11 @@ import {
   isProtectedCoreCmsSlug,
 } from "@/lib/cms-schema";
 import {
+  getCmsPageTranslationCoverage,
+  matchesCoverageFilter,
+  type TranslationCoverageFilter,
+} from "@/lib/i18n-coverage";
+import {
   adminDeleteCmsPage,
   adminRunCmsAutoSeed,
   adminRunCmsRefresh,
@@ -119,6 +124,7 @@ export default function CmsPagesManager({
   const [showLegalTools, setShowLegalTools] = useState(defaultExpandLegalTools);
   const [searchQuery, setSearchQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<StatusFilter>("ALL");
+  const [coverageFilter, setCoverageFilter] = useState<TranslationCoverageFilter>("all");
   const [togglingSlug, setTogglingSlug] = useState<CmsPageSlug | null>(null);
   const [deletingSlug, setDeletingSlug] = useState<CmsPageSlug | null>(null);
   const [pendingTogglePage, setPendingTogglePage] = useState<CmsPageAdminOverview | null>(null);
@@ -148,6 +154,8 @@ export default function CmsPagesManager({
     let draft = 0;
     let disabled = 0;
     let needsReview = 0;
+    let missingHi = 0;
+    let missingEn = 0;
     for (const pg of scopedPages) {
       const doc = pg.published || pg.draft;
       if (doc?.enabled === false) disabled++;
@@ -160,6 +168,9 @@ export default function CmsPagesManager({
         pg.published?.reviewStatus ??
         null;
       if (pg.isLegalPage && reviewStatus !== "approved") needsReview++;
+      const cov = getCmsPageTranslationCoverage(pg.draft || pg.published);
+      if (!cov.hasHi || cov.missingHiFields.length > 0) missingHi++;
+      if (!cov.hasEn || cov.missingEnFields.length > 0) missingEn++;
     }
     return {
       total: scopedPages.length,
@@ -167,6 +178,8 @@ export default function CmsPagesManager({
       draft,
       disabled,
       needsReview,
+      missingHi,
+      missingEn,
     };
   }, [scopedPages]);
 
@@ -187,6 +200,10 @@ export default function CmsPagesManager({
       if (statusFilter === "draft" && pg.hasPublished) return false;
       if (statusFilter === "disabled" && !isDisabled) return false;
       if (statusFilter === "needs_review" && !needsReview) return false;
+      if (coverageFilter !== "all") {
+        const cov = getCmsPageTranslationCoverage(pg.draft || pg.published);
+        if (!matchesCoverageFilter(cov, coverageFilter)) return false;
+      }
 
       if (!q) return true;
       const haystack = [
@@ -204,9 +221,10 @@ export default function CmsPagesManager({
         .toLowerCase();
       return haystack.includes(q);
     });
-  }, [scopedPages, searchQuery, statusFilter]);
+  }, [scopedPages, searchQuery, statusFilter, coverageFilter]);
 
-  const hasFilters = Boolean(searchQuery.trim()) || statusFilter !== "ALL";
+  const hasFilters =
+    Boolean(searchQuery.trim()) || statusFilter !== "ALL" || coverageFilter !== "all";
 
   const handleRefresh = async () => {
     setRefreshing(true);
@@ -392,9 +410,25 @@ export default function CmsPagesManager({
                 </span>
               </>
             )}
+            {counts.missingHi > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-amber-700 dark:text-amber-400 font-medium">
+                  {counts.missingHi} missing HI
+                </span>
+              </>
+            )}
+            {counts.missingEn > 0 && (
+              <>
+                <span aria-hidden="true">·</span>
+                <span className="text-rose-600 dark:text-rose-400 font-medium">
+                  {counts.missingEn} missing EN
+                </span>
+              </>
+            )}
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-[1fr_200px] gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-[1fr_190px_190px] gap-2">
             <div className="relative">
               <Search className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
               <input
@@ -419,6 +453,17 @@ export default function CmsPagesManager({
               {hasLegalPages && (
                 <option value="needs_review">Needs Owner Review</option>
               )}
+            </select>
+            <select
+              value={coverageFilter}
+              onChange={(e) => setCoverageFilter(e.target.value as TranslationCoverageFilter)}
+              aria-label="Filter pages by translation coverage"
+              className={`${ADMIN_SELECT_CLASS} min-h-[44px] sm:min-h-[38px]`}
+            >
+              <option value="all">All Languages</option>
+              <option value="missing_hi">Missing Hindi</option>
+              <option value="missing_en">Missing English</option>
+              <option value="complete">EN + HI Complete</option>
             </select>
           </div>
         </div>
@@ -486,6 +531,7 @@ export default function CmsPagesManager({
                 onClick={() => {
                   setSearchQuery("");
                   setStatusFilter("ALL");
+                  setCoverageFilter("all");
                 }}
                 className="text-xs font-semibold text-primary underline cursor-pointer min-h-[36px]"
               >
@@ -539,10 +585,7 @@ export default function CmsPagesManager({
                 pg.draftEffectiveDate ??
                 pg.draft?.effectiveDate ??
                 null;
-              const hasHindiCopy = Boolean(
-                (pg.draft?.blocksHi && pg.draft.blocksHi.length > 0) ||
-                  (pg.published?.blocksHi && pg.published.blocksHi.length > 0)
-              );
+              const pageCov = getCmsPageTranslationCoverage(pg.draft || pg.published);
               const lastUpdated = formatShortDate(
                 pg.draft?.updatedAt || pg.published?.lastPublishedAt || doc?.lastUpdated
               );
@@ -580,11 +623,28 @@ export default function CmsPagesManager({
                       </AdminBadge>
                     </div>
 
-                    {/* Clean single-line metadata: route · language · updated · pending draft */}
+                    {/* Clean single-line metadata: route · EN/HI chips · updated · pending draft */}
                     <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground tabular-nums">
                       <span className="font-mono text-[11px]">{pg.route}</span>
                       <span aria-hidden="true">·</span>
-                      <span>{hasHindiCopy ? "EN + HI" : "EN only"}</span>
+                      <AdminBadge
+                        variant={
+                          pageCov.hasEn && pageCov.missingEnFields.length === 0
+                            ? "success"
+                            : "warning"
+                        }
+                      >
+                        EN{pageCov.missingEnFields.length > 0 ? " !" : ""}
+                      </AdminBadge>
+                      <AdminBadge
+                        variant={
+                          pageCov.hasHi && pageCov.missingHiFields.length === 0
+                            ? "success"
+                            : "warning"
+                        }
+                      >
+                        HI{pageCov.missingHiFields.length > 0 || !pageCov.hasHi ? " !" : ""}
+                      </AdminBadge>
                       {lastUpdated && (
                         <>
                           <span aria-hidden="true">·</span>

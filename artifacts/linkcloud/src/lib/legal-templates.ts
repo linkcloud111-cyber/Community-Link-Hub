@@ -57,6 +57,10 @@ export function buildExpandedLegalTemplate(
         seoDescription:
           "How LinkCloud collects, stores, protects, and manages account, submission, and technical data.",
         seoKeywords: "linkcloud privacy policy, community directory data protection, user rights",
+        seoTitleHi: "गोपनीयता नीति — LinkCloud",
+        seoDescriptionHi:
+          "LinkCloud डायरेक्टरी अकाउंट, ग्रुप सबमिशन और तकनीकी डेटा कैसे एकत्र, सुरक्षित और हटाती है।",
+        seoKeywordsHi: "linkcloud गोपनीयता नीति, डेटा सुरक्षा, उपयोगकर्ता अधिकार",
       },
       blocks: [
         {
@@ -404,6 +408,10 @@ export function buildExpandedLegalTemplate(
         seoDescription:
           "Rules, eligibility, prohibited conduct, moderation, and liability terms for using LinkCloud.",
         seoKeywords: "linkcloud terms and conditions, directory submission rules, moderation policy",
+        seoTitleHi: "नियम एवं शर्तें — LinkCloud",
+        seoDescriptionHi:
+          "LinkCloud पर डायरेक्टरी ब्राउज़िंग, अकाउंट, कम्युनिटी सबमिशन, मॉडरेशन और बाहरी लिंक के नियम।",
+        seoKeywordsHi: "linkcloud नियम और शर्तें, कम्युनिटी सबमिशन नियम, मॉडरेशन नीति",
       },
       blocks: [
         {
@@ -737,6 +745,10 @@ export function buildExpandedLegalTemplate(
         seoDescription:
           "Procedures for copyright complaints, evidence links, review, removal, and counter-notices on LinkCloud.",
         seoKeywords: "linkcloud copyright policy, dmca takedown, indian copyright act 1957",
+        seoTitleHi: "कॉपीराइट एवं DMCA नीति — LinkCloud",
+        seoDescriptionHi:
+          "LinkCloud पर कॉपीराइट उल्लंघन सूचना, लिस्टिंग हटाने का अनुरोध या प्रत्युत्तर दर्ज करने की प्रक्रिया।",
+        seoKeywordsHi: "linkcloud कॉपीराइट नीति, dmca सूचना, भारतीय कॉपीराइट अधिनियम",
       },
       blocks: [
         {
@@ -984,6 +996,10 @@ export function buildExpandedLegalTemplate(
       seoDescription:
         "Independent directory status, no platform affiliation, scam safety tips, and reporting routes for LinkCloud.",
       seoKeywords: "linkcloud disclaimer, third-party links, community safety",
+      seoTitleHi: "कानूनी अस्वीकरण — LinkCloud",
+      seoDescriptionHi:
+        "एक स्वतंत्र कम्युनिटी डायरेक्टरी के रूप में LinkCloud की भूमिका, बाहरी लिंक सूचना और सुरक्षा सावधानियाँ।",
+      seoKeywordsHi: "linkcloud कानूनी अस्वीकरण, बाहरी लिंक, कम्युनिटी सुरक्षा",
     },
     blocks: [
       {

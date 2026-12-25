@@ -5,6 +5,7 @@ import { resolveWebmasterActorEmail } from "../../../src/lib/webmaster-config";
 import {
   handleAdminCreateFaq,
   handleAdminDeleteFaq,
+  handleAdminFillMissingFaqTranslations,
   handleAdminListFaqs,
   handleAdminRestoreMissingDefaultFaqs,
   handleAdminUpdateFaq,
@@ -52,6 +53,8 @@ export async function onRequestPost(context: { request: Request; env: Env }): Pr
     const handlerResult =
       body?.action === "restore-missing-defaults"
         ? await handleAdminRestoreMissingDefaultFaqs(storage, actor)
+        : body?.action === "fill-missing-translations"
+        ? await handleAdminFillMissingFaqTranslations(storage, actor, body)
         : await handleAdminCreateFaq(storage, actor, body);
     return cfResultResponse(handlerResult, context.request, context.env);
   } catch (err: any) {

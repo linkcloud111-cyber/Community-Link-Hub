@@ -406,6 +406,9 @@ export function validateAndNormalizeCmsPageInput(
   const seoTitle = sanitizeCmsText(rawSeo.seoTitle || title, 160);
   const seoDescription = sanitizeCmsText(rawSeo.seoDescription || description, 320);
   const seoKeywords = sanitizeCmsText(rawSeo.seoKeywords || "", 400);
+  const seoTitleHi = sanitizeCmsText(rawSeo.seoTitleHi || "", 180);
+  const seoDescriptionHi = sanitizeCmsText(rawSeo.seoDescriptionHi || "", 360);
+  const seoKeywordsHi = sanitizeCmsText(rawSeo.seoKeywordsHi || "", 450);
   const canonicalUrl = typeof rawSeo.canonicalUrl === "string" ? rawSeo.canonicalUrl.trim() : "";
   const ogTitle = sanitizeCmsText(rawSeo.ogTitle || "", 160);
   const ogDescription = sanitizeCmsText(rawSeo.ogDescription || "", 320);
@@ -485,6 +488,9 @@ export function validateAndNormalizeCmsPageInput(
         seoTitle,
         seoDescription,
         seoKeywords,
+        ...(seoTitleHi ? { seoTitleHi } : {}),
+        ...(seoDescriptionHi ? { seoDescriptionHi } : {}),
+        ...(seoKeywordsHi ? { seoKeywordsHi } : {}),
         ...(canonicalUrl ? { canonicalUrl } : {}),
         ...(ogTitle ? { ogTitle } : {}),
         ...(ogDescription ? { ogDescription } : {}),
@@ -708,6 +714,10 @@ export function buildDefaultCmsSeedTemplate(
           seoDescription:
             "Discover how LinkCloud organizes public messaging communities, handles account sign-in and group submissions, and moderates reported links.",
           seoKeywords: "about linkcloud, public community directory, group link guidelines, submit group",
+          seoTitleHi: "हमारे बारे में — LinkCloud कम्युनिटी डायरेक्टरी",
+          seoDescriptionHi:
+            "जानें कि LinkCloud सार्वजनिक कम्युनिटी लिंक कैसे व्यवस्थित करता है, अकाउंट व सबमिशन कैसे काम करते हैं और रिपोर्ट किए गए लिंक की समीक्षा कैसे होती है।",
+          seoKeywordsHi: "linkcloud के बारे में, सार्वजनिक कम्युनिटी डायरेक्टरी, ग्रुप सबमिट दिशानिर्देश",
           canonicalUrl: "/about",
           noIndex: false,
         },
@@ -864,6 +874,10 @@ export function buildDefaultCmsSeedTemplate(
           seoDescription:
             "Find answers about discovering public communities, account sign-in, submitting groups for approval, and reporting issues on LinkCloud.",
           seoKeywords: "linkcloud faq, submit group help, account help, report broken group link",
+          seoTitleHi: "अक्सर पूछे जाने वाले प्रश्न (FAQ) — LinkCloud",
+          seoDescriptionHi:
+            "LinkCloud पर कम्युनिटी खोजने, अकाउंट लॉगिन, ग्रुप सबमिट करने और टूटे या गलत लिंक रिपोर्ट करने से जुड़े स्पष्ट उत्तर पढ़ें।",
+          seoKeywordsHi: "linkcloud faq, सामान्य प्रश्न, ग्रुप सबमिट सहायता, रिपोर्ट गाइड",
           canonicalUrl: "/faq",
           noIndex: false,
         },
@@ -915,6 +929,54 @@ export function buildDefaultCmsSeedTemplate(
                 },
               ]),
         ],
+        blocksHi: [
+          {
+            id: "faq_intro",
+            type: "paragraph",
+            heading: "डायरेक्टरी और सहायता का परिचय",
+            text: "नीचे दिखाए गए प्रकाशित प्रश्नोत्तर Webmaster के FAQ प्रबंधन से संचालित होते हैं। चरण-दर-चरण मार्गदर्शिका के लिए सहायता केंद्र (/help) देखें या सीधे संपर्क (/contact) व शिकायत (/complaint) पृष्ठ का उपयोग करें।",
+          },
+          {
+            id: "faq_topics_summary",
+            type: "bullet_list",
+            heading: "मुख्य विषय जो यहाँ शामिल हैं",
+            items: [
+              "अकाउंट रजिस्ट्रेशन व लॉगिन: ईमेल सत्यापन, Google Sign-In और सक्रिय सेटिंग के अनुसार मोबाइल OTP विकल्प।",
+              "कम्युनिटी खोजना: /groups पर कीवर्ड खोज, प्लेटफॉर्म, श्रेणी, भाषा और स्थान फ़िल्टर का उपयोग करें।",
+              "सबमिशन और समीक्षा: /submit पर सार्वजनिक इनवाइट लिंक भेजें; नई सूचियाँ प्रकाशित होने से पहले समीक्षा कतार में जाती हैं।",
+              "डैशबोर्ड और प्रोफ़ाइल: अपने सबमिट किए गए ग्रुप ट्रैक करें, पसंदीदा सहेजें, ईमेल बदलाव सत्यापित करें या अकाउंट हटाने का अनुरोध भेजें।",
+              "शिकायत और सुरक्षा: किसी भी लिस्टिंग पर Report बटन दबाएँ या /complaint पृष्ठ पर शिकायत दर्ज करें।",
+            ],
+          },
+          {
+            id: "faq_help_link",
+            type: "link",
+            heading: "चरण-दर-चरण मार्गदर्शिका",
+            text: "क्या आप डैशबोर्ड उपयोग या ग्रुप सबमिट करने की पूरी प्रक्रिया देखना चाहते हैं?",
+            label: "सहायता केंद्र खोलें",
+            url: "/help",
+          },
+          ...(safeSupportEmail
+            ? [
+                {
+                  id: "faq_contact_info",
+                  type: "contact_info" as const,
+                  heading: "सहायता संपर्क",
+                  contactEmail: safeSupportEmail,
+                  contactNote: "सामान्य प्रश्नों के लिए /contact और औपचारिक शिकायत के लिए /complaint का उपयोग करें।",
+                },
+              ]
+            : [
+                {
+                  id: "faq_contact_link",
+                  type: "link" as const,
+                  heading: "और सहायता चाहिए?",
+                  text: "यदि आपका प्रश्न नीचे शामिल नहीं है, तो हमारे संपर्क फ़ॉर्म के माध्यम से संदेश भेजें।",
+                  label: "संपर्क पृष्ठ खोलें",
+                  url: "/contact",
+                },
+              ]),
+        ],
       };
 
     case "help":
@@ -933,6 +995,10 @@ export function buildDefaultCmsSeedTemplate(
           seoDescription:
             "Read LinkCloud Help Center guides on account login, community search, group submission review, profile controls, and abuse reporting.",
           seoKeywords: "linkcloud help center, submit group guide, email change help, report complaint help",
+          seoTitleHi: "सहायता केंद्र — LinkCloud गाइड और सहायता",
+          seoDescriptionHi:
+            "LinkCloud पर लॉगिन, कम्युनिटी खोज, ग्रुप सबमिशन समीक्षा, प्रोफ़ाइल नियंत्रण और रिपोर्टिंग से जुड़े सहायता लेख पढ़ें।",
+          seoKeywordsHi: "linkcloud सहायता केंद्र, ग्रुप सबमिशन गाइड, ईमेल बदलाव मदद, शिकायत गाइड",
           canonicalUrl: "/help",
           noIndex: false,
         },
@@ -1004,6 +1070,74 @@ export function buildDefaultCmsSeedTemplate(
                 },
               ]),
         ],
+        blocksHi: [
+          {
+            id: "help_intro",
+            type: "paragraph",
+            heading: "LinkCloud सहायता केंद्र का उपयोग कैसे करें",
+            text: "नीचे दी गई मुख्य प्रक्रियाएँ पढ़ें या डायरेक्टरी की हर सुविधा के चरण-दर-चरण निर्देश पाने के लिए सहायता लेख खोजें।",
+          },
+          {
+            id: "help_steps",
+            type: "steps",
+            heading: "मुख्य कार्यप्रवाह",
+            steps: [
+              {
+                title: "1. रजिस्टर करें और लॉगिन करें",
+                description:
+                  "सक्रिय लॉगिन सेटिंग्स के अनुसार /register पर ईमेल, मोबाइल नंबर या Google Sign-In से अकाउंट बनाएँ और सदस्य सुविधाएँ उपयोग करने से पहले सत्यापन पूरा करें।",
+              },
+              {
+                title: "2. कम्युनिटी खोजें और फ़िल्टर करें",
+                description:
+                  "बिना लॉगिन किए /groups पर श्रेणी, प्लेटफॉर्म, भाषा, राज्य, ज़िले या शहर के अनुसार सार्वजनिक स्वीकृत कम्युनिटी देखें।",
+              },
+              {
+                title: "3. समीक्षा के लिए ग्रुप सबमिट करें",
+                description:
+                  "/submit पर ग्रुप का नाम, श्रेणी, स्थान, टैग, विवरण और वैध इनवाइट लिंक भरें। पेंडिंग सबमिशन को डैशबोर्ड → My Groups में ट्रैक किया जा सकता है।",
+              },
+              {
+                title: "4. प्रोफ़ाइल, ईमेल बदलाव और पसंदीदा",
+                description:
+                  "/dashboard से पसंदीदा ग्रुप सहेजें, अनुमत प्रोफ़ाइल विवरण बदलें, पुष्टि लिंक के माध्यम से ईमेल अपडेट करें या अकाउंट हटाने का अनुरोध करें।",
+              },
+              {
+                title: "5. टूटे लिंक की रिपोर्ट और शिकायत",
+                description:
+                  "किसी भी लिस्टिंग पर अमान्य लिंक या नियम उल्लंघन बताने के लिए Report बटन दबाएँ, या औपचारिक शिकायत के लिए /complaint पृष्ठ का उपयोग करें।",
+              },
+            ],
+          },
+          {
+            id: "help_contact_link",
+            type: "link",
+            heading: "संपर्क और शिकायत डेस्क",
+            text: "क्या किसी लिस्टिंग, अकाउंट सहायता या कॉपीराइट अनुरोध के लिए मैन्युअल मदद चाहिए?",
+            label: "शिकायत पृष्ठ खोलें",
+            url: "/complaint",
+          },
+          ...(safeSupportEmail
+            ? [
+                {
+                  id: "help_contact_info",
+                  type: "contact_info" as const,
+                  heading: "सहायता संपर्क",
+                  contactEmail: safeSupportEmail,
+                  contactNote: "आप /contact पृष्ठ से भी अपना संदेश भेज सकते हैं।",
+                },
+              ]
+            : [
+                {
+                  id: "help_contact_direct",
+                  type: "link" as const,
+                  heading: "सामान्य पूछताछ",
+                  text: "किसी लिस्टिंग या अकाउंट से जुड़े प्रश्न के लिए हमारी टीम से संपर्क करें।",
+                  label: "संपर्क पृष्ठ खोलें",
+                  url: "/contact",
+                },
+              ]),
+        ],
       };
 
     case "privacy":
@@ -1016,19 +1150,23 @@ export function buildDefaultCmsSeedTemplate(
       return {
         ...baseMeta,
         footerVisible: false,
-        title: "Contact Webmaster",
+        title: "Contact Us",
         subtitle: "Support & Inquiries",
         description:
-          "Reach the LinkCloud Webmaster team for directory support, community listing inquiries, or account assistance.",
-        titleHi: "वेबमास्टर से संपर्क करें",
+          "Reach the LinkCloud team for directory support, community listing inquiries, or account assistance.",
+        titleHi: "संपर्क करें",
         subtitleHi: "सहायता और प्रश्न",
         descriptionHi:
           "डायरेक्टरी सहायता, कम्युनिटी लिस्टिंग प्रश्न या अकाउंट से जुड़ी मदद के लिए LinkCloud टीम से संपर्क करें।",
         seo: {
-          seoTitle: "Contact Webmaster — LinkCloud",
+          seoTitle: "Contact Us — LinkCloud",
           seoDescription:
-            "Contact the LinkCloud Webmaster team for directory support, community listing questions, or assistance.",
+            "Contact the LinkCloud team for directory support, community listing questions, or assistance.",
           seoKeywords: "contact linkcloud, directory support, webmaster helpdesk",
+          seoTitleHi: "संपर्क करें — LinkCloud",
+          seoDescriptionHi:
+            "डायरेक्टरी सहायता, कम्युनिटी लिस्टिंग प्रश्न या अकाउंट से जुड़ी मदद के लिए LinkCloud टीम से संपर्क करें।",
+          seoKeywordsHi: "linkcloud संपर्क, डायरेक्टरी सहायता, मदद",
           canonicalUrl: "/contact",
           noIndex: false,
         },
@@ -1083,6 +1221,10 @@ export function buildDefaultCmsSeedTemplate(
           seoDescription:
             "Submit a public grievance, broken invite alert, or policy complaint to the LinkCloud review team.",
           seoKeywords: "linkcloud grievance desk, report listing, dmca complaint",
+          seoTitleHi: "शिकायत दर्ज करें — LinkCloud",
+          seoDescriptionHi:
+            "कॉपीराइट उल्लंघन, गैर-कानूनी सामग्री, अनधिकृत लिस्टिंग या नीति उल्लंघन की समीक्षा के लिए शिकायत दर्ज करें।",
+          seoKeywordsHi: "linkcloud शिकायत डेस्क, लिस्टिंग रिपोर्ट, dmca शिकायत",
           canonicalUrl: "/complaint",
           noIndex: false,
         },
@@ -1428,6 +1570,12 @@ export function validateFaqPayload(
     question: string;
     answer: string;
     category: string;
+    questionEn?: string;
+    answerEn?: string;
+    categoryEn?: string;
+    questionHi?: string;
+    answerHi?: string;
+    categoryHi?: string;
     sortOrder: number;
     enabled: boolean;
     status: "draft" | "published";
@@ -1440,6 +1588,12 @@ export function validateFaqPayload(
   const question = sanitizeCmsText(raw.question, 300);
   const answer = sanitizeCmsText(raw.answer, 4000);
   const category = sanitizeCmsText(raw.category || "General", 80) || "General";
+  const questionEn = typeof raw.questionEn === "string" ? sanitizeCmsText(raw.questionEn, 300) : "";
+  const answerEn = typeof raw.answerEn === "string" ? sanitizeCmsText(raw.answerEn, 4000) : "";
+  const categoryEn = typeof raw.categoryEn === "string" ? sanitizeCmsText(raw.categoryEn, 80) : "";
+  const questionHi = typeof raw.questionHi === "string" ? sanitizeCmsText(raw.questionHi, 300) : "";
+  const answerHi = typeof raw.answerHi === "string" ? sanitizeCmsText(raw.answerHi, 4000) : "";
+  const categoryHi = typeof raw.categoryHi === "string" ? sanitizeCmsText(raw.categoryHi, 80) : "";
   const sortOrderRaw = Number(raw.sortOrder);
   const sortOrder = Number.isFinite(sortOrderRaw)
     ? Math.max(0, Math.min(9999, Math.floor(sortOrderRaw)))
@@ -1472,6 +1626,12 @@ export function validateFaqPayload(
       question,
       answer,
       category,
+      ...(questionEn ? { questionEn } : {}),
+      ...(answerEn ? { answerEn } : {}),
+      ...(categoryEn ? { categoryEn } : {}),
+      ...(questionHi ? { questionHi } : {}),
+      ...(answerHi ? { answerHi } : {}),
+      ...(categoryHi ? { categoryHi } : {}),
       sortOrder,
       enabled,
       status,
@@ -1524,6 +1684,7 @@ export function validateHelpArticlePayload(
   const content = sanitizeCmsText(raw.content, 8000);
   const titleHi = sanitizeCmsText(raw.titleHi || "", 220);
   const summaryHi = sanitizeCmsText(raw.summaryHi || "", 500);
+  const categoryHi = sanitizeCmsText(raw.categoryHi || "", 100);
   const contentHi = sanitizeCmsText(raw.contentHi || "", 8000);
   const icon = sanitizeCmsText(raw.icon || "", 60);
   const enabled = raw.enabled !== false;
@@ -1576,6 +1737,7 @@ export function validateHelpArticlePayload(
       ...(troubleshooting.length > 0 ? { troubleshooting } : {}),
       ...(titleHi ? { titleHi } : {}),
       ...(summaryHi ? { summaryHi } : {}),
+      ...(categoryHi ? { categoryHi } : {}),
       ...(contentHi ? { contentHi } : {}),
       ...(stepsHi.length > 0 ? { stepsHi } : {}),
       ...(troubleshootingHi.length > 0 ? { troubleshootingHi } : {}),

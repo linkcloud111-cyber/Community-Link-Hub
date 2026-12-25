@@ -20,6 +20,7 @@ import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsConte
 import { useLanguage } from "@/contexts/LanguageContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
 import { HELP_AUDIENCE_LABELS, formatIstTimestamp } from "@/lib/cms-schema";
+import { getLocalizedHelpCategory } from "@/lib/i18n-coverage";
 import type { HelpArticle, HelpArticleAudience } from "@/lib/types";
 
 function formatCmsDate(iso?: string, lang: "en" | "hi" = "en"): string | null {
@@ -89,20 +90,43 @@ export default function HelpPage() {
         ])
       : undefined;
 
+  const isHindiSeo = selectedLang === "hi";
   usePageSEO({
     title: disabled
-      ? "Help Center Temporarily Unavailable"
+      ? isHindiSeo
+        ? "सहायता केंद्र अस्थायी रूप से अनुपलब्ध है"
+        : "Help Center Temporarily Unavailable"
       : published && page
-      ? page.seo?.seoTitle || page.title
+      ? isHindiSeo
+        ? page.seo?.seoTitleHi || page.titleHi || page.seo?.seoTitle || page.title
+        : page.seo?.seoTitle || page.title
+      : isHindiSeo
+      ? "सहायता केंद्र"
       : "Help Center",
-    subtitle: published && page ? page.subtitle || "Guides & Support Articles" : "Guides & Support Articles",
+    subtitle:
+      published && page
+        ? (isHindiSeo && page.subtitleHi) || page.subtitle || (isHindiSeo ? "गाइड और सहायता लेख" : "Guides & Support Articles")
+        : isHindiSeo
+        ? "गाइड और सहायता लेख"
+        : "Guides & Support Articles",
     description:
       published && page
-        ? page.seo?.seoDescription ||
-          page.description ||
-          "Browse LinkCloud Help Center guides, safety instructions, and submission walkthroughs."
+        ? isHindiSeo
+          ? page.seo?.seoDescriptionHi ||
+            page.descriptionHi ||
+            page.seo?.seoDescription ||
+            page.description ||
+            "LinkCloud सहायता केंद्र गाइड, सुरक्षा निर्देश और सबमिशन चरण।"
+          : page.seo?.seoDescription ||
+            page.description ||
+            "Browse LinkCloud Help Center guides, safety instructions, and submission walkthroughs."
+        : isHindiSeo
+        ? "LinkCloud सहायता केंद्र गाइड, सुरक्षा निर्देश और सबमिशन चरण।"
         : "Browse LinkCloud Help Center guides, safety instructions, and submission walkthroughs.",
-    keywords: published && page ? page.seo?.seoKeywords : undefined,
+    keywords:
+      published && page
+        ? (isHindiSeo && page.seo?.seoKeywordsHi) || page.seo?.seoKeywords
+        : undefined,
     canonicalPath: "/help",
     canonicalUrl: published && page ? page.seo?.canonicalUrl : undefined,
     ogTitle: published && page ? page.seo?.ogTitle : undefined,
@@ -186,6 +210,7 @@ export default function HelpPage() {
         art.content.toLowerCase().includes(q) ||
         (art.contentHi || "").toLowerCase().includes(q) ||
         (art.category || "").toLowerCase().includes(q) ||
+        (art.categoryHi || "").toLowerCase().includes(q) ||
         stepsMatch ||
         troubleshootingMatch;
       return audOk && catOk && textOk;
@@ -379,20 +404,29 @@ export default function HelpPage() {
 
         {categories.length > 2 && (
           <div className="flex flex-wrap gap-2" role="group" aria-label={isHindi ? "विषय के अनुसार फ़िल्टर करें" : "Filter by category"}>
-            {categories.map((cat) => (
-              <button
-                key={cat}
-                type="button"
-                onClick={() => setSelectedCategory(cat)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
-                  selectedCategory === cat
-                    ? "bg-primary text-primary-foreground border-primary"
-                    : "bg-card text-muted-foreground border-border hover:text-foreground"
-                }`}
-              >
-                {cat === "ALL" ? (isHindi ? "सभी विषय" : "All Topics") : cat}
-              </button>
-            ))}
+            {categories.map((cat) => {
+              const matchingArt = articles.find((a) => a.category === cat && a.categoryHi);
+              const label =
+                cat === "ALL"
+                  ? isHindi
+                    ? "सभी विषय"
+                    : "All Topics"
+                  : getLocalizedHelpCategory(cat, selectedLang, matchingArt?.categoryHi);
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition ${
+                    selectedCategory === cat
+                      ? "bg-primary text-primary-foreground border-primary"
+                      : "bg-card text-muted-foreground border-border hover:text-foreground"
+                  }`}
+                >
+                  {label}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>
@@ -445,7 +479,7 @@ export default function HelpPage() {
                   <div className="space-y-3">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="inline-block text-[10px] font-extrabold uppercase px-2.5 py-0.5 rounded-md bg-primary/10 text-primary">
-                        {art.category || "General"}
+                        {getLocalizedHelpCategory(art.category, selectedLang, art.categoryHi)}
                       </span>
                       {permittedAudiences.length > 1 && (
                         <span

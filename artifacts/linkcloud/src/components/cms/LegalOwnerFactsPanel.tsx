@@ -400,6 +400,16 @@ export default function LegalOwnerFactsPanel({
                       >
                         HI: {h?.hasHindiCopy ? `${h.headingCountHi} / ${h.tocCountHi}` : "Missing"}
                       </div>
+                      {h?.hasTranslationGaps && (
+                        <div className="mt-1 space-y-0.5 text-[10px] text-amber-700 dark:text-amber-400 whitespace-normal max-w-[170px]">
+                          {(h.missingEnFields || []).length > 0 && (
+                            <div>Missing EN: {h.missingEnFields!.join(", ")}</div>
+                          )}
+                          {(h.missingHiFields || []).length > 0 && (
+                            <div>Missing HI: {h.missingHiFields!.join(", ")}</div>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="py-3 px-3">
                       {missingFacts.length === 0 ? (

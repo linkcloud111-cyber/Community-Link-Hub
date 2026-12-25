@@ -582,7 +582,7 @@ async function run() {
     );
     check(viewSrc.includes("अस्थायी रूप से अनुपलब्ध है"), "PublishedCmsPageView localizes disabled state for Hindi");
     check(
-      helpSrc.includes("कम्युनिटी देखें") && helpSrc.includes("वेबमास्टर डेस्क से संपर्क करें"),
+      helpSrc.includes("कम्युनिटी देखें") && helpSrc.includes("हमसे संपर्क करें"),
       "Help Center page localizes bottom & empty-state CTAs for Hindi"
     );
   }

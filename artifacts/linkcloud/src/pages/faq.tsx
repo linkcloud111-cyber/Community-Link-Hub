@@ -8,6 +8,7 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSiteSettings, useSubmissionMode } from "@/contexts/SiteSettingsContext";
 import { useLanguage } from "@/contexts/LanguageContext";
 import { resolveActiveCanonicalOrigin } from "@/lib/settings-validation";
+import { getLocalizedFaqContent, resolveFaqTranslations } from "@/lib/i18n-coverage";
 import type { FAQItem } from "@/lib/types";
 
 function formatCmsDate(iso?: string, lang: "en" | "hi" = "en"): string | null {
@@ -25,7 +26,7 @@ export default function FAQPage() {
   const { mode: submissionMode } = useSubmissionMode();
   const { settings } = useSiteSettings();
   const { isWebmaster } = useAuth();
-  const { t, isHi } = useLanguage();
+  const { lang, t, isHi } = useLanguage();
   const canSubmit = Boolean(isWebmaster || submissionMode !== "closed");
   const { page, published, disabled, loading: pageLoading } = usePublishedCmsPage("faq");
   const [search, setSearch] = useState("");
@@ -53,39 +54,95 @@ export default function FAQPage() {
   });
 
   const isNoIndex = disabled || !published || !page ? true : Boolean(page.seo?.noIndex);
+  // Authoritative Q&A entries come exclusively from the faqs/* collection (/api/faqs)
+  const authoritativeFaqs = useMemo(() => {
+    return faqs.map((f) => {
+      const loc = getLocalizedFaqContent(f, lang);
+      const both = resolveFaqTranslations(f);
+      return {
+        id: f.id,
+        question: loc.question,
+        answer: loc.answer,
+        category: loc.category || (isHi ? "सामान्य" : "General"),
+        searchBlob: [
+          both.en.question,
+          both.en.answer,
+          both.en.category,
+          both.hi.question,
+          both.hi.answer,
+          both.hi.category,
+          f.question,
+          f.answer,
+          f.category,
+        ]
+          .filter(Boolean)
+          .join(" ")
+          .toLowerCase(),
+      };
+    });
+  }, [faqs, lang, isHi]);
+
   const faqJsonLd = useMemo(() => {
     if (isNoIndex) return undefined;
     const nodes: Record<string, any>[] = [];
-    const faqNode = buildFaqPageJsonLd(faqs);
+    const faqNode = buildFaqPageJsonLd(authoritativeFaqs);
     if (faqNode) {
       const { "@context": _c, ...rest } = faqNode;
       nodes.push(rest);
     }
     const breadcrumbNode = buildBreadcrumbJsonLd(canonicalBase, [
-      { name: "Home", path: "/" },
-      { name: page?.title || "Frequently Asked Questions", path: "/faq" },
+      { name: isHi ? "होम" : "Home", path: "/" },
+      {
+        name:
+          (isHi && page?.titleHi) ||
+          page?.title ||
+          (isHi ? "अक्सर पूछे जाने वाले सवाल" : "Frequently Asked Questions"),
+        path: "/faq",
+      },
     ]);
     if (breadcrumbNode) {
       const { "@context": _c, ...rest } = breadcrumbNode;
       nodes.push(rest);
     }
     return nodes.length > 0 ? { "@context": "https://schema.org", "@graph": nodes } : undefined;
-  }, [isNoIndex, faqs, canonicalBase, page?.title]);
+  }, [isNoIndex, authoritativeFaqs, canonicalBase, page?.title, page?.titleHi, isHi]);
 
   usePageSEO({
     title: disabled
-      ? "FAQ Temporarily Unavailable"
+      ? isHi
+        ? "सामान्य प्रश्न पृष्ठ अस्थायी रूप से अनुपलब्ध है"
+        : "FAQ Temporarily Unavailable"
       : published && page
-      ? page.seo?.seoTitle || page.title
+      ? isHi
+        ? page.seo?.seoTitleHi || page.titleHi || page.seo?.seoTitle || page.title
+        : page.seo?.seoTitle || page.title
+      : isHi
+      ? "अक्सर पूछे जाने वाले सवाल"
       : "Frequently Asked Questions",
-    subtitle: published && page ? page.subtitle || "Help & Platform Answers" : "Help & Platform Answers",
+    subtitle:
+      published && page
+        ? (isHi && page.subtitleHi) || page.subtitle || (isHi ? "सहायता और प्रश्नोत्तर" : "Help & Platform Answers")
+        : isHi
+        ? "सहायता और प्रश्नोत्तर"
+        : "Help & Platform Answers",
     description:
       published && page
-        ? page.seo?.seoDescription ||
-          page.description ||
-          "Find answers to common questions about discovering communities, submitting listings, and safety on LinkCloud."
+        ? isHi
+          ? page.seo?.seoDescriptionHi ||
+            page.descriptionHi ||
+            page.seo?.seoDescription ||
+            page.description ||
+            "LinkCloud पर ग्रुप खोजने, सबमिट करने और सुरक्षा से जुड़े सामान्य सवालों के जवाब।"
+          : page.seo?.seoDescription ||
+            page.description ||
+            "Find answers to common questions about discovering communities, submitting listings, and safety on LinkCloud."
+        : isHi
+        ? "LinkCloud पर ग्रुप खोजने, सबमिट करने और सुरक्षा से जुड़े सामान्य सवालों के जवाब।"
         : "Find answers to common questions about discovering communities, submitting listings, and safety on LinkCloud.",
-    keywords: published && page ? page.seo?.seoKeywords : undefined,
+    keywords:
+      published && page
+        ? (isHi && page.seo?.seoKeywordsHi) || page.seo?.seoKeywords
+        : undefined,
     canonicalPath: "/faq",
     canonicalUrl: published && page ? page.seo?.canonicalUrl : undefined,
     ogTitle: published && page ? page.seo?.ogTitle : undefined,
@@ -114,15 +171,9 @@ export default function FAQPage() {
     };
   }, []);
 
-  // Authoritative Q&A entries come exclusively from the faqs/* collection (/api/faqs)
-  const authoritativeFaqs = useMemo(() => {
-    return faqs.map((f) => ({
-      id: f.id,
-      question: f.question,
-      answer: f.answer,
-      category: f.category || "General",
-    }));
-  }, [faqs]);
+  useEffect(() => {
+    setSelectedCategory("ALL");
+  }, [lang]);
 
   const categories = useMemo(() => {
     const set = new Set<string>();
@@ -136,11 +187,7 @@ export default function FAQPage() {
     const q = search.trim().toLowerCase();
     return authoritativeFaqs.filter((item) => {
       const catOk = selectedCategory === "ALL" || item.category === selectedCategory;
-      const textOk =
-        !q ||
-        item.question.toLowerCase().includes(q) ||
-        item.answer.toLowerCase().includes(q) ||
-        item.category.toLowerCase().includes(q);
+      const textOk = !q || item.searchBlob.includes(q);
       return catOk && textOk;
     });
   }, [authoritativeFaqs, search, selectedCategory]);

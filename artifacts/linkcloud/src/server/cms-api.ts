@@ -13,6 +13,7 @@ import {
   handleAdminDeleteCmsPage,
   handleAdminDeleteFaq,
   handleAdminDeleteHelpArticle,
+  handleAdminFillMissingFaqTranslations,
   handleAdminGetCmsPages,
   handleAdminGetCmsVersions,
   handleAdminGetLegalOwnerFacts,
@@ -487,6 +488,8 @@ export function createCmsNodeHandlers(deps?: CmsHttpRuntimeDeps) {
           const result =
             body?.action === "restore-missing-defaults"
               ? await handleAdminRestoreMissingDefaultFaqs(ctx.storage, ctx.actor)
+              : body?.action === "fill-missing-translations"
+              ? await handleAdminFillMissingFaqTranslations(ctx.storage, ctx.actor, body)
               : await handleAdminCreateFaq(ctx.storage, ctx.actor, body);
           return sendJson(res, result.body, result.status);
         }

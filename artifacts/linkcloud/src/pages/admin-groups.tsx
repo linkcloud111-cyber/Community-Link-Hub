@@ -29,6 +29,7 @@ import {
   type ImportBatchSummary,
 } from "@/lib/bulk-import-client";
 import { buildCsvDocument } from "@/lib/csv";
+import { isSafePublicUrl } from "@/lib/settings-validation";
 import {
   parseAndValidateTags,
   getLiveTagStats,
@@ -1576,14 +1577,20 @@ export default function AdminGroups() {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <p className="min-w-0 break-all flex-1">
                     <strong className="text-foreground">Join URL:</strong>{" "}
-                    <a
-                      href={liveViewGroup.joinUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="text-primary font-mono underline break-all"
-                    >
-                      {liveViewGroup.joinUrl}
-                    </a>
+                    {liveViewGroup.joinUrl && isSafePublicUrl(liveViewGroup.joinUrl, false) ? (
+                      <a
+                        href={liveViewGroup.joinUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="text-primary font-mono underline break-all"
+                      >
+                        {liveViewGroup.joinUrl}
+                      </a>
+                    ) : (
+                      <span className="text-rose-500 font-mono break-all">
+                        Unsafe URL blocked
+                      </span>
+                    )}
                   </p>
                   {liveViewGroup.joinUrl && (
                     <AdminActionButton

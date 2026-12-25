@@ -11,6 +11,7 @@ import {
   toggleGroupHide,
 } from "@/lib/firestore";
 import type { Report, Group } from "@/lib/types";
+import { isSafePublicUrl } from "@/lib/settings-validation";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { AdminRowActions } from "@/components/admin/AdminRowActions";
 import {
@@ -471,15 +472,19 @@ export default function AdminReports() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 shrink-0 ml-auto">
-                    <a
-                      href={g.joinUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className={adminButtonClasses("secondary", "sm")}
-                    >
-                      <ExternalLink className="w-4 h-4 shrink-0" />
-                      <span>Test Link</span>
-                    </a>
+                    {g.joinUrl && isSafePublicUrl(g.joinUrl, false) ? (
+                      <a
+                        href={g.joinUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className={adminButtonClasses("secondary", "sm")}
+                      >
+                        <ExternalLink className="w-4 h-4 shrink-0" />
+                        <span>Test Link</span>
+                      </a>
+                    ) : (
+                      <span className="text-xs font-mono text-rose-500">Unsafe URL blocked</span>
+                    )}
 
                     <AdminActionButton
                       variant="success-ghost"

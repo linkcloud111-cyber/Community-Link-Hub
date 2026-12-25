@@ -84,9 +84,7 @@ export function getAllowedCorsOrigins(
     if (origin) allowed.add(origin);
   }
   const reqOrigin = normalizeOrigin(requestUrl);
-  if (reqOrigin && reqOrigin !== "https://sim.local") {
-    allowed.add(reqOrigin);
-  } else if (reqOrigin) {
+  if (reqOrigin) {
     allowed.add(reqOrigin);
   }
   return allowed;
@@ -100,7 +98,12 @@ export function resolveAllowedCorsOrigin(
   const normalizedReqOrigin = normalizeOrigin(requestOrigin);
   if (normalizedReqOrigin) {
     if (isLoopbackOrigin(normalizedReqOrigin)) {
-      return normalizedReqOrigin;
+      const reqUrlOrigin = normalizeOrigin(requestUrl);
+      const primaryOrigin = getPrimaryConfiguredOrigin(env);
+      if (isLoopbackOrigin(reqUrlOrigin) || isLoopbackOrigin(primaryOrigin)) {
+        return normalizedReqOrigin;
+      }
+      return primaryOrigin;
     }
     const allowed = getAllowedCorsOrigins(env, requestUrl);
     if (allowed.has(normalizedReqOrigin)) {

@@ -313,9 +313,24 @@ service cloud.firestore {
         isWebmaster() ||
         (submissionsGloballyEnabled() && isActiveUser() && incoming().submittedBy == request.auth.uid)
       );
-      allow update, delete: if isValidId(groupId) && (
+      allow update: if isValidId(groupId) && (
         isWebmaster() ||
-        (isActiveUser() && resource.data.submittedBy == request.auth.uid)
+        (
+          isActiveUser() &&
+          resource.data.submittedBy == request.auth.uid &&
+          incoming().submittedBy == resource.data.submittedBy
+        )
+      );
+      allow delete: if isValidId(groupId) && (
+        isWebmaster() ||
+        (
+          isActiveUser() &&
+          resource.data.submittedBy == request.auth.uid &&
+          (
+            !exists(/databases/$(database)/documents/groups/$(groupId)) ||
+            get(/databases/$(database)/documents/groups/$(groupId)).data.status == 'pending'
+          )
+        )
       );
     }
 
@@ -483,7 +498,12 @@ service cloud.firestore {
       allow read: if isWebmaster();
       allow create: if isValidId(logId) && (
         isWebmaster() ||
-        (isSignedIn() && (incoming().get('actorUid', '') == request.auth.uid || incoming().get('adminUid', '') == request.auth.uid))
+        (
+          isSignedIn() &&
+          incoming().get('actorUid', '') == request.auth.uid &&
+          incoming().action is string && incoming().action.size() > 0 && incoming().action.size() <= 120 &&
+          incoming().details is string && incoming().details.size() <= 2000
+        )
       );
       allow update, delete: if false;
     }
@@ -578,8 +598,10 @@ service cloud.firestore {
     }
 
     // ─── Site Settings ───
+    // Only public directory config (`site`, `locations_meta`) is readable by unauthenticated clients.
+    // Private operational docs (e.g. `legal_owner_facts`, `bulkImport`, `staticPages`) require Webmaster.
     match /settings/{settingId} {
-      allow read: if true;
+      allow read: if settingId in ['site', 'locations_meta'] || isWebmaster();
       allow write: if isWebmaster();
     }
 

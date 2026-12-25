@@ -73,7 +73,9 @@ export default function Navbar() {
     await signOut();
     setUserMenuOpen(false);
     setMobileMenuOpen(false);
-    toast.success("Logout Successful. See you again.");
+    toast.success(
+      t("Logout successful. See you again.", "लॉगआउट सफल रहा। फिर मिलेंगे।")
+    );
     setLocation("/");
   };
 

@@ -1971,6 +1971,12 @@ export async function seedDefaultFaqsIfNeeded(
           question: item.question,
           answer: item.answer,
           category: item.category,
+          questionEn: item.questionEn,
+          answerEn: item.answerEn,
+          categoryEn: item.categoryEn,
+          questionHi: item.questionHi,
+          answerHi: item.answerHi,
+          categoryHi: item.categoryHi,
           sortOrder: item.sortOrder,
           enabled: true,
           status: "draft",
@@ -2080,6 +2086,128 @@ export async function handleAdminRestoreMissingDefaultFaqs(
       missingDefaultCount: missingDefaultIds.length,
       missingDefaultIds,
       message,
+    },
+  };
+}
+
+/**
+ * Webmaster dry-run / apply tool to fill missing EN or HI translation fields
+ * strictly for UNEDITED seeded default FAQs.
+ * - Never modifies custom FAQs (without a matching default id/seedKey).
+ * - Never modifies edited default FAQs (question or answer differs from default seed).
+ * - Never changes status, enabled, sortOrder, or any existing non-empty translation.
+ * - Audit-logged when dryRun is false and at least one record is updated.
+ */
+export async function handleAdminFillMissingFaqTranslations(
+  storage: CmsStorageAdapter,
+  actor: CmsAuthActor,
+  body: any = {}
+): Promise<CmsHandlerResponse> {
+  if (!actor || !actor.uid) {
+    return { status: 401, body: { success: false, error: "Unauthorized" } };
+  }
+  const dryRun = body?.dryRun !== false;
+  const defaultById = new Map(DEFAULT_HINDI_FAQS.map((d) => [d.id, d]));
+  const defaultBySeedKey = new Map(DEFAULT_HINDI_FAQS.map((d) => [d.seedKey, d]));
+
+  const normCmp = (v: unknown) =>
+    String(v || "")
+      .trim()
+      .replace(/\s+/g, " ")
+      // Treat historical Devanagari chandrabindu variants as unedited when comparing seed text
+      .replace(/जांच/g, "जाँच")
+      .replace(/बनाएं/g, "बनाएँ")
+      .replace(/जोड़ें/g, "जोड़ें");
+
+  const existingFaqs = await storage.listCollection("faqs", 500);
+  const eligibleIds: string[] = [];
+  const updatedIds: string[] = [];
+  const alreadyCompleteIds: string[] = [];
+  const skippedEditedIds: string[] = [];
+  const skippedCustomIds: string[] = [];
+  const nowIso = new Date().toISOString();
+
+  for (const doc of existingFaqs) {
+    const id = String(doc?.id || "");
+    const seedKey = typeof doc?.seedKey === "string" ? doc.seedKey.trim() : "";
+    const def = defaultById.get(id) || (seedKey ? defaultBySeedKey.get(seedKey) : undefined);
+    if (!def) {
+      skippedCustomIds.push(id);
+      continue;
+    }
+
+    const qBase = normCmp(doc.question);
+    const aBase = normCmp(doc.answer);
+    const matchesHiSeed = qBase === normCmp(def.questionHi) && aBase === normCmp(def.answerHi);
+    const matchesEnSeed = qBase === normCmp(def.questionEn) && aBase === normCmp(def.answerEn);
+    if (!matchesHiSeed && !matchesEnSeed) {
+      skippedEditedIds.push(id);
+      continue;
+    }
+
+    const patch: Record<string, any> = {};
+    if (!String(doc.questionEn || "").trim()) patch.questionEn = def.questionEn;
+    if (!String(doc.answerEn || "").trim()) patch.answerEn = def.answerEn;
+    if (!String(doc.categoryEn || "").trim()) patch.categoryEn = def.categoryEn;
+    if (!String(doc.questionHi || "").trim()) patch.questionHi = def.questionHi;
+    if (!String(doc.answerHi || "").trim()) patch.answerHi = def.answerHi;
+    if (!String(doc.categoryHi || "").trim()) patch.categoryHi = def.categoryHi;
+
+    if (Object.keys(patch).length === 0) {
+      alreadyCompleteIds.push(id);
+      continue;
+    }
+
+    eligibleIds.push(id);
+    if (!dryRun) {
+      await storage.setDoc(
+        `faqs/${id}`,
+        {
+          ...patch,
+          updatedAt: nowIso,
+          updatedBy: actor.uid,
+        },
+        true
+      );
+      updatedIds.push(id);
+    }
+  }
+
+  if (!dryRun && updatedIds.length > 0) {
+    await storage.addAuditLog({
+      action: "FAQ Translations Filled",
+      details: `Filled missing EN/HI translations on ${updatedIds.length} unedited default FAQ(s) (skipped ${skippedEditedIds.length} edited, ${skippedCustomIds.length} custom, ${alreadyCompleteIds.length} already complete).`,
+      adminEmail: actor.email,
+      adminUid: actor.uid,
+      actorEmail: actor.email,
+      actorUid: actor.uid,
+      target: "faqs",
+      outcome: "success",
+      createdAt: nowIso,
+      timestamp: nowIso,
+    });
+  }
+
+  return {
+    status: 200,
+    body: {
+      success: true,
+      dryRun,
+      totalScanned: existingFaqs.length,
+      eligibleCount: eligibleIds.length,
+      eligibleIds,
+      updatedCount: dryRun ? 0 : updatedIds.length,
+      updatedIds,
+      alreadyCompleteIds,
+      skippedEditedIds,
+      skippedCustomIds,
+      message: dryRun
+        ? eligibleIds.length > 0
+          ? `Dry run: ${eligibleIds.length} unedited default FAQ(s) can receive missing translations.`
+          : "Dry run: No unedited default FAQs are missing translations."
+        : updatedIds.length > 0
+        ? `Filled missing translations on ${updatedIds.length} unedited default FAQ(s).`
+        : "No FAQ records were modified.",
     },
   };
 }
@@ -2338,6 +2466,12 @@ export async function handleAdminUpdateFaq(
     question: body.question !== undefined ? body.question : existing.question,
     answer: body.answer !== undefined ? body.answer : existing.answer,
     category: body.category !== undefined ? body.category : existing.category,
+    questionEn: body.questionEn !== undefined ? body.questionEn : existing.questionEn,
+    answerEn: body.answerEn !== undefined ? body.answerEn : existing.answerEn,
+    categoryEn: body.categoryEn !== undefined ? body.categoryEn : existing.categoryEn,
+    questionHi: body.questionHi !== undefined ? body.questionHi : existing.questionHi,
+    answerHi: body.answerHi !== undefined ? body.answerHi : existing.answerHi,
+    categoryHi: body.categoryHi !== undefined ? body.categoryHi : existing.categoryHi,
     sortOrder: body.sortOrder !== undefined ? body.sortOrder : existing.sortOrder,
     enabled: body.enabled !== undefined ? body.enabled : existing.enabled,
     status: body.status !== undefined ? body.status : existing.status,
@@ -2496,6 +2630,7 @@ export async function seedDefaultHelpArticlesIfNeeded(
           audience: item.audience,
           language: item.language,
           category: item.category,
+          categoryHi: item.categoryHi,
           title: item.title,
           titleHi: item.titleHi,
           summary: item.summary,
@@ -3186,6 +3321,7 @@ export async function handleAdminUpdateHelpArticle(
     title: body.title !== undefined ? body.title : existing.title,
     summary: body.summary !== undefined ? body.summary : existing.summary,
     category: body.category !== undefined ? body.category : existing.category,
+    categoryHi: body.categoryHi !== undefined ? body.categoryHi : existing.categoryHi,
     content: body.content !== undefined ? body.content : existing.content,
     steps: body.steps !== undefined ? body.steps : existing.steps,
     troubleshooting:
